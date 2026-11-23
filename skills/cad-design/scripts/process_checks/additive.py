@@ -125,7 +125,7 @@ def orientation(ctx: Context) -> Result:
             parts.append((PASS, "centre of volume above the bed contact hull"))
     parts.append(_envelope(ctx, g, findings))
     _layer_note(ctx, g, findings)
-    return combine(method, parts, findings, reason="no_capability_profile")
+    return combine(method, parts, findings, reason=ctx.not_assessed_reason())
 
 
 def _outside_hull(point: Any, hull: Any) -> bool:
@@ -146,9 +146,11 @@ def _outside_hull(point: Any, hull: Any) -> bool:
 def _contact_area(ctx: Context, g: Geometry, contact: float, findings: list[Draft]) -> tuple[str, str]:
     """The bed contact area against the calibrated minimum (`min_bed_contact_area`, mm2: area >= upper)."""
     kind = _k(ctx)
-    # TODO(benchhand-tw6.24): no guideline covers this; with calibration off it stays unknown, naming the gap.
+    # With calibration off this has no guideline and is not_assessed (calibration_only_gap); the other TODO(benchhand-tw6.24) gaps stay unknown.
     cal = ctx.calibrated("min_bed_contact_area")
     measured = {"value": round(contact, 6), "units": "mm2"}
+    if ctx.calibration_only_gap(cal):
+        return NOT_ASSESSED, "bed contact area needs a calibration, and calibration is off"
     if not cal.known:
         findings.append(Draft(f"process.{kind}.contact_area_uncalibrated", "minor", UNKNOWN, measured,
                               cal.criterion("bed_contact_area", ">="), g.method("planar faces at the lowest z"),
@@ -810,9 +812,11 @@ def thermal_distortion(ctx: Context) -> Result:
     bed = g.facts.get("bed") or {}
     extent = bed.get("contact_extent")  # exact contact-face extents, apart from the sampled stability hull
     footprint = max(extent["max"][i] - extent["min"][i] for i in (0, 1)) if extent else 0.0
-    # TODO(benchhand-tw6.24): no guideline covers this; with calibration off it stays unknown, naming the gap.
+    # With calibration off this has no guideline and is not_assessed (calibration_only_gap); the other TODO(benchhand-tw6.24) gaps stay unknown.
     warp = ctx.calibrated("warp")
-    if not warp.known:
+    if ctx.calibration_only_gap(warp):
+        parts.append((NOT_ASSESSED, "warp needs a calibration, and calibration is off"))
+    elif not warp.known:
         findings.append(Draft(f"process.{kind}.warp_uncalibrated", "minor", UNKNOWN, length(footprint),
                               warp.criterion("warp"), g.method("bed footprint"), "; ".join(warp.reasons),
                               "warp of the bed footprint is unknown",
@@ -833,7 +837,8 @@ def thermal_distortion(ctx: Context) -> Result:
             parts.append((UNKNOWN, "footprint beyond the warp calibration"))
         else:
             parts.append(_flatness(ctx, warp, findings))
-    return combine(method, parts, findings, uncertainty="calibrated scatter; part-specific thermal history is not simulated")
+    return combine(method, parts, findings, uncertainty="calibrated scatter; part-specific thermal history is not simulated",
+                   reason=ctx.not_assessed_reason())
 
 
 def _flatness(ctx: Context, warp: Calibrated, findings: list[Draft]) -> tuple[str, str]:

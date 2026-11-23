@@ -634,6 +634,15 @@ class Context:
         coupon = guidelines().COUPON_REMEDY
         return f"{fix}; {coupon}" if fix else coupon
 
+    def calibration_only_gap(self, cal: Calibrated) -> bool:
+        """Whether `cal` is unknown only because calibration is off: the characteristic has no guideline, and the material is
+        identified, so a calibration could have answered it. A machine-dependent gap, not a defect of the record."""
+        return not cal.known and self.calibration_off() and self.stock_material_id() is not None
+
+    def not_assessed_reason(self) -> str:
+        """Why this operation's not_assessed results were not assessed: no machine is recorded, else calibration is off."""
+        return "no_capability_profile" if self.guidelines_without_machine() else "calibration_off"
+
     def guidelines_without_machine(self, op: Any | None = None) -> bool:
         """Whether this FDM operation (default: the context's) records no machine and calibration is off: the shipped
         guideline values govern. That is a statement about the limits, never evidence that a machine exists."""

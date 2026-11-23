@@ -2352,6 +2352,31 @@ class CalibrationFlagTests(Checks):
         result = self.unprofiled(walled(3.0), True)
         self.assertIn("process.fdm.capability_unknown", self.codes(result))
 
+    def test_off_approved_measured_geometry_leaves_no_unknown_obligation_and_form_check_exits_0(self) -> None:
+        """The packet form_check publishes: with the flag off, a printed part whose approved pose, walls and supports pass the
+        guideline values has no unknown obligation, whether or not a machine is recorded. The gaps that only a calibration or a
+        machine could close (bed contact area, warp, the envelope) are not_assessed, so the evidence gate does not block."""
+        form_check = load_module("tst_form_check_flag", FORM_CHECK)
+        data = walled(3.0)
+        for name, result in (("machine recorded", self.judged(data, False)), ("no machine", self.unprofiled(data, False))):
+            with self.subTest(name):
+                packet = result.packet({"version_manifest": "0" * 64})
+                unknown = [row["obligation"] for row in packet["outcomes"] if row["outcome"] in ("unknown", "fail")]
+                self.assertEqual(unknown, [])
+                self.assertEqual((packet["result"], form_check.packet_code(False, packet)), ("not_assessed", 0))
+                reasons = {row["reason"] for row in packet["outcomes"] if row["outcome"] == "not_assessed"}
+                self.assertTrue(reasons <= {"calibration_off", "no_capability_profile"} and reasons, reasons)
+
+    def test_off_a_missing_material_is_still_unknown_not_not_assessed(self) -> None:
+        """A calibration gap is excused only for a known material: with the stock unidentified the calibration cannot be
+        looked up at all, which is a genuine unknown."""
+        route = [FX.operation("print", "fdm", output_state="printed", orientation=copy.deepcopy(APPROVED),
+                              supports={"strategy": "none"})]
+        documents = FX.record(parts=[part("TST-0101", route, process="fdm", material=None)], capabilities=[],
+                              materials=materials(), product_data=FX.product(FX.use_case()), decisions=("DR-001", "DR-002"))
+        result = pc.assess(load(self, documents), geometry("TST-0101", walled(3.0)), today=TODAY, catalog=SHIPPED, calibration=False)
+        self.assertEqual(self.outcome(result, "process.fdm.orientation@TST-0101/print"), "unknown")
+
     def test_off_a_guideline_fail_still_fails(self) -> None:
         result = self.judged(walled(1.0), False)
         self.assertEqual(self.outcome(result, GEOMETRY), "fail")
@@ -2365,13 +2390,18 @@ class CalibrationFlagTests(Checks):
                 asked = [f["code"] for f in result.findings if "calibrat" in f.get("remedy", "").lower()]
                 self.assertEqual(asked, [])
 
-    def test_off_a_check_without_a_guideline_stays_unknown_and_names_the_missing_guideline(self) -> None:
+    def test_off_a_check_only_a_calibration_could_answer_is_not_assessed_and_on_it_stays_unknown(self) -> None:
+        """Warp and the bed contact area have no guideline. With calibration off that is a machine-dependent gap, not a
+        defect: the obligation is not_assessed (calibration_off) and raises no finding that asks for a calibration."""
+        thermal = "process.fdm.thermal_distortion@TST-0101/print"
         recorded = (calibration("warp_coupon", "warp", POLYMER, 0.1, 0.2),)
-        result = self.judged(walled(3.0), False, calibrations=recorded)
-        found = [f for f in result.findings if f["code"] == "process.fdm.warp_uncalibrated"]
-        self.assertTrue(found, self.codes(result))
-        self.assertIn("no guideline value covers warp", found[0]["uncertainty"])
-        self.assertNotIn("calibrat", found[0]["remedy"].lower())
+        off = self.judged(walled(3.0), False, calibrations=recorded)
+        row = next(r for r in off.outcomes if r["obligation"] == thermal)
+        self.assertEqual((row["outcome"], row.get("reason")), ("not_assessed", "calibration_off"))
+        self.assertEqual([c for c in self.codes(off) if c.endswith(("warp_uncalibrated", "contact_area_uncalibrated"))], [])
+        on = self.judged(walled(3.0), True)
+        self.assertEqual(self.outcome(on, thermal), "unknown")
+        self.assertIn("process.fdm.warp_uncalibrated", self.codes(on))
 
     def test_a_recorded_calibration_is_ignored_off_and_used_on(self) -> None:
         recorded = (calibration("wall_coupon", "min_wall", POLYMER, 0.5, 0.6),)  # the guideline asks 1.2 mm; this asks 0.6
@@ -2460,15 +2490,21 @@ class CalibrationRemedyTests(Checks):
         self.assertIn(self.COUPON, remedy)
         self.assertNotIn("calibrate", remedy)
 
-    def test_an_unlimited_contact_area_names_only_the_coupon(self) -> None:
+    def test_an_unlimited_contact_area_asks_for_no_calibration_off_and_keeps_its_remedy_on(self) -> None:
         documents = printed("TST-0101", {"strategy": "none"}, calibrations=[])
-        result = self.assess_off(documents, stable([2.0, 2.0], TRIANGLE))
-        self.assertEqual(self.remedy(result, "process.fdm.contact_area_uncalibrated"), self.COUPON)
+        off = self.assess_off(documents, stable([2.0, 2.0], TRIANGLE))
+        self.assertNotIn("process.fdm.contact_area_uncalibrated", self.codes(off))
+        on = self.assess_off(documents, stable([2.0, 2.0], TRIANGLE), flag=True)
+        self.assertEqual(self.remedy(on, "process.fdm.contact_area_uncalibrated"), "calibrate the smallest reliable bed contact area")
 
-    def test_an_unlimited_warp_names_only_the_coupon(self) -> None:
+    def test_an_unlimited_warp_asks_for_no_calibration_off_and_keeps_its_remedy_on(self) -> None:
         documents = printed("TST-0101", {"strategy": "none"}, calibrations=[CONTACT])
-        result = self.assess_off(documents, stable([2.0, 2.0], [[0, 0], [10, 0], [10, 12], [0, 12]]))
-        self.assertEqual(self.remedy(result, "process.fdm.warp_uncalibrated"), self.COUPON)
+        hull = [[0, 0], [10, 0], [10, 12], [0, 12]]
+        off = self.assess_off(documents, stable([2.0, 2.0], hull))
+        self.assertNotIn("process.fdm.warp_uncalibrated", self.codes(off))
+        on = self.assess_off(documents, stable([2.0, 2.0], hull), flag=True)
+        self.assertEqual(self.remedy(on, "process.fdm.warp_uncalibrated"),
+                         "calibrate warp for this material, enclosure and footprint size")
 
     def test_an_unlimited_bore_keeps_the_ream_fix(self) -> None:
         bore = [surface("bore", "locating", criteria=[_diameter_criterion(">= 6")])]
