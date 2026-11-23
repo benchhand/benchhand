@@ -29,8 +29,8 @@ import math
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from .core import (FAIL, MAXIMUM, MINIMUM, NOT_APPLICABLE, PASS, UNKNOWN, Calibrated, Context, Draft, Geometry, Limit, Result,
-                   angle, combine, gated, length, policy, source_dict, text, unknown)
+from .core import (FAIL, MAXIMUM, MINIMUM, NOT_APPLICABLE, NOT_ASSESSED, PASS, UNKNOWN, Calibrated, Context, Draft, Geometry, Limit,
+                   Result, angle, combine, gated, length, policy, source_dict, text, unknown)
 
 FINISHING_KINDS = frozenset({"reaming", "finishing", "cnc", "drilling"})  # operations that can restore a surface
 EXEMPT_CLASSES = frozenset({"tooth_tip", "flank", "chamfer", "fillet", "decorative", "text", "emboss", "tip", "knurl"})
@@ -125,7 +125,7 @@ def orientation(ctx: Context) -> Result:
             parts.append((PASS, "centre of volume above the bed contact hull"))
     parts.append(_envelope(ctx, g, findings))
     _layer_note(ctx, g, findings)
-    return combine(method, parts, findings)
+    return combine(method, parts, findings, reason="no_capability_profile")
 
 
 def _outside_hull(point: Any, hull: Any) -> bool:
@@ -168,6 +168,8 @@ def _contact_area(ctx: Context, g: Geometry, contact: float, findings: list[Draf
 
 def _envelope(ctx: Context, g: Geometry, findings: list[Draft]) -> tuple[str, str]:
     kind, profile = _k(ctx), ctx.profile
+    if profile is None and ctx.guidelines_without_machine():
+        return NOT_ASSESSED, "no machine recorded; the envelope is not assessed"
     raw = (profile.raw.get("envelope") if profile is not None else None) or {}
     known: list[float] = []
     for axis in "xyz":
