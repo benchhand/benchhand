@@ -201,11 +201,12 @@ class H2dEnvelopeTests(unittest.TestCase):
                 found = [f for f in result.by_code("process.fdm.envelope") if f.get("obligation") == obligation]
                 self.assertEqual(found[0]["criterion"]["value"], 325.0)
 
-    def test_the_unpublished_bed_contact_minimum_stays_unknown_as_uncalibrated(self) -> None:
+    def test_the_unpublished_bed_contact_minimum_is_not_assessed_while_calibration_is_off(self) -> None:
         result = self.orient(PRINTED[0], (50.0, 50.0, 50.0))
         obligation = f"process.fdm.orientation@{PRINTED[0]}/print"
-        self.assertEqual(result.outcome(obligation)["outcome"], "unknown")
-        self.assertIn("process.fdm.contact_area_uncalibrated", codes(result, obligation))
+        row = result.outcome(obligation)
+        self.assertEqual((row["outcome"], row.get("reason")), ("not_assessed", "calibration_off"))
+        self.assertNotIn("process.fdm.contact_area_uncalibrated", codes(result, obligation))
         self.assertNotIn("process.fdm.capability_unknown", codes(result, obligation))
 
 
@@ -239,12 +240,11 @@ class H2dCalibrationFlagTests(unittest.TestCase):
         self.assertEqual(result.outcome(obligation)["outcome"], "unknown")
         self.assertIn("process.fdm.wall_guideline_only", codes(result, obligation))
 
-    def test_off_the_unpublished_bed_contact_minimum_names_the_missing_guideline_and_asks_for_no_calibration(self) -> None:
-        result = self.judge(False)
-        found = [f for f in result.findings if f["code"] == "process.fdm.contact_area_uncalibrated"]
+    def test_the_unpublished_bed_contact_minimum_asks_for_a_calibration_only_when_the_flag_is_on(self) -> None:
+        self.assertEqual([f for f in self.judge(False).findings if f["code"] == "process.fdm.contact_area_uncalibrated"], [])
+        found = [f for f in self.judge(True).findings if f["code"] == "process.fdm.contact_area_uncalibrated"]
         self.assertTrue(found)
-        self.assertIn("no guideline value covers min_bed_contact_area", found[0]["uncertainty"])
-        self.assertEqual(found[0]["remedy"], "for a tighter limit, print a test coupon on the target printer")
+        self.assertEqual(found[0]["remedy"], "calibrate the smallest reliable bed contact area")
 
 
 if __name__ == "__main__":
