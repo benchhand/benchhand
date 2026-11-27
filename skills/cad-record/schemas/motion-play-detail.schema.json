@@ -15,6 +15,21 @@
     "limits": {"description": "what the method does not cover", "type": "array", "items": {"type": "string"}}
   },
   "$defs": {
+    "sampled": {
+      "description": "the scenario poses play measured: the frames of the named scenario cases, else the per-joint sweep",
+      "type": "object", "additionalProperties": false, "required": ["source", "count"],
+      "properties": {
+        "source": {"enum": ["scenario_cases", "per_joint_sweep"]},
+        "cases": {"type": "array", "items": {"type": "string"}},
+        "steps": {"type": "integer", "minimum": 2},
+        "count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "unsampled": {
+      "description": "no pose was sampled, and why: no joint connects the interface's parts directly, or several do",
+      "type": "object", "additionalProperties": false, "required": ["source", "reason"],
+      "properties": {"source": {"const": "unsampled"}, "reason": {"type": "string", "minLength": 1}}
+    },
     "assessment": {
       "type": "object",
       "additionalProperties": false,
@@ -35,15 +50,7 @@
             }
           }
         },
-        "samples": {
-          "type": "object", "additionalProperties": false, "required": ["source", "count"],
-          "properties": {
-            "source": {"enum": ["scenario_cases", "per_joint_sweep"]},
-            "cases": {"type": "array", "items": {"type": "string"}},
-            "steps": {"type": "integer", "minimum": 2},
-            "count": {"type": "integer", "minimum": 0}
-          }
-        },
+        "samples": {"oneOf": [{"$ref": "#/$defs/sampled"}, {"$ref": "#/$defs/unsampled"}]},
         "nominal": {"oneOf": [{"$ref": "#/$defs/case"}, {"type": "null"}]},
         "cases": {"type": "array", "items": {"$ref": "#/$defs/case"}},
         "unknown": {"description": "why the obligation stays open", "type": "array", "items": {"type": "string"}}
