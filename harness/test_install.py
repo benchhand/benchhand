@@ -184,8 +184,53 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(self.run_installer(*command, "--uninstall").returncode, 0)
                 self.assertFalse((root / skills_relative).exists())
                 self.assertFalse((root / agents_relative).exists())
+<<<<<<< Updated upstream
                 if harness == "opencode":
                     self.assertFalse((root / "commands").exists())
+=======
+                if command_dir:
+                    self.assertFalse((root / command_dir).exists())
+
+    def test_pi_agents_load_the_guard_from_outside_auto_discovery(self) -> None:
+        for scope_args, root in ((["--project", str(self.project)], self.project.resolve() / ".pi"), (["--user"], self.home.resolve() / ".pi/agent")):
+            with self.subTest(scope=scope_args[0]):
+                self.run_ok("--harness", "pi", *scope_args)
+                guard = root / "cad-guard/cad-bash-guard.js"
+                self.assertEqual(guard.read_bytes(), (CAD / "harness/pi/guard/cad-bash-guard.js").read_bytes())
+                self.assertFalse((root / "extensions").exists())
+                for agent in (root / "agents").glob("*.md"):
+                    text = agent.read_text(encoding="utf-8")
+                    self.assertNotIn("__CAD_PI_BASH_GUARD__", text)
+                    shell = "tools:" in text and "bash" in text.split("tools:", 1)[1].split("\n", 1)[0]
+                    self.assertEqual(f"subagentOnlyExtensions: {json.dumps(str(guard))}\n" in text, shell, agent.name)
+                self.assertTrue((root / "prompts/cad-flow.md").is_file())
+                self.run_ok("--harness", "pi", *scope_args, "--uninstall")
+                self.assertFalse(root.exists() and any(root.rglob("*.*")))
+
+    def test_pi_guard_path_is_quoted_so_odd_characters_stay_one_value(self) -> None:
+        project = self.root / "my proj #1: a'b"
+        project.mkdir()
+        self.run_ok("--harness", "pi", "--project", str(project))
+        text = (project / ".pi/agents/cad-clerk.md").read_text(encoding="utf-8")
+        front = yaml.safe_load(text.split("---\n")[1])
+        self.assertEqual(front["subagentOnlyExtensions"], str(project.resolve() / ".pi/cad-guard/cad-bash-guard.js"))
+
+    def test_pi_refuses_a_guard_path_that_pi_subagents_cannot_read_back(self) -> None:
+        for name in ("a,b", 'a"b', "a\\b", "a\nb"):
+            with self.subTest(name=name):
+                project = self.root / name
+                project.mkdir()
+                result = self.run_installer("--harness", "pi", "--project", str(project))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("pi", result.stderr)
+                self.assertFalse((project / ".pi").exists())
+
+    def test_all_includes_pi(self) -> None:
+        self.run_ok("--harness", "all", "--project", str(self.project))
+        self.assertTrue((self.project / ".pi/agents/cad-analyst.md").is_file())
+        self.run_ok("--harness", "all", "--project", str(self.project), "--uninstall")
+        self.assertFalse((self.project / ".pi").exists())
+>>>>>>> Stashed changes
 
     def test_refuses_non_cad_file_and_does_not_partially_install(self) -> None:
         conflict = self.project / ".claude/agents/cad-analyst.md"
