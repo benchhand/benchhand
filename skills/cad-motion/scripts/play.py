@@ -431,7 +431,7 @@ class Assessment:
     joint: Any | None = None
     moving: list[str] = field(default_factory=list)
     bounds: Bounds | None = None
-    samples: dict[str, Any] = field(default_factory=dict)
+    samples: dict[str, Any] = field(default_factory=dict)  # scenario_samples' description, or unsampled with its reason
     nominal: CaseResult | None = None
     cases: list[CaseResult] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
@@ -496,7 +496,9 @@ def assess_interface(if_id: str, interface: Any, chain: Any, hw: Path, steps: in
     entry = Assessment(if_id)
     joint, problem = joint_of(if_id, interface, chain)
     if joint is None:
-        entry.unknown.append(problem or f"{if_id}: no joint")
+        reason = problem or f"{if_id}: no joint"
+        entry.unknown.append(reason)
+        entry.samples = {"source": "unsampled", "reason": reason}
         return entry
     entry.joint = joint
     moving = subtree(chain, joint.child)

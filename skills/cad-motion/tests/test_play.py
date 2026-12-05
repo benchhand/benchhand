@@ -197,6 +197,19 @@ class PlayGeometryTests(unittest.TestCase):
         self.assertGreater(nominal["scenarios"]["case:near"]["samples"], 0)
         self.assertEqual([f["joint"] for limit in nominal["limit_findings"] for f in limit["findings"]], ["J-002"])
 
+    def test_an_interface_without_its_joint_publishes_why_it_was_not_sampled(self) -> None:
+        """IF-001 joins the arm and the bridge, two children of the base: no joint connects them directly."""
+        play_block = {"axial": mm(0.4), "radial": mm(0.2), "angular": mm(0.2, "deg")}
+        docs = documents(play_block)
+        [entry] = docs["interfaces.yaml"]["interfaces"]
+        entry.update({"from": "TST-0202", "to": "TST-0203"})
+        code, result = self.run_play("jointless", play_block, extra={"interfaces.yaml": docs["interfaces.yaml"]})
+        self.assertEqual((code, result["result"]), (1, "unknown"))
+        detail = result["detail"]["interfaces"]["IF-001"]
+        self.assertEqual((detail["joint"], detail["nominal"], detail["cases"]), (None, None, []))
+        self.assertEqual(detail["samples"]["source"], "unsampled")
+        self.assertIn("no joint connect TST-0202 and TST-0203 directly", detail["samples"]["reason"])
+
     def test_play_extremes_turn_a_nominal_pass_into_a_collision(self) -> None:
         code, result = self.run_play("loose", {"axial": mm(2.0), "radial": mm(0.2), "angular": mm(0.1, "deg")})
         self.assertEqual((code, result["result"]), (1, "fail"))
