@@ -47,6 +47,19 @@ def normalized(docs: dict[str, Any]) -> Any:
     return mi.normalize_record(copy.deepcopy(docs))
 
 
+def _saved_before_optional_equipment(docs: dict[str, Any]) -> dict[str, Any]:
+    """`docs` as a record saved before the equipment list became optional (benchhand-miw): the template then asked
+    Q-010 about equipment, and a fixture that declared the list optional had it unknown, pointing at Q-010."""
+    docs = copy.deepcopy(docs)
+    capability = docs["product.yaml"]["use_case"]["capability"]
+    if str(capability["equipment"].get("reason", "")).startswith("optional: offered once at GROUND"):  # the template's
+        capability["equipment"] = {"status": "unknown", "reason": "not recorded in this fixture", "question": "Q-010"}
+    for entry in docs["requirements.yaml"]["open_questions"]:
+        if entry["id"] == "Q-010":
+            entry["question"] = "Which equipment and operators are available, and is outsourcing acceptable?"
+    return docs
+
+
 def bracket(docs: dict[str, Any]) -> dict[str, Any]:
     return docs["parts/TST-0001/part.yaml"]["intent"]["route"][0]
 
@@ -886,10 +899,16 @@ class Selection(unittest.TestCase):
 
     def test_records_without_a_colour_keep_their_recorded_selection_digest(self) -> None:
         """Digests recorded in selection.yaml (assessment.input_sha256) stay valid. The pins come from the
-        digest before color left the scope."""
+        digest before color left the scope, over records saved before the equipment list became optional
+        (benchhand-miw): the current code must still give those saved records their recorded digest."""
         digest = acceptance.evidence.selection.input_digest
-        self.assertEqual(digest(documents()), "14eefb6b8e5cb822baae30ec3612eefefac8d22e55482ef23227234fa73ea01d")
-        self.assertEqual(self.digest, "d22bad8dfe54d21aea9dc9248ae15c665d0be4741a70b097e292379955387645")
+        saved = _saved_before_optional_equipment(documents())
+        self.assertEqual(digest(saved), "14eefb6b8e5cb822baae30ec3612eefefac8d22e55482ef23227234fa73ea01d")
+        scenario = _saved_before_optional_equipment(acceptance.selection_scenarios().qualified_polymer_cover())
+        _, recorded = acceptance.recorded_selection(scenario, primary="printed_cover")
+        self.assertEqual(recorded, "d22bad8dfe54d21aea9dc9248ae15c665d0be4741a70b097e292379955387645")
+        self.assertEqual(digest(saved, calibration=False), digest(saved), "calibration off adds no input")
+        self.assertNotEqual(digest(saved, calibration=True), digest(saved), "calibration on is a selection input")
 
     def test_confirming_the_choice_is_no_selection_input(self) -> None:
         before, _ = acceptance.recorded_selection(acceptance.selection_scenarios().qualified_polymer_cover())
