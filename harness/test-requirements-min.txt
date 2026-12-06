@@ -3,4 +3,4 @@
 # beyond it on the path could hide a missing declaration. scripts/test_test_requirements.py checks
 # that the PyYAML pin matches harness/test-requirements.txt.
 # Install with: uv run --no-project --with-requirements harness/test-requirements-min.txt ...
-pyyaml==6.0.3  # harness/generate.py and install.py --tier-model; test_generate.py, test_docs_only.py
+pyyaml==6.0.4  # harness/generate.py and install.py --tier-model; test_generate.py, test_docs_only.py
