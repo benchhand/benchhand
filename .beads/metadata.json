@@ -1,7 +1,8 @@
 {
   "database": "dolt",
   "backend": "dolt",
-  "dolt_mode": "embedded",
+  "dolt_mode": "server",
   "dolt_database": "benchhand",
-  "project_id": "cf51bdb2-950b-4cb5-a442-fc343710d97d"
+  "project_id": "cf51bdb2-950b-4cb5-a442-fc343710d97d",
+  "dolt_server_host": "10.15.104.57"
 }
