@@ -4,5 +4,5 @@
   "dolt_mode": "server",
   "dolt_database": "benchhand",
   "project_id": "cf51bdb2-950b-4cb5-a442-fc343710d97d",
-  "dolt_server_host": "10.15.104.57"
+  "dolt_server_host": "unset-BEADS_DOLT_SERVER_HOST.invalid"
 }
