@@ -63,10 +63,10 @@ jobs:
           version: 2026.12.2
           install: false
           cache: false
-      - name: D2 and buf as pinned in mise.toml
+      - name: D2, buf and Go as pinned in mise.toml
         uses: ./.github/actions/mise-install-locked
         with:
-          tools: d2 buf
+          tools: d2 buf go
       - run: uv sync --all-packages --locked
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile

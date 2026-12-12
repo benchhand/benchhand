@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -405,37 +406,83 @@ package main
 import "fmt"
 
 func probe(a int) int {
-{branches}\tfmt.Printf("%d\\n")
-\treturn  0
+{branches}{extra}\treturn 0
 }
 
 var _ = probe
 """
-"""A function of a chosen complexity, a ``go vet`` printf finding and a line ``gofmt`` would change, each on a line
-of its own: golangci-lint reports one issue per line."""
+"""A function of a chosen complexity, plus an optional extra line (a ``go vet`` finding or a ``gofmt`` change)."""
+
+CLEAN_PRINT = '\tfmt.Println("ok")\n'
+VET_PRINT = '\tfmt.Printf("%d\\n")\n'
+UNFORMATTED = '\tfmt.Println( "ok" )\n'
 
 
-@needs_go
-@needs_golangci_lint
-def test_the_go_lint_enforces_gofmt_go_vet_and_a_cyclomatic_limit_of_10(tmp_path: Path) -> None:
-    """The lint of ``tools/celcheck/.golangci.yml`` on a copy of the module: a function of complexity 11 fails it
-    and one of 10 passes; an unformatted file and a ``go vet`` finding each fail it."""
+@pytest.fixture
+def lint_probe(tmp_path: Path) -> Callable[[int, str], subprocess.CompletedProcess[str]]:
+    """Run the lint of ``tools/celcheck/.golangci.yml`` on a copy of the module holding one probe function."""
     assert GOLANGCI_LINT is not None
     golangci_lint = GOLANGCI_LINT
     module = tmp_path / "celcheck"
     shutil.copytree(CELCHECK, module)
 
-    def lint(complexity: int) -> str:
+    def lint(complexity: int, extra: str) -> subprocess.CompletedProcess[str]:
         branches = "".join(f"\tif a == {n} {{\n\t\treturn {n}\n\t}}\n" for n in range(1, complexity))
-        (module / "probe.go").write_text(PROBE.replace("{branches}", branches))
+        (module / "probe.go").write_text(PROBE.replace("{branches}", branches).replace("{extra}", extra))
         env = {**os.environ, "GOTOOLCHAIN": "local"}
-        result = subprocess.run(
-            [golangci_lint, "run", "./..."], cwd=module, env=env, capture_output=True, text=True, timeout=600
+        return subprocess.run(
+            [golangci_lint, "run", "./..."],
+            cwd=module,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
         )
-        return result.stdout
 
-    eleven = lint(11)
-    assert "cyclomatic complexity 11 of func `probe` is high (> 10) (gocyclo)" in eleven
-    assert "File is not properly formatted (gofmt)" in eleven
-    assert "fmt.Printf format %d reads arg #1, but call has 0 args (govet)" in eleven
-    assert "gocyclo" not in lint(10)
+    return lint
+
+
+@needs_go
+@needs_golangci_lint
+def test_the_go_lint_passes_a_function_of_cyclomatic_complexity_10(
+    lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
+) -> None:
+    result = lint_probe(10, CLEAN_PRINT)
+    assert (result.returncode, result.stdout) == (0, "0 issues.\n")
+
+
+@needs_go
+@needs_golangci_lint
+def test_the_go_lint_fails_a_function_of_cyclomatic_complexity_11_naming_gocyclo(
+    lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
+) -> None:
+    result = lint_probe(11, CLEAN_PRINT)
+    assert result.returncode == 1
+    assert "cyclomatic complexity 11 of func `probe` is high (> 10) (gocyclo)" in result.stdout
+    assert "(gofmt)" not in result.stdout
+    assert "(govet)" not in result.stdout
+
+
+@needs_go
+@needs_golangci_lint
+def test_the_go_lint_fails_an_unformatted_file_naming_gofmt(
+    lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
+) -> None:
+    result = lint_probe(2, UNFORMATTED)
+    assert result.returncode == 1
+    assert "File is not properly formatted (gofmt)" in result.stdout
+    assert "(gocyclo)" not in result.stdout
+    assert "(govet)" not in result.stdout
+
+
+@needs_go
+@needs_golangci_lint
+def test_the_go_lint_fails_a_go_vet_finding_naming_govet(
+    lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
+) -> None:
+    result = lint_probe(2, VET_PRINT)
+    assert result.returncode == 1
+    assert "fmt.Printf format %d reads arg #1, but call has 0 args (govet)" in result.stdout
+    assert "(gocyclo)" not in result.stdout
+    assert "(gofmt)" not in result.stdout
