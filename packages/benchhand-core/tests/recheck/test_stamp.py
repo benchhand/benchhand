@@ -234,7 +234,8 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
     wire = _written(project)
     assert wire == written.model_dump(mode="json", by_alias=True, exclude_none=True)
     assert set(wire) == {
-        "stage", "gate", "decision", "version", "manifest_sha256", "manifest", "expected_sha256", "assessment_sha256"
+        "stage", "gate", "decision", "transition", "version", "manifest_sha256", "manifest", "expected_sha256",
+        "assessment_sha256"
     }  # fmt: skip
     assert (wire["stage"], wire["gate"], wire["decision"], wire["version"]) == (
         "detail",
@@ -252,6 +253,14 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
             "sha256": hashlib.sha256(_index_bytes(project, path)).hexdigest(),
         }, path
     assert "record_sha256" not in wire
+
+
+def test_the_stamp_carries_the_transition_of_its_decision(project: Path) -> None:
+    """FR-032: the stamp binds the transition the staged gate decision states, copied from it."""
+    written = _stamped(project)
+
+    assert _written(project)["transition"] == {"from": "parts", "to": "detail"}
+    assert (written.transition.from_.value, written.transition.to.value) == ("parts", "detail")
 
 
 def test_each_manifest_entry_holds_the_blob_id_of_a_sha256_repository(

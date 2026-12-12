@@ -58,7 +58,7 @@ class BenchhandRecheckStampRecheckJsonProvisional(ContractModel):
     """
     The gate decision the stamp binds to
     """
-    transition: Transition | None = None
+    transition: Transition
     """
     The transition the gate decision states, copied from it
     """

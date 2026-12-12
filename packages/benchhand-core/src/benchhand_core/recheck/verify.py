@@ -26,7 +26,9 @@ The checks, in this order:
 - At or after the threshold a recheck is required, and then a missing stamp is ``recheck.stamp_missing``, a stamp
   below the threshold, or neither at ``flow.stage`` nor the stage before it, is ``recheck.stamp_stage``, and a
   stamp whose manifest differs from the tree is ``recheck.stamp_stale``, which lists the changed paths in sorted
-  order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). Below the threshold none of these
+  order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). A stamp binds the transition of its
+  decision (FR-032): when the tree holds the decision the stamp names and that decision's transition isn't the
+  stamp's, the stamp is ``recheck.stamp_stale`` for it. Below the threshold none of these
   three is emitted, because they depend on it. A stamp that is present is read and validated in either case, so
   a malformed one is ``recheck.malformed`` on both sides of the threshold (FR-037).
 
@@ -48,7 +50,9 @@ from benchhand_contracts.models.recheck.verify_schema import (
     BenchhandRecheckVerifyVerdictProvisional as RecheckVerdict,
 )
 from benchhand_contracts.models.recheck.verify_schema import RecheckMode, RecheckStatus
+from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.decision_schema import GateDecision
 
 from benchhand_core.recheck import limits
 from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snapshot, TrackedFile
@@ -116,7 +120,7 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     git = RecheckGit(root)
     snapshot = _snapshot(git, mode)
     judged = _judged_flow(git, snapshot)
-    _check_decisions(git, snapshot.files)
+    transitions = _check_decisions(git, snapshot.files)
     stamp = _read_stamp(root)
     baseline = _baseline_threshold(git, snapshot.baseline_commit)
     findings: list[Finding] = []
@@ -126,7 +130,7 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     required = threshold is not None and _ORDER[judged.stage] >= _ORDER[threshold]
     changes: dict[str, str] = {}
     if required:
-        changes = _stamp_findings(stamp, snapshot.files, judged.stage, threshold, findings)
+        changes = _stamp_findings(stamp, snapshot.files, transitions, judged.stage, threshold, findings)
     shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
     return RecheckVerdict.model_validate(
         {
@@ -197,18 +201,23 @@ def _judged_flow(git: RecheckGit, snapshot: Snapshot) -> _Flow:
     return flow
 
 
-def _check_decisions(git: RecheckGit, files: tuple[TrackedFile, ...]) -> None:
+def _check_decisions(git: RecheckGit, files: tuple[TrackedFile, ...]) -> dict[str, GateTransition | None]:
     """FR-035, FR-037: each decision file of the judged tree, ``design/decisions/DR-*.md``, is read from that tree
-    and checked against its contract, one boundary per file. One that doesn't pass is ``recheck.malformed``."""
+    and checked against its contract, one boundary per file. One that doesn't pass is ``recheck.malformed``. The
+    result maps each decision id to the transition it states, None for one that states none."""
+    transitions: dict[str, GateTransition | None] = {}
     for file in files:
         if not PurePosixPath(file.path).match(f"{documents.DECISIONS_DIR}/DR-*.md"):
             continue
         data = _read(git, file)
         try:
-            decision_from_text(PurePosixPath(file.path).name, data.decode())
+            decision = decision_from_text(PurePosixPath(file.path).name, data.decode())
         except Exception:  # noqa: BLE001 - any failure to read the decision refuses (fail closed)
             message = f"{file.path} in the judged tree can't be read as a decision record"
             raise _Stop(_finding(MALFORMED, message, path=file.path)) from None
+        front = decision.front
+        transitions[decision.id] = front.transition if isinstance(front, GateDecision) else None
+    return transitions
 
 
 def _baseline_threshold(git: RecheckGit, commit: str | None) -> Stage | None:
@@ -260,6 +269,7 @@ def _stray(paths: tuple[str, ...]) -> Finding:
 def _stamp_findings(
     stamp: RecheckStamp | None,
     files: tuple[TrackedFile, ...],
+    transitions: dict[str, GateTransition | None],
     stage: Stage,
     threshold: Stage | None,
     findings: list[Finding],
@@ -277,6 +287,9 @@ def _stamp_findings(
     changes = _changes(stamp, files)
     if changes:
         findings.append(_stale(changes))
+    if _other_transition(stamp, transitions):
+        message = f"the recheck stamp binds another transition than decision {stamp.decision} states"
+        findings.append(_finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN))
     return changes
 
 
@@ -296,6 +309,15 @@ def _read_stamp(root: Path) -> RecheckStamp | None:
         return RecheckStamp.model_validate_json(data)
     except ValueError:
         raise _Stop(_finding(MALFORMED, "the recheck stamp is not a valid stamp", path=STAMP_PATH)) from None
+
+
+def _other_transition(stamp: RecheckStamp, transitions: dict[str, GateTransition | None]) -> bool:
+    """Whether the tree holds the decision the stamp names and it states another transition than the stamp binds
+    (FR-032). A decision the tree lacks is a deleted input of the manifest, not a transition."""
+    if stamp.decision not in transitions:
+        return False
+    stated = transitions[stamp.decision]
+    return stated is None or (stated.from_, stated.to) != (stamp.transition.from_, stamp.transition.to)
 
 
 def _stage_finding(stamped: Stage, stage: Stage, threshold: Stage | None) -> Finding | None:
