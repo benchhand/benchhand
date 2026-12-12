@@ -2,8 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Gate state and the slot activations, on the reference lamp-arm record (spec 001, research R2, R10; data-model.md,
-"Flow activation" and "State transitions"; FR-012, FR-015, FR-017, FR-060; SC-009)."""
+"""Gate state and the slot activations, and the transition core (spec 001, research R2, R7 to R10; data-model.md,
+"Flow activation" and "State transitions"; FR-008 to FR-013, FR-015, FR-017, FR-018, FR-060; SC-001, SC-009), on the
+reference lamp-arm record. The transition cases start at "the transition"; each runs `transition` on a copy of the
+record, through the write boundary and the flow writer, and reads the project back."""
 
 from __future__ import annotations
 
@@ -12,13 +14,16 @@ import json
 import re
 import shutil
 from dataclasses import replace
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts import violations
 from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.activation_schema import (
     ConceptHandoffFacts,
     CritiqueFacts,
@@ -28,9 +33,11 @@ from benchhand_contracts.models.flow.activation_schema import (
     LightReviewFindings,
     ReviewReturn,
 )
-from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionApproval, TransitionRequest
+from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow import activation, facts
+from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import (
     GateContext,
     GateInputs,
@@ -42,6 +49,7 @@ from benchhand_core.flow.activation import (
     read_sealed_version,
 )
 from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edges
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
@@ -49,10 +57,17 @@ from benchhand_core.flow.gates import DerivedGate, previous_human_gate
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.transition import (
+    FlowResult,
+    TransitionState,
+    stage_findings,
+    transition,
+    unapproved_edges,
+)
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Decision, Record, as_json
-from benchhand_core.record.store import render_new_decision
+from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
 from record.evidence.conftest import build, seal
 
@@ -803,3 +818,389 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
         "findings": {"items": []},
     }
     assert edge["critique"] == {"findings": {"items": []}}
+
+
+# --- the transition ------------------------------------------------------------------------------------------
+
+PRODUCT = "design/product.yaml"
+POLICY_FILE = "design/policy.yaml"
+APPROVAL = {"channel": "chat", "by": "the owner", "quote": "Yes, approve the intent."}
+INTENT_HUMAN = "        - record.selection.decision.present\n        - answer.approved\n"
+OPEN_INTENT = '        - policy.mode == "auto" || answer.approved\n'
+
+
+def _edited_flow(folder: Path, *edits: tuple[str, str]) -> LoadedFlow:
+    """The prototype flow in `folder` with each (old, new) text replaced once, loaded."""
+    source = (folder / "flow.yaml").read_text(encoding="utf-8")
+    for old, new in edits:
+        assert old in source
+        source = source.replace(old, new, 1)
+    (folder / "flow.yaml").write_text(source, encoding="utf-8")
+    load = load_flow(flow_source(folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(folder))
+    assert load.flow is not None, load.issues
+    return load.flow
+
+
+@pytest.fixture
+def intent_flow(flow_folder: Path) -> LoadedFlow:
+    """The prototype flow with the intent gate's selection requirement dropped and the shipped flow's auto form of
+    its approval: the lamp-arm record has no selection decision yet, and these cases are about the transition."""
+    return _edited_flow(flow_folder, (INTENT_HUMAN, OPEN_INTENT))
+
+
+def _at(root: Path, stage: str) -> None:
+    """Edit product.yaml by hand so that `flow.stage` is `stage`, as a person could."""
+    text = (root / PRODUCT).read_text(encoding="utf-8")
+    assert "\n  stage: layout\n" in text
+    (root / PRODUCT).write_text(
+        text.replace("\n  stage: layout\n", f"\n  stage: {stage}\n", 1), encoding="utf-8"
+    )
+
+
+def _stage_of(root: Path) -> str:
+    return str(yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))["flow"]["stage"])
+
+
+def _state(root: Path, flow: LoadedFlow) -> TransitionState:
+    writer = FlowDecisionWriter(declared_edges(flow.flow))
+    return TransitionState(
+        WriteBoundary(root, writer), flow, SyntaxOnlyCel(), date(2026, 12, 11), legacy_record=True
+    )
+
+
+def _project(root: Path) -> dict[str, bytes]:
+    """Every file of the project but the engine's own state under .benchhand/ (the lock and the record generation)."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and ".benchhand" not in path.relative_to(root).parts
+    }
+
+
+def _written(before: dict[str, bytes], root: Path) -> dict[str, bytes]:
+    """The files the call added or changed."""
+    return {path: data for path, data in _project(root).items() if before.get(path) != data}
+
+
+def _approval_request(**fields: Any) -> TransitionRequest:
+    return TransitionRequest.model_validate({"approval": APPROVAL, **fields})
+
+
+def _refused_with(result: FlowResult, *, stage: str) -> None:
+    assert result.status is EnvelopeStatus.refused
+    assert result.stage is not None and result.stage.value == stage
+    assert result.reason and result.next_actions
+    assert result.decision_id is None
+
+
+def test_a_plain_edge_moves_at_once_and_writes_no_decision(lamp_arm: Path, flow_folder: Path) -> None:
+    # the guard reads the record's interfaces, which the record has
+    plain = _edited_flow(flow_folder, ("guard: record.use_case.present", "guard: record.interfaces.present"))
+    _at(lamp_arm, "ground")
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, plain))
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, None)
+    assert result.stage is Stage.intent
+    assert set(_written(before, lamp_arm)) == {PRODUCT}
+    assert _stage_of(lamp_arm) == "intent"
+    kept = yaml.safe_load(before[PRODUCT])
+    now = yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8"))
+    assert now == {**kept, "flow": {**kept["flow"], "stage": "intent"}}
+
+
+def test_a_skipped_gate_is_refused_naming_the_missing_step_and_the_stage_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.concept)
+
+    _refused_with(result, stage="intent")
+    assert (
+        result.reason
+        == "no edge leaves intent for concept; the next step is intent to specify through gate intent"
+    )
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.transition", {"to": "specify"}, True)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
+
+    _refused_with(result, stage="intent")
+    assert result.reason == "the gate's human step needs the user's approval, and the request carries none"
+    assert [(f.code, f.pointer) for f in result.findings] == [("decision.approval_missing", "/approval")]
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.transition", {"to": "specify", "version": "v1"}, True)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_under_a_cited_auto_mode_a_middle_single_human_gate_closes_with_an_auto_decision(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    policy = {"policy_version": 1, "gates": {"intent": {"mode": "auto", "decision": "DR-010"}}}
+    (lamp_arm / POLICY_FILE).write_text(yaml.safe_dump(policy), encoding="utf-8")
+    sha = build(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-011")
+    assert result.stage is Stage.specify
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-011-intent-approved-on-v1.md",
+        "design/decisions/index.md",
+        PRODUCT,
+    ]
+    front = _decision(lamp_arm, "DR-011")
+    assert (front.status.value, front.gate, front.version, front.relaxation) == (
+        "approved",
+        "intent",
+        "v1",
+        "DR-010",
+    )
+    assert front.approval is not None
+    assert front.approval.channel.value == "auto"
+    assert front.transition is not None
+    assert (front.transition.from_.value, front.transition.to.value) == ("intent", "specify")
+    assert front.evidence_sha256 is not None and len(front.evidence_sha256) == 64
+    assert sha  # the version the digest was formed from was built
+
+
+def _decision(root: Path, decision_id: str) -> GateDecision:
+    path = next((root / "design" / "decisions").glob(f"{decision_id}-*.md"))
+    front = decision_from_text(path.name, path.read_text(encoding="utf-8")).front
+    assert isinstance(front, GateDecision)
+    return front
+
+
+def _blank_approval() -> TransitionRequest:
+    """A blank quote, which the contract refuses to build, as a caller that bypassed validation could send it."""
+    approval = TransitionApproval.model_construct(channel="chat", by="the owner", quote="   ")
+    return TransitionRequest.model_construct(approval=approval)
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ("empty", "decision.approval_missing"),
+        ("blank", "decision.request_blank"),
+        ("declined", None),
+    ],
+)
+def test_an_empty_blank_or_declined_answer_records_nothing_and_leaves_the_gate_open(
+    lamp_arm: Path, intent_flow: LoadedFlow, answer: str, code: str | None
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    requests = {
+        "empty": TransitionRequest(version="v1"),
+        "blank": _blank_approval(),
+        "declined": _approval_request(version="v1", decision="void"),
+    }
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.specify, version="v1", request=requests[answer]
+    )
+
+    _refused_with(result, stage="intent")
+    assert [f.code for f in result.findings] == ([code] if code else [])
+    assert _project(lamp_arm) == before
+    assert _gates(lamp_arm, intent_flow)["intent"].state == "open"
+
+
+def test_a_valid_approval_passes_the_gate_and_writes_one_decision_naming_its_gate_and_version(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-011")
+    assert result.stage is Stage.specify
+    assert _stage_of(lamp_arm) == "specify"
+    added = [path for path in _written(before, lamp_arm) if path.startswith("design/decisions/DR-")]
+    assert added == ["design/decisions/DR-011-intent-approved-on-v1.md"]
+    front = _decision(lamp_arm, "DR-011")
+    assert (front.status.value, front.gate, front.stage.value, front.version) == (
+        "approved",
+        "intent",
+        "intent",
+        "v1",
+    )
+    assert front.approval is not None
+    assert (front.approval.channel.value, front.approval.by, front.approval.quote) == (
+        "chat",
+        "the owner",
+        "Yes, approve the intent.",
+    )
+    assert _gates(lamp_arm, intent_flow)["intent"].approved
+
+
+def test_an_undeclared_target_is_refused_naming_the_next_valid_call(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "ground")
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.release)
+
+    _refused_with(result, stage="ground")
+    assert result.reason == "no edge leaves ground for release; the next step is ground to intent"
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.transition", {"to": "intent"}, False)
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_requirement_of_the_human_step_that_fails_refuses_even_a_valid_approval(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), version="v1", request=_approval_request())
+
+    _refused_with(result, stage="intent")
+    assert result.reason == "the human step of gate intent doesn't hold: /gates/0/requires/human/0"
+    assert _project(lamp_arm) == before
+
+
+def test_a_plain_edge_whose_guard_fails_is_refused(lamp_arm: Path, intent_flow: LoadedFlow) -> None:
+    _at(lamp_arm, "ground")  # the guard `record.use_case.present` reads false: the use case is unknown
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow))
+
+    _refused_with(result, stage="ground")
+    assert result.reason == "the guard of the edge ground to intent doesn't hold"
+    assert _project(lamp_arm) == before
+
+
+def test_a_staged_gate_is_refused_until_its_own_steps_land(lamp_arm: Path, intent_flow: LoadedFlow) -> None:
+    _decide(lamp_arm, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _decide(
+        lamp_arm, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"}
+    )
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow))
+
+    _refused_with(result, stage="layout")
+    assert result.reason == "the step of the staged gate layout_freeze is not taken by this call"
+    assert _project(lamp_arm) == before
+
+
+def test_a_call_and_its_request_naming_two_targets_is_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    before = _project(lamp_arm)
+
+    result = transition(
+        _state(lamp_arm, intent_flow), to=Stage.specify, request=_approval_request(to="concept")
+    )
+
+    _refused_with(result, stage="intent")
+    assert (
+        result.reason == "the call and its request name two different `to` values, and an approval is for one"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_hand_edited_stage(lamp_arm: Path, intent_flow: LoadedFlow) -> None:
+    # the record stands at `layout`, and no decision approves the intent or the variant gate
+    before = _project(lamp_arm)
+    gates = tuple(_derive(lamp_arm, intent_flow, NoLateFacts()).gates)
+
+    behind = unapproved_edges(intent_flow, gates, Stage.layout)
+    found = stage_findings(behind)
+    result = transition(_state(lamp_arm, intent_flow), request=_approval_request(version="v1"))
+
+    assert [(f.code, f.subject, f.pointer) for f in found] == [
+        ("flow.stage.unapproved", "intent", "/flow/stage"),
+        ("flow.stage.unapproved", "variant", "/flow/stage"),
+    ]
+    _refused_with(result, stage="layout")
+    assert (
+        result.reason
+        == "the stage is past gate intent with no decision that approves its edge intent to specify"
+    )
+    assert result.findings == found
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.transition", {"to": "specify"}, True)
+    ]
+    assert _project(lamp_arm) == before
+
+
+# test_validate.py:758 and :771 (an accepted decision approves; a missing or malformed one never does and says why)
+
+
+def test_an_approved_decision_for_the_edge_approves_the_stage_past_it(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "specify")
+    _decide(lamp_arm, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+
+    gates = tuple(_derive(lamp_arm, intent_flow, NoLateFacts()).gates)
+
+    assert unapproved_edges(intent_flow, gates, Stage.specify) == ()
+
+
+@pytest.mark.parametrize("status", ["provisional", "void"])
+def test_any_other_status_approves_nothing(lamp_arm: Path, intent_flow: LoadedFlow, status: str) -> None:
+    _at(lamp_arm, "specify")
+    _decide(lamp_arm, 11, "intent", status, transition={"from": "intent", "to": "specify"})
+
+    result = transition(_state(lamp_arm, intent_flow))
+
+    _refused_with(result, stage="specify")
+    assert [(f.code, f.subject) for f in result.findings] == [("flow.stage.unapproved", "intent")]
+
+
+def test_a_missing_or_malformed_decision_never_approves_and_says_why(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "specify")
+
+    missing = transition(_state(lamp_arm, intent_flow))
+
+    _refused_with(missing, stage="specify")
+    assert [(f.code, f.subject) for f in missing.findings] == [("flow.stage.unapproved", "intent")]
+
+    folder = lamp_arm / "design" / "decisions"
+    (folder / "DR-011-intent-approved.md").write_text("# not a record\n", encoding="utf-8")
+    before = _project(lamp_arm)
+
+    malformed = transition(_state(lamp_arm, intent_flow))
+
+    assert malformed.status is EnvelopeStatus.error
+    assert [f.path for f in malformed.findings] == ["design/decisions/DR-011-intent-approved.md"]
+    assert _project(lamp_arm) == before
+
+
+def test_no_step_function_takes_more_than_five_arguments() -> None:
+    functions = [
+        found
+        for found in vars(transition_module).values()
+        if inspect.isfunction(found) and found.__module__ == transition_module.__name__
+    ]
+
+    assert functions
+    assert all(len(inspect.signature(function).parameters) <= 5 for function in functions)
