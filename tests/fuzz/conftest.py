@@ -26,11 +26,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand.flags import FLAGS_FILE
 from hypothesis import settings
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
 from release_eval.fuzz import MEMORY_CAP_BYTES, ROUND_DIR_VARIABLE, DebugWorker, schema_examples
 from release_eval.guard import installed_run_failure
+from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
 from release_eval.runner import ChildLimits, Lane, Placement
 
@@ -140,3 +142,12 @@ def debug_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
     )
     yield worker
     worker.close()
+
+
+@pytest.fixture(scope="session")
+def job_place(lane: Lane, scratch_root: Path) -> HostPlace:
+    """Where every job-service host of F9 and F10 runs, with ``jobs-start`` turned on in a scratch copy of the
+    shipped flags (research R11)."""
+    folder = scratch_root / "job-flags"
+    folder.mkdir(exist_ok=True)
+    return HostPlace(lane, Placement(scratch_root, scratch_root), flags_with_jobs_start(FLAGS_FILE, folder))

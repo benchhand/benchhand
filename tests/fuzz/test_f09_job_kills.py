@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand.flags import FLAGS_FILE
 from hypothesis import strategies as st
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
@@ -34,7 +33,6 @@ from release_eval.job_fuzz import (
     HostPlace,
     KillTarget,
     cycle_state,
-    flags_with_jobs_start,
     host_results,
     identity_of,
     outside_state_unchanged,
@@ -42,7 +40,6 @@ from release_eval.job_fuzz import (
     run_cycle,
 )
 from release_eval.oracles import CaseKind, OracleId, OracleResult, Outcome, applicable_oracles, tree_snapshot
-from release_eval.runner import Lane, Placement
 
 pytestmark = pytest.mark.fuzz
 
@@ -54,15 +51,6 @@ CELL_CHECKPOINTS = {
 }
 FLAGS_SEEN: dict[str, list[bool]] = {}
 """Whether ``jobs-start`` was on in each cycle of each cell, which the round records (R11)."""
-
-
-@pytest.fixture(scope="session")
-def job_place(lane: Lane, scratch_root: Path) -> HostPlace:
-    """Where every job host of the session runs, with ``jobs-start`` turned on in a scratch copy of the shipped
-    flags."""
-    folder = scratch_root / "job-flags"
-    folder.mkdir(exist_ok=True)
-    return HostPlace(lane, Placement(scratch_root, scratch_root), flags_with_jobs_start(FLAGS_FILE, folder))
 
 
 def markers_in(scratch: Path) -> Path:
