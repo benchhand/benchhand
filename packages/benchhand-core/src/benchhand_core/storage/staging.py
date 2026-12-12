@@ -64,7 +64,6 @@ DISK_FULL = "storage.disk_full"
 OBJECT_UNUSABLE = "storage.object_unusable"
 PATH_REFUSED = "storage.path_refused"
 
-BUILD_FILE = "build.json"
 BUILD_FOLDER = "build"
 MANIFEST_CAP = 16 << 20  # bytes; a build.json larger than this is no build this writer wrote
 
