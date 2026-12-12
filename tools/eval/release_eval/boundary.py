@@ -114,7 +114,7 @@ def _codes(envelope: Any) -> list[str]:
     return [code for code in codes if isinstance(code, str)]
 
 
-def _first_code(envelope: Mapping[str, Any] | None) -> str | None:
+def first_code(envelope: Mapping[str, Any] | None) -> str | None:
     codes = _codes(envelope)
     return codes[0] if codes else None
 
@@ -135,7 +135,7 @@ def intended_or_named_refusal(_value: Any, envelope: Mapping[str, Any] | None) -
     """A schema-valid argument set: the tool's intended result, or a refusal that names its finding."""
     if envelope is None or _status(envelope) not in _REFUSALS:
         return None
-    if _first_code(envelope) is None:
+    if first_code(envelope) is None:
         return f"a {_status(envelope)} result names no finding"
     return None
 
@@ -188,7 +188,7 @@ def call_bounded(run: ContainedRun | None, limit: CallLimit) -> OracleResult:
     return bounded(run, limit)
 
 
-def _call_results(
+def call_results(
     runs: list[ContainedRun], envelopes: list[dict[str, Any] | None], tool: str, limit: CallLimit
 ) -> dict[OracleId, OracleResult]:
     """O1 to O3 over every run of one example, the O6 twin's too."""
@@ -235,7 +235,7 @@ class CallCell:
             second_run, second = self.caller.call_envelope(self.copies.twin, self.tool, text, self._seconds())
             runs.append(second_run)
             envelopes.append(second)
-        results = _call_results(runs, envelopes, self.tool, self.limit)
+        results = call_results(runs, envelopes, self.tool, self.limit)
         results[OracleId.O4] = _intended_result(value, envelope, self.intended, self.refuses(value))
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
@@ -243,7 +243,7 @@ class CallCell:
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
         if _record_changed(before, after):
             self.copies.reset()
-        return first_failure(results, CaseSite(self.case_id, "F1", self.tool), run, _first_code(envelope))
+        return first_failure(results, CaseSite(self.case_id, "F1", self.tool), run, first_code(envelope))
 
 
 # F2
