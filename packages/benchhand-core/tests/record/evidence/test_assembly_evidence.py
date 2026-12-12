@@ -22,7 +22,8 @@ import pytest
 from benchhand_core.record.evidence.obligations import JOINING_KINDS
 
 from ..test_existing_parts import edit
-from .conftest import build
+from .conftest import WritePacket, build
+from .test_evidence import packet
 from .test_existing_evidence import assessed
 
 BASE, LINK, PIN = "LMP-0001", "LMP-0002", "LMP-0005"
@@ -161,7 +162,7 @@ def test_an_exempt_place_with_no_retainer_has_the_exempt_reason(lamp_arm: Path, 
     assert (row["result"], row["sources"], row["reasons"]) == (
         "not_applicable",
         ["record"],
-        [f"an exempt placement: the part's role is `{role}`, which needs no retainer"],
+        ["an exempt placement: the part is a context, tooling or kit part, which needs no retainer"],
     )
 
 
@@ -235,3 +236,40 @@ def test_every_step_has_an_order_and_an_access_obligation(lamp_arm: Path) -> Non
         for family in ("assembly.order", "assembly.access"):
             assert f"{family}@op:{each['id']}" in found
     assert {each["kind"] for each in steps} == set(KINDS)
+
+
+def test_a_hold_naming_a_tool_only_in_tool_access_has_an_open_access_row(lamp_arm: Path) -> None:
+    """The step normalizer reads a tool from `tools` and from `tool_access` alike, so the hold names a tool."""
+    access = [{"tool": "Pin punch"}]
+    row = statuses(lamp_arm, [hold("hold-access", tool_access=access)])["assembly.access@op:hold-access"]
+    assert (row["result"], row["sources"], row["reasons"]) == ("unknown", [], [])
+
+
+def test_a_place_of_a_missing_sub_build_with_a_retainer_stays_unknown(lamp_arm: Path) -> None:
+    """`ghost` is a sub-build id no bench step builds: the place holds nothing, so no joint row is decided for it."""
+    steps = [place("place-ghost", "ghost", retained_by=["fasten-link"]), fasten("fasten-link")]
+    row = statuses(lamp_arm, steps)["assembly.joint@op:place-ghost"]
+    assert (row["result"], row["sources"]) == ("unknown", ["record"])
+    assert row["reasons"] == ["assembly operation place-ghost: what retains the placed part"]
+
+
+def test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hold_row(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """A producer's pass for a row the record decides is ignored with a warning; its pass for an open access row
+    (a hold that names a tool) still counts."""
+    steps = [
+        step("bench-base", "bench", BASE, sub_build="base_sub"),
+        hold("hold-free"),
+        hold("hold-tool", tools=["Pin punch"]),
+    ]
+    rows = ("assembly.access@op:bench-base", "assembly.access@op:hold-free", "assembly.access@op:hold-tool")
+    edit(lamp_arm, "assembly.yaml", lambda document: document.update(operations=steps))
+    sha = build(lamp_arm)
+    write_packet(lamp_arm, "access", packet(lamp_arm, dict.fromkeys(rows, "pass")), sha)
+    found = assessed(lamp_arm)
+    assert [(found[row]["result"], found[row]["sources"]) for row in rows[:2]] == [
+        ("not_applicable", ["record"]),
+        ("not_applicable", ["record"]),
+    ]
+    assert (found[rows[2]]["result"], found[rows[2]]["sources"]) == ("pass", ["hw/checks/v1/access"])

@@ -2654,8 +2654,17 @@ def placements(
     return {
         step.operation.id: _placement(step, context, state)
         for step in state.steps
-        if step.operation.kind == "place" and step.operation.id not in state.unresolved
+        if step.operation.kind == "place" and _holds_something(step, state, inventory)
     }
+
+
+def _holds_something(step: StepState, state: AssemblyState, inventory: Inventory) -> bool:
+    """Whether a place step resolves and, when it places a unit, the unit's base is an inventoried occurrence: a
+    place naming a sub-build that doesn't exist holds nothing, so it gets no entry (FR-021)."""
+    op = step.operation
+    if op.id in state.unresolved:
+        return False
+    return not op.names_unit or _unit_base(state, step.part) in inventory.occurrences
 
 
 # --------------------------------------------------------------------------- direction frame (FR-028)

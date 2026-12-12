@@ -160,7 +160,8 @@ def _packet_sources(state: _State) -> None:
     if state.built.packet_findings:
         state.complete = False
     stale = _stale_since_build(state)
-    reading = OutcomeReading(state.candidates, state.findings)
+    decided = frozenset(record_decided(state.record, state.places))
+    reading = OutcomeReading(state.candidates, state.findings, decided)
     for packet in state.built.packets:
         problems = packet_problems(packet.data, state.by_id)
         if problems:

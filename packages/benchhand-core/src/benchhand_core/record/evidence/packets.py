@@ -122,6 +122,8 @@ class OutcomeReading:
 
     candidates: dict[str, list[Candidate]]
     findings: list[Finding]
+    # obligation ids the record decides itself: a producer's outcome for one is never read (FR-059)
+    decided: frozenset[str] = frozenset()
 
 
 def _staleness(
@@ -146,7 +148,9 @@ def _outcome(
 ) -> str | None:
     """The outcome's result, or None when it counts for nothing (a finding may say why)."""
     ident, result, bundle = outcome.get("obligation"), outcome.get("outcome"), packet.bundle
-    record_family = obligation is not None and obligation.family.startswith(RECORD_FAMILIES)
+    record_family = obligation is not None and (
+        obligation.family.startswith(RECORD_FAMILIES) or obligation.id in reading.decided
+    )
     if record_family and result == "unknown":
         return None  # a producer naming a record-derived unknown claims nothing
     if obligation is None or record_family:

@@ -19,8 +19,8 @@ Three step rows are decided the same way (spec 006 FR-020, FR-021, FR-026, resea
   the open fact with its authored reason, or an exempt placement (a context, tooling or kit part) with no retainer.
   A place with none of the three, such as a product part with no `retained_by`, gets no row and stays unknown;
 - a `bench` step's `assembly.access` is `not_applicable`: it moves nothing;
-- a `hold` that names no tool has a `not_applicable` `assembly.access`. One that names a tool gets no row here: it
-  stays open for the access check (Phase 4, spec 31), which gives the uncited-tool advisory row and measures a cited
+- a `hold` that names no tool, in neither `tools` nor `tool_access`, has a `not_applicable` `assembly.access`. One that
+  names a tool either way gets no row here: it stays open for the access check (Phase 4, spec 31), which gives the uncited-tool advisory row and measures a cited
   tool.
 """
 
@@ -46,6 +46,7 @@ EXISTING_FAMILIES = (
 EXISTING_ROLE = "context"
 EXISTING_REASON = f"existing equipment (role `{EXISTING_ROLE}`): the customer provides it"
 BENCH_REASON = "a bench step moves nothing"
+EXEMPT_REASON = "an exempt placement: the part is a context, tooling or kit part, which needs no retainer"
 HOLD_REASON = "the hold names no tool, so nothing reaches the part"
 
 
@@ -70,7 +71,7 @@ def _place_reason(place: Placement) -> str | None:
     if isinstance(stated, Mapping):
         return f"retained_by is {stated.get('status')}: {stated.get('reason')}"
     if place.exempt and place.role is not None:
-        return f"an exempt placement: the part's role is `{place.role.value}`, which needs no retainer"
+        return EXEMPT_REASON
     return None
 
 
@@ -79,7 +80,7 @@ def _step_row(step: Mapping[str, Any], places: Mapping[str, Placement]) -> tuple
     ident, kind = step.get("id"), step.get("kind")
     if kind == "bench":
         return f"assembly.access@op:{ident}", Decided(NOT_APPLICABLE, BENCH_REASON)
-    if kind == "hold" and not step.get("tools"):
+    if kind == "hold" and not (step.get("tools") or step.get("tool_access")):
         return f"assembly.access@op:{ident}", Decided(NOT_APPLICABLE, HOLD_REASON)
     place = places.get(ident) if kind == "place" and isinstance(ident, str) else None
     reason = None if place is None else _place_reason(place)
