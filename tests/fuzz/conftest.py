@@ -11,7 +11,8 @@ start-up (research R6).
 
 It also gives the targets their round folder, the run's seed, the debug-entry worker and the seeded fixture
 project: the reference lamp-arm record converted to the current layout, as the record tests convert it, in a git
-repository with one commit, which ``recheck.verify`` reads. A tool schema that ``hypothesis-jsonschema`` can't
+repository with one commit, which ``recheck.verify`` reads. F8 gets a stampable seed, the record tests' sealed
+project, and F9 and F10 the place of their job-service hosts, with ``jobs-start`` on. A tool schema that ``hypothesis-jsonschema`` can't
 resolve gets ``fallback_strategy``, built from the same schema (research R1)."""
 
 from __future__ import annotations
@@ -42,7 +43,8 @@ PROFILE = load_profile(settings, os.environ)
 VOLATILE_FIELDS = volatile_fields()
 CHECKOUT = Path(__file__).resolve().parents[2]
 LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
-RECORD_SUPPORT = CHECKOUT / "packages" / "benchhand-core" / "tests" / "record_support.py"
+CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
+RECORD_SUPPORT = CORE_TESTS / "record_support.py"
 GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 
 
@@ -97,13 +99,19 @@ def fallback_strategy(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | Non
     return schema_examples(schema)
 
 
-def _convert(source_hw: Path, root: Path) -> None:
-    spec = importlib.util.spec_from_file_location("record_support", RECORD_SUPPORT)
+def _core_support(name: str) -> Any:
+    """A test-support module of the record tests, loaded from the checkout by its path."""
+    path = CORE_TESTS / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"{RECORD_SUPPORT} can't be loaded")
+        raise RuntimeError(f"{path} can't be loaded")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.convert(source_hw, root)
+    return module
+
+
+def _convert(source_hw: Path, root: Path) -> None:
+    _core_support("record_support").convert(source_hw, root)
 
 
 @pytest.fixture(scope="session")
@@ -151,3 +159,16 @@ def job_place(lane: Lane, scratch_root: Path) -> HostPlace:
     folder = scratch_root / "job-flags"
     folder.mkdir(exist_ok=True)
     return HostPlace(lane, Placement(scratch_root, scratch_root), flags_with_jobs_start(FLAGS_FILE, folder))
+
+
+@pytest.fixture(scope="session")
+def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """F8's seed of ``recheck.stamp``: the record tests' sealed project, the template record staged at intent with
+    v1 built and its gate decision approved, which the stamp stamps."""
+    if not CORE_TESTS.is_dir() or shutil.which("git") is None:
+        pytest.fail(f"the stampable seed needs the checkout's {CORE_TESTS} and git")
+    recheck_support = _core_support("recheck_support")
+    template = _core_support("record_support").convert(
+        recheck_support.TEMPLATE_HW, tmp_path_factory.mktemp("f08-template")
+    )
+    return recheck_support.make_sealed_project(tmp_path_factory.mktemp("f08-seed"), template)

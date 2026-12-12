@@ -1,0 +1,318 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""F8 concurrent edits (spec 017 FR-027, FR-034, US6 scenario 2, research R10).
+
+The write tools are those the published registry gives ``write`` access. Each built one, offered on surface
+``debug``, runs the three scripted orderings of an editor's save, before its reads, between its reads and its
+write, and after its write, each with its expected result; then random delays within the call
+(``release_eval.concurrent_edits``); then two stdio sessions on one project, which wait for spec 014's server
+(bhn-3ca0). A tool still a stub names its bead, and a tool behind a release flag that is off by default names the
+flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
+
+``recheck.stamp`` runs on a stampable seed: the record tests' sealed project, the template record staged at
+intent with v1 built and its gate decision approved (``recheck_support.make_sealed_project``), so every ordering
+reaches its real ``write_atomic``. It stamps the staged tree, so the editor's unstaged save of
+``design/requirements.yaml`` is never part of what it stamps, and every ordering must keep the save whole."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from hypothesis import strategies as st
+from release_eval.boundary import ProjectCopies
+from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.concurrent_edits import (
+    SCRIPTED,
+    EditCell,
+    EditorSave,
+    Ordering,
+    TwoSessionCell,
+    WriteToolSeed,
+    save_problem,
+)
+from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
+from release_eval.oracles import CaseKind, OracleId, applicable_oracles, declared_limit
+from release_eval.runner import Lane
+from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, SPEC_014, STUB_BEADS, seed_arguments, stdio_caller
+
+pytestmark = pytest.mark.fuzz
+
+WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descriptor"]["access"] == "write")
+SNAPSHOT_MOVED = "recheck.snapshot_moved"
+
+
+def stamped(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    if envelope is not None and envelope.get("status") != "ok":
+        return f"recheck.stamp gave {envelope.get('status')}, not ok: {envelope.get('findings')}"
+    return None
+
+
+def stamped_or_moved(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    codes = [finding.get("code") for finding in (envelope or {}).get("findings", [])]
+    if envelope is not None and envelope.get("status") == "refused" and codes == [SNAPSHOT_MOVED]:
+        return None
+    return stamped(_value, envelope)
+
+
+SEEDS = {
+    "recheck.stamp": WriteToolSeed(
+        tool="recheck.stamp",
+        arguments=seed_arguments("recheck.stamp"),
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset({SNAPSHOT_MOVED}),
+        intended={
+            Ordering.before: stamped,
+            Ordering.during: stamped_or_moved,
+            Ordering.after: stamped,
+            Ordering.random: stamped_or_moved,
+        },
+    ),
+}
+"""Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
+result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
+its conflict finding when the snapshot moved under it."""
+LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
+"""Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
+
+
+@pytest.fixture(scope="session")
+def f08_offered(debug_worker: DebugWorker, stampable_project: Path) -> list[str]:
+    offered = debug_worker.offered(stampable_project, 60.0)
+    assert offered is not None, "the debug worker gave no tool list"
+    return offered
+
+
+def require_seed(tool: str, offered: list[str]) -> WriteToolSeed:
+    """The tool's F8 seed; skip a stub naming its bead, or a tool behind an off release flag naming the flag; fail
+    a write tool that runs with no seed."""
+    if tool in STUB_BEADS:
+        pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
+    flag = ENTRIES[tool]["descriptor"].get("flag")
+    if flag in OFF_FLAGS:
+        pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
+    if tool not in offered:
+        pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
+    if tool not in SEEDS:
+        pytest.fail(f"the write tool {tool} has no F8 seed")
+    return SEEDS[tool]
+
+
+def edit_cell(
+    case_id: str, seed: WriteToolSeed, caller: Any, copies: ProjectCopies, deadline: Deadline | None = None
+) -> EditCell:
+    return EditCell(case_id, seed, caller, copies, declared_limit(seed.tool, None), deadline)
+
+
+@pytest.fixture
+def stamp_copies(tmp_path: Path, stampable_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, stampable_project)
+
+
+# The scripted orderings (R10)
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
+    tool: str,
+    ordering: Ordering,
+    debug_worker: DebugWorker,
+    f08_offered: list[str],
+    stamp_copies: ProjectCopies,
+) -> None:
+    seed = require_seed(tool, f08_offered)
+    cell = edit_cell(f"F8/{tool}/{ordering}", seed, debug_worker, stamp_copies)
+
+    example = cell.run_example({"ordering": ordering.value}, 1)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.envelope is not None
+    assert example.envelope["status"] == "ok", example.envelope
+    assert example.landed["at"] == LANDED[ordering]
+    assert sorted(example.landed["written"]) == [".benchhand/recheck.json"]
+    assert (
+        example.final
+        == (stamp_copies.seed / seed.save_path).read_bytes()
+        + b"# saved by the editor during the release eval (F8)\n"
+    )
+
+
+class DropsTheSave:
+    """A fixture write tool: the real call, after which it puts the file's earlier bytes back whole, as a tool that
+    writes a stale copy over the editor's completed save, with no conflict finding."""
+
+    def __init__(self, worker: DebugWorker) -> None:
+        self._worker = worker
+
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        target = project / save["path"]
+        earlier = target.read_bytes()
+        reply = self._worker.call_saving(project, tool, arguments, save, deadline_seconds)
+        target.write_bytes(earlier)
+        return reply
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+def test_f8_fails_a_fixture_that_drops_a_completed_save_with_no_conflict_finding(
+    ordering: Ordering, debug_worker: DebugWorker, stamp_copies: ProjectCopies
+) -> None:
+    seed = SEEDS["recheck.stamp"]
+    cell = edit_cell(f"F8/fixture/{ordering}", seed, DropsTheSave(debug_worker), stamp_copies)
+
+    judged = cell.check({"ordering": ordering.value}, 1)
+
+    assert judged.failure is not None
+    assert (judged.failure.oracle, judged.failure.severity) == ("O4", "P0")
+    assert judged.detail == "the completed save of design/requirements.yaml was lost with no conflict finding"
+
+
+def test_a_file_that_mixes_the_save_and_its_earlier_bytes_fails() -> None:
+    save = EditorSave("design/a.yaml", b"one\ntwo\n", b"one\ntwo\nthree\n")
+
+    assert save_problem(save, b"one\nthr", (), conflict=True) == (
+        "design/a.yaml holds a mix of versions, neither the save nor a version written whole"
+    )
+
+
+def test_a_lost_save_with_a_conflict_finding_and_a_kept_save_pass() -> None:
+    save = EditorSave("design/a.yaml", b"one\n", b"one\ntwo\n")
+
+    assert save_problem(save, b"one\n", (), conflict=True) is None
+    assert save_problem(save, b"one\ntwo\n", (), conflict=False) is None
+    assert save_problem(save, b"one\n", (), conflict=False) == (
+        "the completed save of design/a.yaml was lost with no conflict finding"
+    )
+
+
+# Random delays within the call, and two sessions
+
+
+def build_f08_run(
+    worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    counter: BudgetCounter,
+    seed: int,
+) -> FuzzRun:
+    """One random-interleaving cell per seeded write tool, under the target's one cap."""
+    deadline = Deadline.after(CAP_SECONDS["F8"])
+    budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F8", "interleaving")
+
+    def make(case: str) -> FuzzCell:
+        tool = case.removeprefix("F8/").removesuffix("/interleaving")
+        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f08-cell"), seed_project)
+        cell = edit_cell(case, SEEDS[tool], worker, copies, deadline)
+        return FuzzCell(
+            target="F8",
+            cell=case,
+            budget=counter.cell(case, budget),
+            check=cell.check,
+            applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F8", index),
+            seed=seed,
+            deadline=deadline,
+        )
+
+    return FuzzRun("F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS), make)
+
+
+@pytest.fixture(scope="session")
+def f08_run(
+    request: pytest.FixtureRequest,
+    debug_worker: DebugWorker,
+    stampable_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> FuzzRun:
+    """Every F8 interleaving cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
+    return build_f08_run(
+        debug_worker,
+        stampable_project,
+        tmp_path_factory,
+        request.getfixturevalue("fuzz_budget"),
+        request.getfixturevalue("fuzz_seed"),
+    )
+
+
+RANDOM_SAVES = st.fixed_dictionaries(
+    {"ordering": st.just("random"), "delay": st.floats(min_value=0.0, max_value=0.5, allow_nan=False)}
+)
+TWO_SESSION_DELAYS = st.fixed_dictionaries(
+    {"delay": st.floats(min_value=0.0, max_value=0.5, allow_nan=False)}
+)
+
+
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzRun, round_dir: Path) -> None:
+    require_seed(tool, f08_offered)
+    cell = f08_run.cell(f"F8/{tool}/interleaving")
+
+    cell.generate(RANDOM_SAVES)
+    written = cell.finish(round_dir)
+
+    assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
+    assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
+    assert cell.budget.spent, cell.budget.report()
+
+
+@pytest.mark.skipif(
+    not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
+)
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_f08_two_sessions_on_one_project(
+    tool: str,
+    f08_offered: list[str],
+    stamp_copies: ProjectCopies,
+    round_dir: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    seed = require_seed(tool, f08_offered)
+    lane: Lane = request.getfixturevalue("lane")
+    scratch_root: Path = request.getfixturevalue("scratch_root")
+    first, second = stdio_caller(lane, scratch_root), stdio_caller(lane, scratch_root)
+    case = f"F8/{tool}/two_session"
+    counter: BudgetCounter = request.getfixturevalue("fuzz_budget")
+    check = TwoSessionCell(
+        case,
+        seed,
+        (first, second),
+        stamp_copies,
+        declared_limit(tool, None),
+    )
+    cell = FuzzCell(
+        target="F8",
+        cell=case,
+        budget=counter.cell(
+            case, target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F8", "two_session")
+        ),
+        check=check.check,
+        applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F8", index),
+        seed=request.getfixturevalue("fuzz_seed"),
+    )
+    try:
+        cell.generate(TWO_SESSION_DELAYS)
+        written = cell.finish(round_dir)
+    finally:
+        first.close()
+        second.close()
+
+    assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
+    assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
+    assert cell.budget.spent, cell.budget.report()
+
+
+def test_f8_judges_o1_to_o5_and_o7_without_o6() -> None:
+    assert sorted(applicable_oracles(CaseKind.fuzz, "F8", 0)) == [
+        OracleId.O1,
+        OracleId.O2,
+        OracleId.O3,
+        OracleId.O4,
+        OracleId.O5,
+        OracleId.O7,
+    ]

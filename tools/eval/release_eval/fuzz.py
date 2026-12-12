@@ -115,6 +115,13 @@ class DebugWorker:
         envelope = (reply.message or {}).get("envelope")
         return reply.run, envelope if isinstance(envelope, dict) else None
 
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        """``call`` with F8's editor ``save``, which the worker writes at its ordering's point (research R10)."""
+        request = {"op": "call", "project": str(project), "tool": tool, "arguments": arguments, "save": save}
+        return self.request(request, deadline_seconds)
+
     def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
         """Record validation's findings on ``project``, None when no reply came."""
         reply = self.request({"op": "validate", "project": str(project)}, deadline_seconds)
