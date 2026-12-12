@@ -77,10 +77,11 @@ function expr(e) {
   return render(e);
 }
 
-// Find an object by its dotted path, following aliases to their target.
+// Find an object by its dotted path, following aliases to their target. An alias into another package
+// (a generated contract model the package re-exports) comes back as `external`, documented elsewhere.
 function lookup(root, dotted) {
   const [head, ...rest] = dotted.split(".");
-  if (head !== root.name) throw new Error(`python-api: ${dotted} is outside ${root.name}`);
+  if (head !== root.name) return { external: dotted };
   let node = root;
   let module = root;
   for (const name of rest) {
@@ -169,9 +170,10 @@ function renderPackage(pkg, root, order) {
   const names = publicNames(root);
   if (names.length === 0) lines.push(`\`${pkg.module}\` has no public names.`, "");
   for (const name of names) {
-    const { node, module } = lookup(root, `${root.name}.${name}`);
+    const { node, module, external } = lookup(root, `${root.name}.${name}`);
     let section;
-    if (node.kind === "function") section = renderFunction(name, node, module);
+    if (external) section = [`## ${name}`, "", `Re-exported from \`${external}\`, a generated contract model.`, ""];
+    else if (node.kind === "function") section = renderFunction(name, node, module);
     else if (node.kind === "class") section = renderClass(name, node, module);
     else throw new Error(`python-api: ${name} is a ${node.kind}; only functions and classes are rendered`);
     lines.push(...section);

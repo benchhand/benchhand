@@ -128,6 +128,7 @@ ignore_names = [
   "pytestmark",         # read by pytest: a test module's marks (tests/fuzz)
   "pytest_configure",   # a pytest hook (tests/fuzz/conftest.py)
   "model_config",       # read by pydantic
+  "__getattr__",        # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
   "exc_type",           # the arguments of __exit__
   "exc",
   "tb",
