@@ -692,16 +692,32 @@ def test_the_build_digest_refuses_an_empty_manifest_a_manifest_of_another_job_an
     assert build_digest(layout, "job-1") == FIXED_DIGEST
 
 
-def test_a_link_that_resolves_inside_build_is_followed_and_hashed(layout: ProjectLayout) -> None:
+def test_a_file_link_that_resolves_inside_build_is_followed_and_hashed(layout: ProjectLayout) -> None:
     writer = finished(layout)
     (writer.build_dir / "alias.json").symlink_to("metrics/report.json")
-    (writer.build_dir / "linked-metrics").symlink_to("metrics", target_is_directory=True)
 
     complete(writer)
 
     outputs = json.loads(layout.staged_build_manifest("job-1").read_bytes())["outputs"]
     assert outputs["alias.json"] == REPORT_SHA
-    assert outputs["linked-metrics/report.json"] == REPORT_SHA
+
+
+@pytest.mark.parametrize("target", ["metrics", "..", "outside"])
+def test_a_link_to_a_directory_is_refused_whatever_it_points_at_and_writes_no_build_json(
+    layout: ProjectLayout, target: str
+) -> None:
+    """In build/, beside it, or back up at an ancestor: the walk never follows a directory link, so a link out
+    of build/ can't publish and a link to an ancestor can't loop."""
+    writer = finished(layout)
+    (layout.root / "outside").mkdir()
+    pointed = {"metrics": "metrics", "..": "..", "outside": str(layout.root / "outside")}[target]
+    (writer.build_dir / "linked").symlink_to(pointed, target_is_directory=True)
+
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+
+    assert caught.value.code == "storage.path_refused"
+    assert not layout.staged_build_manifest("job-1").exists()
 
 
 def test_a_link_that_resolves_outside_build_is_refused_and_writes_no_build_json(

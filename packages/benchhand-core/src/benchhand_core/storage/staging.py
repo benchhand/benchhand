@@ -290,13 +290,21 @@ class BuildWriter:
 
     def _hash_outputs(self) -> dict[str, str]:
         """The sha256 of every file below `build/`, by its path there. Anything that isn't a regular file, or
-        resolves outside `build/`, is refused."""
+        resolves outside `build/`, is refused, and so is a link to a directory: the walk never follows one, so it
+        can neither leave `build/` nor loop."""
 
         def fail(error: OSError) -> None:
             raise error
 
         outputs: dict[str, str] = {}
-        for folder, _names, files in os.walk(self.build_dir, onerror=fail, followlinks=True):
+        for folder, names, files in os.walk(self.build_dir, onerror=fail):
+            for name in names:
+                if Path(folder, name).is_symlink():
+                    raise self._error(
+                        PATH_REFUSED,
+                        f"{name} links to a directory",
+                        "build outputs are files, not directory links",
+                    )
             for name in files:
                 entry = Path(folder, name)
                 outputs[entry.relative_to(self.build_dir).as_posix()] = self._hash_output(entry)
