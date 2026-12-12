@@ -57,6 +57,7 @@ from benchhand_core.recheck.stamp import (
     STRAY_FILE,
     PinnedRecord,
     RecheckStamp,
+    assessment_sha256,
     stamp,
 )
 from benchhand_core.record import documents
@@ -154,7 +155,7 @@ def _staged_paths(root: Path) -> list[str]:
 
 # The sealed project: the template record advanced to intent with its use case confirmed, and v1 built under hw/.
 # The default assessment of v1 there, on _DAY, computed on this branch: the decision approves it by this digest.
-_SEALED_ASSESSMENT_SHA256 = "7121bccee8430f01be86e615523945fdc89903f98f9145d15fe7f03edeb41cdc"
+_SEALED_ASSESSMENT_SHA256 = "474d0732c0ce167a17a6269d6e265370be844678d956eb0a6e4d084f9739ec4e"
 _SEALED_MANIFEST = "hw/versions/v1/manifest.json"
 _SEALED_PRODUCT = "hw/versions/v1/record/product.yaml"
 _SEALED_DOCUMENTS = (
@@ -225,6 +226,24 @@ def _default_stamp(root: Path) -> RecheckStamp | Finding:
 
 
 # --- a stamp, and what it binds (FR-032, FR-048, FR-064, FR-079) -----------------------------------------------
+
+
+def test_an_unset_causes_field_is_no_part_of_the_approved_digest() -> None:
+    """An approval written before `causes` existed must still match: the digest is the hash of the dump without
+    a `causes` nobody set, and a `waiver: null` stays in it. A set `causes` is part of the digest."""
+    wire = APPROVED.model_dump(mode="json")
+    assert wire["statuses"][0]["causes"] is None
+    assert wire["statuses"][0]["waiver"] is None
+    before_the_field = json.loads(json.dumps(wire))
+    del before_the_field["statuses"][0]["causes"]
+    canonical = json.dumps(before_the_field, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+    assert assessment_sha256(APPROVED) == hashlib.sha256(canonical.encode()).hexdigest()
+    assert '"causes"' not in canonical
+    assert '"waiver":null' in canonical
+
+    caused = _fixture_assessment(status={"causes": [{"code": "joint.retention_unsourced", "subject": "ring"}]})
+    assert assessment_sha256(caused) != assessment_sha256(APPROVED)
 
 
 def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(project: Path) -> None:
