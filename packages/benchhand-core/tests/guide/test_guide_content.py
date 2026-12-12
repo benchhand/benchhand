@@ -28,9 +28,6 @@ from flow.conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 SHIPPED = Path(flow_package.__file__).resolve().parent / "data"
-# STUB(bhn-yhdw): until the swap, the stages and roles come from the prototype's fixture flow, which names the same
-# guide path for the four covered stages as the shipped flow does. The guide files are those beside the shipped flow.
-FIXTURE_FLOW = PROTOTYPE_FLOW / "flow.yaml"
 SHIPPED_FLOW = SHIPPED / "flow.yaml"
 
 STAGES = [stage.value for stage in Stage]
@@ -246,11 +243,6 @@ def stage_guides(flow_yaml: Path) -> dict[str, dict[str, str]]:
 
 
 @pytest.fixture(scope="module")
-def fixture_guides() -> dict[str, dict[str, str]]:
-    return stage_guides(FIXTURE_FLOW)  # STUB(bhn-yhdw)
-
-
-@pytest.fixture(scope="module")
 def shipped_guides() -> dict[str, dict[str, str]]:
     return stage_guides(SHIPPED_FLOW)
 
@@ -300,20 +292,8 @@ def lead_fragment(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> s
 # --- fragment resolution (FR-021) ------------------------------------------------------------------------------------
 
 
-def test_fragments_resolve(stage: str, fixture_guides: dict[str, dict[str, str]]) -> None:
-    assert resolution_problems(SHIPPED, fixture_guides, [stage]) == []
-
-
-def test_fragments_resolve_against_the_shipped_flow(
-    stage: str, shipped_guides: dict[str, dict[str, str]]
-) -> None:
+def test_fragments_resolve(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
     assert resolution_problems(SHIPPED, shipped_guides, [stage]) == []
-
-
-def test_the_fixture_and_the_shipped_flow_name_the_same_guides(
-    stage: str, fixture_guides: dict[str, dict[str, str]], shipped_guides: dict[str, dict[str, str]]
-) -> None:
-    assert fixture_guides[stage] == shipped_guides[stage]
 
 
 def test_missing_anchor_fails(tmp_path: Path, shipped_guides: dict[str, dict[str, str]]) -> None:
@@ -390,12 +370,12 @@ def test_every_covered_guide_has_an_example(stage: str, shipped_guides: dict[str
     assert fences(guide_text(shipped_guides, stage)) != []
 
 
-def test_every_rendered_role_fragment_of_the_fixture_has_the_shape_of_its_role(
-    stage: str, fixture_guides: dict[str, dict[str, str]]
+def test_every_rendered_role_fragment_of_the_shipped_flow_has_the_shape_of_its_role(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    """Each role of the fixture flow renders one fragment. A lead fragment opens with a goal and holds validated
+    """Each role of the shipped flow renders one fragment. A lead fragment opens with a goal and holds validated
     examples. A unit fragment opens with `You are` and holds no example: its brief and its report are prose."""
-    fragments = {name: text for name, text in rendered_fragments(SHIPPED, fixture_guides, (stage,)).items()}
+    fragments = {name: text for name, text in rendered_fragments(SHIPPED, shipped_guides, (stage,)).items()}
     assert f"{stage}/lead" in fragments
     for name, text in fragments.items():
         assert example_problems(text, name) == []
