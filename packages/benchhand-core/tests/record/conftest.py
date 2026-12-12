@@ -7,8 +7,12 @@ design/ (record_support.convert, the future migrate apply's copy rule)."""
 
 from __future__ import annotations
 
+import os
 import shutil
+import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from record_support import convert
@@ -56,3 +60,21 @@ def prototype_lamp_arm(tmp_path: Path) -> Path:
     root = tmp_path / "prototype"
     shutil.copytree(LAMP_ARM_HW, root / "design")
     return root
+
+
+@pytest.fixture
+def hw_opens() -> Iterator[list[str]]:
+    """Every path the process opens or lists while the test runs, from the open, os.listdir and os.scandir audit
+    events. A handle (an int) is kept as its text, so a read relative to a held folder shows too."""
+    seen: list[str] = []
+    active = [True]
+
+    def hook(event: str, args: tuple[Any, ...]) -> None:
+        if active[0] and event in ("open", "os.listdir", "os.scandir") and args:
+            seen.append(
+                os.fsdecode(args[0]) if isinstance(args[0], (str, bytes, os.PathLike)) else str(args[0])
+            )
+
+    sys.addaudithook(hook)  # a hook can't be removed; `active` turns it off after the test
+    yield seen
+    active[0] = False

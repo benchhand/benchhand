@@ -86,6 +86,8 @@ class BuiltVersion:
     guidelines: GuidelineCatalog = field(default_factory=GuidelineCatalog)
     guideline_catalog_missing: bool = False
     catalog_missing_subjects: frozenset[str] = frozenset()
+    # the record is the prototype's under hw/ with no design/, so the acceptance inventory names its files there
+    from_legacy: bool = False
 
 
 class DigestRefusal(StrEnum):
