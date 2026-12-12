@@ -53,6 +53,7 @@ from release_eval.oracles import (
     applicable_oracles,
     tree_snapshot,
 )
+from release_eval.runner import Breach
 
 pytestmark = pytest.mark.fuzz
 
@@ -190,14 +191,26 @@ def test_a_checkpoint_request_that_times_out_is_not_followed_by_a_second_group_s
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
-    monkeypatch.setattr(job_fuzz, "REQUEST_LIMIT", CallLimit("job host request", 0.001, None))
+    request = JobHost.request
 
-    result = cycle(job_place, project, KillTarget.service, Checkpoint.child_running, "sleep")
+    def checkpoint_times_out(host: JobHost, message: Any) -> Any:
+        """Every request keeps its normal limit but the checkpoint's own ``start``, whose deadline is already past."""
+        if message["op"] != "start":
+            return request(host, message)
+        with monkeypatch.context() as patch:
+            patch.setattr(job_fuzz, "REQUEST_LIMIT", CallLimit("job host request", 0.0, None))
+            return request(host, message)
 
+    monkeypatch.setattr(JobHost, "request", checkpoint_times_out)
+
+    result = cycle(job_place, project, KillTarget.service, Checkpoint.before_commit, "sleep")
+
+    assert result.flags == [True]
+    assert [run.breach for run in result.runs] == [None, Breach.deadline]
     assert result.problems
-    assert result.groups == result.groups[:1]
+    assert len(result.groups) == 1
     assert [target for kind, target in signals if kind == "killpg"] == result.groups
-    assert cycle_state(result, "interrupted").outcome is not Outcome.passed
+    assert cycle_state(result, "no job").outcome is not Outcome.passed
 
 
 def test_a_process_outside_the_cycle_is_never_signalled(
