@@ -135,6 +135,7 @@ record. The implementer keeps a prototype code wherever #333 or #334 has one for
 |---|---|---|---|---|
 | `existing.purchase`, `.route`, `.process`, `.form`, `.manufacture` | `PN` of an existing part | `process_planned`, `parts` | `not_applicable`, the role as reason | FR-005 |
 | `existing.purchase`, `.route`, `.process`, `.form`, `.manufacture` | a ledger entry's `obligation` naming one | `evidence.record_decided` (warning), at `/evidence/<i>/obligation`, subject the entry id | the entry's result is `unknown`; it credits no row | FR-059, bhn-iabc |
+| any family | a ledger entry's `obligation` naming an id the record doesn't expect (and isn't record-decided) | `evidence.unexpected_obligation` (warning), at `/evidence/<i>/obligation`, subject the entry id | the entry's result is `unknown`; it credits no row | FR-060, bhn-mol-592.2 |
 | `assembly.order`, `assembly.access` | each step | as today | none, apart from the next two rows | FR-029 |
 | `assembly.access` | a `bench` step | as today | `not_applicable`, "a bench step moves nothing" | FR-021 |
 | `assembly.access` | a `hold` step with no `tools` | as today | `not_applicable` | FR-026 |

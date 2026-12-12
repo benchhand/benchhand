@@ -15,6 +15,11 @@ A side that could not be read is a `NoSide`. The comparison is then `incomplete`
 no domain change (FR-070). The stale evidence and the carry-forward candidates read only the current side, so
 an unread earlier side leaves them as they are (FR-076). A current side whose selection document alone did not
 read is still a `Side`: only the selection is not compared, and the comparison is `incomplete` (FR-070).
+
+A side whose guideline file was refused is still a `Side` too, and the comparison is `incomplete` (FR-059, FR-070).
+It proves no change of a guideline set: `changed` compares `source` without the guideline sets, so only a cited
+file's change shows there. The refused file may affect every part whose route names a capability profile, on
+either side, and no evidence of such a part, or of a subject it is a member of, is a carry-forward candidate.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from benchhand_core.record.evidence.obligations import required_checks, subject_
 from benchhand_core.record.evidence.view import RecordView, items, mapping, view
 from benchhand_core.record.finding import Finding, pointer
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
-from benchhand_core.record.impact.sides import NoSide, Side, Since
+from benchhand_core.record.impact.sides import NoSide, Side, Since, is_guideline_input
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
 from benchhand_core.record.selection.digest import input_digest
@@ -100,12 +105,15 @@ class Impact:
 
 
 def _evidence(
-    record: RecordView, current: Mapping[str, Mapping[str, str]], since: Since | None
+    record: RecordView,
+    current: Mapping[str, Mapping[str, str]],
+    since: Since | None,
+    unproved: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, tuple[str, ...]], tuple[CarryForward, ...]]:
     """The stale evidence of the current ledger, each entry with its domains or `unrecorded` (FR-020), and the
     current entries of the earlier side's version as carry-forward candidates (FR-021), each on a subject the
-    current side has. The ledger is never a fingerprint input (FR-024); it is only judged against the current
-    fingerprints."""
+    current side has and not among the `unproved` subjects (FR-070). The ledger is never a fingerprint input
+    (FR-024); it is only judged against the current fingerprints."""
     stale: dict[str, tuple[str, ...]] = {}
     carry: list[CarryForward] = []
     for entry in record.evidence:
@@ -116,6 +124,7 @@ def _evidence(
             stale[ident] = domains
         elif (
             key in current
+            and key not in unproved
             and since is not None
             and mapping(entry.get("configuration")).get("version") == since.version
         ):
@@ -195,10 +204,14 @@ def _status(changed: bool, unread: Sequence[Finding]) -> ImpactStatus:
 
 
 def _compared(before: Side, after: Side) -> Impact:
-    """Both sides read. A side whose selection alone did not read (`Side.unread`) leaves the selection not
-    compared and the comparison `incomplete`; every fingerprint, the stale evidence and the carry-forward stand,
-    because no fingerprint domain reads the selection (FR-070)."""
-    old, new = before.fingerprints(), after.fingerprints()
+    """Both sides read. A side whose selection did not read (`Side.unread`) leaves the selection not compared and
+    the comparison `incomplete`; every fingerprint, the stale evidence and the carry-forward stand, because no
+    fingerprint domain reads the selection (FR-070). A refused guideline file leaves the comparison `incomplete`
+    too: `source` is compared without the guideline sets, and no evidence it may affect carries forward."""
+    unread = (*before.unread, *after.unread)
+    guidelines = not any(is_guideline_input(found.path) for found in unread)
+    old, new = before.fingerprints(guidelines=guidelines), after.fingerprints(guidelines=guidelines)
+    unproved = frozenset() if guidelines else before.profile_subjects() | after.profile_subjects()
     differ = fp.changed_domains(old, new)
     changed = {key: domains for key, domains in differ.items() if key in old and key in new}
     additions, removals = tuple(sorted(new.keys() - old.keys())), tuple(sorted(old.keys() - new.keys()))
@@ -206,9 +219,12 @@ def _compared(before: Side, after: Side) -> Impact:
     obligations = [
         fp.SubjectOf(obligation, subject_of(obligation)) for obligation in required_checks(record).obligations
     ]
-    stale_evidence, carry_forward = _evidence(record, new, before.since)
-    unread = (*before.unread, *after.unread)
-    selection = SelectionComparison(compared=False) if unread else _selection(before.record, after.record)
+    current = new if guidelines else after.fingerprints()
+    stale_evidence, carry_forward = _evidence(record, current, before.since, unproved)
+    selection_unread = any(not is_guideline_input(found.path) for found in unread)
+    selection = (
+        SelectionComparison(compared=False) if selection_unread else _selection(before.record, after.record)
+    )
     return Impact(
         _status(bool(changed or additions or removals or selection.changed), unread),
         changed,
@@ -235,13 +251,21 @@ def _decided_parts(record: Record) -> set[str]:
     return {pn for pn in parts if isinstance(pn, str)}
 
 
+def _profile_parts(read: Sequence[Side]) -> tuple[str, ...]:
+    """The parts of the sides that were read whose route names a capability profile."""
+    return tuple(
+        sorted({key for side in read for key in side.profile_subjects() if key in side.record.parts})
+    )
+
+
 def _unread_inputs(
     unread: Iterable[Finding], read: Sequence[Side], unformed: Sequence[NoSide] = ()
 ) -> tuple[UnreadInput, ...]:
     """Each input the findings of an unread side or document name, with the subjects it might affect on the sides
-    that were read: the decision-bearing parts for the selection document, and for any other input every subject,
-    with each part a side that was not formed read (`NoSide.parts`), and the subjects marked unknown when it did
-    not read them all (FR-070)."""
+    that were read: the decision-bearing parts for the selection document; when both sides were read, every part
+    whose route names a capability profile for a guideline file, whether or not its `source` holds a set; and for
+    any other input every subject, with each part a side that was not formed read (`NoSide.parts`), and the
+    subjects marked unknown when it did not read them all (FR-070)."""
     paths = dict.fromkeys(found.path for found in unread if found.path)
     if not paths:
         return ()
@@ -251,17 +275,21 @@ def _unread_inputs(
         parts = {fp.subject_key({"PN": pn}) for side in unformed for pn in side.parts or ()}
         every = sorted(set(decided).union(parts, *(side.fingerprints() for side in read)))
     unknown = any(not side.parts_complete for side in unformed)
-    return tuple(
-        UnreadInput(path, tuple(decided))
-        if path.endswith(_SELECTION_INPUT)
-        else UnreadInput(path, tuple(every), subjects_unknown=unknown)
-        for path in paths
-    )
+
+    def subjects(path: str) -> UnreadInput:
+        if path.endswith(_SELECTION_INPUT):
+            return UnreadInput(path, tuple(decided))
+        if not unformed and is_guideline_input(path):
+            return UnreadInput(path, _profile_parts(read))
+        return UnreadInput(path, tuple(every), subjects_unknown=unknown)
+
+    return tuple(subjects(path) for path in paths)
 
 
 def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
     """A comparison with a side that could not be read: no domain change is proved, the selection is not
-    compared, and the current side's stale evidence and carry-forward stand as computed (FR-070, FR-076)."""
+    compared, and the current side's stale evidence and carry-forward stand as computed (FR-070, FR-076), but for
+    the evidence a refused guideline file may affect, which never carries forward."""
     read = [side for side in (before, after) if isinstance(side, Side)]
     unformed = [side for side in (before, after) if isinstance(side, NoSide)]
     unread = [
@@ -273,7 +301,9 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
     stale_evidence: dict[str, tuple[str, ...]] = {}
     carry_forward: tuple[CarryForward, ...] = ()
     if isinstance(after, Side):
-        stale_evidence, carry_forward = _evidence(view(after.record), after.fingerprints(), since)
+        guideline = any(is_guideline_input(found.path) for found in unread)
+        unproved = after.profile_subjects() if guideline else frozenset()
+        stale_evidence, carry_forward = _evidence(view(after.record), after.fingerprints(), since, unproved)
     return Impact(
         "incomplete",
         {},

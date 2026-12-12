@@ -8,7 +8,10 @@ A side is a sealed version (`since_version`), the current record, or, in process
 Each reads its fingerprints through spec 007's `subject_fingerprints`, never a second set (FR-019). Geometry is
 the sha256 of each part's model source: a sealed version's from its manifest (`version_geometry`), the current
 record's from design/parts/<PN>/model.py (`_current_models`). The current record's `source` takes each file it
-cites as read now, as spec 007's evidence reader does, so a cited file edited alone changes `source`.
+cites as read now, as spec 007's evidence reader does, so a cited file edited alone changes `source`. Its `source`
+also folds in the guideline sets each part's capability profiles resolve through for its materials (FR-029): the
+current record's project sets over the shipped ones, and a sealed version's own copies only. A guideline file that
+is refused leaves the side formed with the loader's finding `unread`, so the comparison is `incomplete` (FR-070).
 
 Reading a side writes nothing (FR-030) and never raises. When no side can be formed, `NoSide` names why: a broken
 assembly inventory gives its findings and is never fingerprinted as if it were valid (FR-031), and an input that
@@ -33,6 +36,9 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.digest import MANIFEST
+from benchhand_core.record.evidence.guideline_files import Layer, ShippedGuidelines
+from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
+from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import (
     MISSING,
@@ -43,7 +49,8 @@ from benchhand_core.record.evidence.reader import (
     sealed_manifest,
     version_geometry,
 )
-from benchhand_core.record.evidence.view import view
+from benchhand_core.record.evidence.source import UNLISTED, FileSource, WorkingTree
+from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules import nesting
@@ -54,6 +61,7 @@ from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, le
 
 VERSION_UNKNOWN = "impact.version_unknown"
 UNREADABLE = "record.unreadable"
+GUIDELINE_REFUSED = "intent.guideline"
 # The snapshot inputs `read_snapshot` leaves out when they are absent: a part.yaml and a manufacturing document.
 _OPTIONAL_INPUT = re.compile(
     rf"parts/[^/]+/part\.yaml|manufacturing/(?:{'|'.join(SNAPSHOT_MANUFACTURING)})\.yaml"
@@ -76,8 +84,10 @@ class Side:
     """One record state: the record, its valid assembly inventory and its geometry (PN -> model source sha256).
     `since` is set for a sealed version only. `files` holds each cited file of the current record as read now,
     which its `source` fingerprints take (spec 007 `with_cited_files`); None for a sealed version, whose `source`
-    is the sha256 its record names, and for an in-process record. `unread` names each document of the side that
-    did not read and that no fingerprint reads, the selection document only (FR-070)."""
+    is the sha256 its record names, and for an in-process record. `guidelines` holds the guideline sets the side
+    resolves, whose digests its `source` fingerprints take; None for an in-process record, which has no project
+    folder. `unread` names each document of the side that did not read and that the comparison does not prove:
+    the selection document, which no fingerprint reads, and a refused guideline file (FR-070)."""
 
     record: Record
     inventory: Inventory
@@ -85,13 +95,26 @@ class Side:
     since: Since | None = None
     files: Mapping[str, FileState] | None = None
     unread: tuple[Finding, ...] = ()
+    guidelines: GuidelineCatalog | None = None
 
-    def fingerprints(self) -> dict[str, dict[str, str]]:
-        """Spec 007's fingerprints of every subject of this side, per dependency domain."""
+    def record_view(self, *, guidelines: bool = True) -> RecordView:
+        """The record as the fingerprints read it: with its guideline digests (unless `guidelines` is False) and
+        its cited files as read now."""
         record = view(self.record)
+        if guidelines and self.guidelines is not None:
+            record = with_guideline_digests(record, self.guidelines)
         if self.files is not None:
             record = fp.with_cited_files(record, self.files)
-        return fp.subject_fingerprints(record, self.inventory, self.geometry)
+        return record
+
+    def fingerprints(self, *, guidelines: bool = True) -> dict[str, dict[str, str]]:
+        """Spec 007's fingerprints of every subject of this side, per dependency domain. With `guidelines` False,
+        `source` leaves the guideline sets out, so a change it shows is never one of a guideline set."""
+        return fp.subject_fingerprints(self.record_view(guidelines=guidelines), self.inventory, self.geometry)
+
+    def profile_subjects(self) -> frozenset[str]:
+        """The subjects a guideline set may reach on this side (spec 007 `profile_subjects`)."""
+        return fp.profile_subjects(self.record_view(guidelines=False), self.inventory, self.geometry)
 
     def located(self, found: Finding) -> Finding:
         """`found`, a finding on a document of this side's record, with its path where that document lies: under
@@ -143,6 +166,59 @@ def record_side(record: Record, geometry: Mapping[str, str | None]) -> Side | No
 
 _PARTS = f"{documents.DESIGN}/parts"
 _SELECTION = documents.manufacturing("selection").path
+# The path components of the record roots: the current record's design/ and the record/ folder of a sealed version.
+_CURRENT_ROOT = PurePosixPath(documents.DESIGN).parts
+_SEALED_VERSIONS = PurePosixPath(SEALED_ROOT, "versions").parts
+# The guideline folder's path components under a record root.
+_GUIDELINE_INPUT = PurePosixPath(documents.GUIDELINES_DIR).relative_to(documents.DESIGN).parts
+
+
+def record_input(path: str) -> tuple[str, ...] | None:
+    """The path components of `path` under the current record's root or a sealed version's record folder, or
+    None when it lies under neither. A path with an empty, `.` or `..` component, or whose version component is
+    no version label, lies under neither (fail closed)."""
+    parts = tuple(path.split("/"))
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    if parts[: len(_CURRENT_ROOT)] == _CURRENT_ROOT:
+        return parts[len(_CURRENT_ROOT) :]
+    versions = len(_SEALED_VERSIONS)
+    if (
+        parts[:versions] == _SEALED_VERSIONS
+        and parts[versions + 1 : versions + 2] == ("record",)
+        and is_version_label(parts[versions])
+    ):
+        return parts[versions + 2 :]
+    return None
+
+
+def is_guideline_input(path: str | None) -> bool:
+    """Whether `path` is the guideline folder of the current record or of a sealed version, or lies in it."""
+    found = record_input(path or "")
+    return found is not None and found[: len(_GUIDELINE_INPUT)] == _GUIDELINE_INPUT
+
+
+def _guideline_findings(catalog: GuidelineCatalog) -> tuple[Finding, ...]:
+    """The loader's finding on each guideline file discovery refused, and on each guideline folder that exists and
+    does not list, as spec 007's assessment gives them: a refused set resolves to nothing (FR-059, FR-070)."""
+    refused = (
+        error(GUIDELINE_REFUSED, found.path, f"{found.path} is refused: {'; '.join(found.problems)}")
+        for found in catalog.refused
+    )
+    unlisted = (error(GUIDELINE_REFUSED, path, f"{path} is refused: {UNLISTED}") for path in catalog.unlisted)
+    return (*refused, *unlisted)
+
+
+def _with_guidelines(
+    side: Side, source: FileSource, folder: str, *, copies: bool, shipped: ShippedGuidelines | None = None
+) -> Side:
+    """`side` with the guideline sets of the folder `folder` of `source` over the `shipped` ones, and the loader's
+    finding on each refused one among its unread documents, unless a finding on that path is there already."""
+    layers: list[Layer | ShippedGuidelines] = [Layer(Path(folder), folder, copies=copies, tree=source)]
+    catalog = discover_guidelines([*layers, *([shipped] if shipped is not None else [])])
+    named = {found.path for found in side.unread}
+    refused = tuple(found for found in _guideline_findings(catalog) if found.path not in named)
+    return replace(side, guidelines=catalog, unread=(*side.unread, *refused))
 
 
 def _current_models(root: Path) -> dict[str, FileState]:
@@ -180,9 +256,16 @@ def _current_geometry(root: Path) -> dict[str, str | None] | NoSide:
     return {PurePosixPath(rel).parent.name: state.sha256 for rel, state in models.items()}
 
 
-def current_side(root: Path, record: Record) -> Side | NoSide:
-    """`record`, the current record of the project at `root`, with the geometry of its model sources and the
-    state of each file it cites now."""
+def current_side(
+    root: Path,
+    record: Record,
+    *,
+    shipped_guidelines: ShippedGuidelines | None = None,
+    unread: tuple[Finding, ...] = (),
+) -> Side | NoSide:
+    """`record`, the current record of the project at `root`, with the geometry of its model sources, the state
+    of each file it cites now and the guideline sets of its guideline folder over `shipped_guidelines` (None
+    reads the project's sets only). `unread` names the documents its read left out (`current_read_side`)."""
     geometry = _current_geometry(root)
     if isinstance(geometry, NoSide):
         return geometry
@@ -190,7 +273,10 @@ def current_side(root: Path, record: Record) -> Side | NoSide:
     if isinstance(found, NoSide):
         return found
     cited = (f"{documents.DESIGN}/{rel}" for rel in fp.record_artifacts(view(record)))
-    return replace(found, files={path: file_state(root, path) for path in cited})
+    found = replace(found, files={path: file_state(root, path) for path in cited}, unread=unread)
+    return _with_guidelines(
+        found, WorkingTree(root), documents.GUIDELINES_DIR, copies=False, shipped=shipped_guidelines
+    )
 
 
 def _read_parts(read: RecordRead, findings: Iterable[Finding]) -> dict[str, Any]:
@@ -202,17 +288,27 @@ def _read_parts(read: RecordRead, findings: Iterable[Finding]) -> dict[str, Any]
     return {"parts": tuple(sorted(read.parts)), "parts_complete": not short}
 
 
-def current_read_side(root: Path, read: RecordRead) -> Side | NoSide:
-    """The current record of the project at `root` as `read_record` read it. When the selection document alone
-    did not read, the side is formed from the rest and names it `unread`: no fingerprint domain reads the
-    selection, so only the selection is not compared (FR-070). Any other error gives no side, and a side that then
-    fails to form still names the selection among its findings. No side keeps the part numbers that read."""
+def _leaves_a_side(path: str | None) -> bool:
+    """Whether the side still forms when the document at `path` does not read: the selection, which no
+    fingerprint reads, or a guideline file, which only the `source` domain reads and which the comparison then
+    does not prove (FR-070)."""
+    return path == _SELECTION or is_guideline_input(path)
+
+
+def current_read_side(
+    root: Path, read: RecordRead, *, shipped_guidelines: ShippedGuidelines | None = None
+) -> Side | NoSide:
+    """The current record of the project at `root` as `read_record` read it. When only the selection document or
+    guideline files did not read, the side is formed from the rest and names them `unread`, with the loader's
+    finding on each (FR-070). Any other error gives no side, and a side that then fails to form still names them
+    among its findings. No side keeps the part numbers that read."""
     findings = tuple(found for failure in read.errors for found in failure.findings())
-    if any(found.path != _SELECTION for found in findings):
+    if not all(_leaves_a_side(found.path) for found in findings):
         return NoSide(findings, **_read_parts(read, findings))
-    found = current_side(root, replace(read, errors=[]).record())
+    record = replace(read, errors=[]).record()
+    found = current_side(root, record, shipped_guidelines=shipped_guidelines, unread=findings)
     if isinstance(found, Side):
-        return replace(found, unread=findings)
+        return found
     return replace(found, findings=(*findings, *found.findings), **_read_parts(read, findings))
 
 
@@ -266,7 +362,24 @@ def _unloaded(snapshot: str, manifest: Mapping[str, Any], record: Record) -> lis
     ]
 
 
-def _snapshot_side(tree: LegacyTree, current: Record, version: str) -> Side | NoSide:
+def _lost_guidelines(tree: LegacyTree, sealed: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
+    """A `record.missing` finding for each guideline copy the manifest of the sealed version at `sealed` lists
+    that its snapshot lacks: the copy is unread, never an empty folder, so the comparison proves no `source`
+    change (FR-070)."""
+    folder = PurePosixPath("record", *_GUIDELINE_INPUT)
+    listed = sorted(key for key in manifest.get("files") or {} if PurePosixPath(key).parent == folder)
+    return tuple(
+        error(
+            "record.missing",
+            path,
+            f"the version's manifest lists {key.removeprefix('record/')}, which is missing",
+        )
+        for key in listed
+        if is_guideline_input(path := f"{sealed}/{key}") and tree.kind(path) is None
+    )
+
+
+def _snapshot_side(root: Path, tree: LegacyTree, current: Record, version: str) -> Side | NoSide:
     sealed = f"{SEALED_ROOT}/versions/{version}"
     snapshot = f"{sealed}/record"
     if tree.kind(f"{sealed}/{MANIFEST}") != "file":
@@ -283,10 +396,14 @@ def _snapshot_side(tree: LegacyTree, current: Record, version: str) -> Side | No
     if unloaded:
         return NoSide(tuple(unloaded), since=since)
     found = _side(record, version_geometry(manifest.data), since)
-    return _in_snapshot(snapshot, found.findings, since) if isinstance(found, NoSide) else found
+    if isinstance(found, NoSide):
+        return _in_snapshot(snapshot, found.findings, since)
+    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, manifest.data)))
+    folder = f"{snapshot}/{PurePosixPath(*_GUIDELINE_INPUT)}"
+    return _with_guidelines(found, WorkingTree(root, tree), folder, copies=True)
 
 
-def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Side | NoSide:
+def _version_side(root: Path, tree: LegacyTree | None, current: Record, version: str) -> Side | NoSide:
     if tree is None:
         return _version_unknown(version)
     if tree.unopened is not None:
@@ -294,7 +411,7 @@ def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Sid
         return NoSide((error(UNREADABLE, SEALED_ROOT, message),))
     sealed = f"{SEALED_ROOT}/versions/{version}"
     try:
-        return _snapshot_side(tree, current, version)
+        return _snapshot_side(root, tree, current, version)
     except RecordError as failure:
         return NoSide(tuple(failure.findings()))
     except LegacyPathRefusedError as refused:
@@ -306,7 +423,8 @@ def _version_side(tree: LegacyTree | None, current: Record, version: str) -> Sid
 
 def version_side(root: Path, current: Record, version: str, *, legacy_record: bool = False) -> Side | NoSide:
     """Sealed `version` of the project at `root`, whose current record is `current`: the record snapshot it was
-    built from, with the current ledgers and decisions, and the geometry its manifest names. The sealed history
+    built from, with the current ledgers and decisions, the geometry its manifest names and the guideline copies
+    its snapshot holds. The sealed history
     lies under hw/ and is read only with `legacy_record`; with it off, every version is unknown. A `version`
     that is no version label is unknown, and nothing is opened for it.
 
@@ -315,4 +433,4 @@ def version_side(root: Path, current: Record, version: str, *, legacy_record: bo
     if not is_version_label(version):
         return _not_a_label(version)
     with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
-        return _version_side(tree, current, version)
+        return _version_side(root, tree, current, version)

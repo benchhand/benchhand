@@ -276,10 +276,11 @@ def applicable_digests(catalog: GuidelineCatalog, context: Context) -> dict[str,
 
 
 def record_digests(record: RecordView, catalog: GuidelineCatalog) -> dict[str, dict[str, dict[str, str]]]:
-    """Capability profile id -> material profile name -> applicable digests; a record without materials has
-    the one name "", and a profile no set resolves through is left out (guidelines.py:537)."""
+    """Capability profile id -> material profile name -> applicable digests, and the empty name "" -> the
+    digests of an unknown material, which every material-scoped set can apply to, scoped to a material the
+    record lacks or not (FR-029); a profile no set resolves through is left out (guidelines.py:537)."""
     found: dict[str, dict[str, dict[str, str]]] = {}
-    materials: dict[str, JsonMap | None] = dict(record.materials) or {"": None}
+    materials: dict[str, JsonMap | None] = {**record.materials, "": None}
     for ident, profile in sorted(record.capabilities.items()):
         by_material = {
             name: applicable_digests(catalog, context_for(profile, material))
@@ -292,7 +293,7 @@ def record_digests(record: RecordView, catalog: GuidelineCatalog) -> dict[str, d
 
 def digests_for(by_material: Mapping[str, Mapping[str, str]] | None, names: Sequence[str]) -> dict[str, str]:
     """The union of the material profiles' entries; a part naming none, or one the record lacks, takes every
-    entry: it goes stale more often, never less (guidelines.py:551)."""
+    entry, the unknown material's "" included: it goes stale more often, never less (guidelines.py:551)."""
     pool = by_material or {}
     chosen = list(names) if names and all(name in pool for name in names) else list(pool)
     return dict(sorted({ref: sha for name in chosen for ref, sha in pool[name].items()}.items()))
