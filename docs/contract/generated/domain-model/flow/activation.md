@@ -202,6 +202,7 @@ The concept selection: decision is that of the manufacturing-selection record (r
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `decision` | `Presence` | yes |  |
+| `current` | `boolean` | no | A late fact (FR-060): whether the confirmed selection is current, read through FactReader.selection_current() from spec 013's currency fact (spec 013, FR-044 and FR-074). True when the recorded assessment's digest equals the digest of the current selection inputs. Absent when no assessment is recorded or the current digest can't be computed, and until its producer lands: an absent fact is unavailable, so a rule guards it with has(record.selection.current) and fails closed |
 
 ### `ConceptFacts`
 
