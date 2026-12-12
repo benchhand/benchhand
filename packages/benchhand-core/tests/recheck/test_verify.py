@@ -197,6 +197,21 @@ def test_a_stamp_that_matches_the_staged_record_passes(project: Path) -> None:
     }
 
 
+def test_a_stamp_bound_to_one_transition_is_stale_for_a_decision_with_another(project: Path) -> None:
+    """FR-032: the stamp binds the transition of DR-001, parts to detail. A stamp bound to another one is stale
+    for that decision, though no record file changed."""
+    _stamped(project)
+    _rewrite_stamp(project, transition={"from": "layout", "to": "parts"})
+    _commit(project)
+
+    for mode in (STAGED, COMMITTED):
+        verdict = _verdict(project, mode)
+        assert (verdict.status.value, _codes(verdict), verdict.changed_inputs) == ("fail", [STAMP_STALE], [])
+        assert verdict.findings[0].message == (
+            "the recheck stamp binds another transition than decision DR-001 states"
+        )
+
+
 def test_a_stamp_made_before_midnight_verifies_after_it(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -945,6 +960,10 @@ def _with(field: str, value: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
         pytest.param(_with("stage", "nowhere"), id="an unknown stage"),
         pytest.param(_with("decision", 3), id="a decision that isn't an id"),
         pytest.param(_with("transition", {"from": "layout"}), id="a transition with no end"),
+        pytest.param(
+            lambda wire: {name: value for name, value in wire.items() if name != "transition"},
+            id="no transition",
+        ),
         pytest.param(
             _with("manifest", {"../x": {"blob": "a" * 40, "sha256": "b" * 64}}), id="a manifest path outside"
         ),

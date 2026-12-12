@@ -16,7 +16,7 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| recheck-stamp | composition via `transition` | recheck-stamp.transition | 0..1 |
+| recheck-stamp | composition via `transition` | recheck-stamp.transition | 1 |
 | recheck-stamp | composition via `manifest` | manifest_entry | 0..* |
 
 ## Types
@@ -28,7 +28,7 @@ Relationships in diagram 1:
 | `stage` | `stage` | yes | The stage the stamp was made at |
 | `gate` | `gate_id` | yes | The gate that approved the stage |
 | `decision` | `decision` | yes | The gate decision the stamp binds to |
-| `transition` | `object` | no | The transition the gate decision states, copied from it |
+| `transition` | `object` | yes | The transition the gate decision states, copied from it |
 | `version` | `version` | yes | The built version the evidence judged |
 | `manifest_sha256` | `sha256` | yes | The version digest: the sha256 of the raw bytes of the version's manifest.json |
 | `manifest` | `manifest_entry by key` | yes | Each tracked record file of the stamped snapshot, by project-relative path |
