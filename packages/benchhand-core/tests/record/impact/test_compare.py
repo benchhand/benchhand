@@ -1080,13 +1080,17 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
     part(
         lamp_arm,
         "LMP-0011",
-        lambda data: data.update(bought_geometry={"step": {"artifact": STEP_ARTIFACT, "sha256": digest}}),
+        lambda data: data.update(
+            bought_geometry={"step": {"origin": "supplier", "artifact": STEP_ARTIFACT, "sha256": digest}}
+        ),
     )
     side = read_side(lamp_arm)
     subject = {"assembly_operation": "press_head_pin"}
     write_ledger(
         lamp_arm,
-        ledger_entry(side, "EV-001", "assembly.access@op:press_head_pin", subject, level="geometrically_manufacturable")
+        ledger_entry(
+            side, "EV-001", "assembly.access@op:press_head_pin", subject, level="geometrically_manufacturable"
+        )
         | {"fingerprints": dict(side.access_fingerprints()["op:press_head_pin"])},
         ledger_entry(side, "EV-002", "assembly.order@op:press_head_pin", subject, level="process_planned"),
     )
