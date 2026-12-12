@@ -27,8 +27,15 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, PRODUCT, edit, with_mount
-from .conftest import WritePacket, build, sha256
-from .test_evidence import current_fingerprints, expected, ledger_entry, packet, write_ledger
+from .conftest import WritePacket, build, sha256, write_yaml
+from .test_evidence import (
+    current_fingerprints,
+    expected,
+    ledger_entry,
+    packet,
+    write_ledger,
+    write_policy,
+)
 
 IF_ID = "IF-900"
 # The five families an existing part's rows are decided in, written out so that dropping one from production
@@ -42,6 +49,7 @@ FAMILIES = (
 )
 ROWS = [f"{family}@{MOUNT}" for family in FAMILIES]
 FIT = f"interface.fit@{IF_ID}"
+POLICY = f"policy.cad_valid@{MOUNT}"
 SEAT = "seat_mount"
 DIMENSIONS_SOURCE = f"parts/{MOUNT}/sources/desk-datasheet.txt"
 # The geometry and source digests of two parts without `existing`, as main 93a6ec61 computed them over the
@@ -169,7 +177,10 @@ def test_a_ledger_pass_cannot_override_a_record_decided_row(lamp_arm: Path) -> N
 
 def decided_entry(root: Path, **extra: Any) -> dict[str, Any]:
     """A schema-valid ledger pass naming the existing part's `existing.purchase` row."""
-    sha = mounted(root)
+    return decided_row(root, mounted(root), **extra)
+
+
+def decided_row(root: Path, sha: str, **extra: Any) -> dict[str, Any]:
     subject = {"PN": MOUNT}
     return ledger_entry(
         root,
@@ -182,6 +193,60 @@ def decided_entry(root: Path, **extra: Any) -> dict[str, Any]:
         fingerprints=current_fingerprints(root, subject),
         **extra,
     )
+
+
+# A critical producer finding failing the mount's interface fit (common.tsp `finding`).
+OPEN_FIT = {
+    "id": "fit_open",
+    "code": "interface.fit",
+    "obligation": FIT,
+    "subject": {"interface": IF_ID},
+    "severity": "critical",
+    "outcome": "fail",
+    "measured": {"text": "TST"},
+    "criterion": {"status": "unknown", "reason": "TST"},
+    "method": {"name": "TST"},
+    "uncertainty": "TST",
+    "consequence": "TST",
+    "remedy": "TST",
+    "recheck": {"families": ["interface.fit"], "earliest_stage": "parts"},
+}
+
+
+@pytest.mark.parametrize(
+    ("ledger", "still_open"),
+    [
+        (("decided", "readback"), ["fit_open"]),
+        (("readback", "decided"), ["fit_open"]),
+        (("readback",), []),
+    ],
+)
+def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
+    lamp_arm: Path, write_packet: WritePacket, ledger: tuple[str, ...], still_open: list[str]
+) -> None:
+    """006 FR-059 (review r1 of ac3dd31e, P1): EV-901 names a record-decided row and, in another row, passes
+    cad.readback. A resolved disposition citing EV-901 as replacement evidence leaves the critical finding open
+    in either row order, and the readback row keeps its own credit. With the readback row alone, the same
+    disposition resolves the finding."""
+    sha = mounted(lamp_arm)
+    bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
+    rows = {"decided": decided_row(lamp_arm, sha), "readback": ledger_entry(lamp_arm, sha, id="EV-901")}
+    write_ledger(lamp_arm, *(rows[name] for name in ledger))
+    disposition = {
+        "finding": "fit_open",
+        "producer": {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "status": "resolved",
+        "reason": "TST",
+        "replacement_evidence": ["EV-901"],
+    }
+    write_yaml(lamp_arm / "design/manufacturing/findings.yaml", {"dispositions": [disposition]})
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+    assert [item["finding"] for item in result["critical"]] == still_open
+    readback = {s["obligation"]["id"]: s for s in result["statuses"]}["cad.readback@LMP-0001"]
+    assert readback["result"] == "pass"
+    assert readback["sources"] == ["EV-901"]
 
 
 def assessed_state(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Any]:
@@ -339,9 +404,18 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     """Ported from #333's ExistingEquipmentStaleness.test_a_changed_range_stales_cad_and_interface_evidence_and_no_
     purchase_check (test_impact.py, 2ef059f8). US1 scenario 6: the range joins the part's geometry, so evidence of
     the interface it mounts through is stale, and the five rows, purchase among them, never are."""
-    version_sha = mounted(lamp_arm)
+    mounted(lamp_arm)
+    # the part's own geometry-domain evidence: a ledger pass of its cad_valid policy row (review r1, P1)
+    version_sha = write_policy(lamp_arm, {"PN": MOUNT})
     sealed_fit(lamp_arm, version_sha, write_packet)
-    assert assessed(lamp_arm)[FIT]["result"] == "pass"
+    subject = {"PN": MOUNT}
+    configuration = {"version": "v1", "manifest_sha256": version_sha}
+    entry = ledger_entry(
+        lamp_arm, version_sha, id="EV-902", obligation=POLICY, subject=subject, configuration=configuration
+    )
+    write_ledger(lamp_arm, {**entry, "fingerprints": current_fingerprints(lamp_arm, subject)})
+    found = assessed(lamp_arm)
+    assert (found[FIT]["result"], found[POLICY]["result"]) == ("pass", "pass")
     before = fingerprints(lamp_arm)
     change_range(lamp_arm)
     changed = fp.changed_domains(before, fingerprints(lamp_arm))
@@ -350,14 +424,12 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     found = assessed(lamp_arm)
     assert found[FIT]["result"] == "stale"
     assert "geometry" in found[FIT]["reasons"][0]
+    assert found[POLICY]["result"] == "stale"
+    assert found[POLICY]["reasons"][0] == "EV-902 relied on geometry that changed"
     assert [found[row]["result"] for row in ROWS] == ["not_applicable"] * 5
     assert not [row for row in ROWS if "changed since" in " ".join(found[row]["reasons"])]
-    # the part's own geometry-domain evidence is stale, and none of its record-decided rows is
-    entry = {"obligation": f"cad.valid@{MOUNT}", "fingerprints": {"geometry": before[MOUNT]["geometry"]}}
-    assert fp.evidence_staleness(entry, before[MOUNT]) == ()
-    assert fp.evidence_staleness(entry, fingerprints(lamp_arm)[MOUNT]) == ("geometry",)
-    expected = required_checks(view(load_record(lamp_arm))).obligations
-    stale = fp.stale_obligations([fp.SubjectOf(o, subject_of(o)) for o in expected], changed)
+    obligations = required_checks(view(load_record(lamp_arm))).obligations
+    stale = fp.stale_obligations([fp.SubjectOf(o, subject_of(o)) for o in obligations], changed)
     assert FIT in stale
     assert not set(ROWS) & set(stale)
 

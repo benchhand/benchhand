@@ -17,7 +17,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-wheel contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -177,6 +177,11 @@ test-shards-complete splits:
 test-durations:
     uv run pytest -n auto --store-durations --clean-durations --durations-path tests/.test_durations
     echo >> tests/.test_durations
+
+# The fuzz targets of the release eval (spec 017) at HYPOTHESIS_PROFILE, `ci` by default: serially, without
+# pytest-xdist, so the corpus replay item runs before any generation. The other test recipes leave them out.
+test-fuzz:
+    uv run pytest -p no:xdist -m fuzz tests/fuzz
 
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:

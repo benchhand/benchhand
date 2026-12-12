@@ -7,28 +7,56 @@ hypothesis profiles and loads the one ``HYPOTHESIS_PROFILE`` names, ``ci`` by de
 cells' budgets with the session's ``fuzz_budget`` (FR-028). With ``BENCHHAND_EVAL_INSTALLED=1`` the installed-build
 guard clears ``PYTHONPATH`` and ``VIRTUAL_ENV`` and fails the session when a ``benchhand*`` module loads from
 outside the candidate environment's ``site-packages`` (FR-002, research R3). The fields O6 drops are read once at
-start-up (research R6)."""
+start-up (research R6).
+
+It also gives the targets their round folder, the run's seed, the debug-entry worker and the seeded fixture
+project: the reference lamp-arm record converted to the current layout, as the record tests convert it, in a git
+repository with one commit, which ``recheck.verify`` reads. A tool schema that ``hypothesis-jsonschema`` can't
+resolve gets ``fallback_strategy``, built from the same schema (research R1)."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
+import secrets
+import shutil
+import subprocess
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import settings
+from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
+from release_eval.fuzz import MEMORY_CAP_BYTES, ROUND_DIR_VARIABLE, DebugWorker, schema_examples
 from release_eval.guard import installed_run_failure
 from release_eval.oracles import volatile_fields
+from release_eval.runner import ChildLimits, Lane, Placement
 
 register_profiles(settings)
-load_profile(settings, os.environ)
+PROFILE = load_profile(settings, os.environ)
 
 VOLATILE_FIELDS = volatile_fields()
+CHECKOUT = Path(__file__).resolve().parents[2]
+LAMP_ARM_HW = CHECKOUT / "reference" / "examples" / "lamp-arm" / "hw"
+RECORD_SUPPORT = CHECKOUT / "packages" / "benchhand-core" / "tests" / "record_support.py"
+GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 
 
 def pytest_configure(config: pytest.Config) -> None:
     failure = installed_run_failure(os.environ)
     if failure is not None:
         raise pytest.UsageError(failure)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def serial_run(request: pytest.FixtureRequest) -> None:
+    """The fuzz targets run serially, so the corpus replay item runs before any generation (lead ruling on
+    bhn-ma9cz): in a pytest-xdist worker session every fuzz item fails at once. The session itself is asked, not
+    the environment, which a child pytest inherits from its worker."""
+    if hasattr(request.config, "workerinput"):
+        pytest.fail("the fuzz targets run serially: run them with -p no:xdist, as `just test-fuzz` does")
 
 
 @pytest.fixture(scope="session")
@@ -42,3 +70,73 @@ def o6_volatile_fields() -> dict[str, frozenset[str]]:
     """The result locations O6 drops per tool, as JSON pointers, read once at start-up: a pointer missing from
     the published schemas fails the session (research R6)."""
     return VOLATILE_FIELDS
+
+
+@pytest.fixture(scope="session")
+def fuzz_seed() -> int:
+    """The run's seed, which each reproducer records: fixed under ``ci``, random under ``nightly`` and
+    ``round``."""
+    return 0 if PROFILE == "ci" else secrets.randbits(32)
+
+
+@pytest.fixture(scope="session")
+def round_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The round's scratch folder that the runner names, else one of this session (FR-005, FR-030)."""
+    named = os.environ.get(ROUND_DIR_VARIABLE)
+    if named:
+        Path(named).mkdir(parents=True, exist_ok=True)
+        return Path(named)
+    return tmp_path_factory.mktemp("round")
+
+
+def fallback_strategy(schema: Mapping[str, Any]) -> st.SearchStrategy[Any] | None:
+    """The strategy of a tool schema ``hypothesis-jsonschema`` can't resolve: the schema's own examples (research
+    R1)."""
+    return schema_examples(schema)
+
+
+def _convert(source_hw: Path, root: Path) -> None:
+    spec = importlib.util.spec_from_file_location("record_support", RECORD_SUPPORT)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"{RECORD_SUPPORT} can't be loaded")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.convert(source_hw, root)
+
+
+@pytest.fixture(scope="session")
+def seed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The legal seeded fixture project of every F1 tool and F2 record kind: the lamp-arm record under
+    ``design/``, committed in its own git repository."""
+    if not LAMP_ARM_HW.is_dir() or not RECORD_SUPPORT.is_file() or shutil.which("git") is None:
+        pytest.fail("the seeded project needs the checkout's reference lamp-arm record and git")
+    root = tmp_path_factory.mktemp("seed") / "lamp-arm"
+    root.mkdir()
+    _convert(LAMP_ARM_HW, root)
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    for argv in (["init", "-q"], ["add", "-A"], [*GIT_IDENTITY, "commit", "-q", "-m", "seed"]):
+        subprocess.run(["git", *argv], cwd=root, env=environment, check=True, capture_output=True)
+    return root
+
+
+@pytest.fixture(scope="session")
+def scratch_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The scratch root every child of this session runs in."""
+    return tmp_path_factory.mktemp("scratch").resolve()
+
+
+@pytest.fixture(scope="session")
+def lane() -> Lane:
+    return Lane()
+
+
+@pytest.fixture(scope="session")
+def debug_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
+    """The debug-entry worker of this session, with a user configuration folder of its own in scratch."""
+    user_config = scratch_root / "user-config"
+    user_config.mkdir(exist_ok=True)
+    worker = DebugWorker(
+        lane, Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES), user_config
+    )
+    yield worker
+    worker.close()

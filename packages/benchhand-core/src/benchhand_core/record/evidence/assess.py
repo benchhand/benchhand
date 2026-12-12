@@ -100,6 +100,8 @@ class _State:
     findings: list[Finding] = field(default_factory=list)
     waivers: dict[str, JsonMap] = field(default_factory=dict)
     entry_results: dict[str, str] = field(default_factory=dict)
+    # evidence ids with a row the record decides (FR-059): never replacement evidence, whatever other rows share it
+    decided_ids: set[str] = field(default_factory=set)
     untargeted: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     critical: list[dict[str, Any]] = field(default_factory=list)
     accepted: list[Packet] = field(default_factory=list)
@@ -236,6 +238,8 @@ def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
         _finding(code, "warning", EVIDENCE, _REFUSED_MESSAGES[code], pointer=pointer, subject=ident)
     )
     state.entry_results[ident] = "unknown"
+    if code == "evidence.record_decided":
+        state.decided_ids.add(ident)
 
 
 def _unread_inputs(state: _State) -> None:
@@ -301,7 +305,9 @@ def _dispose(
     if status == "resolved":
         replacements = items(disposition.get("replacement_evidence"))
         if replacements:
-            return all(state.entry_results.get(e) == "pass" for e in replacements)
+            return all(
+                e not in state.decided_ids and state.entry_results.get(e) == "pass" for e in replacements
+            )
         return state.record.approves(disposition.get("decision"))
     if status != "accepted_waiver":
         return False
