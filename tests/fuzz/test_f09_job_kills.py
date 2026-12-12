@@ -130,15 +130,19 @@ def test_a_child_kill_checks_the_kept_processes_before_the_host_is_cleaned_up(
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
-    steps: list[str] = []
-    check, close = job_fuzz.still_running, JobHost.close
-    monkeypatch.setattr(job_fuzz, "still_running", lambda kept: steps.append("check") or check(kept))
-    monkeypatch.setattr(JobHost, "close", lambda host: steps.append("close") or close(host))
+    result = CycleResult(Checkpoint.child_running, KillTarget.child, "escape")
+    orphans_when_closed: list[list[int]] = []
+    close = JobHost.close
 
-    result = cycle(job_place, project, KillTarget.child, Checkpoint.child_running, "escape")
+    def closing(host: JobHost) -> None:
+        orphans_when_closed.append(list(result.orphans))
+        close(host)
 
-    assert steps.index("check") < steps.index("close")
-    assert len(result.orphans) == 1
+    monkeypatch.setattr(JobHost, "close", closing)
+
+    run_cycle(job_place, project, tmp_path / "markers", result)
+
+    assert len(orphans_when_closed[0]) == 1
     assert cycle_state(result, "failed").detail.startswith("orphaned process: ")
 
 
