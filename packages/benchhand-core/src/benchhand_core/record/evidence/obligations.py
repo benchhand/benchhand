@@ -586,6 +586,15 @@ def _assembly_checks(record: RecordView, add: Add) -> None:
                 "detail",
                 f"{basis}: engagement, edge distance, retention, torque and host suitability",
             )
+        elif operation.get("kind") == "place":
+            # Spec 006 FR-020, not in the 412b5d9 prototype: a place's joint is the record's to decide.
+            add(
+                "assembly.joint",
+                subject,
+                "process_planned",
+                "detail",
+                f"{basis}: what retains the placed part",
+            )
     add(
         "assembly.order",
         {"product": True},

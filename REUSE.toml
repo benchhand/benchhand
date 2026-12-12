@@ -32,6 +32,7 @@ path = [
   "**/*.celpolicy",
   "**/.gitignore",
   "**/.python-version",
+  ".hypothesis/**",
   "tests/.test_durations",
   "NOTICE",
   "ui/**/pnpm-lock.yaml",

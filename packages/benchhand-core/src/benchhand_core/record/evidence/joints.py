@@ -279,9 +279,22 @@ def _findings(op: JsonMap, record: RecordView, part_of: PartOf) -> list[JointFin
     return found
 
 
-def joint_results(record: RecordView, part_of: PartOf) -> dict[str, JointResult]:
-    """assembly.joint obligation id -> its result for every joining operation. AssemblyTooLargeError,
-    before any step is read, for a record past the size budget (FR-055)."""
+COVERAGE_TEXT = "the joint's retaining place steps hold the part"
+
+
+def _covering(held: tuple[str, ...]) -> tuple[JointFinding, ...]:
+    """One `joint.coverage` finding per part the joint's retaining `place` steps hold (FR-020). The text is
+    fixed; the part number is the subject."""
+    return tuple(JointFinding("covers", "joint.coverage", COVERAGE_TEXT, pn) for pn in held)
+
+
+def joint_results(
+    record: RecordView, part_of: PartOf, held: Mapping[str, tuple[str, ...]] | None = None
+) -> dict[str, JointResult]:
+    """assembly.joint obligation id -> its result for every joining operation. `held` maps a retaining step
+    id to the part numbers its place steps hold (`record_decided.held_parts`); each becomes a `joint.coverage`
+    finding and the reason says the joint holds a part. AssemblyTooLargeError, before any step is read, for a
+    record past the size budget (FR-055)."""
     refuse_too_large(record.assembly)
     results = {}
     for op in items(record.operations):
@@ -292,5 +305,9 @@ def joint_results(record: RecordView, part_of: PartOf) -> dict[str, JointResult]
         outcome = "fail" if "fail" in outcomes else "unknown" if "unknown" in outcomes else "pass"
         deciding = tuple(f for f in found if f.outcome == outcome)
         reason = "; ".join(f.text for f in deciding) or JOINT_METHOD
-        results[f"assembly.joint@op:{op.get('id')}"] = JointResult(outcome, reason, deciding)
+        ident = str(op.get("id"))
+        covers = _covering((held or {}).get(ident, ()))
+        if covers:
+            reason = f"{reason}; coverage: {COVERAGE_TEXT}"
+        results[f"assembly.joint@op:{ident}"] = JointResult(outcome, reason, (*deciding, *covers))
     return results
