@@ -6,6 +6,10 @@
 
 default: check
 
+# Hypothesis writes its unicode and constants caches to `.hypothesis/` in the working directory even with
+# `database=None`, and `reuse lint` running beside the tests flags them. Every recipe keeps them outside the tree.
+export HYPOTHESIS_STORAGE_DIRECTORY := env("TMPDIR", "/tmp") / "benchhand-hypothesis"
+
 # The tools pinned in mise.toml are not on PATH until mise is activated. Without this guard the recipe fails
 # with a bare "command not found" (exit 127).
 [private]
