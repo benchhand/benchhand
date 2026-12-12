@@ -631,8 +631,8 @@ class _Values:
             }
         if key.startswith("op:"):
             operation = self._step_named(key[3:])
-            retaining = None if operation is None else self._retaining(operation)
-            if retaining:
+            retaining = self._retaining(operation) if operation is not None else []
+            if operation is not None and retaining:
                 operation = {**operation, "retaining": retaining}
             return {"interface": {"operation": operation, "parts": combined["interface"]}}
         if key.startswith(JOINT):
