@@ -112,6 +112,11 @@ class Side:
         `source` leaves the guideline sets out, so a change it shows is never one of a guideline set."""
         return fp.subject_fingerprints(self.record_view(guidelines=guidelines), self.inventory, self.geometry)
 
+    def access_fingerprints(self, *, guidelines: bool = True) -> dict[str, dict[str, str]]:
+        """The fingerprints of each step that cites an envelope part, as its access evidence reads them (spec 006
+        FR-053); none for any other subject."""
+        return fp.access_fingerprints(self.record_view(guidelines=guidelines), self.inventory, self.geometry)
+
     def profile_subjects(self) -> frozenset[str]:
         """The subjects a guideline set may reach on this side (spec 007 `profile_subjects`)."""
         return fp.profile_subjects(self.record_view(guidelines=False), self.inventory, self.geometry)

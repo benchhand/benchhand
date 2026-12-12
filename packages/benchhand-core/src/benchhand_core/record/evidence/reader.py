@@ -549,10 +549,14 @@ def _staleness(
     before = fp.subject_fingerprints(built_view, placed_before, sides.built_geometry)
     after = fp.subject_fingerprints(current_view, placed_now, sides.geometry)
     changed = fp.changed_domains(before, after)
+    access = fp.changed_domains(
+        fp.access_fingerprints(built_view, placed_before, sides.built_geometry),
+        fp.access_fingerprints(current_view, placed_now, sides.geometry),
+    )
     for key in affected:
         shown = {*changed.get(key, ()), "source"}
         changed[key] = tuple(domain for domain in fp.DOMAINS if domain in shown)
-    return ChangedSinceBuild(changed), affected
+    return ChangedSinceBuild(changed, access), affected
 
 
 MISSING = "is missing"
