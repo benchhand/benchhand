@@ -45,7 +45,7 @@ SPDX-License-Identifier = "MPL-2.0"
 
 # Generated output. The generators (tools/gen) write these files and `just contracts-drift` compares them
 # byte for byte, so the licence comes from this table and not from a header the generators would have to
-# emit in Python, TypeScript, JavaScript and Markdown. A hand-written file added here gets no lint error from
+# emit in Python, TypeScript, JavaScript, Go and Markdown. A hand-written file added here gets no lint error from
 # reuse, but `just contracts-check` (the CI `check` job) fails on it: `contracts_gen check` lists every file in
 # these directories that a fresh generation does not write (`extra`; tests/test_contracts_gen.py).
 [[annotations]]
@@ -57,6 +57,7 @@ path = [
   "packages/benchhand-contracts/src/benchhand_contracts/cel/**",
   "ui/shared/contracts/**",
   "docs/contract/generated/**",
+  "tools/celcheck/internal/contracts/**",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
