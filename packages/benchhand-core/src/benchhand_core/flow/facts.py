@@ -7,8 +7,9 @@
 A late fact is one whose producer lands after Phase 2: the concept handoff check, the light reviews of a version,
 the critique and spec 013's selection-currency fact. Each method gives the generated `Flow.Activation` part, or
 None when no producer has given it. The activation builder binds an absent light review and critique as `{}` and
-leaves `record.concept.handoff` and `record.selection.current` out, so a requirement that reads one fails and its
-gate doesn't pass.
+leaves `record.concept.handoff` and `record.selection.current` out, so a requirement that reads one through `has()`
+fails and its gate doesn't pass. A typed read of the absent `record.selection.current` gives false, so the CEL host's
+presence lint refuses at load a read of it that no `has()` guards (spec 002, FR-031).
 """
 
 from __future__ import annotations

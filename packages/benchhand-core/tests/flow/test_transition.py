@@ -14,9 +14,10 @@ import shutil
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+import yaml
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
@@ -31,7 +32,7 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionRequest
 from benchhand_contracts.models.record.decision_schema import GateDecision
-from benchhand_core.cel import CelHost
+from benchhand_core.cel import CelHost, CheckedProgram, Evaluation, Program
 from benchhand_core.flow import activation, facts
 from benchhand_core.flow.activation import (
     GateContext,
@@ -44,8 +45,9 @@ from benchhand_core.flow.activation import (
     read_sealed_version,
 )
 from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.gates import DerivedGate, previous_human_gate
 from benchhand_core.flow.loader import load_flow
@@ -669,6 +671,76 @@ class _SelectionCurrency(NoLateFacts):
 
 # The has()-guarded read every rule on the currency fact makes (spec 001, FR-060; spec 013, FR-074).
 _CURRENT = "has(record.selection.current) && record.selection.current"
+# The CEL host types each slot of flow.yaml by its packaged scope, as the engine's checker of record (spec 002).
+_HOST_SCOPES = {
+    ScopeSlot.gate_requirement: "flow.gate",
+    ScopeSlot.edge_guard: "flow.edge",
+    ScopeSlot.void_scope: "flow.void_scope",
+    ScopeSlot.stage_check: "flow.stage_check",
+}
+
+
+def _host_load(host: CelHost, rule: str) -> FlowLoad:
+    """The shipped flow.yaml with `rule` added to the layout_freeze gate's provisional step, loaded with the CEL
+    host as its checker."""
+    data = yaml.safe_load((files("benchhand_core.flow") / "data" / "flow.yaml").read_bytes())
+    (gate,) = [gate for gate in data["gates"] if gate["id"] == "layout_freeze"]
+    gate["requires"]["provisional"].append(rule)
+    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
+    source = yaml.safe_dump(data, sort_keys=False).encode()
+    return load_flow(source, cel=cast(FlowCel, host), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+
+
+def _host_program(host: CelHost, load: FlowLoad, rule: str) -> Program:
+    assert load.flow is not None, load.issues
+    (requirement,) = [
+        r for r in load.flow.requirements("layout_freeze", "provisional") if r.expression == rule
+    ]
+    assert isinstance(requirement.program, CheckedProgram)
+    return host.program("flow.gate", requirement.program)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "!record.selection.current",
+        "record.selection.current",
+        "has(record.selection.current) || !record.selection.current",
+        "!has(record.selection.current) ? !record.selection.current : false",
+        "has(record.selection.decision) && !record.selection.current",
+    ],
+)
+def test_the_loader_refuses_an_unguarded_read_of_the_selection_currency_fact(rule: str) -> None:
+    """On the CEL host, a typed read of the absent fact gives false, so `!record.selection.current` would pass.
+    The presence lint refuses each read no has() of its own path guards, and the load stops (spec 002, FR-031)."""
+    load = _host_load(CelHost(_HOST_SCOPES), rule)
+
+    assert load.flow is None
+    assert [issue.code for issue in load.issues] == ["cel.presence.unguarded"]
+    assert load.issues[0].pointer.startswith("/gates/")
+    assert load.issues[0].pointer.endswith("/requires/provisional/3")
+
+
+@pytest.mark.parametrize(
+    ("rule", "holds"),
+    [
+        (_CURRENT, (False, False, True)),
+        ("has(record.selection.current) && !record.selection.current", (False, True, False)),
+    ],
+)
+def test_a_guarded_read_of_the_selection_currency_fact_loads_and_evaluates_on_the_cel_host(
+    lamp_arm: Path, flow: LoadedFlow, rule: str, holds: tuple[bool, bool, bool]
+) -> None:
+    """A rule whose read has() guards loads on the CEL host, and evaluates on a valid gate activation the builder
+    gives with the fact absent, false and true. The `&&` guard gives false on an absent fact, never true, so a
+    negated read fails closed."""
+    host = CelHost(_HOST_SCOPES)
+    program = _host_program(host, _host_load(host, rule), rule)
+    readers = (NoLateFacts(), _SelectionCurrency(False), _SelectionCurrency(True))
+
+    for reader, expected in zip(readers, holds, strict=True):
+        gate = _valid("GateActivation", gate_activation(_context(lamp_arm, flow, reader), "layout_freeze"))
+        assert host.eval(program, gate) == Evaluation(expected, None), reader
 
 
 @pytest.mark.parametrize(
@@ -679,27 +751,25 @@ def test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it(
     lamp_arm: Path, flow: LoadedFlow, reader: FactReader, holds: bool
 ) -> None:
     """The fact is read through FactReader.selection_current(). Absent, it is left out of the gate and edge
-    activations, so a rule that reads it fails closed on both; only a producer's true passes it. The packaged
-    flow.gate and flow.edge scopes type the rule. The edge guard runs on the CEL host; a gate requirement runs on
-    the engine's evaluator, because the host's gate scope can't bind an absent optional variable yet
-    (bhn-fl87)."""
+    activations, so a rule that reads it fails closed on both; only a producer's true passes it. Both run through
+    the CEL host: the gate requirement as the loader checked it into the shipped flow, on the builder's gate
+    activation, whose absent optional variables (version, answer and the rest) the host leaves unbound."""
     context = _context(lamp_arm, flow, reader)
     gate = _valid("GateActivation", gate_activation(context, "layout_freeze"))
     edge = _valid("EdgeActivation", edge_activation(context.record, reader))
-    host = CelHost({ScopeSlot.gate_requirement: "flow.gate", ScopeSlot.edge_guard: "flow.edge"})
-    gate_rule = host.check(ScopeSlot.gate_requirement, _CURRENT)
+    host = CelHost(_HOST_SCOPES)
+    gate_program = _host_program(host, _host_load(host, _CURRENT), _CURRENT)
     edge_rule = host.check(ScopeSlot.edge_guard, _CURRENT)
-    assert gate_rule.issues == edge_rule.issues == ()
+    assert edge_rule.issues == ()
     assert edge_rule.program is not None
 
     expected: dict[str, object] = {"decision": {"present": False}}
     if reader.selection_current() is not None:
         expected["current"] = holds
     assert gate["record"]["selection"] == edge["record"]["selection"] == expected  # type: ignore[index]
-    assert host.eval(host.program("flow.edge", edge_rule.program), edge).value is holds
-    evaluator = SyntaxOnlyCel()
-    gate_program = evaluator.check(ScopeSlot.gate_requirement, _CURRENT).program
-    assert evaluator.eval(gate_program, gate) is holds
+    assert "version" not in gate
+    assert host.eval(gate_program, gate) == Evaluation(holds, None)
+    assert host.eval(host.program("flow.edge", edge_rule.program), edge) == Evaluation(holds, None)
 
 
 def test_the_version_reader_carries_its_stub_marker() -> None:

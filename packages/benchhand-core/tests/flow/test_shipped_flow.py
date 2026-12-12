@@ -63,7 +63,8 @@ LATE_FACTS = {
 }
 # spec 013's selection-currency fact (FR-074). No shipped profile reads it yet (bhn-mol-g7o.15), so it isn't in
 # LATE_FACTS, whose test needs a reader; any read of it must be guarded all the same. Unguarded, a typed read of
-# the absent fact gives false, so a negated read would pass.
+# the absent fact gives false, so a negated read would pass: the CEL host's presence lint refuses one at load
+# (spec 002, FR-031; tests/flow/test_transition.py).
 SELECTION_CURRENT = "record.selection.current"
 
 
