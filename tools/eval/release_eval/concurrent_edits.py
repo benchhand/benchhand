@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -144,6 +145,29 @@ def fresh_save(copies: ProjectCopies, path: str) -> EditorSave:
     copies.reset()
     earlier = (copies.work / path).read_bytes()
     return EditorSave(path, earlier, earlier + SAVED_LINE.encode())
+
+
+WINDOW_CALLS = 3
+WINDOW_SHARE = 0.8
+"""A cell times ``WINDOW_CALLS`` calls of its tool on the seed, takes the shortest, and draws each random save's delay
+within ``WINDOW_SHARE`` of it, so a save lands while a call runs, on a fast machine and a slow one alike."""
+
+
+def call_window(
+    caller: SavingCaller, seed: WriteToolSeed, copies: ProjectCopies, deadline_seconds: float
+) -> float:
+    """The seconds the shortest of ``WINDOW_CALLS`` calls of ``seed``'s tool takes on the seed; the first is
+    usually the slowest, as it loads the tool. Each runs on a fresh copy, with a save after it, which changes nothing
+    of the call."""
+    durations = []
+    for _ in range(WINDOW_CALLS):
+        save = fresh_save(copies, seed.save_path)
+        request = {"path": save.path, "text": save.saved.decode(), "ordering": "after", "delay": 0.0}
+        started = time.monotonic()
+        caller.call_saving(copies.work, seed.tool, json.dumps(seed.arguments), request, deadline_seconds)
+        durations.append(time.monotonic() - started)
+    copies.reset()
+    return min(durations)
 
 
 def read_final(copies: ProjectCopies, save: EditorSave) -> bytes | None:

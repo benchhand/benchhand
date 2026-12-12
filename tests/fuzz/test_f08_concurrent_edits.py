@@ -29,17 +29,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_eval import concurrent_edits
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
 from release_eval.concurrent_edits import (
     SCRIPTED,
+    WINDOW_SHARE,
     EditCell,
     EditorSave,
     Ordering,
     TwoSessionCell,
     WriteToolSeed,
+    call_window,
     save_problem,
 )
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
@@ -312,6 +315,7 @@ def build_f08_run(
         tool = case.removeprefix("F8/").removesuffix("/interleaving")
         copies = ProjectCopies.plant(tmp_path_factory.mktemp("f08-cell"), seed_project)
         cell = edit_cell(case, SEEDS[tool], worker, copies, deadline)
+        WINDOWS[case] = call_window(worker, SEEDS[tool], copies, cell.limit.seconds)
         return FuzzCell(
             target="F8",
             cell=case,
@@ -342,14 +346,71 @@ def f08_run(
     )
 
 
-RANDOM_SAVES = st.fixed_dictionaries(
-    {"ordering": st.just("random"), "delay": st.floats(min_value=0.0, max_value=0.15, allow_nan=False)}
-)
-"""A delay within the call: the stamp's call takes well over this, so its timer lands while it runs; one that
-lands after it returned is an unobserved example, which fails the cell."""
+WINDOWS: dict[str, float] = {}
+"""The seconds of each cell's shortest timed call, which its random delays are drawn within."""
+
+
+def random_saves(window: float) -> st.SearchStrategy[dict[str, Any]]:
+    """Random saves whose delay is within ``WINDOW_SHARE`` of the call's ``window``: one that lands after the call
+    returned is an unobserved example, which fails the cell, so the delays follow the machine's own speed."""
+    return st.fixed_dictionaries(
+        {
+            "ordering": st.just("random"),
+            "delay": st.floats(min_value=0.0, max_value=WINDOW_SHARE * window, allow_nan=False),
+        }
+    )
+
+
 TWO_SESSION_DELAYS = st.fixed_dictionaries(
     {"delay": st.floats(min_value=0.0, max_value=0.5, allow_nan=False)}
 )
+
+
+class TimedCaller:
+    """A fixture write tool that takes ``seconds`` and reports where a random save's timer would land, as the
+    worker does: during the call, or after it returned."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+    def landing(self, delay: float) -> str:
+        return "timer" if delay < self.seconds else "timer after return"
+
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        time.sleep(self.seconds)
+        return WorkerReply(ContainedRun(None, self.seconds, 0, b"", b"", 0, returncode=None), None)
+
+
+def every_delay_lands(caller: TimedCaller, strategy: st.SearchStrategy[dict[str, Any]]) -> None:
+    @settings(max_examples=200, derandomize=True, database=None)
+    @given(strategy)
+    def check(value: dict[str, Any]) -> None:
+        assert caller.landing(value["delay"]) == "timer"
+
+    check()
+
+
+def test_the_random_delays_follow_a_fast_call_so_no_save_lands_after_it_returned(
+    stamp_copies: ProjectCopies,
+) -> None:
+    fast = TimedCaller(0.05)
+
+    window = call_window(fast, SEEDS["recheck.stamp"], stamp_copies, 30.0)
+
+    assert 0.05 <= window < 0.5
+    every_delay_lands(fast, random_saves(window))
+    assert WINDOW_SHARE == 0.8
+
+
+def test_delays_that_ignore_the_call_s_speed_let_saves_land_after_a_fast_call_returned() -> None:
+    fixed_range = st.fixed_dictionaries(
+        {"ordering": st.just("random"), "delay": st.floats(min_value=0.0, max_value=0.15, allow_nan=False)}
+    )
+
+    with pytest.raises(AssertionError):
+        every_delay_lands(TimedCaller(0.05), fixed_range)
 
 
 @pytest.mark.parametrize("tool", WRITE_TOOLS)
@@ -357,7 +418,7 @@ def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzR
     require_seed(tool, f08_offered)
     cell = f08_run.cell(f"F8/{tool}/interleaving")
 
-    cell.generate(RANDOM_SAVES)
+    cell.generate(random_saves(WINDOWS[cell.cell]))
     written = cell.finish(round_dir)
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
