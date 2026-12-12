@@ -139,7 +139,7 @@ def _stale_since_build(state: _State) -> dict[str, tuple[str, ...]]:
         )
         return {}
     subjects = [fp.SubjectOf(o, subject_of(o)) for o in state.expected]
-    return fp.stale_obligations(subjects, staleness.changed)
+    return fp.stale_obligations(subjects, staleness.changed, staleness.access)
 
 
 def _packet_sources(state: _State) -> None:

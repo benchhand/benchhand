@@ -37,6 +37,8 @@ class ChangedSinceBuild:
     """The dependency domains that changed per subject key between the built record and the current one."""
 
     changed: Mapping[str, tuple[str, ...]]
+    # the domains that changed in the access projection of each step that cites an envelope part (FR-053)
+    access: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

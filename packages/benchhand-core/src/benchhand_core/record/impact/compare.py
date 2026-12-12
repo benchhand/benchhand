@@ -109,17 +109,19 @@ def _evidence(
     current: Mapping[str, Mapping[str, str]],
     since: Since | None,
     unproved: frozenset[str] = frozenset(),
+    access: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[dict[str, tuple[str, ...]], tuple[CarryForward, ...]]:
     """The stale evidence of the current ledger, each entry with its domains or `unrecorded` (FR-020), and the
     current entries of the earlier side's version as carry-forward candidates (FR-021), each on a subject the
     current side has and not among the `unproved` subjects (FR-070). The ledger is never a fingerprint input
-    (FR-024); it is only judged against the current fingerprints."""
+    (FR-024); it is only judged against the current fingerprints, and assembly.access evidence of a step that cites an
+    envelope part against the step's `access` projection (spec 006 FR-053)."""
     stale: dict[str, tuple[str, ...]] = {}
     carry: list[CarryForward] = []
     for entry in record.evidence:
         ident = str(entry.get("id"))
         key = fp.subject_key(mapping(entry.get("subject")))
-        domains = fp.evidence_staleness(entry, current.get(key, {}))
+        domains = fp.evidence_staleness(entry, fp.current_of(entry, current, access or {}))
         if domains:
             stale[ident] = domains
         elif (
@@ -214,13 +216,20 @@ def _compared(before: Side, after: Side) -> Impact:
     unproved = frozenset() if guidelines else before.profile_subjects() | after.profile_subjects()
     differ = fp.changed_domains(old, new)
     changed = {key: domains for key, domains in differ.items() if key in old and key in new}
+    access_old, access_new = (side.access_fingerprints(guidelines=guidelines) for side in (before, after))
+    access = {
+        key: domains
+        for key, domains in fp.changed_domains(access_old, access_new).items()
+        if key in old and key in new
+    }
     additions, removals = tuple(sorted(new.keys() - old.keys())), tuple(sorted(old.keys() - new.keys()))
     record = view(after.record)
     obligations = [
         fp.SubjectOf(obligation, subject_of(obligation)) for obligation in required_checks(record).obligations
     ]
     current = new if guidelines else after.fingerprints()
-    stale_evidence, carry_forward = _evidence(record, current, before.since, unproved)
+    now = access_new if guidelines else after.access_fingerprints()
+    stale_evidence, carry_forward = _evidence(record, current, before.since, unproved, now)
     selection_unread = any(not is_guideline_input(found.path) for found in unread)
     selection = (
         SelectionComparison(compared=False) if selection_unread else _selection(before.record, after.record)
@@ -230,7 +239,7 @@ def _compared(before: Side, after: Side) -> Impact:
         changed,
         additions,
         removals,
-        fp.stale_obligations(obligations, changed),
+        fp.stale_obligations(obligations, changed, access),
         stale_evidence,
         carry_forward,
         selection,
@@ -303,7 +312,9 @@ def _incomplete(before: Side | NoSide, after: Side | NoSide) -> Impact:
     if isinstance(after, Side):
         guideline = any(is_guideline_input(found.path) for found in unread)
         unproved = after.profile_subjects() if guideline else frozenset()
-        stale_evidence, carry_forward = _evidence(view(after.record), after.fingerprints(), since, unproved)
+        stale_evidence, carry_forward = _evidence(
+            view(after.record), after.fingerprints(), since, unproved, after.access_fingerprints()
+        )
     return Impact(
         "incomplete",
         {},
