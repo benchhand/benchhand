@@ -13,8 +13,9 @@ never changes, so the old entry keeps the key it was started with (critique C1).
 entry, and every read validates it again. A row that fails a read rule, its bytes undecodable included, is
 unverifiable: it is reported by its rule and left as written (FR-016).
 
-The journal is disposable (FR-007). A durable failure (a folder that can't be created, a read-only, torn or
-unsafe file, a schema mismatch) turns it off for the session, with the reason. Contention, the writer busy or
+The journal can be lost (FR-007), though its table is kept: a schema change never drops it (spec 003 FR-040). A
+durable failure (a folder that can't be created, a read-only, torn or unsafe file, a schema mismatch) turns it
+off for the session, with the reason. Contention, the writer busy or
 locked past `writer_wait_ms`, and any other failed write keep it on: a failed `write` waits in a first-in,
 first-out queue, and every later call writes the queue first, in order (FR-008, critique C5). A call that would
 write while the queue can't be written raises `JournalBusy` instead of overtaking it.
@@ -40,36 +41,33 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from benchhand_contracts import ContractViolation, validate
+from benchhand_contracts import ContractViolation, Finding, validate
 from benchhand_contracts.models.jobs.job_schema import (
     JobJournalEntry,
     JobSettings,
     JobStatus,
     ProcessIdentity,
+    ReRunCall,
 )
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
 from benchhand_core.storage.layout import ProjectLayout
-
-# STUB(bhn-3hdo): the private names are spec 003's open path, reused by the stand-in for its no-link walk and its
-# private-file checks (FR-063, FR-065). The swap opens through spec 003's TableRegistry instead, and they go.
 from benchhand_core.storage.state import (
     StateLimits,
+    StateUnavailable,
     StateUnavailableReason,
+    TableRegistry,
     TableSchema,
-    _location,
-    _Refusal,
-    _Reset,
-    _shared_open,
-    _walk,
 )
 
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
 
-# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged.
+# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged. It is
+# kept: a schema change never drops it, and a reset of a file that held jobs reports them as `jobs.journal_reset`
+# (FR-010).
 JOBS_TABLE = TableSchema(
     "jobs",
     (
@@ -77,6 +75,7 @@ JOBS_TABLE = TableSchema(
         " status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT",
         "CREATE INDEX jobs_finished ON jobs (status, finished_at)",
     ),
+    kept=True,
 )
 # A STRICT table refuses a value of another storage type, such as a BLOB claim beside a TEXT one, which UNIQUE
 # and every lookup would treat as a different key. SQLite has it since 3.37.0.
@@ -101,19 +100,17 @@ _INTERRUPTED = 9  # SQLITE_INTERRUPT: only the start transaction's hold limit in
 # The virtual machine steps between two looks at the start transaction's hold deadline; during its COMMIT the
 # deadline is looked at on every step.
 _PROGRESS_STEPS = 1000
-_PRIVATE_FOLDER = 0o700
-# STUB(bhn-05iz): spec 009's limit registry gives `jobs.journal_queue_max` (ceiling 4,096, 16 times the
-# default). The writes held for the next call; past it a write raises JournalBusy, and none held is dropped.
+# A fixed bound, not a setting. The writes held for the next call; past it a write raises JournalBusy, and none
+# held is dropped.
 JOURNAL_QUEUE_MAX = 256
 
 
 class JournalOffReason(StrEnum):
     """Why the journal is off for the session: a durable failure (FR-007, research R14)."""
 
-    folder_unavailable = "folder_unavailable"  # the database's folder can't be created, or isn't a folder
     read_only = "read_only"
     torn = "torn"  # the file isn't a database, or SQLite reports it damaged
-    unsafe_file = "unsafe_file"  # spec 003 FR-063, FR-065: a link, a hard link, another user's, or swapped
+    unsafe_file = "unsafe_file"  # spec 003 FR-063: `.benchhand` is a link, or an entry leads out of it
     schema_mismatch = "schema_mismatch"  # the file holds a jobs table with other statements
     sqlite_too_old = "sqlite_too_old"  # the SQLite library predates STRICT tables (3.37.0)
     cannot_open = "cannot_open"
@@ -163,10 +160,24 @@ class JournalWriteFailed(JournalError):
 
 class StartUndetermined(JournalError):
     """A start's commit raised, or its reread didn't confirm the row, so whether the row exists is unknown.
-    Nothing may be spawned (FR-050)."""
+    Nothing may be spawned (FR-050). `retry` is the next action, the same call with its key, which the service
+    sets; the journal, which doesn't know the call, leaves it None."""
 
-    def __init__(self) -> None:
+    code = "jobs.start_undetermined"
+
+    def __init__(self, retry: ReRunCall | None = None) -> None:
         super().__init__("the start's commit could not be confirmed; nothing was spawned")
+        self.retry = retry
+
+
+class OutcomesUnwritten(JournalError):
+    """A service closed with writes the journal hasn't taken, listed in `job_ids`. They stay queued in that
+    service's memory, and closing it again writes them (FR-008). A write the journal turned off before taking
+    is listed too; its outcome lives in that service's memory only (FR-007)."""
+
+    def __init__(self, job_ids: tuple[str, ...]) -> None:
+        super().__init__(f"the job journal hasn't taken the outcome of jobs {', '.join(job_ids)}")
+        self.job_ids = job_ids
 
 
 class RowRefused(JournalError):
@@ -196,9 +207,9 @@ class RefusedWrite:
 @dataclass(frozen=True)
 class Pruning:
     """One prune (FR-009, research R15). `pruned`: the job ids deleted, whose files the caller deletes.
-    `kept_unverifiable`: final rows past the retention that fail a read rule, kept as written and reported
-    without their payload (FR-016). `skipped`: no prune ran, because the writer was busy or the journal is off,
-    which `JobJournal.available` tells apart."""
+    `kept_unverifiable`: final rows past the retention or the row cap that fail a read rule, kept as written and
+    reported without their payload (FR-016). `skipped`: no prune ran, because the writer was busy or the journal
+    is off, which `JobJournal.available` tells apart."""
 
     pruned: tuple[str, ...] = ()
     kept_unverifiable: tuple[UnverifiableEntry, ...] = ()
@@ -214,8 +225,12 @@ class JournalWrite(StrEnum):
 
 
 class JobsDatabase(Protocol):
-    """The state database as the journal uses it (FR-010). Spec 003's database replaces `LocalStateDatabase`
-    through this protocol (bhn-3hdo)."""
+    """The state database as the journal uses it (FR-010)."""
+
+    def take_findings(self) -> tuple[Finding, ...]:
+        """The findings of the opens since the last take, spec 003's `state.reset` and `jobs.journal_reset` among
+        them, which the take clears."""
+        ...
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         """A new autocommit connection, which the journal owns and closes, to a WAL database whose `jobs` table is
@@ -224,99 +239,55 @@ class JobsDatabase(Protocol):
         ...
 
 
-# STUB(bhn-3hdo): spec 003's state database (storage.state.TableRegistry, with JOBS_TABLE registered) replaces
-# this stand-in, and test_job_journal.py reruns against it.
-class LocalStateDatabase:
-    """`.benchhand/state.sqlite` in WAL with only the `jobs` table: no schema version, no reset, and no
-    state-directory move, which are spec 003's (FR-010). Spec 003's open path walks to the folder without
-    following a link, creates the file 0600 with `O_EXCL`, narrows an existing database or sidecar wider than
-    0600 through a handle, refuses a link, a hard link or another user's file, and checks the file again after
-    SQLite opens it (spec 003 FR-063, FR-065). A `.benchhand/` the stand-in creates is set to exactly 0700 through
-    the handle of the folder it made, whatever the umask, before the walk uses it (security review S3); one that
-    exists keeps its mode, as spec 003 keeps it."""
+class JobsStateDatabase:
+    """Spec 003's state database, opened for the `jobs` table alone (FR-010). Each `connect` registers
+    `JOBS_TABLE` with a registry of its own and opens it, so the journal gets a connection that it owns, never
+    one shared with another owner. The open is spec 003's: it checks the entries, settles the table, never
+    drops a kept one, and moves a file with confirmed damage aside and starts a fresh one (FR-041)."""
 
     def __init__(self, project_root: Path) -> None:
         self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
+        self._findings: list[Finding] = []
+
+    def take_findings(self) -> tuple[Finding, ...]:
+        taken, self._findings = tuple(self._findings), []
+        return taken
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
-        location = _location(self._layout, None)
-        _make_private_folder(self._layout.machine)
+        if sqlite3.sqlite_version_info < _STRICT_SINCE:
+            raise JournalUnavailable(JournalOffReason.sqlite_too_old)
+        registry = TableRegistry((JOBS_TABLE,))
+        opening = registry.open(self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000))
+        # A refused open is tried again by the next call, which reports the same finding once.
+        self._findings.extend(finding for finding in opening.findings if finding not in self._findings)
+        state = registry.available(JOBS_TABLE.name)
+        if isinstance(state, StateUnavailable):
+            raise _refused(state.reason)
         try:
-            folder_fd = _walk(location)
-        except _Refusal:
-            raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
-        try:
-            connection, _ = _shared_open(location, folder_fd, StateLimits(busy_timeout_s=wait_ms / 1000))
-        except _Refusal as refusal:
-            raise _refused_open(refusal.reason) from None
-        except _Reset:
-            raise JournalUnavailable(JournalOffReason.torn) from None
-        finally:
-            os.close(folder_fd)
-        try:
-            _prepare(connection)
-        except BaseException:
-            connection.close()
-            raise
-        return connection
+            # A committed start must survive a power cut too (FR-004).
+            state.connection.execute("PRAGMA synchronous=FULL")
+        except sqlite3.Error as error:
+            state.close()
+            raise _failure(error, opening=True) from None
+        return state.connection
 
 
-def _make_private_folder(folder: Path) -> None:
-    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask.
-    A folder that exists keeps its mode; one that can't be made or opened is the walk's to name."""
-    try:
-        os.mkdir(folder, _PRIVATE_FOLDER)
-    except OSError:
-        return
-    with suppress(OSError):
-        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            os.fchmod(descriptor, _PRIVATE_FOLDER)
-        finally:
-            os.close(descriptor)
+# Why spec 003 left the database unavailable, as the reason the journal is off. Every other reason is
+# `cannot_open`; contention (`locked`) and an integrity check past its deadline (`check_timeout`) leave the
+# journal on, as neither says the file is unusable, and a keyed start refused busy never runs without its claim.
+_OFF_REASONS = {
+    StateUnavailableReason.read_only: JournalOffReason.read_only,
+    StateUnavailableReason.path_refused: JournalOffReason.unsafe_file,
+    StateUnavailableReason.kept_table_changed: JournalOffReason.schema_mismatch,
+}
+_BUSY_REASONS = frozenset({StateUnavailableReason.locked, StateUnavailableReason.check_timeout})
 
 
-def _refused_open(reason: StateUnavailableReason) -> JournalError:
-    """The journal's error for spec 003's refusal of the file: a lock is contention (critique C5)."""
-    match reason:
-        case StateUnavailableReason.locked:
-            return JournalBusy()
-        case StateUnavailableReason.read_only:
-            return JournalUnavailable(JournalOffReason.read_only)
-        case StateUnavailableReason.path_refused | StateUnavailableReason.state_unsafe:
-            return JournalUnavailable(JournalOffReason.unsafe_file)
-        case _:
-            return JournalUnavailable(JournalOffReason.cannot_open)
-
-
-def _prepare(connection: sqlite3.Connection) -> None:
-    if sqlite3.sqlite_version_info < _STRICT_SINCE:
-        raise JournalUnavailable(JournalOffReason.sqlite_too_old)
-    try:
-        if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
-            raise JournalUnavailable(JournalOffReason.cannot_open)
-        # A committed start must survive a power cut too (FR-004).
-        connection.execute("PRAGMA synchronous=FULL")
-        if _jobs_statements(connection) is None:
-            with _immediate(connection):
-                if _jobs_statements(connection) is None:
-                    # JOBS_TABLE's statements, as literals; the check below refuses a table they don't match.
-                    connection.execute(
-                        "CREATE TABLE jobs (job_id TEXT PRIMARY KEY NOT NULL, claim_key TEXT UNIQUE,"
-                        " status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT"
-                    )
-                    connection.execute("CREATE INDEX jobs_finished ON jobs (status, finished_at)")
-        if _jobs_statements(connection) != sorted(JOBS_TABLE.statements):
-            raise JournalUnavailable(JournalOffReason.schema_mismatch)
-    except sqlite3.Error as error:
-        raise _failure(error, opening=True) from None
-
-
-def _jobs_statements(connection: sqlite3.Connection) -> list[str] | None:
-    """The statements that created the `jobs` table and its indexes, or None when there is no such table."""
-    rows = connection.execute("SELECT sql FROM sqlite_master WHERE tbl_name = 'jobs' AND sql IS NOT NULL")
-    statements = sorted(sql for (sql,) in rows)
-    return statements or None
+def _refused(reason: StateUnavailableReason) -> JournalError:
+    """The journal's error for a database spec 003 left unavailable: busy for now, or the reason it is off."""
+    if reason in _BUSY_REASONS:
+        return JournalBusy()
+    return JournalUnavailable(_OFF_REASONS.get(reason, JournalOffReason.cannot_open))
 
 
 def _primary_code(error: sqlite3.Error) -> int:
@@ -458,6 +429,14 @@ def _row(connection: sqlite3.Connection, job_id: str) -> tuple[Any, ...] | None:
     ).fetchone()
 
 
+def _claim_row(connection: sqlite3.Connection, key: str) -> tuple[Any, ...] | None:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE claim_key = ?",
+        (key,),
+    ).fetchone()
+
+
 def _changeable(connection: sqlite3.Connection, job_id: str) -> tuple[str | None, JobJournalEntry]:
     """The claim and the entry of `job_id`'s row, for a write that changes it; a row that fails a read rule
     stays as written."""
@@ -471,15 +450,20 @@ def _changeable(connection: sqlite3.Connection, job_id: str) -> tuple[str | None
 
 
 def _legal(old_key: str | None, old_status: str, new: _Columns) -> None:
-    """Refuse a write that would change the entry's request key, or move a final status to another."""
+    """Refuse a write that would change the entry's request key, move a final status to another, or write over an
+    `interrupted` row, so the first judgement and its `finishedAt` stay (FR-018)."""
     if old_key != new.idempotency_key:
         raise RowRefused(RowRule.request_key_fixed)
     if old_status in _FINAL_VALUES and old_status != new.status:
         raise RowRefused(RowRule.final_stays_final)
+    if old_status == JobStatus.interrupted.value:
+        raise RowRefused(RowRule.final_stays_final)
 
 
 def _update(connection: sqlite3.Connection, columns: _Columns) -> None:
-    """Write `columns` over the row of its job, keeping the row's claim (data-model.md, Row rules)."""
+    """Write `columns` over the row of its job, keeping the row's claim (data-model.md, Row rules). A write that
+    makes the row final also moves it to the end of the rowid order, so the rowid breaks a tie of `finished_at`
+    by the order the rows turned final, which the prune keeps (FR-055)."""
     claim_key, old = _changeable(connection, columns.job_id)
     if claim_key is not None and claim_key != columns.idempotency_key:
         raise RowRefused(RowRule.columns_agree)
@@ -488,6 +472,10 @@ def _update(connection: sqlite3.Connection, columns: _Columns) -> None:
         "UPDATE jobs SET status = ?, finished_at = ?, entry = ? WHERE job_id = ?",
         (columns.status, columns.finished_at, columns.entry, columns.job_id),
     )
+    if columns.status in _FINAL_VALUES and old.status.value not in _FINAL_VALUES:
+        connection.execute(
+            "UPDATE jobs SET rowid = (SELECT max(rowid) FROM jobs) + 1 WHERE job_id = ?", (columns.job_id,)
+        )
 
 
 def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
@@ -495,20 +483,65 @@ def _write(connection: sqlite3.Connection, columns: _Columns) -> None:
         _update(connection, columns)
 
 
-def _prune(connection: sqlite3.Connection, cutoff: str) -> Pruning:
-    """Delete the final rows that finished before `cutoff` and pass the read rules; keep and report the rest."""
+def _over_limits(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> bool:
+    """Whether the final rows are more than `max_rows`, or the oldest of them finished before `cutoff`, read
+    from the `jobs_finished` index without sorting the rows (FR-055)."""
+    final, aged = connection.execute(
+        "SELECT COUNT(*), coalesce(min(finished_at) < ?, 0) FROM jobs WHERE status IN (?, ?, ?, ?)",
+        (cutoff, *_FINAL_VALUES),
+    ).fetchone()
+    return final > max_rows or bool(aged)
+
+
+def _prune(connection: sqlite3.Connection, cutoff: str, max_rows: int) -> Pruning:
+    """Delete the final rows that finished before `cutoff`, then, while more than `max_rows` final rows are left,
+    the oldest final rows, by `finished_at` as a time and then by the order they turned final (FR-009, FR-055).
+    The cap counts final rows only (data-model.md): a queued or running row is never a candidate and takes no
+    place under it. A row is deleted only when it passes the read rules; one that doesn't is kept and reported.
+    A prune with neither limit passed returns before it takes the writer or sorts a row. The candidates are
+    read as rowids, aged ones first and each part oldest first, and a row's entry is read only once the loop
+    takes it, so the prune reads no entry it doesn't delete or report."""
+    if not _over_limits(connection, cutoff, max_rows):
+        return Pruning()
     with _immediate(connection):
-        rows = connection.execute(
-            "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-            " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs"
-            " WHERE status IN (?, ?, ?, ?) AND finished_at < ?",
-            (*_FINAL_VALUES, cutoff),
-        ).fetchall()
-        entries = [_verified(row) for row in rows]
-        pruned = tuple(entry.job_id for entry in entries if isinstance(entry, JobJournalEntry))
-        kept = tuple(entry for entry in entries if isinstance(entry, UnverifiableEntry))
+        (total,) = connection.execute(
+            "SELECT COUNT(*) FROM jobs WHERE status IN (?, ?, ?, ?)", (*_FINAL_VALUES,)
+        ).fetchone()
+        candidates = connection.execute(
+            # julianday() returns NULL for second 60; the service writes finished_at from datetime, which never does
+            "SELECT rowid, coalesce(finished_at < ?, 0) AS aged FROM jobs WHERE status IN (?, ?, ?, ?)"
+            " ORDER BY aged DESC, julianday(finished_at), finished_at, rowid",
+            (cutoff, *_FINAL_VALUES),
+        )
+        pruned: list[str] = []
+        kept: list[UnverifiableEntry] = []
+        for rowid, aged in candidates:
+            if not aged and total - len(pruned) <= max_rows:
+                break
+            entry = _verified(_row_at(connection, rowid))
+            if isinstance(entry, UnverifiableEntry):
+                kept.append(entry)
+            else:
+                pruned.append(entry.job_id)
+        candidates.close()
         connection.executemany("DELETE FROM jobs WHERE job_id = ?", [(job_id,) for job_id in pruned])
-    return Pruning(pruned, kept)
+    return Pruning(tuple(pruned), tuple(kept))
+
+
+def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE rowid = ?",
+        (rowid,),
+    ).fetchone()
+
+
+def _unfinished_rows(connection: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    return connection.execute(
+        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
+        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE status IN (?, ?) ORDER BY job_id",
+        (JobStatus.queued.value, JobStatus.running.value),
+    ).fetchall()
 
 
 def _cutoff(retention_days: int) -> str:
@@ -519,10 +552,23 @@ def _cutoff(retention_days: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-# STUB(bhn-55v): keys.py's table of research R5 decides replay, conflict or a fresh run before the insert. This
-# check keeps the claim of one request off another request's run, inside the start transaction, until then.
-def _same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
+# A replay or a fresh run needs the same request: the same tool and inputs digest (research R4). keys.py's table
+# reads it, and the claim move checks it again inside the start transaction, so one request's claim never moves
+# to another request's run.
+def same_request(old: JobJournalEntry, new: JobJournalEntry) -> bool:
     return old.tool == new.tool and old.inputs_digest == new.inputs_digest
+
+
+def confirms_start(
+    entry: JobJournalEntry | UnverifiableEntry | None, job_id: str, owner: ProcessIdentity
+) -> bool:
+    """Whether a reread row confirms a start (FR-050 step 2): `queued`, of `job_id`, with `owner` as its owner."""
+    return (
+        isinstance(entry, JobJournalEntry)
+        and entry.job_id == job_id
+        and entry.status is JobStatus.queued
+        and entry.owner == owner
+    )
 
 
 class _Hold:
@@ -562,11 +608,7 @@ class StartTransaction:
     def claim_holder(self, key: str) -> JobJournalEntry | UnverifiableEntry | None:
         """The row that holds `key`'s claim, or None when no row does."""
         with self._step():
-            row = self._connection.execute(
-                "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-                " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE claim_key = ?",
-                (key,),
-            ).fetchone()
+            row = _claim_row(self._connection, key)
         return None if row is None else _verified(row)
 
     def write(self, entry: JobJournalEntry) -> None:
@@ -617,7 +659,7 @@ class StartTransaction:
 
     def _clear_claim(self, job_id: str, new: _Columns) -> None:
         claim_key, old = _changeable(self._connection, job_id)
-        movable = old.status in _CLAIM_MOVES_FROM and _same_request(old, new.checked)
+        movable = old.status in _CLAIM_MOVES_FROM and same_request(old, new.checked)
         if new.idempotency_key is None or claim_key != new.idempotency_key or not movable:
             raise RowRefused(RowRule.claim_not_movable)
         self._connection.execute("UPDATE jobs SET claim_key = NULL WHERE job_id = ?", (job_id,))
@@ -626,7 +668,8 @@ class StartTransaction:
 class JobJournal:
     """The `jobs` table over a `JobsDatabase`, or off for the session with the reason (research R2, R3, R14).
 
-    Every call but `confirm_queued` first writes the writes that an earlier call queued, in order (FR-008)."""
+    Every call but `confirm_queued` and `reread` first writes the writes that an earlier call queued, in order
+    (FR-008)."""
 
     def __init__(
         self,
@@ -645,6 +688,7 @@ class JobJournal:
         self._off: JournalOffReason | None = None
         self._pending: deque[_Columns] = deque()
         self._refused: list[RefusedWrite] = []
+        self._dropped: list[str] = []
 
     @property
     def available(self) -> bool:
@@ -654,6 +698,11 @@ class JobJournal:
     def off_reason(self) -> JournalOffReason | None:
         return self._off
 
+    def take_findings(self) -> tuple[Finding, ...]:
+        """The state database's findings from the opens since the last take, which the take clears: a reset by a
+        reconnect after a busy start waits here for the next take."""
+        return self._database.take_findings()
+
     @property
     def queued_writes(self) -> tuple[str, ...]:
         """The job ids of the writes that wait for the next call, in the order they will be written."""
@@ -662,6 +711,15 @@ class JobJournal:
     @property
     def refused_writes(self) -> tuple[RefusedWrite, ...]:
         return tuple(self._refused)
+
+    @property
+    def dropped_writes(self) -> tuple[str, ...]:
+        """The job ids of queued writes that turning the journal off dropped; their outcome lives in the service's
+        memory only (FR-007)."""
+        return tuple(dict.fromkeys(self._dropped))
+
+    def has_queued(self, job_id: str) -> bool:
+        return self._latest_pending(job_id) is not None
 
     def open(self) -> Pruning:
         """Connect and prune, at the service's start (FR-009). Contention leaves the journal on and the pruning
@@ -676,6 +734,15 @@ class JobJournal:
             self._connection.close()
             self._connection = None
 
+    def flush(self) -> bool:
+        """Write the queued writes, first in first out, as every other call does first (FR-008). False when
+        contention or a failed write stopped it, with the rest still queued; True once the queue is empty, which
+        turning the journal off also makes it."""
+        try:
+            return self._flush()
+        except JournalUnavailable:
+            return True
+
     def read(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
         """The entry of `job_id`, the rule its row fails, or None when it has no row. A job with a queued write
         answers its latest queued entry, the outcome the service holds (FR-008)."""
@@ -687,6 +754,21 @@ class JobJournal:
             return latest.checked.model_copy(deep=True)
         row = self._run(partial(_row, job_id=job_id))
         return None if row is None else _verified(row)
+
+    def claim_holder(self, key: str) -> JobJournalEntry | UnverifiableEntry | None:
+        """The committed row that holds `key`'s claim, read outside any transaction, or None when no row does. A
+        keyed start judges this row's owner here, so a slow probe never holds the writer (FR-055); the start
+        transaction reads the holder again before it acts."""
+        self._flush()
+        row = self._run(partial(_claim_row, key=key))
+        return None if row is None else _verified(row)
+
+    def unfinished(self) -> tuple[JobJournalEntry | UnverifiableEntry, ...]:
+        """The entry of every `queued` or `running` row, or the rule its row fails, for the service to judge at its
+        start (FR-011). Raises `JournalBusy` when the queued writes can't be written first."""
+        if not self._flush():
+            raise JournalBusy()
+        return tuple(_verified(row) for row in self._run(_unfinished_rows))
 
     def write(self, entry: JobJournalEntry) -> JournalWrite:
         """Write `entry` over its job's row: `running` with its process, or a final status. A broken row rule
@@ -745,31 +827,38 @@ class JobJournal:
         self._commit(connection, hold)
 
     def confirm_queued(self, job_id: str, owner: ProcessIdentity) -> JobJournalEntry:
-        """Read the committed start back (FR-050 step 2): a direct read of the file, outside any transaction and
-        never from the queue. Its row must be `queued`, of `job_id`, with `owner` as its owner. Anything else,
-        a failed read included, raises `StartUndetermined`, and nothing may be spawned."""
+        """Read the committed start back (FR-050 step 2) with `reread`. Its row must be `queued`, of `job_id`, with
+        `owner` as its owner. Anything else, a failed read included, raises `StartUndetermined`, and nothing may
+        be spawned."""
         try:
-            connection = self._conn()
-            row = None if connection.in_transaction else self._run(partial(_row, job_id=job_id))
+            entry = self.reread(job_id)
         except JournalError:
             raise StartUndetermined() from None
-        entry = None if row is None else _verified(row)
-        if (
-            not isinstance(entry, JobJournalEntry)
-            or entry.status is not JobStatus.queued
-            or entry.owner != owner
-        ):
+        if not isinstance(entry, JobJournalEntry) or not confirms_start(entry, job_id, owner):
             raise StartUndetermined()
         return entry
 
+    def reread(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
+        """The committed row of `job_id`: a direct read of the file, outside any transaction and never from the
+        queue, so a start's unconfirmed row can be told from no row (FR-050). Raises `JournalError` when the read
+        fails, `JournalUnavailable` when the journal is off."""
+        connection = self._conn()
+        if connection.in_transaction:
+            raise JournalError("the journal's connection is still inside a transaction")
+        row = self._run(partial(_row, job_id=job_id))
+        return None if row is None else _verified(row)
+
     def prune(self) -> Pruning:
-        """Delete the finished rows whose `finishedAt` is older than `journal_retention_days` (FR-009, research
-        R15); the caller deletes their files. A queued or running row is never pruned, and a row that fails a
-        read rule stays as written and is reported (FR-016). Raises `JournalBusy` when the queued writes can't be
-        written first."""
+        """Delete the finished rows whose `finishedAt` is older than `journal_retention_days`, then the oldest
+        finished rows while the table holds more than `journal_max_rows` (FR-009, FR-055, research R15); the
+        caller deletes their files. A queued or running row is never pruned, so the table may stay over
+        `journal_max_rows`, and a row that fails a read rule stays as written and is reported (FR-016). Raises
+        `JournalBusy` when the queued writes can't be written first."""
         if not self._flush():
             raise JournalBusy()
-        return self._run(partial(_prune, cutoff=_cutoff(self._settings.journal_retention_days)))
+        settings = self._settings
+        cutoff = _cutoff(settings.journal_retention_days)
+        return self._run(partial(_prune, cutoff=cutoff, max_rows=settings.journal_max_rows))
 
     def _conn(self) -> sqlite3.Connection:
         if self._off is not None:
@@ -814,6 +903,7 @@ class JobJournal:
 
     def _turn_off(self, reason: JournalOffReason) -> None:
         self._off = reason
+        self._dropped.extend(columns.job_id for columns in self._pending)
         self._pending.clear()  # the service holds each outcome in memory (FR-007)
         if self._connection is not None:
             with suppress(sqlite3.Error):

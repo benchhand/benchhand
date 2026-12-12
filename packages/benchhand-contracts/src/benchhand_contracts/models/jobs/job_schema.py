@@ -33,7 +33,7 @@ class OwnToolJobKind(Enum):
 
 class JobSettings(ContractModel):
     """
-    The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
+    The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning.
     """
 
     model_config = ConfigDict(
@@ -52,17 +52,9 @@ class JobSettings(ContractModel):
     """
     Jobs one service runs at once. One more start is refused with jobs.too_many_running.
     """
-    max_arguments_bytes: Annotated[int, Field(ge=1)] = 65536
-    """
-    Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
-    """
     log_max_bytes: Annotated[int, Field(ge=1)] = 16777216
     """
     Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
-    """
-    result_max_bytes: Annotated[int, Field(ge=1)] = 8388608
-    """
-    Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
     """
     writer_wait_ms: Annotated[int, Field(ge=1)] = 5000
     """
@@ -126,77 +118,6 @@ class JobProgress(ContractModel):
     message: Annotated[str, StringConstraints(max_length=500)] | None
 
 
-class JobRecord(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
-    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./-]{0,63}$")]
-    """
-    What the job does, named by whoever starts it, for example collision/sweep.
-    """
-    status: JobStatus
-    progress: JobProgress
-    argv: Annotated[list[str], Field(min_length=1)]
-    cwd: str
-    host: str
-    """
-    The host the job runs on. A record of another host cannot be checked.
-    """
-    owner: ProcessIdentity
-    """
-    The process of the job service that started the job. It reaps the job and writes its final status.
-    """
-    process: ProcessIdentity | None
-    """
-    The job's supervisor: it starts the command in a process group of its own, ends that group when the command ends or its owner does, and exits with the command's status. Null while queued.
-    """
-    result_path: Annotated[str, Field(alias="resultPath")]
-    """
-    Where the job is to write its result. Absolute.
-    """
-    log_path: Annotated[str, Field(alias="logPath")]
-    """
-    The job's standard output and error. Absolute.
-    """
-    exit_code: Annotated[int | None, Field(alias="exitCode", ge=-255, le=255)]
-    """
-    The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
-    """
-    error: str | None
-    created_at: Annotated[
-        str,
-        Field(
-            alias="createdAt",
-            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
-        ),
-    ]
-    """
-    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
-    """
-    started_at: Annotated[
-        Annotated[
-            str,
-            StringConstraints(
-                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
-            ),
-        ]
-        | None,
-        Field(alias="startedAt"),
-    ]
-    finished_at: Annotated[
-        Annotated[
-            str,
-            StringConstraints(
-                pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]{1,3})?Z$"
-            ),
-        ]
-        | None,
-        Field(alias="finishedAt"),
-    ]
-
-
 class JobHandle(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -211,13 +132,13 @@ class JobHandle(ContractModel):
         Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
         | None,
         Field(alias="idempotencyKey"),
-    ] = None
+    ]
     """
-    The key the job runs under, or null. Required from 3.0.0.
+    The key the job runs under, or null.
     """
-    inputs_digest: Annotated[str | None, Field(alias="inputsDigest", pattern="^[0-9a-f]{64}$")] = None
+    inputs_digest: Annotated[str, Field(alias="inputsDigest", pattern="^[0-9a-f]{64}$")]
     """
-    The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.
+    The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
     """
     status: JobStatus
     progress: JobProgress
@@ -324,7 +245,7 @@ class JobJournalEntry(ContractModel):
         Field(alias="resultPath"),
     ]
     """
-    The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
+    The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept.
     """
     result_sha256: Annotated[
         Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None, Field(alias="resultSha256")
@@ -376,23 +297,20 @@ class JobJournalEntry(ContractModel):
     ]
 
 
-class BenchhandJob(RootModel[JobRecord | JobHandle]):
+class BenchhandJob(RootModel[JobJournalEntry | JobHandle]):
     root: Annotated[
-        JobRecord | JobHandle,
+        JobJournalEntry | JobHandle,
         Field(
             examples=[
                 {
                     "jobId": "3f9c1a7b02de",
                     "kind": "collision/sweep",
+                    "idempotencyKey": "sweep:LMP-0003:7f1c",
+                    "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
                     "status": "running",
                     "progress": {"fraction": 0.4, "message": "pair 12 of 30"},
-                    "argv": ["python3", "-m", "sweep", "--version", "LMP-0003"],
-                    "cwd": "/work/lamp",
-                    "host": "workstation",
-                    "owner": {"pid": 4121, "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"},
-                    "process": {"pid": 4188, "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"},
-                    "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-                    "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+                    "resultPath": None,
+                    "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
                     "exitCode": None,
                     "error": None,
                     "createdAt": "2026-03-02T09:14:07Z",
@@ -402,10 +320,12 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
                 {
                     "jobId": "3f9c1a7b02de",
                     "kind": "collision/sweep",
+                    "idempotencyKey": "sweep:LMP-0003:7f1c",
+                    "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
                     "status": "succeeded",
                     "progress": {"fraction": 1, "message": "30 of 30 pairs"},
-                    "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-                    "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+                    "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+                    "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
                     "exitCode": 0,
                     "error": None,
                     "createdAt": "2026-03-02T09:14:07Z",
@@ -415,10 +335,12 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
                 {
                     "jobId": "a81e5c0d77b4",
                     "kind": "fem/solve",
+                    "idempotencyKey": None,
+                    "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
                     "status": "failed",
                     "progress": {"fraction": None, "message": None},
                     "resultPath": None,
-                    "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+                    "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
                     "exitCode": 3,
                     "error": "the job exited with status 3",
                     "createdAt": "2026-03-02T09:20:00Z",
@@ -445,5 +367,5 @@ class BenchhandJob(RootModel[JobRecord | JobHandle]):
         ),
     ]
     """
-    A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord.
+    A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.
     """

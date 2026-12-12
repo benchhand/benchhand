@@ -24,7 +24,7 @@ from benchhand_core.record.ignore import is_junk
 
 # Version snapshots, check bundles and releases are sealed: their bytes are what a digest or a seal states,
 # so no rule rewrites them, even when they hold v2 forms.
-SEALED = ("hw/versions", "hw/checks", "hw/releases")
+SEALED = tuple(f"{documents.LEGACY}/{kind}" for kind in ("versions", "checks", "releases"))
 LOCK_NAME = ".benchhand-migrate.lock"  # recovery state: the backup of the apply that holds the record
 OWNER_NAME = ".benchhand-migrate.owner"  # the process running a migration or an undo now
 TEMP_SUFFIX = ".benchhand-migrate.tmp"
@@ -54,6 +54,11 @@ def is_own(name: str) -> bool:
 
 def is_sealed(path: str) -> bool:
     return any(path == sealed or path.startswith(f"{sealed}/") for sealed in SEALED)
+
+
+def copied(path: str) -> str:
+    """`path`, a file under hw/, at the place under design/ that a future apply copies it to."""
+    return f"{documents.DESIGN}/{PurePosixPath(path).relative_to(documents.LEGACY).as_posix()}"
 
 
 def matches(pattern: str, path: str) -> bool:
@@ -97,15 +102,15 @@ def _fail(failure: OSError) -> None:
     raise failure
 
 
-def scan(root: Path) -> tuple[Inventory, list[Finding]]:
-    """The inventory of `root`/hw, and a refusal per symbolic link that leaves the project. Raises ScanError
-    when a directory cannot be listed, so no subtree is silently left out."""
+def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Finding]]:
+    """The inventory of `root`/`folder` (hw/ unless named), and a refusal per symbolic link that leaves the
+    project. Raises ScanError when a directory cannot be listed, so no subtree is silently left out."""
     root = root.resolve()
     files: list[str] = []
     links: set[str] = set()
     findings: list[Finding] = []
     try:
-        for directory, directories, names in os.walk(root / documents.HW, onerror=_fail):
+        for directory, directories, names in os.walk(root / folder, onerror=_fail):
             here = Path(directory)
             for name in sorted([*directories, *names]):
                 path = here / name
@@ -122,20 +127,21 @@ def scan(root: Path) -> tuple[Inventory, list[Finding]]:
                 if name in names or (path.is_symlink() and not path.is_dir()):
                     files.append(relative)
     except OSError as failure:
-        where = Path(failure.filename or root / documents.HW)
-        relative = where.relative_to(root).as_posix() if root in where.parents else documents.HW
+        where = Path(failure.filename or root / folder)
+        relative = where.relative_to(root).as_posix() if root in where.parents else folder
         raise ScanError(relative, failure.strerror or str(failure)) from failure
     return Inventory(tuple(sorted(files)), frozenset(links)), findings
 
 
 def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
-    """Copy every file of `inventory` outside sealed history to `target`, a fresh project root. A symbolic
-    link (whose target is inside the project) becomes a link to its resolved target."""
-    (target / documents.HW).mkdir(parents=True)
+    """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
+    hw/ to its place under design/ (`copied`). A symbolic link (whose target is inside the project) becomes a
+    link to its resolved target."""
+    (target / documents.DESIGN).mkdir(parents=True)
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
             continue
-        source, copy = root / relative, target / relative
+        source, copy = root / relative, target / copied(relative)
         copy.parent.mkdir(parents=True, exist_ok=True)
         if relative in inventory.links:
             copy.symlink_to(source.resolve())
@@ -145,17 +151,17 @@ def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
 
 def copy_complete(inventory: Inventory, target: Path) -> Finding | None:
     """A refusal when the copy at `target` does not hold exactly the files of `inventory` it should."""
-    copied, _ = scan(target)
-    expected = {path for path in inventory.readable()} | {
-        link for link in inventory.links if not is_sealed(link)
+    found_copy, _ = scan(target, documents.DESIGN)
+    expected = {copied(path) for path in inventory.readable()} | {
+        copied(link) for link in inventory.links if not is_sealed(link)
     }
-    found = set(copied.files) | set(copied.links)
+    found = set(found_copy.files) | set(found_copy.links)
     if found == expected:
         return None
     missing, extra = sorted(expected - found), sorted(found - expected)
     return error(
         "migrate.scan_incomplete",
-        documents.HW,
+        documents.LEGACY,
         f"the validation copy differs from the files read: {len(missing)} missing (first {missing[:3]}), "
         f"{len(extra)} extra (first {extra[:3]})",
         action="Stop every other process that writes under hw/, then migrate again; nothing was changed.",

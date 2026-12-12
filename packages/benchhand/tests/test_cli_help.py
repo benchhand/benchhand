@@ -33,4 +33,4 @@ def test_top_level_help_says_what_each_command_does() -> None:
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "Print the benchhand version" in result.output
-    assert "Work on a project's hw/ record" in result.output
+    assert "Work on a project's design/ record" in result.output

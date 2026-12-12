@@ -11,13 +11,13 @@ using TypeSpec.JsonSchema;
 namespace Records.VerificationRow;
 
 /**
- * One hw/verification.csv row; the column order is the property order. A file may state both, either or
+ * One design/verification.csv row; the column order is the property order. A file may state both, either or
  * neither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived
  * row states both. A blank cell reads back as null, so a null reason or decision counts as absent.
  */
-@summary("benchhand verification matrix row (hw/verification.csv)")
+@summary("benchhand verification matrix row (design/verification.csv)")
 @id("https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json")
-@extension("x-version", "2.0.0")
+@extension("x-version", "2.0.1")
 @extension(
   "allOf",
   #[

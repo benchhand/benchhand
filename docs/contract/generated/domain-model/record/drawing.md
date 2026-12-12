@@ -445,7 +445,7 @@ In diagram 6.
 |---|---|---|---|
 | `reference` | `string` | yes |  |
 | `revision` | `string` | yes |  |
-| `artifact` | `string` | no | frozen copy of the specification, relative to hw/ |
+| `artifact` | `string` | no | frozen copy of the specification, relative to design/ |
 | `url` | `string` | no | where the publisher serves the specification |
 | `sha256` | `sha256` | yes |  |
 

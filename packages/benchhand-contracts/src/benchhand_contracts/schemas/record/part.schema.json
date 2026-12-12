@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
-  "title": "benchhand part record (hw/parts/<PN>/part.yaml)",
-  "description": "One part's record, hw/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
-  "x-version": "1.4.0",
+  "title": "benchhand part record (design/parts/<PN>/part.yaml)",
+  "description": "One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
+  "x-version": "1.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -835,6 +835,7 @@
       "properties": {
         "dimensions": {
           "description": "A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed",
+          "x-dimension": "length",
           "properties": {
             "status": {
               "const": "known"
@@ -1145,6 +1146,10 @@
                   "$ref": "common.schema.json#/$defs/text"
                 },
                 "life": {
+                  "x-dimension": [
+                    "time",
+                    "cycle_count"
+                  ],
                   "$ref": "common.schema.json#/$defs/quantity_fact"
                 },
                 "differences": {
@@ -1560,6 +1565,7 @@
           "$ref": "common.schema.json#/$defs/text_fact"
         },
         "thickness": {
+          "x-dimension": "length",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "availability": {
@@ -1709,7 +1715,12 @@
               "$ref": "common.schema.json#/$defs/text_fact"
             },
             "thickness": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
+            },
+            "coating": {
+              "description": "the stock's coating or film, \"none\" for uncoated stock; a cutting approval must name the same",
+              "$ref": "common.schema.json#/$defs/text_fact"
             },
             "state": {
               "$ref": "common.schema.json#/$defs/text"
@@ -1743,9 +1754,11 @@
               "$ref": "common.schema.json#/$defs/text"
             },
             "clamping_force": {
+              "x-dimension": "force",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "allowable_deformation": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             }
           }
@@ -1775,9 +1788,11 @@
                     "$ref": "common.schema.json#/$defs/profile_id"
                   },
                   "diameter": {
+                    "x-dimension": "length",
                     "$ref": "common.schema.json#/$defs/quantity_fact"
                   },
                   "reach": {
+                    "x-dimension": "length",
                     "$ref": "common.schema.json#/$defs/quantity_fact"
                   },
                   "holder": {
@@ -1927,6 +1942,7 @@
           }
         },
         "allowance": {
+          "x-dimension": "length",
           "$ref": "common.schema.json#/$defs/quantity"
         },
         "finish": {
@@ -1992,6 +2008,10 @@
           "$ref": "common.schema.json#/$defs/semantic_id"
         },
         "amount": {
+          "x-dimension": [
+            "length",
+            "ratio"
+          ],
           "$ref": "common.schema.json#/$defs/quantity"
         },
         "purpose": {

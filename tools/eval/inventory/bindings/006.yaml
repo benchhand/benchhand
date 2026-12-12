@@ -1,0 +1,1094 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 006
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S006-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Customer equipment and loose items get a role instead
+      of a purchase
+  bound_sha256: 22e945c0697cd14132528d01ef76b1508807cf73655506b18aced052f4097183
+
+- id: S006-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: 'a part with `make_buy: existing`, a dimension range
+      with its basis and its sources'
+    when: validate runs
+    then: it passes with no supplier, procurement, manufacture or
+      intent.
+  bound_sha256: 24ef7a3b62e79614cde37e9950cacbef58cb33236cbf7ce58c75c5846028a71b
+
+- id: S006-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: that existing part with a `supplier`
+    when: validate runs
+    then: it is refused.
+  bound_sha256: 224fd34ff49460617fd558ee2416439b8a4a984bf223c6f1464bf3aa2e8c3588
+
+- id: S006-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an occurrence of the existing part with no role
+    when: the role is resolved
+    then: it is `context`. An occurrence of a made part with no
+      role resolves to `product`.
+  bound_sha256: e818379f7179e2e0fd9d5b7219643903f8f32c34fd16c95b97a846734effe3ee
+
+- id: S006-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: 'an occurrence of the existing part with `role: product`'
+    when: validate runs
+    then: it gives `assembly.role_conflict`.
+  bound_sha256: 91cc1e157e3243e903dc87c090fe88657cbfefbddee7dc9379b506a5e8d06384
+
+- id: S006-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: the existing part
+    when: obligations are generated
+    then: its purchase, route, process, form and manufacture obligations
+      are `not_applicable` with the role as the reason, and its
+      interface, clearance, sweep and access obligations stay.
+  bound_sha256: 42532bae78e95023a09ae715392122e7341bcc321d4e59bd450d019d278f0303
+
+- id: S006-US1-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a change to the existing part's dimension range
+    when: staleness is computed
+    then: its geometry, interface and clearance evidence is stale
+      and its purchase evidence is not.
+  bound_sha256: d3a5562f1c877572a255a99ece0f41133c8cbe563e93fcd1218f8b3ee045d63c
+
+- id: S006-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A part placed without a joint names what holds it
+  bound_sha256: e8211193594b3365b600f3a2a5ce4bf6b6b250ec3e92d3853825e32e6760c93c
+
+- id: S006-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `place` of a product part with no `retained_by`
+    when: validate runs
+    then: it gives `assembly.place_unretained`.
+  bound_sha256: 784aef099c8dfd51526c061810f5ab92b10c9735bff87e9225c786f34ad67a31
+
+- id: S006-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `place` whose `retained_by` names a later `fasten`
+      step in the same build
+    when: validate runs
+    then: there is no finding, and its joint obligation is `not_applicable`
+      with a reason that names the retaining step.
+  bound_sha256: 4e197f9a4d22aeb26d71d05edb6d4b6ea0426c736cdbddb9d1b6909c6c28fc64
+
+- id: S006-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `retained_by` that names an earlier step, a step of
+      another build or an `inspect` step
+    when: validate runs
+    then: it gives `assembly.retained_by_not_joining`. A name that
+      matches no step gives `assembly.retained_by_unknown`.
+  bound_sha256: fa96d05241d3ac90de238660e8e1f24336dd7a18bb785cfb44b91f6ddb8ca0c4
+
+- id: S006-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `place` of a context part with no `retained_by`
+    when: validate runs
+    then: there is no finding.
+  bound_sha256: 79f69bb847a2851da39cc9b40dd210b0758a8bdf353b36b12ea1bdfd2b85d8fa
+
+- id: S006-US2-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a retaining joint that changes
+    when: staleness is computed
+    then: the evidence of the parts it holds is stale too.
+  bound_sha256: 69cbd010756e66d5c7e8bdc7a6eda438fbc55f2d73519a44c430faff6ca7d637
+
+- id: S006-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The release ships only the product, in the owner's
+      tree
+  bound_sha256: 7bd5baa7b87586cdf62813fd0bb82dbe36558326138d33905816589ca9bc8bca
+
+- id: S006-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: that assembly
+    when: it is exported
+    then: '`product.step` holds the product and kit occurrences
+      and no context or tooling occurrence, and `scene.step` holds
+      every occurrence.'
+  bound_sha256: fd9b7c5be44c2154339525ce42005071538f3969385519f97093e187df98e960
+
+- id: S006-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a subassembly with no bought part
+    when: it is exported
+    then: it still holds an empty `[Purchased]` group after its
+      `[Made]` group.
+  bound_sha256: d33b7ea9121513f5aa25342981453650c1e0c9990cb40dcfe0ee7295ba63f8c4
+
+- id: S006-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a bought screw placed eight times
+    when: it is exported
+    then: one definition named with its part number, name and revision
+      is placed eight times under `[Purchased]`, `[Fasteners]`.
+  bound_sha256: 508da87fc287aa6771fdbe82327943e4146e093b6b88db7c0281d70c424662a1
+
+- id: S006-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: the product tree
+    when: its group nodes are read
+    then: each has a bracketed name, no part number and no BOM line.
+  bound_sha256: 06f3bf01fac2fc887de1faf26e1d8f9359e904a25e79f1489a4e8a98e5f3bf0d
+
+- id: S006-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a product file that contains a context or tooling part
+    when: the release runs
+    then: it refuses the release.
+  bound_sha256: 18e9493bee66884c7672d569f176cc9aff89fa266fb396f0279180288fc6a290
+
+- id: S006-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A subassembly built on the bench is recorded as its
+      own build
+  bound_sha256: 7b216b6331b6d1d7a46cdb445a930e62c85984aca39705c9dbf2371904a17334
+
+- id: S006-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `bench` step that is first in its sub-build, then the
+      unit's steps, then a `place` of the sub-build id that a later
+      `fasten` retains
+    when: validate runs
+    then: there is no finding.
+  bound_sha256: ee3582e6c92a37ac2a2535f856b26c93cd66ac0ba1059cc5ef83cb78ba954594
+
+- id: S006-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: two `bench` steps for one sub-build, or a `bench` that
+      isn't first in its build
+    when: validate runs
+    then: it gives `assembly.bench_misplaced`.
+  bound_sha256: c022129e293b5513f6d669259f8f6f63bd2196099f1ba5bda55a21a5a04f63d0
+
+- id: S006-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sub-build that no step installs
+    when: validate runs
+    then: it gives `assembly.sub_build_not_installed`.
+  bound_sha256: 211ebec61939e7d2b17055a206507a38e26641ffe8a9fbabfafa6361f90102f9
+
+- id: S006-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `hold` with a cure temperature that has no datasheet
+      source
+    when: validate runs
+    then: it gives `assembly.cure_unsourced`.
+  bound_sha256: 8efb3814530dbf9949007e58aaea0a04d0da36cf0fa2250219075478f6e66c34
+
+- id: S006-US4-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: an existing part as the `part` of a `bench` step or of
+      a joining step
+    when: validate runs
+    then: it gives `existing.installed`.
+  bound_sha256: a02b5c3d52f8820543dadc534d1e6cf0db4b0cd7629f578e85f2f5cd3f62abf3
+
+- id: S006-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: What is hidden opens hidden, and a failing check shows
+      its cause
+  bound_sha256: 819c4d3c827c9e79367283d26900b230e62c96b09d6730204da60a54ecaa0d24
+
+- id: S006-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the exported scene
+    when: it is read back
+    then: the product's `[Made]` and `[Purchased]`, `[Mounting]`
+      and `[Existing]` are visible, and the kit, `[Tooling]`, `[Envelopes]`,
+      `[Reference]`, `[Neighbours]`, `[Joints]`, `[Poses]`, `[Findings]`
+      and `[Construction]` are hidden.
+  bound_sha256: 478319787130781f168d054dad1fae0e75fe4efb771932cd9646fce5e4306f30
+
+- id: S006-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a section that the review asks for
+    when: it is exported
+    then: it is a named saved view with a clipping plane, and neither
+      file holds a cut body.
+  bound_sha256: a23620f0d7adcf6a9c4aa1844cca5e2025249697e22aefcbdb5306b90d902722
+
+- id: S006-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the blocking interference finding
+    when: its `[Findings]` item is read
+    then: it names the finding and the envelope, joint or pose involved.
+  bound_sha256: 42c10877f41b149b40b57cf4a30d817b59063060eb7794220feab74522a13562
+
+- id: S006-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: both files
+    when: FreeCAD imports them
+    then: the hidden items each file holds open hidden, and the
+      product file holds none of the scene-only groups.
+  bound_sha256: b2442c546d16795bd6642eb5d7b60597e557b5fdbe61c9aa875113b193402e51
+
+- id: S006-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A single part follows the same structure
+  bound_sha256: 7125048e19fe4c835953752d495ef80824f44f78897c8a71b11d30e6169aa9e0
+
+- id: S006-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the part exported with its inserts
+    when: it is read back
+    then: the inserts are under `[Purchased]`, `[Inserts]`.
+  bound_sha256: e610e97c92dc766e560208dbd3d3f63ccec1a2f4322025c8ffc2d2f20354d7ce
+
+- id: S006-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: the part's scene
+    when: it is read back
+    then: the insert tool is under `[Tooling]`, the print-bed volume
+      is under `[Envelopes]`, and both are hidden.
+  bound_sha256: d1bd2290c1f6a5549f6fa12278b45440f7f8b0a88874e35cfabb6da509515a67
+
+- id: S006-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an assembly built twice from an unchanged record
+    when: both are read back
+    then: each part and occurrence has the same identity in both
+      builds and in every file, and each occurrence maps to exactly
+      one filter category.
+  bound_sha256: df5398de49ba3cb71121ee9cb674625b919208dbb257c2b74fef39ed4fbe880f
+
+- id: S006-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The test project's assembly forms are recorded for
+      a future migrate
+  bound_sha256: a7243e88153dea1059bf1cec96f3f75922838b48ffd92d7e779083a85a5bbb62
+
+- id: S006-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sealed assembly written before `retained_by` existed,
+      with a `place` step and no `retained_by`
+    when: it is read through the in-memory upgrade
+    then: it reads with no error and its bytes don't change.
+  bound_sha256: ca7283fb6140cdb8a54ec12f0264d170b6952fee19ea0d500cc35fb54ade895c
+
+- id: S006-US7-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: the record-migration epic
+    when: its notes are read
+    then: they list `assembly-bench-sub-build` with its refusals
+      `migrate.sub_build_nested` and `migrate.sub_build_id_taken`,
+      `assembly-place-retained-by`, `assembly-install-place` and
+      the two splices, each citing ADR-0021 §9.
+  bound_sha256: 04c72e22526cc6c154198df0a783d172af7145d5e993a66993983e3a10fa0e70
+
+- id: S006-US7-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the package source
+    when: it is searched for the three row ids
+    then: none is found.
+  bound_sha256: 50d977fd3872e977d1d7b90d4668a6b7b26891a5bdd4eed66d5ac2a8ddcc2e08
+
+- id: S006-US8
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Written step guidance is kept without becoming a fact
+  bound_sha256: 89789a4fd20b27d4710712a32b090068a469f2730bdc0a9bfd1ed3dce5db0e94
+
+- id: S006-US8-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: 'a step with `instructions: ["hold the collar"]`'
+    when: validate runs
+    then: there is no finding. An empty list or a blank string is
+      refused.
+  bound_sha256: 75320cb5e48a198fc3b01d74aa0121bbf0c70a3b144613bbbae4f363d875940b
+
+- id: S006-US8-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a change to a step's instructions only
+    when: staleness is computed
+    then: only the build guide is stale.
+  bound_sha256: bde07643774a26d870f0f51adf30dadb0994e4176f61aa054830739b6a179a96
+
+- id: S006-US8-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a receiver placed with a rotation and a step whose direction
+      is an assembly axis but not a receiver axis
+    when: validate runs
+    then: it gives a warning that names the step and the frame.
+  bound_sha256: 25ceaabb49bb3e27a9dc5271711fc67ad7fc0269edc9af6f7b13c2af22b81bb9
+
+- id: S006-EDGE-1-184375
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A part used as product in one assembly and as a jig
+      in another: the occurrence''s own `role: tooling` wins over
+      the part''s default.'
+  bound_sha256: 184375e7d0cc3f26eb36f92a35aa3163fd4e3312e1ed625d2b002399998c046c
+
+- id: S006-EDGE-2-4dea80
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A subassembly with a role: its occurrences take it
+      unless they state their own.'
+  bound_sha256: 4dea807e3751035ee61efd622dda4797c775faf870c384f4c63a5e4c311c508b
+
+- id: S006-EDGE-3-ba8706
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'An existing part moved by the customer: it is the
+      `part` of a `disassemble`, then of a `place` later in the
+      same build. A `place` with no earlier `disassemble` gives
+      `assembly.installed_twice`.'
+  bound_sha256: ba870659873af1f9e3f4914b9038a1f48971dcefc5739865a8d4e13c51aab644
+
+- id: S006-EDGE-4-06a104
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An existing part is never the base of the main build
+      or of a sub-build.
+  bound_sha256: 06a104576a0698f242708854b37c5a32e52e2ea9c2a67bbc802194b6be420a62
+
+- id: S006-EDGE-5-3f3f5a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A `place` that cites an interface: the placed part
+      must be one end of that interface.'
+  bound_sha256: 3f3f5a36ce94f44cd5db39994e2e020bea40838ff83132c1b09a83d20af604c5
+
+- id: S006-EDGE-6-7c4ca5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A `retained_by` written as an open fact (`unknown`
+      or `not_applicable` with a reason) satisfies the requirement
+      and stays visible as an open fact.
+  bound_sha256: 7c4ca50f918d56542f530cc8501dfb0ed8f0224080be974602d2c22ebc5916ef
+
+- id: S006-EDGE-7-4489d8
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A step inside a sub-build is retained before its unit
+      is installed.
+  bound_sha256: 4489d88139e9bc616693a17d165ce92fabb4803827081c0a40586569c6f7a4ea
+
+- id: S006-EDGE-8-1615ac
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A hold time that is not a positive time stays `unknown`.
+      A quantity interval with one bound is refused.
+  bound_sha256: 1615ac4a353b855567db63adfd1202db4c6ef21dc750ee51e37208914cf0503e
+
+- id: S006-EDGE-9-6badb1
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A `[Purchased]` group with no part of a class: that
+      subgroup is left out. `[Made]` and `[Purchased]` are never
+      left out.'
+  bound_sha256: 6badb14fdfe1c1f1881781487a0b8a55b14bd95a449c1f7499208b2fe34e977f
+
+- id: S006-EDGE-10-368116
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A kit with no items: the kit node is left out of the
+      product tree.'
+  bound_sha256: 368116de20c778064dd5ff015c7467ac4c386777d33f56e2a46f8ac084538f8b
+
+- id: S006-EDGE-11-600e97
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A sealed snapshot written before `retained_by` existed
+      still reads, because the schema never requires it.
+  bound_sha256: 600e9753c11fd09ea1afe985145530692394610afff51e355c10db3799ad7b1d
+
+- id: S006-EDGE-12-624f01
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A product export where a moved product occurrence
+      changes the placements: the product-export evidence is stale.'
+  bound_sha256: 624f01dd57c1f425cd3b3df673f0915d00a4f9299a4bf728bf12b38102407b84
+
+- id: S006-EDGE-13-d2a06f
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A variant or size class is its own project (RULE-06),
+      so one product tree never holds two.
+  bound_sha256: d2a06f92e640b175407ecae2787bdaea705b91896a091f2259782f485651ac37
+
+- id: S006-EDGE-14-1bf123
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A kit tool stowed on a bracket, with no joint: it
+      skips the joint-bore and connection checks and stays in the
+      collision check, the sweeps and the access plan. A kit item
+      that a joint mounts takes every check.'
+  bound_sha256: 1bf123b7fb58e45743b2f4d7c0aac07268230704108662885fef3c33b035c718
+
+- id: S006-EDGE-15-92fdf5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A subassembly marked `final_assembly` that has a parent
+      or children: its node is labelled `[Final assembly]` where
+      the record nests it. Its children stay under it, and no member''s
+      placement changes.'
+  bound_sha256: 92fdf5b279ee36f7f0ce4aa962e35b368ba238318b12a05f758532e0b59a8c0b
+
+- id: S006-EDGE-16-20d930
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Two subassemblies with one title, or a title such
+      as `[Made]`: their nodes stay distinct, because a node is
+      keyed by the subassembly''s id.'
+  bound_sha256: 20d9304cc13569258adb9578cfe40610f80448f3f9479a59317c7762672c2060
+
+- id: S006-EDGE-17-b7cefb
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A pushing tool that is itself a project part: its
+      `tool_access` entry cites the part, and rebuilding the tool
+      changes the envelope the access check reads with no record
+      edit.'
+  bound_sha256: b7cefb5e49a730d2c50ca67536418e69d7de690b98c740fd1ef4dbe6c953b26c
+
+- id: S006-EDGE-18-2ae523
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A record past the size budget: validate refuses it
+      with one finding before it builds the inventory, and no reader
+      gets a partial result.'
+  bound_sha256: 2ae523cf0b6f530e5af7ee0b390abf8b7d8f42270c852f580ffd409cfc477308
+
+- id: S006-FR-001
+  kind: cited
+  test: tests/test_assembly_contract.py
+  bound_sha256: 507a5bff8fdd230fd48d8f2785b79e5fa61ca98a6d4f39c6b17d86584bb89eb5
+
+- id: S006-FR-002
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_a_made_part_with_no_role_is_product_and_an_existing_part_is_context
+  bound_sha256: 13de6fa8f128f6062dbb5cf2cada9367d7ae94275fbf78fc192c42d8921b3a59
+
+- id: S006-FR-003
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_an_existing_part_with_role_product_or_kit_is_a_role_conflict
+  bound_sha256: 824c55453794201a2c263fea6bbaaa532b01ae7ed8b62c75e76c6a28c65064d4
+
+- id: S006-FR-004
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_stays_in_the_main_build_and_off_the_bench
+  bound_sha256: 10fa48ae960cf19fdc34287cf4c68c1aedc46833094a59830346e52ce50736d7
+
+- id: S006-FR-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: For an existing part, the evidence generator MUST
+      record the purchase, route, process, form and manufacture
+      obligations as `not_applicable` with the role as the reason.
+      The interface, clearance, sweep and access obligations MUST
+      stay.
+  bound_sha256: 165d199fadd2cca8883301009371d4b29c38bc7791c0a59029ad35942d394a84
+
+- id: S006-FR-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A change to an existing part's dimension range
+      MUST make its geometry, interface and clearance evidence stale
+      and leave its purchase evidence fresh. Its cited sources MUST
+      join the `source` fingerprint domain. A part without `existing`
+      MUST keep its fingerprint.
+  bound_sha256: bda2a5bfad9faa5245d540cff190f972ac663ffca2ce9cbb2a948ea719a49a77
+
+- id: S006-FR-007
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_stays_in_the_main_build_and_off_the_bench
+  bound_sha256: dab857ee4b6104f27eacd6ad1c3766f948e51c7cb6cf5d00a72df6e11316a122
+
+- id: S006-FR-008
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_stays_in_the_main_build_and_off_the_bench
+  bound_sha256: 3409a1fcd5f6fbcd5a1227d277afdbd0f3000a7a4c8e90205c61b4b6a2db93a6
+
+- id: S006-FR-009
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_existing_parts.py::test_interface_missing_existing_equipment_with_no_interface_is_one_finding_naming_its_part
+  bound_sha256: b4422ff5c48a71f2679647152814c31142137c803c59e0a9944230a09b04a352
+
+- id: S006-FR-010
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_a_kit_occurrence_no_joint_names_is_stowed_and_one_a_joint_mounts_is_not
+  bound_sha256: a21f2d093900d3b3c468afeac6f6493cc3962d01132e7fe6ddee5d75530951ba
+
+- id: S006-FR-011
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_structure.py
+  bound_sha256: 56b0f6c57e1482a70fd91e2572f0a4b1f1ab3ad813a263c898649d1b8dbe4080
+
+- id: S006-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_structure.py
+  bound_sha256: 22225724d2f37327c9c4165e53428f20b7cdf29a59e518787402bae097c57ed1
+
+- id: S006-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_tree_path_a_bought_part_with_no_class_is_under_purchased_other
+  bound_sha256: adf04e1f319d6819fed6666cc9bb07030a02d6c2412a3031c67bd56de5f7fdf2
+
+- id: S006-FR-014
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_order.py
+  bound_sha256: f80f9e6b2be238be56ebfa56d5b6bcb579bad41ea6ed6a75bd6416dfece29e5d
+
+- id: S006-FR-015
+  kind: cited
+  test: tests/test_assembly_contract.py::test_each_step_kind_takes_a_minimal_step_with_instructions
+  bound_sha256: a33118690ffd42502f7f84621e59a54a402f567410d70161cd515101e74e8d88
+
+- id: S006-FR-016
+  kind: cited
+  test: tests/test_assembly_contract.py
+  bound_sha256: 50493bf48254029d139a65558093eecfd7496a3946a38bc697c10aa4252c1e8e
+
+- id: S006-FR-017
+  kind: cited
+  test: tests/test_assembly_contract.py
+  bound_sha256: c41e6dd7c988310461e95ab3bab03d3b98a3bff246c192895c0cb34f93814ff4
+
+- id: S006-FR-018
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each `retained_by` id MUST name a joining step
+      of the same build that comes later in record order. A step
+      in a sub-build MUST be retained before its unit is installed.
+      An id that names no step gives `assembly.retained_by_unknown`,
+      and any other breach gives `assembly.retained_by_not_joining`.
+  bound_sha256: 55d9c0733b5e00286461434dbf15c94dabdb2970414cf7b523ffffbf83faf780
+
+- id: S006-FR-019
+  kind: cited
+  test: tests/test_assembly_contract.py::test_a_place_with_no_retained_by_is_accepted
+  bound_sha256: 3651b94a8cefd6655bc6453d8924ca20f51a083799acd7191d016c52138fb15e
+
+- id: S006-FR-020
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A `place` step''s joint obligation MUST be `not_applicable`,
+      with a reason in one of three forms: the known retaining step
+      ids when `retained_by` is a list; the open fact and its authored
+      reason when `retained_by` is `unknown` or `not_applicable`,
+      so the open fact stays visible; or an exempt placement (a
+      `context`, `tooling` or `kit` part) with no retainer. A retaining
+      joining step''s `assembly.joint` coverage MUST name the parts
+      it holds, and only an id that FR-018 accepts counts: an open
+      fact or an invalid id gives no coverage. A change to a retaining
+      joint MUST make the held parts'' evidence stale.'
+  bound_sha256: 17ef0c2279d87307436a366eaa6ae2b5b3e2d9b8e27b1308beddc60505b488d6
+
+- id: S006-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean
+  bound_sha256: 4476cc5654390501d0564dbdfe9f8698e155a4429dcc8b64b60770fa7295acc2
+
+- id: S006-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean
+  bound_sha256: 5bc71a9047bfb0b8d2a96643217c54c31beb7e3bef0887439441472773f50e5d
+
+- id: S006-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean
+  bound_sha256: bfc24ab44d846f71abb610c6bd8e4c46dde3a3715418d1c078490f4cc7a1007b
+
+- id: S006-FR-024
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_us4_a_fasten_that_retains_a_placed_unit_runs_clean
+  bound_sha256: 7a876ef10e6c5215137a29cadb58648d79aceb27595b290399ec50a5ea73c886
+
+- id: S006-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean
+  bound_sha256: 889d4bd6dcaed964c97cd5e60a7bb12fb6b46b7167d3ddc693337fdaaef386e1
+
+- id: S006-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_structure.py::test_an_assembly_zero_part_in_a_self_loop_gets_only_the_cycle_finding
+  bound_sha256: 16822b3eeff2c9fbc5a8b6925631f047ca0208b7c460e4dbe64b0d078a5ae771
+
+- id: S006-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence.py::test_an_instructions_edit_leaves_the_product_exports_fresh
+  bound_sha256: 6a535e78eb3de672a5668097bf6e7741a1431b5588b7eb2aeaaf9e76a7b922ef
+
+- id: S006-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver
+  bound_sha256: d838048d51c26783a6c0e1d09e4a9f9014c40837677b247c81fb0afe4e2f3b43
+
+- id: S006-FR-029
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The evidence generator MUST write `assembly.order`
+      and `assembly.access` for every step and `assembly.joint`
+      for every joining step, with the `not_applicable` rows of
+      FR-020, FR-021 and FR-026.
+  bound_sha256: 76dceaa605757623192d2f3f4fe5dac3fb27781afe210e258f8a2eb8234a630e
+
+- id: S006-FR-030
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A step MUST declare interference only as a `heat_set`
+      on exactly its occurrence pair. A `place`, `bench` or `hold`
+      declares none, and a placed part's fit comes from the interface
+      it cites.
+  bound_sha256: 98d18299c194a0ff3c93aa292b6bd920e35f52aebc075ca460e71680ddf182de
+
+- id: S006-FR-031
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Migrate is deprecated (owner decision 003-Q4),
+      so this spec MUST NOT build a migrate row. It MUST record
+      three rows for a future apply that copies `hw/` into `design/`
+      and leaves `hw/` untouched: - `assembly-bench-sub-build` adds
+      `sub_build` to each `bench` step and to every step of its
+      unit, and sets a unit install''s `part` to the sub-build id,
+      by the membership rule of the kinds design. It refuses with
+      `migrate.sub_build_nested` and `migrate.sub_build_id_taken`.
+      - `assembly-place-retained-by` turns `retained_by: <id>` into
+      `[<id>]`. - `assembly-install-place` turns `kind: install`
+      into `kind: place`. The record goes in the notes of the record-migration
+      spec''s epic.'
+  bound_sha256: 817a67d800f91179169ecebef73c573e87c1ccd2aefa3e5843a31601fa510ac6
+
+- id: S006-FR-032
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'This spec MUST NOT add a YAML editor splice. It
+      MUST record the two that a future apply needs, with the same
+      record as FR-031: a key added to a block mapping, and a flow
+      sequence put where a scalar was.'
+  bound_sha256: 9aa805adc648794812e71e01755075e8283e731e8424e7111bd4f5c9b6a68d6f
+
+- id: S006-FR-033
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each contract change MUST be an additive minor
+      bump under `docs/contract/versioning.md`, and every sealed
+      snapshot of the fixtures MUST still read, with its bytes unchanged.
+      The sealed read MUST stay a transformation of supplied text,
+      opening no path itself. Out-of-root and symlink refusal is
+      spec 003's storage path control (bead `bhn-kumu`), which every
+      legacy read goes through.
+  bound_sha256: d6776166ce1806c606b835726d33fc68db339c2d2e5dd3d45413cd19f9aff819
+
+- id: S006-FR-034
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Every exported model MUST produce a product file
+      (`product.step`) and a scene file (`scene.step`), both STEP
+      AP242, with GLB files that hold the same occurrences. This
+      MUST hold for an assembly and for a single part.
+  bound_sha256: c694b2bae89292380790ec5a5c7e85ec7cdacd5311e09bf0d702df9a4d600eb0
+
+- id: S006-FR-035
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The product file MUST hold only occurrences that
+      resolve to `product` or `kit`. The scene file MUST hold every
+      occurrence.
+  bound_sha256: 9c4d1a2a033129a129fed58911fbb6a9b80595c8428e2963a9c071355a345d45
+
+- id: S006-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_tree_path_a_bought_part_with_no_class_is_under_purchased_other
+  bound_sha256: 6719a4a5860b8b80394a5d60a8079a64ef11a42fd014440812a900e9b01b6304
+
+- id: S006-FR-037
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_a_bought_part_with_no_class_reads_other_and_a_stated_class_is_kept
+  bound_sha256: 120cf4012383722760c603f6562aab34ebbb4d531b0b933c37136077977ac8ff
+
+- id: S006-FR-038
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_tree_path_a_bought_part_with_no_class_is_under_purchased_other
+  bound_sha256: b42096c2b97c6b8606708427894cf1f1abc75020051502e0eb2283b8c50ff3fa
+
+- id: S006-FR-039
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_tree_path_a_bought_part_with_no_class_is_under_purchased_other
+  bound_sha256: fba853ac3e5b0a5d0f98e94107883014bcdab58dd2ce896681e106e9a775055f
+
+- id: S006-FR-040
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_tree_path_a_bought_part_with_no_class_is_under_purchased_other
+  bound_sha256: f0d08cb3bdb2449042ab2acf98c2ba96b4cf87801b2dff1daf0de9d89a76d784
+
+- id: S006-FR-041
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_tree_path_a_bought_part_with_no_class_is_under_purchased_other
+  bound_sha256: 181575925a9168ce6443919b083f508a1673739f371a76e3bb8c41cc5b16698d
+
+- id: S006-FR-042
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_a_context_group_stated_on_the_occurrence_is_its_group
+  bound_sha256: b29755915585530719fa97b12dfc143dea5e2ef9ead88b7c97c3df90220bc208
+
+- id: S006-FR-043
+  kind: simple
+  surface: ui
+  expected:
+    requirement: Each `[Findings]` item MUST name the finding it
+      shows and the envelope, joint or pose involved, so that opening
+      a failing check can turn them on.
+  bound_sha256: aeafdbf5219cb73b0291352f9231e8a8cc28491f9ae2633120ddff6c69810858
+
+- id: S006-FR-044
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Sections, cut-throughs and slices MUST be named
+      saved views with clipping planes (AP242 saved views). Neither
+      file MUST hold a cut body. The exploded view and the kit view
+      MUST be saved views too, and PMI MUST stay attached to the
+      faces it annotates.
+  bound_sha256: fefc1f1f0c9aa6824ec63d56ce48a239b28fd050c150c7403f5c5ce78b7577fe
+
+- id: S006-FR-045
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Each file MUST mark visible the items it holds
+      of these: the product''s `[Made]` and `[Purchased]`, `[Mounting]`,
+      `[Existing]`, and parts nested inside other parts. It MUST
+      mark hidden with AP242 invisibility the items it holds of
+      these: the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`,
+      `[Neighbours]`, `[Joints]`, `[Poses]`, `[Findings]` and `[Construction]`.
+      An item a file doesn''t hold (FR-035) is absent from it, not
+      hidden: the product file holds the product groups and the
+      kit only.'
+  bound_sha256: 19fa61366813309175deeb249a0f274cfdd412b829c74769c8eac1cc25571907
+
+- id: S006-FR-046
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Import tests MUST check that FreeCAD, Fusion and
+      Onshape honour the hidden flags of FR-045. The FreeCAD test
+      MUST be automated and run with the end-to-end tests. Fusion
+      and Onshape MUST be checked by hand at each phase review from
+      the first one that produces the files, and the phase document
+      MUST record the result by application and version, with any
+      unsupported behaviour.
+  bound_sha256: c7cf3fd5403cf806c3fc251dec5857bcd3842a41afe832df2642096b19e7384b
+
+- id: S006-FR-047
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A single part''s export MUST follow the same structure,
+      scaled down: - the part body, with `[Made]` for the printed
+      or machined inserts it owns; - `[Purchased]` for its installed
+      hardware when it is exported with them; - a scene with `[Context]`,
+      `[Tooling]`, `[Envelopes]` (such as print-bed and tool-access
+      volumes), `[Findings]` and `[Construction]`; - saved section
+      views; - the hidden-by-default rules of FR-045.'
+  bound_sha256: bc0b654d23253c72293717916cf7cfd0d6012853c7aa1d80627582c6c08a533d
+
+- id: S006-FR-048
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_us1_a_record_with_an_existing_part_a_tooling_and_a_kit_occurrence_validates_clean
+  bound_sha256: af8858cc02b194829d9ad7e92ab7b2a8037fa2ffff2254f2b19ff70bd084ce5f
+
+- id: S006-FR-049
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_digest.py::test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record
+  bound_sha256: 6e4d8ca0ebec35bfe18d85274ebf884675ca5c9e67d343095426fd4aa6d16a42
+
+- id: S006-FR-050
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The release MUST refuse a product file that is
+      missing, that isn't the sealed product file the release names
+      (checked against spec 003's sealed manifest and its byte hash),
+      or whose contents don't reconcile exactly with the same sealed
+      record. A matching hash proves only the bytes. The release
+      MUST also read the file's occurrences back and compare their
+      `PN@occurrence` identities (FR-052) with the sealed record's
+      shipping occurrences, those that resolve to `product` or `kit`
+      (FR-035). It MUST refuse a missing shipping occurrence, an
+      extra occurrence and an identity present twice. It MUST also
+      refuse a context or tooling occurrence and any scene-only
+      content, hidden or visible. The scene MUST NOT be attached
+      to a release.
+  bound_sha256: f71921c982286d38f5fcf6f53c3a558a55c48be70499cc58b0ef6111dd1ded32
+
+- id: S006-FR-051
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_each_category_row_maps_to_its_one_category
+  bound_sha256: 221faf49ea6162d573643ddec54eeba1d2f072df27ee84e11c3d2b913910de51
+
+- id: S006-FR-052
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_an_explicit_occurrence_is_pn_at_its_id_and_an_implicit_one_its_pn
+  bound_sha256: 35495df87413928d12a54a07fb514595d99b2aaf1cf595d5313521cbbeb6d36a
+
+- id: S006-FR-053
+  kind: cited
+  test: tests/test_assembly_contract.py
+  bound_sha256: aa439a6f96897343e7d0e634044acffdfc39b6460ff53e6bb4c3f7eb4bcc4bdd
+
+- id: S006-FR-054
+  kind: cited
+  test: tests/test_assembly_contract.py::test_the_published_descriptions_name_each_frame
+  bound_sha256: bd6ff31e79a44a63730209767f6e92aa0ad96c2cbeaaa882a765e1457a96e256
+
+- id: S006-FR-055
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_budget.py
+  bound_sha256: 7f7a9e022d24ee3f58a84ef71a72529feaa9d9249844aeea2233947d51ca8d8e
+
+- id: S006-FR-056
+  kind: simple
+  surface: ui
+  expected:
+    requirement: The build guide, the assembly sheets, the viewer
+      and the CAD labels (Phase 4, specs 29, 37 and 39) MUST treat
+      `instructions`, titles, labels and finding text as plain text,
+      encoded for each output, and source references as data, never
+      as markup or commands. Shared logs and public manifests MUST
+      NOT copy raw instructions, credential-bearing source references
+      or host paths. They reuse spec 011's logging and finding boundaries
+      and add none of their own.
+  bound_sha256: b3def6ff8d701dcaa49e1973434d06b5eadb00ca2a1c22ee87b92af3429ad0b2
+
+- id: S006-FR-057
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Each case ported from a prototype PR MUST cite
+      its merge revision: #333 at `2ef059f8`, #334 at `95999a32`
+      and #337 at `2e840b64`. Only reviewed case data MAY be copied,
+      after a licence and privacy check. The tests MUST run on local
+      fixtures, and no test fetches or runs prototype code. The
+      phase document MUST hold a case-to-test inventory, keyed by
+      the pin and these revisions, that names the test for every
+      oracle case or its named equivalent.'
+  bound_sha256: 1ff674c60b14dadfdc035def361bff830fc9e480b05c2e140ba5f9031c342414
+
+- id: S006-FR-058
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The validator states `assembly.joint_tree` (error)
+      when a part is the child of more than one joint, or when joints
+      form a parent/child cycle. The finding names the joint by
+      id and points at the second parent joint, or the first joint
+      of the cycle in record order. It quotes no other record value,
+      and the inventory is not refused.
+  bound_sha256: 3413c0f563433d4d3d6985d77adf2bd382a89f99c3fc10aa2407876241e406e7
+
+- id: S006-FR-059
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A ledger entry that names an obligation the record
+      decides (an existing part's `existing.purchase`, `existing.route`,
+      `existing.process`, `existing.form` or `existing.manufacture`)
+      credits nothing. The assessment states `evidence.record_decided`
+      (warning) on the entry, pointing at its `obligation`, with
+      the entry's id as subject and a fixed message that quotes no
+      record value. The entry's own result is `unknown`, so it can't
+      stand as replacement evidence, and it doesn't count toward
+      its requirement.
+  bound_sha256: 6d3636fd9c78992db18b5ceabddaae8ed028095d8e26194f9ed02e2faeac230d
+
+- id: S006-SC-001
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_joints.py
+  bound_sha256: 2ae0ff5e5261c4b6ae3e72acb050d3fa5aa18a242a1e73fd08adf7aa6e4a9160
+
+- id: S006-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: On the synthetic assembly of User Story 3, the
+      product file holds 0 context or tooling occurrences and every
+      product and kit occurrence. The scene file holds 100% of the
+      occurrences.
+  bound_sha256: c00bb8bb165c548f065794fd54dd49c5e7f049dfe093e02ab73432119cb69635
+
+- id: S006-SC-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every group node in the product file has no part
+      number, and the BOM has no line for any group node.
+  bound_sha256: a9ff42fdd790c41047405d54522223c2d1413e6200d7e9da4f356b84ec1a7d00
+
+- id: S006-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: FreeCAD import of each file shows each hidden-by-default
+      item that the file holds hidden, each visible item that it
+      holds visible, and no item that FR-035 leaves out of it.
+  bound_sha256: 78af05b2d791f6318d2319ad2a8a956db149ed753e4a42f26161fe3210e2d01f
+
+- id: S006-SC-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A single-part export and an assembly export use
+      the same group names, and each group of the single part is
+      one that FR-047 lists.
+  bound_sha256: b1c591a599180d5a194b8d6152b88333a10650e2d258973d003728c69990ed94
+
+- id: S006-SC-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A copy of the test project's record, in a `mktemp
+      -d` folder, validates with 0 assembly errors after the documented
+      hand edits, which include the three conversions FR-031 records.
+      The original record and every sealed snapshot of the fixtures
+      keep their bytes, and every sealed snapshot still reads.
+  bound_sha256: d335c4a6a330fbb418d08bf4538b0bb317064df853c1b81902747c700602b45b
+
+- id: S006-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The contracts check records only minor bumps for
+      this spec's contract changes, and no major bump.
+  bound_sha256: 0ad508734da320d5518f1c86398995a2e8dbf030860eeeb9ef3967a486cfbd90
+
+- id: S006-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '`just check` passes, with the ruff complexity
+      limits unchanged.'
+  bound_sha256: cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d
+
+- id: S006-SC-009
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_assembly_roles.py::test_an_explicit_occurrence_is_pn_at_its_id_and_an_implicit_one_its_pn
+  bound_sha256: ad83abe9510041e72a97eb089fd60fa5f860f97f8ff6d650e19c4599a9509423

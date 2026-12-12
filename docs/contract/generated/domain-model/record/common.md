@@ -199,7 +199,7 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | `project_path` | yes | project-relative, under hw/ |
+| `path` | `project_path` | yes | project-relative, under design/ |
 | `sha256` | `sha256` | yes |  |
 
 ### `finding.alternatives`

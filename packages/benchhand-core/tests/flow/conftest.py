@@ -18,8 +18,8 @@ import pytest
 from benchhand_contracts import schema_at
 from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from cel_expr_python import cel
+from record_support import convert
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
@@ -129,9 +129,7 @@ def hybrid_folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def lamp_arm(tmp_path: Path) -> Path:
-    """A project root whose hw/ is the reference lamp-arm record, migrated to the current record version."""
+    """A project root whose design/ is the reference lamp-arm record, converted to the current record version."""
     root = tmp_path / "lamp-arm"
-    shutil.copytree(LAMP_ARM_HW, root / "hw")
-    result = migrate(root, apply=True)
-    assert result.status == MigrationStatus.applied, result.refusals
+    convert(LAMP_ARM_HW, root)
     return root

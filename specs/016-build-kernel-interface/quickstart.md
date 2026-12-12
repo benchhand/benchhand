@@ -45,7 +45,7 @@ just provider-conformance kernel-cadquery
 just provider-conformance kernel-build123d
 ```
 
-Expected: both providers pass spec 010's kit (SC-001). A model with no header, or two headers, is refused before any kernel runs. A model that writes outside its run folder fails with `kernel.write_refused`.
+Expected: both providers pass spec 010's kit (SC-001). A model with no header, or two headers, is refused before any kernel runs.
 
 ## 4. A build (K4)
 

@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+#
+# The release gate's command items (docs/release/readiness-gate.md), run before a release workflow builds,
+# attests or publishes anything. release-candidate.yml calls it as the job `release-gate` on every candidate
+# tag and dispatch run, and every job that builds or publishes needs that job. Exit 1 (an item failed) and exit 2
+# (an item could not run) both fail the job.
+#
+# Read-only on purpose: `contents: read`, no secrets, no environment, and no cache writes. The tracker and
+# sign-off items need the bead database and the owner's evidence file, so the maintainer runs them before a
+# tag (`just release-gate <tag>`), and this job passes `--commands-only`.
+name: release-gate
+
+on:
+  workflow_call:
+    inputs:
+      # The caller's tag. The gate checks it names a configured candidate of the configured release.
+      tag:
+        description: "The tag this release run is for: rc/vX.Y.Z-rc.N or vX.Y.Z"
+        required: true
+        type: string
+  # A change to the gate runs it before it merges. The paths are the gate's own files and the acceptance tests
+  # it runs; every other pull request skips this workflow.
+  pull_request:
+    paths:
+      - .github/workflows/release-gate.yml
+      - tools/release/**
+      - tests/test_release_*.py
+      - tests/test_acceptance_*.py
+
+permissions: {}
+
+# One run per pull request: a new push cancels the older run. A release run keys on its own run id and is
+# never cancelled.
+concurrency:
+  group: release-gate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release-gate:
+    name: Release gate (command items)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # A pull request checks out its merge commit; a release call checks out the caller's commit, its push
+      # event's `github.sha`, never one handed on as an input.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      # No cache: a tag run would save one under its own ref, and nothing here needs it.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: 1.59.0
+      - run: uv sync --all-packages --locked
+      # A release call passes its tag; the pull request run has none, so the gate checks every configured
+      # candidate and lists a phase summary that is still to be written instead of failing on it.
+      - name: Run the release gate (command items)
+        env:
+          GATE_TAG: ${{ inputs.tag }}
+        run: just release-gate-ci "${GATE_TAG}"

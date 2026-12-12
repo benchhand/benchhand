@@ -62,6 +62,14 @@ direction: right
     "capability": "profile_id or fact_open" { constraint: "req" }
     "provider": "enum local|outsourced"
     "purchase": "purchase"
+    "stock": "object"
+  }
+  "record_manufacturing_selection__step__stock": {
+    class: owned
+    label: "step.stock  «type»"
+    shape: sql_table
+    "thickness": "quantity_fact"
+    "coating": "text_fact"
   }
   "record_manufacturing_selection__proposed_part": {
     class: owned
@@ -173,6 +181,9 @@ direction: right
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate_part"."material_profile" -> "stub__record_common__fact_open": "material_profile [0..1]" { class: association }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__step"."capability" -> "stub__record_common__fact_open": "capability [0..1]" { class: association }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__step"."purchase" -> "stub__record_part__purchase": "purchase [0..1]" { class: association }
+"aggregate__record_manufacturing_selection"."record_manufacturing_selection__step__stock"."thickness" -> "stub__record_common__quantity_fact": "thickness [0..1]" { class: association }
+"aggregate__record_manufacturing_selection"."record_manufacturing_selection__step__stock"."coating" -> "stub__record_common__text_fact": "coating [0..1]" { class: association }
+"aggregate__record_manufacturing_selection"."record_manufacturing_selection__step"."stock" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__step__stock": "stock [0..1]" { class: composition }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate_part"."route" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__step": "route [1..*]" { class: composition }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__proposed_part"."functions" -> "stub__record_common__function_entry": "functions [0..*]" { class: association }
 "aggregate__record_manufacturing_selection"."record_manufacturing_selection__candidate_part"."proposed" -> "aggregate__record_manufacturing_selection"."record_manufacturing_selection__proposed_part": "proposed [0..1]" { class: composition }

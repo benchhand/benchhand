@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json",
-  "title": "benchhand assembly record (hw/assembly.yaml)",
-  "description": "The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.",
-  "x-version": "1.2.0",
+  "title": "benchhand assembly record (design/assembly.yaml)",
+  "description": "The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.",
+  "x-version": "1.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -1310,7 +1310,10 @@
             "spline",
             "clamp",
             "pin",
-            "adhesive"
+            "adhesive",
+            "weld",
+            "braze",
+            "solder"
           ]
         },
         "parts": {
@@ -1827,6 +1830,7 @@
                 "$ref": "common.schema.json#/$defs/vector"
               },
               "reach": {
+                "x-dimension": "length",
                 "$ref": "common.schema.json#/$defs/quantity_fact"
               },
               "envelope": {
@@ -1841,9 +1845,11 @@
           }
         },
         "engagement": {
+          "x-dimension": "length",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "torque": {
+          "x-dimension": "torque",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "retention": {
@@ -1892,6 +1898,7 @@
               ]
             },
             "distance": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             }
           }
@@ -1941,6 +1948,7 @@
         },
         "duration": {
           "description": "hold: how long the part stays in its fixture, a time",
+          "x-dimension": "time",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "fixture": {
@@ -1960,9 +1968,11 @@
           ],
           "properties": {
             "time": {
+              "x-dimension": "time",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "temperature": {
+              "x-dimension": "temperature",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             }
           }

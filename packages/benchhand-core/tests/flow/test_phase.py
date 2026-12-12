@@ -56,7 +56,7 @@ def hybrid(hybrid_folder: Path) -> Flow:
 def _commitment(
     kind: CommitmentKind, version: str, *, current: bool, decision: str = "DR-040"
 ) -> CommitmentFacts:
-    changed = [] if current else ["hw/versions/v36/manifest.json"]
+    changed = [] if current else ["design/versions/v36/manifest.json"]
     return CommitmentFacts(
         kind=kind,
         version=version,
@@ -196,8 +196,8 @@ def test_each_view_document_is_a_record_document() -> None:
         documents.VERIFICATION.path,
         *(documents.manufacturing(name).path for name in documents.MANUFACTURING_DOCUMENTS),
     }
-    # STUB(bhn-8vwk): hw/trials.yaml joins record/documents.py with the trial contract.
-    stubbed = {f"{documents.HW}/trials.yaml"}
+    # STUB(bhn-8vwk): design/trials.yaml joins record/documents.py with the trial contract.
+    stubbed = {f"{documents.DESIGN}/trials.yaml"}
     for view, paths in VIEW_DOCUMENTS.items():
         assert set(paths) <= known | stubbed, view
     assert VIEW_DOCUMENTS[FlowPhaseView.obligations]

@@ -41,7 +41,7 @@ In SPECIFY, tell the agent what the bracket must do, such as:
 - fit a shelf of a given thickness;
 - print on your printer, in one material.
 
-The agent records them with `record.add_requirement` in [`hw/requirements.yaml`](/reference/contracts/record/requirements/).
+The agent records them with `record.add_requirement` in [`design/requirements.yaml`](/reference/contracts/record/requirements/).
 That file keeps four things apart:
 
 - **Requirements**, which the design must meet. A requirement is never turned into a preference or an assumption to make the design pass.
@@ -51,7 +51,7 @@ That file keeps four things apart:
 
 A value you haven't given stays unknown until you give it.
 
-Each requirement also gets a row in [`hw/verification.csv`](/reference/contracts/record/verification-row/), which says how it will be verified: by inspection (`I`), analysis (`A`), demonstration (`D`) or test (`T`).
+Each requirement also gets a row in [`design/verification.csv`](/reference/contracts/record/verification-row/), which says how it will be verified: by inspection (`I`), analysis (`A`), demonstration (`D`) or test (`T`).
 The load requirement is verified by analysis, and the hole positions by inspection.
 Each row starts as `planned`, and holds its criteria and, later, its evidence.
 
@@ -61,12 +61,12 @@ In CONCEPT the agent builds rough variants, such as a plain L with a gusset and 
 It uses `concept.add_variant` and `concept.set_primitive`, and `concept.snapshot` captures each one.
 `preview.serve` hosts the concept page on a loopback URL, so you can compare them in your browser.
 
-The VARIANT gate asks you to pick one, and records your choice and your words in a decision under `hw/decisions/`.
+The VARIANT gate asks you to pick one, and records your choice and your words in a decision under `design/decisions/`.
 
 ## Lay it out
 
 In LAYOUT, `layout.from_concept` drafts a layout skeleton from the chosen variant: the envelope, and the interfaces where the bracket meets the rail and the shelf.
-The agent records each interface with `record.add_interface` in [`hw/interfaces.yaml`](/reference/contracts/record/interfaces/).
+The agent records each interface with `record.add_interface` in [`design/interfaces.yaml`](/reference/contracts/record/interfaces/).
 
 Every value the skeleton infers is a bounded assumption.
 You accept or change each one at the LAYOUT freeze, so no inferred value is frozen unreviewed.
@@ -75,7 +75,7 @@ The LAYOUT freeze is a [three-step gate](/concepts/process/gates/): PROVISIONAL 
 ## Model the bracket
 
 In PARTS, the agent writes the bracket's `model.py` in CadQuery or build123d, and registers it with `record.add_part`.
-Its [part record](/reference/contracts/record/part/), `hw/parts/<PN>/part.yaml`, gives the material, the process and the finish, and says that the part is made (`make_buy: make`).
+Its [part record](/reference/contracts/record/part/), `design/parts/<PN>/part.yaml`, gives the material, the process and the finish, and says that the part is made (`make_buy: make`).
 Which process and material suit it come from your [capabilities](/concepts/manufacturing/capabilities/), and the agent records how it chose them as a [selection](/concepts/manufacturing/selection/).
 
 The part SDK, `benchhand-sdk`, gives `model.py` its holes, fillets and safe booleans.
@@ -91,7 +91,7 @@ While it models, the agent checks its work:
 - `preview.part` builds the bracket without making a version, and shows it in the live viewer;
 - `model.measure`, `model.section` and `model.mass_props` inspect the geometry.
 
-`model.build` then builds the design as a version under `hw/versions/<V>/`, and the PARTS gate approves that version in three steps.
+`model.build` then builds the design as a version under `.benchhand/sealed/versions/<V>/`, and the PARTS gate approves that version in three steps.
 At PARTS, the full check runs beside a light mechanical review and a light manufacturing review, and a major finding from either voids the version.
 
 ## Check that it can be made
@@ -104,7 +104,7 @@ For a printed part, the dispatch list picks a handler for each check, such as `p
 A check that no handler covers is UNKNOWN, never a pass.
 A finding you accept is waived, with a reason and a date it stays valid until.
 
-In BOM, the agent writes a row for the bracket and for the screws with `record.add_bom_row`, in [`hw/bom.csv`](/reference/contracts/record/bom-row/).
+In BOM, the agent writes a row for the bracket and for the screws with `record.add_bom_row`, in [`design/bom.csv`](/reference/contracts/record/bom-row/).
 
 ## Analyse it
 
@@ -119,9 +119,9 @@ RECONCILE is the last stage of work before the freeze.
 
 The DESIGN freeze asks you to approve one built version as the configuration to release.
 It opens only when every three-step gate has passed, the bracket has its manufacturing outputs, and the version's [evidence](/concepts/record/evidence/) forms an acceptance.
-Approving it records the frozen version and its acceptance digest in `hw/product.yaml`.
+Approving it records the frozen version and its acceptance digest in `design/product.yaml`.
 
 The RELEASE gate shows the frozen version, the revision to issue, the contents and their verification.
-When you approve it, the release tool packages the version into `hw/releases/<REV>/`: the STEP AP242 file, the GLB and the documentation set.
+When you approve it, the release tool packages the version into `releases/<REV>/`: the STEP AP242 file, the GLB and the documentation set.
 It refuses to package when the version's evidence differs from the digest the freeze recorded.
 [Versions and the freeze](/concepts/record/versions-and-freeze/) lists every check the release makes.

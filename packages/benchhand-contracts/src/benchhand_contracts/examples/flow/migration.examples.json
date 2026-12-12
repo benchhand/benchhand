@@ -151,7 +151,7 @@
               {
                 "code": "flow.migration.not_available",
                 "severity": "error",
-                "path": "hw/product.yaml",
+                "path": "design/product.yaml",
                 "message": "the migration can't show the failed versions yet, so it can't run"
               }
             ],
@@ -367,7 +367,7 @@
                 {
                   "code": "flow.migration.not_available",
                   "severity": "error",
-                  "path": "hw/product.yaml",
+                  "path": "design/product.yaml",
                   "message": "the migration can't show the failed versions yet, so it can't run"
                 }
               ],
@@ -418,7 +418,7 @@
                 {
                   "code": "flow.migration.not_available",
                   "severity": "error",
-                  "path": "hw/product.yaml",
+                  "path": "design/product.yaml",
                   "message": "the migration can't show the failed versions yet, so it can't run"
                 }
               ],
@@ -470,7 +470,7 @@
                 {
                   "code": "flow.migration.not_available",
                   "severity": "error",
-                  "path": "hw/product.yaml",
+                  "path": "design/product.yaml",
                   "message": "the migration can't show the failed versions yet, so it can't run"
                 }
               ],

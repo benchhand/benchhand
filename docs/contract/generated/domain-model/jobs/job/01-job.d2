@@ -10,8 +10,8 @@ direction: right
     shape: sql_table
     "jobId": "JobId" { constraint: "req" }
     "kind": "JobKind" { constraint: "req" }
-    "idempotencyKey": "IdempotencyKey or null"
-    "inputsDigest": "Sha256"
+    "idempotencyKey": "IdempotencyKey or null" { constraint: "req" }
+    "inputsDigest": "Sha256" { constraint: "req" }
     "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
     "progress": "JobProgress" { constraint: "req" }
     "resultPath": "JobFilePath or null" { constraint: "req" }
@@ -34,38 +34,48 @@ direction: right
     label: "job  «union»"
     shape: sql_table
   }
-  "jobs_job__JobRecord": {
+  "jobs_job__JobJournalEntry": {
     class: owned
-    label: "JobRecord  «type»"
+    label: "JobJournalEntry  «type»"
     shape: sql_table
     "jobId": "JobId" { constraint: "req" }
+    "tool": "ToolName" { constraint: "req" }
     "kind": "JobKind" { constraint: "req" }
+    "arguments": "object" { constraint: "req" }
+    "idempotencyKey": "IdempotencyKey or null" { constraint: "req" }
+    "inputsDigest": "Sha256" { constraint: "req" }
     "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
-    "progress": "JobProgress" { constraint: "req" }
-    "argv": "string[1..*]" { constraint: "req" }
-    "cwd": "string" { constraint: "req" }
     "host": "string" { constraint: "req" }
     "owner": "ProcessIdentity" { constraint: "req" }
     "process": "ProcessIdentity or null" { constraint: "req" }
-    "resultPath": "string" { constraint: "req" }
-    "logPath": "string" { constraint: "req" }
+    "logPath": "JobFilePath" { constraint: "req" }
+    "resultPath": "JobFilePath or null" { constraint: "req" }
+    "resultSha256": "Sha256 or null" { constraint: "req" }
+    "recoveryAction": "ReRunCall or null" { constraint: "req" }
     "exitCode": "integer or null" { constraint: "req" }
-    "error": "string or null" { constraint: "req" }
+    "error": "JobText or null" { constraint: "req" }
     "createdAt": "UtcTimestamp" { constraint: "req" }
     "startedAt": "OptionalUtcTimestamp" { constraint: "req" }
     "finishedAt": "OptionalUtcTimestamp" { constraint: "req" }
   }
-}
-"jobs_job__ProcessIdentity": {
-  class: owned
-  label: "ProcessIdentity  «type»"
-  shape: sql_table
-  "pid": "integer" { constraint: "req" }
-  "identity": "string" { constraint: "req" }
+  "jobs_job__ProcessIdentity": {
+    class: owned
+    label: "ProcessIdentity  «type»"
+    shape: sql_table
+    "pid": "integer" { constraint: "req" }
+    "identity": "string" { constraint: "req" }
+  }
+  "jobs_job__ReRunCall": {
+    class: owned
+    label: "ReRunCall  «type»"
+    shape: sql_table
+    "tool": "ToolName" { constraint: "req" }
+    "arguments": "object" { constraint: "req" }
+  }
 }
 
-"aggregate__jobs_job"."jobs_job__JobRecord" -> "aggregate__jobs_job"."jobs_job": { class: inheritance }
+"aggregate__jobs_job"."jobs_job__JobJournalEntry" -> "aggregate__jobs_job"."jobs_job": { class: inheritance }
 "aggregate__jobs_job"."jobs_job__JobHandle" -> "aggregate__jobs_job"."jobs_job": { class: inheritance }
 "aggregate__jobs_job"."jobs_job__JobHandle"."progress" -> "aggregate__jobs_job"."jobs_job__JobProgress": "progress [1]" { class: composition }
-"aggregate__jobs_job"."jobs_job__JobRecord"."progress" -> "aggregate__jobs_job"."jobs_job__JobProgress": "progress [1]" { class: composition }
-"aggregate__jobs_job"."jobs_job__JobRecord" -> "jobs_job__ProcessIdentity": "owner [1]\nprocess [0..1]" { class: composition }
+"aggregate__jobs_job"."jobs_job__JobJournalEntry" -> "aggregate__jobs_job"."jobs_job__ProcessIdentity": "owner [1]\nprocess [0..1]" { class: composition }
+"aggregate__jobs_job"."jobs_job__JobJournalEntry"."recoveryAction" -> "aggregate__jobs_job"."jobs_job__ReRunCall": "recoveryAction [0..1]" { class: composition }

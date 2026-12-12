@@ -106,7 +106,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -142,7 +142,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -160,7 +160,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -195,7 +195,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -213,7 +213,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -381,7 +381,7 @@ export type ScopeFact =
 /**
  * Material identity and properties with their conditions. A family profile (PLA+, nylon, PETG, aluminium) is guidance, never a grade specification; a grade profile names the manufacturer's grade. Printed, moulded, bulk, cast and wrought properties are different profiles; every property states its test standard, temperature, conditioning and, for printed forms, orientation. A typical_not_allowable profile holds only typical or estimated values, never design allowables. Density is never strength. Property names and their dimensions are manufacturing_intent.MATERIAL_PROPERTIES
  */
-export interface BenchhandMaterialProfilesHwManufacturingMaterialsYaml {
+export interface BenchhandMaterialProfilesDesignManufacturingMaterialsYaml {
   profiles: Profile[];
 }
 export interface Uncertainty {
@@ -402,7 +402,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }

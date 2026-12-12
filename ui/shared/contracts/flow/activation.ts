@@ -278,7 +278,7 @@ export interface Frozen {
   version: string;
   manifest_sha256: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   evidence_sha256?: string;
@@ -313,7 +313,7 @@ export interface FindingFacts {
    */
   status: "open" | "resolved" | "accepted_waiver" | "declined";
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -431,7 +431,7 @@ export interface AnswerFacts {
   /**
    * The decisions the approval cites
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   cites: string[];
 }
@@ -440,7 +440,7 @@ export interface AnswerFacts {
  */
 export interface ProvisionalFacts {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
 }
@@ -455,7 +455,7 @@ export interface DecisionRecords {
  */
 export interface DecisionFacts {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
   /**
@@ -611,7 +611,7 @@ export interface ProfileFinding {
  */
 export interface UnconfirmedDecisions {
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   items: string[];
 }
@@ -634,7 +634,7 @@ export interface CommitmentFacts {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -677,7 +677,7 @@ export interface GateStates1 {
  */
 export interface UnconfirmedDecisions1 {
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   items: string[];
 }
@@ -696,7 +696,7 @@ export interface AnswerFacts1 {
   /**
    * The decisions the approval cites
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   cites: string[];
 }
@@ -705,7 +705,7 @@ export interface AnswerFacts1 {
  */
 export interface ProvisionalFacts1 {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
 }
@@ -900,6 +900,66 @@ export interface VoidedFacts {
   version: string;
 }
 /**
+ * Provisional: what reapproval_scope sees, evaluated once for each approved item in scope, once per approval and once per gate view, also when change.items is empty (spec 012, FR-030, FR-067). It gives a bool, true when the change affects the item. The selector only adds: an item whose own fingerprint differs is changed_since_approval whatever it gives. The gate activation gains no approvals
+ */
+export interface ReapprovalScopeActivation {
+  item: ReapprovalItem;
+  change: ReapprovalChange;
+}
+/**
+ * The approved item the selector is evaluated for
+ */
+export interface ReapprovalItem {
+  /**
+   * The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+   */
+  kind: "concept" | "envelope" | "interface" | "joint" | "part" | "requirement" | "verification" | "variant" | "scores";
+  /**
+   * The item's id in the record, such as an interface id or a PN
+   */
+  id: string;
+  fingerprint: string;
+}
+/**
+ * The change the item is judged against
+ */
+export interface ReapprovalChange {
+  items: ReapprovalChangedItem[];
+}
+/**
+ * One changed item: its kind and its id
+ */
+export interface ReapprovalChangedItem {
+  /**
+   * The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+   */
+  kind: "concept" | "envelope" | "interface" | "joint" | "part" | "requirement" | "verification" | "variant" | "scores";
+  /**
+   * The item's id in the record, such as an interface id or a PN
+   */
+  id: string;
+}
+/**
+ * One approved item in scope: its kind, its id and its fingerprint, as flow/flow's ApprovedItem holds them
+ */
+export interface ReapprovalItem1 {
+  /**
+   * The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+   */
+  kind: "concept" | "envelope" | "interface" | "joint" | "part" | "requirement" | "verification" | "variant" | "scores";
+  /**
+   * The item's id in the record, such as an interface id or a PN
+   */
+  id: string;
+  fingerprint: string;
+}
+/**
+ * The change: each approved item in scope whose fingerprint differs from its baseline, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+ */
+export interface ReapprovalChange1 {
+  items: ReapprovalChangedItem[];
+}
+/**
  * What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057)
  */
 export interface StageCheckActivation {
@@ -960,7 +1020,7 @@ export interface VersionFacts2 {
  */
 export interface UnconfirmedDecisions2 {
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   items: string[];
 }
@@ -1028,7 +1088,7 @@ export interface GateApproval {
  */
 export interface ChecksVersionFacts {
   /**
-   * The version is stamped at a git commit of hw/
+   * The version is stamped at a git commit of design/
    */
   git_commit: boolean;
   /**

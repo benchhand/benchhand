@@ -50,6 +50,7 @@ from benchhand_core.cel.findings import (
     CHECK_OUTPUT_TYPE,
     EVAL_UNKNOWN,
     LATER_ISSUE_MESSAGE,
+    LIMIT_EXCEEDED,
     NESTING_MESSAGE,
     PROFILE_INVALID,
     UNKNOWN_TYPE,
@@ -572,7 +573,8 @@ _EXCERPT = " | "
 
 
 def engine_issues(error: str, expression: str) -> tuple[CheckIssue, ...]:
-    """The issues of the checker's refusal ``error`` of ``expression``, each ``cel.check.failed``.
+    """The issues of the checker's refusal ``error`` of ``expression``, each ``cel.check.failed``, except nesting
+    past the parser's limit, which is the expression-depth bound's ``cel.limit.exceeded`` (FR-048).
 
     The checker writes each issue as a header, ``ERROR: <input>:<line>:<column>: <message>``, then the
     excerpt ``" | "`` and the source line (a tab shown as a space), then a caret line: one ``.`` per ASCII
@@ -585,7 +587,7 @@ def engine_issues(error: str, expression: str) -> tuple[CheckIssue, ...]:
     never text of the checker's. The excerpts are compared, never quoted."""
     body = _STATUS_SUFFIX.sub("", _STATUS_PREFIX.sub("", error, count=1))
     if body.startswith(_NESTING):
-        return (CheckIssue(CHECK_FAILED, 1, 1, NESTING_MESSAGE),)
+        return (CheckIssue(LIMIT_EXCEEDED, 1, 1, NESTING_MESSAGE),)
     lines = body.split("\n")
     first = _HEADER.fullmatch(lines[0])
     if first is None:

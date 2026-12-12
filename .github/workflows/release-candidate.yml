@@ -1,0 +1,426 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+#
+# Release candidates (docs/release/candidates.md).
+#
+# A push of `rc/vX.Y.Z-rc.N` runs: validate (parse the tag, derive the Python version X.Y.ZrcN, require the
+# commit on main) -> ci (the whole of ci.yml on the tagged commit) and release-gate (the gate's command items)
+# -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the built wheels the
+# way the docs say and run the gate's command items against them) -> release (attest the build provenance,
+# then publish a GitHub prerelease with the wheels, sdists, SHA256SUMS, the schema archive and SCHEMAS-SHA256SUMS).
+#
+# The run's commit is the push event's `github.sha`: the commit the tag pointed at when it was pushed, fixed for
+# the run. validate asks the API that the tag still points at it and that main holds it, and every checkout here
+# and in the called workflows takes that default commit, never one handed on as an input or a job output, so a
+# tag moved during the run can't swap the tree; each job that builds from its checkout first checks HEAD is
+# GITHUB_SHA. The release job asks the API where the tag points just before it adopts the release and again before
+# it publishes it, and stops unless it is still that commit. A candidate is cut by merging the release PR
+# (release-please.yml): release-please creates the tag on the merge commit, then a draft prerelease on that commit.
+# The job waits for that draft, adopts exactly it and never creates a release: a tag with no draft fails the job.
+# Two releases of the tag, or one that isn't a draft on that commit, fail it too. From then on it keeps that id
+# and uploads to, checks and publishes that id only: it never looks the release up by its tag again, so another
+# release of the same tag can't take its place.
+#
+# A stable tag `vX.Y.Z` creates no release. validate fails on it: stable publication is tracked in the bead
+# bhn-bn3w.1, which ships it before 0.3.0 final. The `v[0-9]*` trigger stays so a pushed stable tag gets a
+# failed run that says so, instead of no run at all.
+#
+# Nothing publishes to PyPI or GHCR yet (Phase 7). Those jobs will need `release` and run behind the same gate.
+#
+# A manual dispatch builds and checks a candidate version from any ref and publishes nothing.
+name: release-candidate
+
+on:
+  push:
+    tags: ["rc/v[0-9]*", "v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A candidate tag name that sets the version (rc/vX.Y.Z-rc.N); it need not exist, and a dispatch run never publishes"
+        required: true
+        type: string
+
+permissions: {}
+
+# One run per tag; a release run is never cancelled.
+concurrency:
+  group: release-candidate-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      kind: ${{ steps.tag.outputs.kind }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      publish: ${{ steps.tag.outputs.publish }}
+      sha: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the main-line check below
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      # Runs first, before any checked-out code, so none of it runs before the commit is known to be on main.
+      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing. The exact remote ref
+      # is named, because `origin/main` alone would resolve to a tag of that name first.
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          git show-ref --verify --quiet refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
+            echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
+            exit 1
+          fi
+      # tools/release is standard library only, so the runner's python3 runs it without a sync.
+      - name: Parse the tag and derive the version
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSHED: ${{ github.ref_name }}
+          GIVEN: ${{ inputs.tag }}
+          PYTHONPATH: tools/release
+        run: |
+          set -euo pipefail
+          if [ "${EVENT}" = push ]; then tag="${PUSHED}"; publish=true; else tag="${GIVEN}"; publish=false; fi
+          parsed="$(python3 -m release_gate tag "${tag}")"
+          # Stable publication isn't built yet, so a stable tag stops here and no later job runs for it.
+          if grep -qx 'kind=stable' <<< "${parsed}"; then
+            echo "::error::${tag} is a stable tag, and this workflow builds release candidates only. Stable publication is tracked in bhn-bn3w.1; until it lands a stable tag creates no release."
+            exit 1
+          fi
+          echo "${parsed}" | tee -a "${GITHUB_OUTPUT}"
+          echo "publish=${publish}" | tee -a "${GITHUB_OUTPUT}"
+      # The run builds github.sha; the API must say the tag still points there, as it did when it was pushed.
+      - name: The tag points at the event's commit
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: tools/release
+        run: python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${GITHUB_SHA}"
+
+  ci:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  release-gate:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-gate.yml
+    with:
+      tag: ${{ needs.validate.outputs.tag }}
+
+  build:
+    needs: [validate, ci, release-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      # The stamp changes this checkout only; no commit carries a release version.
+      - name: Stamp ${{ needs.validate.outputs.version }} and build every wheel and sdist
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          PYTHONPATH: tools/release
+        run: |
+          set -euo pipefail
+          python3 -m release_gate stamp "${VERSION}"
+          uv build --all-packages --out-dir dist
+          rm -f dist/.gitignore
+          python3 -m release_gate check-dist dist "${VERSION}"
+      # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
+      # packed from this checkout of the same commit. The archive lays them out as the site serves them, under
+      # contracts/; sorted names, a fixed time and no owner make the bytes the same on every run.
+      - name: Pack the published schemas with a SCHEMAS-SHA256SUMS
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir release-schemas
+          tarball="benchhand-schemas-v${VERSION}.tar.gz"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            --transform 's,^schemas,contracts,' \
+            -C packages/benchhand-contracts/src/benchhand_contracts \
+            -cf - schemas | gzip -n > "release-schemas/${tarball}"
+          (cd release-schemas && sha256sum "${tarball}" > SCHEMAS-SHA256SUMS && sha256sum --check SCHEMAS-SHA256SUMS)
+          tar -tzf "release-schemas/${tarball}" | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-schemas
+          path: release-schemas/
+          if-no-files-found: error
+          retention-days: 30
+
+  # The built wheels, installed as docs/release/candidates.md says, then the gate's command items against them:
+  # BENCHHAND_RC_DIST makes each candidate's acceptance tests install these wheels instead of building their own.
+  smoke:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: 1.59.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - name: uv tool install from the wheels, each workspace package by path
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          export UV_TOOL_DIR="${RUNNER_TEMP}/tools" UV_TOOL_BIN_DIR="${RUNNER_TEMP}/bin"
+          cd dist
+          with=()
+          for wheel in benchhand_*.whl; do with+=(--with "./${wheel}"); done
+          uv tool install --python 3.12 "./benchhand-${VERSION}-py3-none-any.whl" "${with[@]}"
+          test "$("${UV_TOOL_BIN_DIR}/benchhand" version)" = "${VERSION}"
+      - run: uv sync --all-packages --locked
+      - name: The gate's command items against the built wheels
+        env:
+          GATE_TAG: ${{ needs.validate.outputs.tag }}
+        run: BENCHHAND_RC_DIST="${GITHUB_WORKSPACE}/dist" just release-gate-ci "${GATE_TAG}"
+
+  release:
+    needs: [validate, smoke]
+    # Candidates only: validate already fails on a stable tag, and this keeps a release from being created for one.
+    if: needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'rc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and upload its assets
+      id-token: write # sign the provenance attestation
+      attestations: write
+      artifact-metadata: write
+    # No token here: each step that calls the API gets the job's GITHUB_TOKEN in its own env.
+    env:
+      TAG: ${{ needs.validate.outputs.tag }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.validate.outputs.sha }}
+      PYTHONPATH: src/tools/release
+    steps:
+      # Only for tools/release (standard library only); the assets come from the build job's artifacts.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: src
+          persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git -C src rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-schemas
+          path: release-schemas
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*
+            release-schemas/*.tar.gz
+      # Every asset goes on the draft, once: with immutable releases on, a published release takes no new asset,
+      # and nothing here or in release-docs.yml replaces one. SHA256SUMS lists the wheels and sdists, and
+      # SCHEMAS-SHA256SUMS the schema archive, so neither manifest overwrites the other.
+      - name: Checksums and the release notes
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+          (cd release-schemas && sha256sum --check SCHEMAS-SHA256SUMS)
+          {
+            echo "<!-- benchhand:install-notes -->"
+            echo "benchhand ${VERSION}, built from ${SHA}."
+            echo
+            echo "Install and try it: docs/release/candidates.md, \"Install a candidate\". Verify a file with"
+            echo "\`gh attestation verify <file> -R ${GH_REPO}\`."
+            echo "<!-- /benchhand:install-notes -->"
+          } > notes.md
+      # The one lookup by tag. release-please creates the tag, then its draft prerelease on the tagged commit, so an
+      # absent release is looked up again with a short backoff. The pipeline fails if the list call does, and the job
+      # stops. This job never creates a release: no draft after the last look fails the job. Exactly one release of
+      # the tag, a draft on the validated commit made by the release app, is adopted, and the install notes (the
+      # marked block of notes.md) replace any earlier block in its changelog body, or are appended, so a rerun
+      # never doubles them. Two releases, or one that is published, on another commit or by another author, fail
+      # the job. The expected author is the variable RELEASE_APP_BOT_LOGIN, `<app-slug>[bot]`, which the repository
+      # owner sets at the organization level; it is a variable because the app token is minted in release-please.yml
+      # only, and this job holds no secret. Every later step works on the id kept here.
+      - name: Adopt the release-please draft prerelease on the validated commit
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_BOT}" ]; then
+            echo "::error::the variable RELEASE_APP_BOT_LOGIN is not set; set it to the release app's bot login, <app-slug>[bot]"
+            exit 1
+          fi
+          kind="$(python3 -m release_gate tag "${TAG}" | sed -n 's/^kind=//p')"
+          if [ "${kind}" != rc ]; then
+            echo "::error::${TAG} is not a candidate tag; only rc/vX.Y.Z-rc.N creates a release (stable: bhn-bn3w.1)"
+            exit 1
+          fi
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          found=""
+          for delay in 2 4 8 16 0; do
+            found="$(gh api --paginate "repos/${GH_REPO}/releases" | jq -r --arg tag "${TAG}" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft) \(.target_commitish) \(.author.login // "none")"')"
+            if [ -n "${found}" ]; then break; fi
+            if [ "${delay}" = 0 ]; then
+              echo "::error::no release-please draft for ${TAG}; cut candidates by merging the release PR"
+              exit 1
+            fi
+            sleep "${delay}"
+          done
+          if [ "$(wc -l <<< "${found}")" -ne 1 ]; then
+            echo "::error::${TAG} has more than one release; adopt none:"
+            echo "${found}"
+            exit 1
+          fi
+          read -r id draft target author <<< "${found}"
+          if [ "${draft}" != true ] || [ "${target}" != "${SHA}" ]; then
+            echo "::error::release ${id} of ${TAG} is at ${target} (draft ${draft}), not a draft at ${SHA}"
+            exit 1
+          fi
+          if [ "${author}" != "${RELEASE_BOT}" ]; then
+            echo "::error::release ${id} of ${TAG} was made by ${author}, not by ${RELEASE_BOT}; adopt none"
+            exit 1
+          fi
+          existing="$(gh api "repos/${GH_REPO}/releases/${id}" --jq '.body // ""')"
+          opens="$(grep -cxF '<!-- benchhand:install-notes -->' <<< "${existing}" || true)"
+          closes="$(grep -cxF '<!-- /benchhand:install-notes -->' <<< "${existing}" || true)"
+          if [ "${opens}" != "${closes}" ] || [ "${opens}" -gt 1 ]; then
+            echo "::error::release ${id} of ${TAG} has a broken install-notes block (${opens} open, ${closes} close markers); fix its body by hand, then rerun"
+            exit 1
+          fi
+          if [ "${opens}" = 1 ]; then
+            open_at="$(grep -nxF '<!-- benchhand:install-notes -->' <<< "${existing}" | cut -d: -f1)"
+            close_at="$(grep -nxF '<!-- /benchhand:install-notes -->' <<< "${existing}" | cut -d: -f1)"
+            if [ "${open_at}" -gt "${close_at}" ]; then
+              echo "::error::release ${id} of ${TAG} has its install-notes markers in reverse order; fix its body by hand, then rerun"
+              exit 1
+            fi
+          fi
+          existing="$(sed '/^<!-- benchhand:install-notes -->$/,/^<!-- \/benchhand:install-notes -->$/d' <<< "${existing}")"
+          { printf '%s\n\n' "${existing}"; cat notes.md; } > body.md
+          # tag_name goes with the body: a PATCH of a draft without it detaches the draft from its tag
+          # (tag_name comes back as untagged-<hash>), as rc.2's first run found (run 47766328059).
+          adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -f tag_name="${TAG}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
+          if [ "${adopted}" != "${TAG} true" ]; then
+            echo "::error::adding the notes to release ${id} returned ${adopted}"
+            exit 1
+          fi
+          if [[ ! "${id}" =~ ^[0-9]+$ ]]; then
+            echo "::error::the API returned no release id for ${TAG} (got '${id}')"
+            exit 1
+          fi
+          echo "id=${id}" >> "${GITHUB_OUTPUT}"
+      - name: Attach every asset to that draft, by its id
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          for file in dist/* release-schemas/*; do
+            name="${file##*/}"
+            if [[ ! "${name}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::unexpected asset name ${name}"
+              exit 1
+            fi
+            gh api -X POST "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${name}" \
+              -H "Content-Type: application/octet-stream" --input "${file}" --jq .name
+          done
+      # Reading a ruleset needs only the Metadata read permission, which every GITHUB_TOKEN carries, so no permission
+      # above is there for this step. The API leaves bypass_actors out for a token that can't administer the
+      # ruleset, and CI does not verify bypass actors; the repository admin keeps the `release-tags` ruleset's
+      # bypass list empty (owner decision 2026-12-04). A bypass list the API does return must be empty.
+      - name: The live tag ruleset lets nobody move the tag
+        id: rulesets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate check-rulesets --repo "${GH_REPO}"
+      # The tag is asked of the API again, then the release is read by id: it must still be the draft of this tag
+      # on the validated commit, and carry exactly the files this job uploaded, each with the sha256 digest GitHub
+      # computed at upload equal to the file's own. An asset without a digest, not yet uploaded, extra or missing
+      # fails. The PATCH addresses the id and sets prerelease again, so a flag flipped meanwhile can't publish a
+      # full release; the release is then read by id once more, and any change fails the job. Nothing is deleted.
+      - name: Publish that release, by its id
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          read -r tag target draft < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.target_commitish) \(.draft)"')
+          if [ "${tag}" != "${TAG}" ] || [ "${target}" != "${SHA}" ] || [ "${draft}" != true ]; then
+            echo "::error::release ${RELEASE_ID} is ${tag:-?} at ${target:-?} (draft ${draft:-?}), not the draft of ${TAG} at ${SHA}"
+            exit 1
+          fi
+          find dist release-schemas -maxdepth 1 -type f -exec sha256sum -- {} + | awk '{ name = $2; sub(/.*\//, "", name); print name " sha256:" $1 }' | sort > expected-assets
+          assets() {
+            gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" \
+              --jq '.[] | "\(.name) \(if .state == "uploaded" then (.digest // "no-digest") else "state-\(.state)" end)"' | sort
+          }
+          assets > uploaded-assets
+          if ! diff expected-assets uploaded-assets; then
+            echo "::error::release ${RELEASE_ID} doesn't carry exactly the built assets with their sha256 digests"
+            exit 1
+          fi
+          published="$(gh api -X PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -f tag_name="${TAG}" -F draft=false -F prerelease=true --jq '"\(.tag_name) \(.draft) \(.prerelease)"')"
+          if [ "${published}" != "${TAG} false true" ]; then
+            echo "::error::publishing release ${RELEASE_ID} returned ${published}"
+            exit 1
+          fi
+          read -r tag draft prerelease < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease)"')
+          assets > published-assets
+          if [ "${tag}" != "${TAG}" ] || [ "${draft}" != false ] || [ "${prerelease}" != true ] || ! diff expected-assets published-assets; then
+            echo "::error::release ${RELEASE_ID} after publication is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}), not the prerelease ${TAG} with the built assets; it is left as it is for the owner to inspect"
+            exit 1
+          fi
+          echo "Published the prerelease ${TAG} (release ${RELEASE_ID}) from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"

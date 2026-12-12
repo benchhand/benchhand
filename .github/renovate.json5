@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+{
+  // Renovate keeps every pinned dependency current: Python (uv.lock), the pnpm lockfiles, mise tools,
+  // GitHub Actions SHAs, and the pins inside provider manifests (FreeCAD addons and uv dependencies).
+  // docs/tooling.md, "Dependency updates", explains the rules.
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    'helpers:pinGitHubActionDigestsToSemver',
+    ':semanticCommits',
+    ':maintainLockFilesWeekly',
+    'github>srobroek/harness-kit',
+  ],
+  timezone: 'Asia/Dubai',
+  schedule: ['before 6am on monday'],
+  prConcurrentLimit: 6,
+  // A week's cooldown on new releases, except security fixes (below).
+  minimumReleaseAge: '7 days',
+  // Squash titles must pass the pr-title check, which release-please reads.
+  semanticCommitType: 'chore',
+  semanticCommitScope: 'deps',
+  ignorePaths: [
+    '**/node_modules/**',
+    'reference/**',
+    'research/**',
+    '.specify/**',
+    'tests/fixtures/**',
+  ],
+  vulnerabilityAlerts: {
+    minimumReleaseAge: null,
+    schedule: ['at any time'],
+    labels: ['security'],
+  },
+  customManagers: [
+    {
+      // FreeCAD addons in a provider manifest, each pinned to a full commit:
+      //   [[environment.addons]]
+      //   url = "https://github.com/shaise/FreeCAD_SheetMetal"
+      //   commit = "<40 hex>"
+      // Renovate moves the commit to the head of the addon's default branch.
+      customType: 'regex',
+      description: 'FreeCAD addon commit pins in benchhand-provider.toml',
+      managerFilePatterns: ['/(^|/)benchhand-provider\\.toml$/'],
+      matchStrings: [
+        'url\\s*=\\s*"(?<depName>https://github\\.com/[^"]+?)(?:\\.git)?"\\s*\\n\\s*commit\\s*=\\s*"(?<currentDigest>[0-9a-f]{40})"',
+      ],
+      datasourceTemplate: 'git-refs',
+      currentValueTemplate: 'HEAD',
+    },
+    {
+      // Exact uv dependencies in a provider manifest's environment, such as "build123d==0.13.0".
+      customType: 'regex',
+      description: 'Pinned PyPI dependencies in benchhand-provider.toml',
+      managerFilePatterns: ['/(^|/)benchhand-provider\\.toml$/'],
+      matchStrings: [
+        '"(?<depName>[A-Za-z0-9][A-Za-z0-9._-]*)==(?<currentValue>[0-9][^"\\s;]*)"',
+      ],
+      datasourceTemplate: 'pypi',
+    },
+    {
+      // The generators refuse any D2 or buf other than the one they name, so the constant moves with mise.toml.
+      customType: 'regex',
+      description: 'D2 and buf versions the contract generators require',
+      managerFilePatterns: ['/^tools/gen/contracts_gen/domain_d2\\.py$/'],
+      matchStrings: [
+        'D2_VERSION = "(?<currentValue>[^"]+)"',
+      ],
+      depNameTemplate: 'terrastruct/d2',
+      datasourceTemplate: 'github-releases',
+      extractVersionTemplate: '^v(?<version>.*)$',
+    },
+    {
+      customType: 'regex',
+      description: 'buf version the CEL descriptor generator requires',
+      managerFilePatterns: ['/^tools/gen/contracts_gen/cel_proto\\.py$/'],
+      matchStrings: [
+        'BUF_VERSION = "(?<currentValue>[^"]+)"',
+      ],
+      depNameTemplate: 'bufbuild/buf',
+      datasourceTemplate: 'github-releases',
+      extractVersionTemplate: '^v(?<version>.*)$',
+    },
+  ],
+  packageRules: [
+    {
+      description: 'Group minor and patch updates per ecosystem to keep the PR count down.',
+      matchUpdateTypes: ['minor', 'patch', 'digest', 'pin', 'pinDigest'],
+      groupName: '{{manager}} non-major',
+      matchManagers: ['pep621', 'npm', 'github-actions', 'mise'],
+    },
+    {
+      description: 'One PR per FreeCAD addon: each needs its geometry comparison test (design D-8).',
+      matchDatasources: ['git-refs'],
+      matchPackageNames: ['https://github.com/**'],
+      groupName: null,
+      labels: ['freecad-addon'],
+      commitMessageTopic: 'FreeCAD addon {{depName}}',
+    },
+    {
+      description: 'D2 and buf change committed generated output, so they go together and wait for approval on the dashboard.',
+      matchPackageNames: ['terrastruct/d2', 'd2', 'bufbuild/buf', 'buf'],
+      groupName: 'contract generator tools',
+      dependencyDashboardApproval: true,
+    },
+    {
+      description: 'Major updates wait for approval on the dashboard.',
+      matchUpdateTypes: ['major'],
+      dependencyDashboardApproval: true,
+    },
+    {
+      description: 'A 0.x minor is a break (semver 4), so it is treated like a major.',
+      matchCurrentVersion: '/^0\\./',
+      matchUpdateTypes: ['minor'],
+      dependencyDashboardApproval: true,
+    },
+  ],
+}

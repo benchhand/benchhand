@@ -319,31 +319,32 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 
 ## R20. The size budget (FR-055)
 
-- **Decision.** Limits: 5,000 occurrences, 1,000 subassemblies, 2,000 steps, 10,000 `retained_by` ids in total,
-  and a nesting depth of 32. They are counted from the parsed record first. Past any of them, validate gives
-  `assembly.too_large` alone, and the resolver gives no result. The nesting walk is iterative, so a deep chain
+- **Decision.** One setting, a nesting depth of 32, and four fixed count bounds: 5,000 occurrences, 1,000
+  subassemblies, 2,000 steps and 10,000 `retained_by` ids (security cut S22; ADR-0026). They are counted from the
+  parsed record first. Past any of them, validate gives `assembly.too_large` alone, and the resolver gives no
+  result. The counts are fixed constants, because the 4 MiB read cap alone doesn't bound the order walk's or the
+  inventory's cost on a shallow record. The nesting walk is iterative, so a deep chain
   can't exhaust the stack. A build or export runs the same check before any provider dispatch, so a refused
   record reaches no kernel; the Build kernel spec (29) tests that half in Phase 4.
 - **Why.** Security S2: a valid record with thousands of nested groups makes the path and build-state work grow
-  faster than the record, and truncating a tool result later doesn't bound it. The limits are more than ten
-  times the largest synthetic fixture, which stays under 100 steps.
+  faster than the record, and truncating a tool result later doesn't bound it. The depth limit is more than
+  the nesting of any synthetic fixture. The count settings were retired, and the numbers kept as fixed bounds, because the file's
+  read bound alone doesn't limit the work they bound.
 - **Alternatives.** A time budget was rejected, because the result would depend on the machine.
 
 ## R21. Tunable limits (ADR-0024)
 
-- **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
+- **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): the nesting depth is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `assembly` table in `benchhand.toml`. Its
-  default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
-  depth, unless the table gives another value and its reason. A project's file may lower each one, and may raise
-  only the ones the table marks (009 FR-074).
+  default is unchanged. Its ceiling follows ADR-0024's starting rule, 256 for a nesting depth.
+- **Precedence.** `assembly.max_depth` follows the general settings precedence in spec 009 (FR-071, FR-072,
+  FR-074): a project's file and `--limit` may raise or lower it within its ceiling. The counts of occurrences,
+  subassemblies, steps and `retained_by` ids are not settings. They are fixed bounds in `record/rules/assembly.py`
+  (security cut S22; ADR-0026): 5,000 occurrences, 1,000 subassemblies, 2,000 steps and 10,000 `retained_by` ids.
 
-  | Name | Default | Ceiling | Project may raise | Source |
-  | --- | --- | --- | --- | --- |
-  | `assembly.max_occurrences` | 5,000 | 80,000 | no | FR-055, R20 |
-  | `assembly.max_subassemblies` | 1,000 | 16,000 | no | FR-055, R20 |
-  | `assembly.max_steps` | 2,000 | 32,000 | no | FR-055, R20 |
-  | `assembly.max_retained_by_ids` | 10,000 | 160,000 | no | FR-055, R20 |
-  | `assembly.max_depth` | 32 | 256 | no | FR-055, R20 |
+  | Name | Default | Ceiling | Source |
+  | --- | --- | --- | --- |
+  | `assembly.max_depth` | 32 | 256 | FR-055, R20 |
 
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead

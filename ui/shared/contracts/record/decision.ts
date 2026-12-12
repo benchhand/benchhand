@@ -4,15 +4,16 @@
 /**
  * The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
  */
-export type BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd =
-  BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd1 & BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd2;
-export type BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd1 = GateDecision | DesignDecision;
+export type BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd =
+  BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd1 &
+    BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd2;
+export type BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd1 = GateDecision | DesignDecision;
 /**
- * A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+ * A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void the user names carries their approval, and the engine's own VOIDs carry none; that a void's approval isn't channel auto is a validation rule (spec 012, FR-047). A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule. The writer fills transition, scope and evidence_sha256 (spec 012, FR-015, FR-024 and FR-032); a gate decision in the 2.0.0 shape has none of them and authorises no transition (FR-063)
  */
 export type GateDecision = {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
   kind: "gate";
@@ -49,27 +50,56 @@ export type GateDecision = {
    *
    * @minItems 1
    *
-   * Items: A file path relative to the project root, under hw/, with no . or .. segment
+   * Items: A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
    */
   evidence?: [string, ...string[]];
   supersedes?: Decisions;
   approval?: Approval;
   commits?: CommitmentScope;
+  transition?: GateTransition;
+  scope?: ApprovalScope;
+  /**
+   * The evidence assessment's canonical digest at the decision (spec 012, FR-032)
+   */
+  evidence_sha256?: string;
+  confirms?: Decisions1;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  relaxation?: string;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  accepts_intervals?: string;
+  /**
+   * The removed items this approval confirms, each by its kind and id (spec 012, FR-059)
+   *
+   * @minItems 1
+   */
+  removes?: [RemovedItem, ...RemovedItem[]];
 };
 /**
- * One line of text
+ * One line of text: at least one character that isn't whitespace, and no line break of any kind
  */
 export type Title = string;
 /**
  * @minItems 1
  *
- * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+ * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
  */
 export type Decisions = [string, ...string[]];
 /**
  * The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step
  */
 export type CommitmentKind = "brief" | "approach" | "freeze" | "issue";
+/**
+ * The migrated decisions the owner confirms by this approval, as design_decision.confirms (spec 012, FR-046)
+ *
+ * @minItems 1
+ *
+ * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
+ */
+export type Decisions1 = [string, ...string[]];
 /**
  * @minItems 1
  */
@@ -79,17 +109,21 @@ export type People = [Title, ...Title[]];
  *
  * @minItems 1
  *
- * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+ * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
  */
-export type Decisions1 = [string, ...string[]];
+export type Decisions2 = [string, ...string[]];
 
 /**
- * Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
+ * Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
  */
 export interface Approval {
   channel: "app" | "form" | "chat" | "auto";
   by?: string;
   quote?: string;
+  /**
+   * The sha256 of the sealed version manifest the approver saw
+   */
+  manifest_sha256?: string;
 }
 /**
  * The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment
@@ -103,11 +137,84 @@ export interface CommitmentScope {
   basis: string;
 }
 /**
+ * The declared edge the decision approves. The edgeless release gate has none (spec 012, FR-015, FR-054)
+ */
+export interface GateTransition {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+}
+/**
+ * The items a human-gate approval covers, each with its fingerprint at approval. An empty scope covers no items; a decision without scope is unscoped (spec 012, FR-024, FR-057)
+ */
+export interface ApprovalScope {
+  items: ApprovedItem[];
+}
+/**
+ * Provisional (ADR-0019): one approved item. reapproves names the item's baseline decision when this approval approves the item again (spec 012, FR-066)
+ */
+export interface ApprovedItem {
+  /**
+   * The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+   */
+  kind: "concept" | "envelope" | "interface" | "joint" | "part" | "requirement" | "verification" | "variant" | "scores";
+  /**
+   * The item's id in the record, such as an interface id or a PN
+   */
+  id: string;
+  fingerprint: string;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  reapproves?: string;
+}
+/**
+ * A removed approved item, by its kind and its id in the record
+ */
+export interface RemovedItem {
+  /**
+   * The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+   */
+  kind: "concept" | "envelope" | "interface" | "joint" | "part" | "requirement" | "verification" | "variant" | "scores";
+  id: string;
+}
+/**
  * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
  */
 export interface DesignDecision {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
   kind: "design";
@@ -119,8 +226,18 @@ export interface DesignDecision {
   consulted?: People;
   informed?: People;
   accepts?: AcceptanceScope;
-  confirms?: Decisions1;
+  confirms?: Decisions2;
   migrated_gate?: MigratedGate;
+  /**
+   * The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018)
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  chosen_options?: [string, ...string[]];
+  carry_forward?: CarryForward;
+  policy?: PolicyScope;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
@@ -180,9 +297,29 @@ export interface MigratedGate {
     | "design_freeze"
     | "release";
 }
-export interface BenchhandDecisionRecordFrontMatterHwDecisionsDRSlugMd2 {
+/**
+ * The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018)
+ */
+export interface CarryForward {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A built version label
+   */
+  version: string;
+  /**
+   * @minItems 1
+   */
+  evidence: [string, ...string[]];
+}
+/**
+ * The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052)
+ */
+export interface PolicyScope {
+  before: string;
+  after: string;
+}
+export interface BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd2 {
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
   kind: "gate" | "design";
@@ -217,6 +354,26 @@ export interface AcceptanceScope1 {
    */
   bundle: string;
   result: string;
+}
+/**
+ * The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once
+ */
+export interface CarryForward1 {
+  /**
+   * A built version label
+   */
+  version: string;
+  /**
+   * @minItems 1
+   */
+  evidence: [string, ...string[]];
+}
+/**
+ * A policy change, by the sha256 of design/policy.yaml before and after it
+ */
+export interface PolicyScope1 {
+  before: string;
+  after: string;
 }
 /**
  * A prototype gate, by the flow edge it approved: the stage it moved from and the stage it moved to

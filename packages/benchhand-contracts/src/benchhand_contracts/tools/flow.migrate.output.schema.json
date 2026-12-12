@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/flow.migrate.output.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
-    "version": "0.3.0"
+    "version": "0.4.1"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again",
@@ -187,7 +187,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "1.2.0",
+      "x-version": "1.3.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -220,7 +220,7 @@
           "pattern": "^(/([^~/]|~[01])*)*$"
         },
         "line": {
-          "description": "The 1-based line in the file at path",
+          "description": "The 1-based line in the file at path or at host_path",
           "type": "integer",
           "minimum": 1
         },
@@ -230,7 +230,7 @@
           "minimum": 1
         },
         "host_path": {
-          "description": "A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path",
+          "description": "A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path",
           "type": "string",
           "minLength": 1
         },
@@ -267,9 +267,6 @@
       },
       "dependentRequired": {
         "pointer": [
-          "path"
-        ],
-        "line": [
           "path"
         ],
         "column": [
@@ -313,11 +310,27 @@
           "subject"
         ]
       },
+      "dependentSchemas": {
+        "line": {
+          "anyOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "host_path"
+              ]
+            }
+          ]
+        }
+      },
       "examples": [
         {
           "code": "record.version_unsupported",
           "severity": "error",
-          "path": "hw/product.yaml",
+          "path": "design/product.yaml",
           "pointer": "/record_version",
           "message": "record_version 2 is not supported; this release reads record_version 3",
           "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -325,9 +338,9 @@
         {
           "code": "bom.unknown_part",
           "severity": "error",
-          "path": "hw/bom.csv",
+          "path": "design/bom.csv",
           "pointer": "/3/PN",
-          "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+          "message": "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
           "subject": "LMP-0099"
         },
         {
@@ -349,18 +362,27 @@
           "subject": "user.toml"
         },
         {
+          "code": "settings.invalid_value",
+          "severity": "error",
+          "host_path": "~/.config/benchhand/benchhand.toml",
+          "line": 2,
+          "column": 1,
+          "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+          "subject": "benchhand.toml"
+        },
+        {
           "code": "record.unreadable",
           "severity": "error",
-          "path": "hw/parts/LMP-0001/part.yaml",
+          "path": "design/parts/LMP-0001/part.yaml",
           "line": 4,
           "column": 7,
-          "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+          "message": "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
           "subject": "LMP-0001"
         },
         {
           "code": "manufacturing.wall_too_thin",
           "severity": "error",
-          "path": "hw/parts/LMP-0001/part.yaml",
+          "path": "design/parts/LMP-0001/part.yaml",
           "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
           "subject": "LMP-0001",
           "measured": {
@@ -1175,7 +1197,7 @@
               {
                 "code": "flow.migration.not_available",
                 "severity": "error",
-                "path": "hw/product.yaml",
+                "path": "design/product.yaml",
                 "message": "the migration can't show the failed versions yet, so it can't run"
               }
             ],
@@ -1326,7 +1348,7 @@
           "$ref": "#/$defs/jobs.job.JobKind"
         },
         "idempotencyKey": {
-          "description": "The key the job runs under, or null. Required from 3.0.0.",
+          "description": "The key the job runs under, or null.",
           "oneOf": [
             {
               "$ref": "#/$defs/jobs.job.IdempotencyKey"
@@ -1337,7 +1359,7 @@
           ]
         },
         "inputsDigest": {
-          "description": "The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.",
+          "description": "The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.",
           "$ref": "#/$defs/provider.protocol.Sha256"
         },
         "status": {
@@ -1392,6 +1414,8 @@
       "required": [
         "jobId",
         "kind",
+        "idempotencyKey",
+        "inputsDigest",
         "status",
         "progress",
         "resultPath",
@@ -1537,7 +1561,7 @@
       }
     },
     "record.common.decision": {
-      "description": "A decision record id; hw/decisions/DR-###-<slug>.md holds it",
+      "description": "A decision record id; design/decisions/DR-###-<slug>.md holds it",
       "type": "string",
       "pattern": "^DR-[0-9]{3}$"
     },
@@ -1553,9 +1577,9 @@
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
     },
     "record.common.project_path": {
-      "description": "A file path relative to the project root, under hw/, with no . or .. segment",
+      "description": "A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)",
       "type": "string",
-      "pattern": "^hw/[^\\\\]+$",
+      "pattern": "^(design|hw)/[^\\\\]+$",
       "not": {
         "pattern": "/\\.{1,2}(/|$)"
       }
@@ -1707,9 +1731,9 @@
     },
     "tool.provenance": {
       "title": "benchhand provenance stamp, provisional",
-      "description": "Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent, with no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached",
+      "description": "Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1722,9 +1746,9 @@
         "tool": {
           "$ref": "#/$defs/tool.descriptor.ToolName"
         },
-        "tool_sha256": {
-          "description": "The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name",
-          "$ref": "#/$defs/provider.protocol.Sha256"
+        "unknown_tool": {
+          "description": "True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it",
+          "const": true
         },
         "benchhand_version": {
           "description": "The running benchhand version",
@@ -1773,7 +1797,7 @@
         },
         {
           "required": [
-            "tool_sha256"
+            "unknown_tool"
           ]
         }
       ],
@@ -1794,11 +1818,11 @@
           "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
           "inputs": [
             {
-              "path": "hw/parts/LMP-0001/part.yaml",
+              "path": "design/parts/LMP-0001/part.yaml",
               "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5"
             },
             {
-              "path": "hw/product.yaml",
+              "path": "design/product.yaml",
               "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6"
             },
             {
@@ -1817,7 +1841,7 @@
           "cached": false
         },
         {
-          "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+          "unknown_tool": true,
           "benchhand_version": "0.3.0",
           "inputs": [],
           "providers": [],

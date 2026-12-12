@@ -2,32 +2,81 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Read and write a project's hw/ record, validated against the record contracts on every read and write.
+"""Read and write a project's design/ record, validated against the record contracts on every read and write.
 
 `read_record` is lenient: it reads every document it can and keeps each problem as a typed error, so
 validation can report them all. `load_record` is strict: it raises the first error. `save_record` and
 `save_document` validate every document before any file is touched, then replace each changed file
 atomically. A saved file keeps the key order it had, and a file whose content is unchanged is not rewritten.
-`save_document_text` writes one document's checked text inside the root, following no link (FR-080).
-Its containment re-checks each held folder before the temporary file is created and again before the rename.
-FR-080 asks that containment hold "while they use the file"; a process of the same user that moves an
-already-open folder out of the root between those checks is outside the single-user threat model of spec
-003's FR-063. The checks are the cooperative bound: they narrow that gap and do not close it.
+`save_document_text` writes one document's checked text inside the root (FR-080): its target is resolved under the
+project folder by `inside`, and one that resolves outside it, through `..` or a link that leads out, is refused.
+
+Every store write is one `RecordTransaction` (spec 005, FR-006, FR-080, FR-081; data-model.md, Record transaction):
+`save_record`, `save_document`, `save_document_text` and `save_decision` each run their checks and write their
+files through one. The decisions this module takes where the spec leaves them open:
+
+- **Where it lives.** Here, in the store: the transaction reuses the store's bounded reads and its checks,
+  which a second module would have to import back from this one.
+- **The lock.** Every transaction runs under the project lock (`storage.lock.ProjectLock`, spec 003 FR-069): it
+  waits for it up to the lock's bound, and a wait that runs out is `record.busy`, the store's name for 003's
+  `storage.busy`. A caller that already holds the lock, such as spec 001's write boundary, passes it down
+  (`lock=`), and the transaction takes none of its own, since `flock` blocks across two handles in one process.
+  The boundary settles a journal first (`settle_journal`), under the lock it holds, and refuses its publication
+  when the journal can't be restored.
+- **The next store open.** The store has no open object, so a write is the open: each transaction, under the
+  lock and before its own work, settles what an earlier one left. It restores a journal's earlier bytes and
+  reports `record.transaction_recovered` (info) in its `recovered` findings, which every save returns; `recover`
+  does only that. A journal that can't be read or parsed, or holds an earlier copy of another length than it
+  records, is never treated as absent: it refuses the write, and every later one, with
+  `record.transaction_unrecoverable`. A `/2` journal is restored only when every target holds its earlier bytes
+  or its after-state; one edited since refuses with `record.recovery_conflict` and is left as it is.
+- **Readers.** A reader takes no lock, needs no write access, creates nothing and never restores (FR-081). It
+  can't tell a live writer's journal from one a killed writer left, so `read_record`
+  reports any journal it finds when it starts as `record.transaction_open`: an open or interrupted transaction,
+  either way not a committed state. A read that sees the generation or the journal change from its first file to
+  its last reads once more, and on a second change reports `record.read_inconsistent`. Each is a
+  `RecordTransactionError` alone in `RecordRead.errors`, with no document: `load_record` raises it, and
+  `validate()` reports its findings alone, so the record is never reported valid. Another reader of record files
+  makes the same check with `settled_transaction_state` and `transaction_state`.
+- **The journal format** is this module's private recovery state, not a wire shape, so it has no contract:
+  `.benchhand/record-txn/journal` is one JSON file in format `benchhand.record-txn.journal/2`, written by
+  `write_atomic`. Each entry holds a target's resolved destination, its earlier bytes in base64 and their size
+  (both null for an absent target), and the sha256 of its after-state. The previous release's `/1` journal, a
+  folder of `manifest.json` and one file of earlier bytes per entry, is read for recovery only. A journal is
+  retired by a rename to `.discard-*` and a sync of its folder, the commit point; a leftover discard or temporary
+  file is cleared by the next writer. `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
+- **Targets** are record files under design/, each resolved under the project folder by `inside`, read by
+  `read_regular` and replaced whole by `write_atomic`, which syncs the target's folder. A folder a transaction
+  created stays when it rolls back; every file it created is removed and its folder synced. Every folder a write
+  creates, on the journal's side or a target's, has its parent synced as it is made (`make_dirs`). A crash and a
+  power loss together, after a killed writer's mkdir and before its parent's sync, can lose that folder; nothing
+  else is deleted then, and it is an accepted gap (ADR-0026).
+- **Decision ids.** `next_decision_id` is the project's one allocator, which spec 001's write boundary and
+  `allocate_decision_id` both call under the project lock: the next free `DR-###` past every id a decision file
+  starts with and every commit of the write boundary, so neither writer reuses an id the other published.
+- **Stated limit.** The guarantees above hold between benchhand writers of this release, which take the project
+  lock; a process of the previous release doesn't (ADR-0026 decision 5). A direct edit of a record file, or
+  another process that moves a folder of a target's or the journal's path while a transaction runs, is outside
+  them (ADR-0026).
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import dataclasses
 import errno
-import io
+import hashlib
+import json
 import os
+import posixpath
 import re
 import secrets
 import stat
-import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 import pydantic
@@ -40,21 +89,26 @@ from benchhand_core.record.errors import (
     RECORD_VERSION,
     RecordColumnError,
     RecordError,
+    RecordMigratedGateError,
     RecordMissingError,
     RecordReadError,
     RecordRowWidthError,
     RecordSchemaError,
     RecordTooLargeError,
+    RecordTransactionError,
     RecordVersionError,
-    ValueFreeViolation,
     WorkLimit,
 )
+from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.formats import (
+    MAX_CSV_ROWS,
+    MAX_TEXT_BYTES,
+    MAX_YAML_ALIASES,
+    MAX_YAML_DEPTH,
     FormatError,
     KeyedCsv,
     KeyedRow,
     TooLarge,
-    YamlBounds,
     join_front_matter,
     ordered_like,
     parse_csv,
@@ -66,7 +120,6 @@ from benchhand_core.record.formats import (
     split_front_matter,
 )
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
     Assembly,
@@ -84,42 +137,36 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.fences import fd_fence, file_fence, pass_fence, shared_file_fence
+from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    inside,
+    read_regular,
+)
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
 
-# FR-041's work bounds on the reads below, each the default of its registry entry (`record/limits.py`). Each
-# default is an estimate well above the lamp-arm record.
+# FR-041's work bounds on the reads below, fixed (ADR-0026): each an estimate well above the lamp-arm record.
+MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
+"""For every record file, the matrix and the BOM included."""
+MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
+YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
+CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
 
 
-def _work_limit(name: str, unit: str) -> WorkLimit:
-    return WorkLimit(name, ENTRIES[name].default, unit)
-
-
-MAX_MATRIX_BYTES = _work_limit("record.max_matrix_bytes", "bytes")
-MAX_MATRIX_ROWS = _work_limit("record.max_matrix_rows", "rows")
-MAX_BOM_BYTES = _work_limit("record.max_bom_bytes", "bytes")
-MAX_BOM_ROWS = _work_limit("record.max_bom_rows", "rows")
-MAX_DOCUMENT_BYTES = _work_limit("record.max_document_bytes", "bytes")
-"""For every record file without a bound of its own."""
-MAX_DOCUMENT_DEPTH = _work_limit("record.max_document_depth", "levels of nesting")
-YAML_ALIASES = _work_limit("evidence.yaml_aliases", "aliases")
-"""The alias bound validate and the assessment pass to the YAML reader."""
-MAX_PART_FOLDERS = _work_limit("record.max_part_folders", "part folders")
-
-
-def record_yaml_bounds() -> YamlBounds:
-    """The bounds every record YAML document is parsed under, read from the constants above at each call."""
-    return YamlBounds(MAX_DOCUMENT_BYTES.value, MAX_DOCUMENT_DEPTH.value, YAML_ALIASES.value)
-
-
-def _yaml_limit(bound: str) -> WorkLimit:
-    """The limit a YamlBounds field `bound` takes its value from."""
-    return {"max_bytes": MAX_DOCUMENT_BYTES, "max_depth": MAX_DOCUMENT_DEPTH, "max_aliases": YAML_ALIASES}[
-        bound
-    ]
+def _bound_limit(bound: str) -> WorkLimit:
+    """The limit a `TooLarge` bound `bound` names."""
+    return {
+        "max_bytes": MAX_DOCUMENT_BYTES,
+        "max_depth": MAX_DOCUMENT_DEPTH,
+        "max_aliases": YAML_ALIASES,
+        "max_rows": CSV_ROWS,
+    }[bound]
 
 
 Document = ContractModel | list[ContractModel]
@@ -165,18 +212,16 @@ class RecordRead:
     )
     parts: dict[str, Part] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
-    # the ids of hw/decisions/DR-###-*.md files that didn't read; each keeps its reader error
+    # the ids of design/decisions/DR-###-*.md files that didn't read; each keeps its reader error
     unreadable_decisions: set[str] = field(default_factory=set)
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
     trials: Trials | None = None
-    # hw/parts holds more part folders than MAX_PART_FOLDERS, so no part.yaml was read
-    parts_too_large: bool = False
     # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
     # its part number as unknown (FR-026)
     refused_parts: set[str] = field(default_factory=set)
-    # the ids of hw/decisions/DR-###-*.md files past a work bound; a citation of one is no unknown decision
+    # the ids of design/decisions/DR-###-*.md files past a work bound; a citation of one is no unknown decision
     refused_decisions: set[str] = field(default_factory=set)
     # the path of every document or folder past a work bound, each with its one record.too_large (FR-026): a rule
     # never reads such a document as absent and never assumes its default
@@ -280,38 +325,27 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
-_READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks for
-
-
-def _bounded_bytes(file: Path, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of `file`, refused past `limit` with RecordTooLargeError, by `bounded_read`."""
-    with file.open("rb", buffering=0) as stream:
-        return bounded_read(stream, path, limit)
-
-
-def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of the open, unbuffered `stream`, refused past `limit` with RecordTooLargeError: early on the
-    open file's size, then on the read itself. It asks for at most one byte past the limit in all, so a file
-    that grows after the size check, or whose size is reported short, is never read further. With no limit, the
-    whole file."""
-    if limit is None:
-        return stream.readall()
-    if os.fstat(stream.fileno()).st_size > limit.value:
-        raise RecordTooLargeError(path, limit)
-    chunks: list[bytes] = []
-    budget = limit.value + 1
-    while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
-        chunks.append(chunk)
-        budget -= len(chunk)
-    if budget <= 0:
-        raise RecordTooLargeError(path, limit)
-    return b"".join(chunks)
+def _read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
+    """The bytes of the record file `path` under `root`, read at the project path `at` when it is given, by
+    `read_regular`: past `MAX_DOCUMENT_BYTES` is RecordTooLargeError, a file that isn't regular an OSError, and
+    an absent one FileNotFoundError. An error names `path`."""
+    try:
+        return read_regular(root / (at or path), MAX_DOCUMENT_BYTES.value)
+    except FileOverCapError:
+        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
 
 
 def _read_failure(failure: OSError) -> str:
     """A fixed message with the errno's symbolic name: the system's own text can name a host path."""
+    if isinstance(failure, NotRegularFileError):
+        return "cannot be read: it is not a regular file"
     name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
     return f"cannot be read: the system refused it ({name})" if name else "cannot be read"
+
+
+def unreadable(path: str, failure: OSError) -> RecordReadError:
+    """The `record.unreadable` refusal of the record file `path` that the system would not read."""
+    return RecordReadError(path, _read_failure(failure))
 
 
 def _decoded(path: str, data: bytes) -> str:
@@ -321,24 +355,11 @@ def _decoded(path: str, data: bytes) -> str:
         raise RecordReadError(path, f"cannot read: {str(error)[:200]}") from error
 
 
-def read_text(root: Path, path: str) -> str:
-    """The file's text with its line endings as written; past the file's `byte_limit`, RecordTooLargeError."""
-    return _bounded_text(root, path, byte_limit(path))
-
-
-def byte_limit(path: str) -> WorkLimit:
-    """The byte bound FR-041 sets on the record file at `path`: the matrix's, the BOM's, or a record YAML
-    document's."""
-    if path == documents.VERIFICATION.path:
-        return MAX_MATRIX_BYTES
-    if path == documents.BOM.path:
-        return MAX_BOM_BYTES
-    return MAX_DOCUMENT_BYTES
-
-
-def _bounded_text(root: Path, path: str, limit: WorkLimit) -> str:
+def read_text(root: Path, path: str, at: str | None = None) -> str:
+    """The file's text with its line endings as written; past `MAX_DOCUMENT_BYTES`, RecordTooLargeError. With
+    `at`, the file is read there and an error still names `path`."""
     try:
-        data = _bounded_bytes(root / path, path, limit)
+        data = _read_bytes(root, path, at)
     except FileNotFoundError:
         raise RecordMissingError(path) from None
     except OSError as failure:
@@ -351,11 +372,10 @@ def decoded_text(path: str, data: bytes) -> str:
     return _decoded(path, data)
 
 
-def _optional_text(root: Path, path: str) -> str | None:
-    """The text of an optional file, None when it is absent. STUB(bhn-cisl): the read still follows a link and
-    opens a special file, as read_text does."""
+def _optional_text(root: Path, path: str, at: str | None = None) -> str | None:
+    """The text of an optional file, None when it is absent; `at` as for `read_text`."""
     try:
-        data = _bounded_bytes(root / path, path, byte_limit(path))
+        data = _read_bytes(root, path, at)
     except FileNotFoundError:
         return None
     except OSError as failure:
@@ -366,13 +386,12 @@ def _optional_text(root: Path, path: str) -> str | None:
 def _parse(spec: DocumentSpec, text: str) -> Any:
     try:
         if spec.format == "csv":
-            return parse_csv(text, contracts.schema(spec.contract), max_rows=MAX_BOM_ROWS.value)
-        return parse_yaml(text, record_yaml_bounds())
+            return parse_csv(text, contracts.schema(spec.contract))
+        return parse_yaml(text)
     except TooLarge as refusal:
-        limit = MAX_BOM_ROWS if refusal.bound == "max_rows" else _yaml_limit(refusal.bound)
-        raise RecordTooLargeError(spec.path, limit) from None
+        raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(spec.path, str(error)) from error
+        raise RecordReadError.from_format(spec.path, error) from error
 
 
 def read_document(root: Path, spec: DocumentSpec) -> Any:
@@ -403,17 +422,18 @@ VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in Verification
 def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
     """verification.csv read by header name, and every fault met: one per header fault, one per row with the
     wrong number of fields, and the contract violations of each other row. Only unreadable CSV text raises, and a
-    text past MAX_MATRIX_BYTES or MAX_MATRIX_ROWS, with RecordTooLargeError before any row is checked."""
+    text past MAX_DOCUMENT_BYTES or with more than MAX_CSV_ROWS data rows, with RecordTooLargeError before any
+    row is checked."""
     spec = documents.VERIFICATION
-    if len(text.encode("utf-8", "surrogatepass")) > MAX_MATRIX_BYTES.value:
-        raise RecordTooLargeError(spec.path, MAX_MATRIX_BYTES)
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
+        raise RecordTooLargeError(spec.path, MAX_DOCUMENT_BYTES)
     schema = contracts.schema(spec.contract)
     try:
-        table = parse_csv_by_header(text, schema, VERIFICATION_COLUMNS, max_rows=MAX_MATRIX_ROWS.value)
-    except TooLarge:
-        raise RecordTooLargeError(spec.path, MAX_MATRIX_ROWS) from None
+        table = parse_csv_by_header(text, schema, VERIFICATION_COLUMNS)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(spec.path, str(error)) from error
+        raise RecordReadError.from_format(spec.path, error) from error
     errors = _column_errors(table)
     rows = []
     for index, row in enumerate(table.rows):
@@ -462,7 +482,7 @@ def _matrix_row(index: int, row: KeyedRow, table: KeyedCsv, errors: list[RecordE
     kept = [violation for violation in found if not _header_caused(violation, table)]
     model = None
     if kept:
-        shown: list[ContractViolation] = [_value_free(index, violation, row.cells) for violation in kept]
+        shown = [_at_row(index, violation) for violation in kept]
         errors.append(RecordSchemaError(spec.path, shown))
     elif not found:
         try:
@@ -525,23 +545,17 @@ def _named_columns(rule: Any) -> set[str]:
     return named.union(*(_named_columns(value) for value in rule.values()))
 
 
-def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any]) -> ValueFreeViolation:
-    """`violation` at its row, with a message that quotes no cell: the column it is in, or for a `required` rule
-    the column the row lacks. The schema location names the rule."""
-    column = _column(violation.pointer)
-    if column is not None:
-        message = f"the {column} cell breaks the row contract"
-    elif violation.schema_path.endswith("/required"):
-        required = _rule(violation.schema_path) or []
-        lacking = [
-            name for name in required if cells.get(name) is None and violation.message.startswith(f"'{name}'")
-        ]
-        message = f"the row lacks its {lacking[0]}" if lacking else "the row lacks a column its result needs"
-    else:
-        message = "the row breaks the row contract"
-    return ValueFreeViolation(
-        violation.schema_id, f"/{index}{violation.pointer}", violation.schema_path, message
+def _at_row(index: int, violation: ContractViolation) -> ContractViolation:
+    """`violation` with its pointer from the matrix's root, the row's index ahead of the column."""
+    at = ContractViolation(
+        violation.schema_id,
+        f"/{index}{violation.pointer}",
+        violation.schema_path,
+        violation.message,
+        violation.missing,
     )
+    at.quote = violation.quote
+    return at
 
 
 def read_decision(root: Path, file_name: str) -> Decision:
@@ -564,11 +578,11 @@ def decision_from_text(file_name: str, text: str) -> Decision:
     match = _decision_match(file_name)
     path = documents.decision_path(file_name)
     try:
-        front, body = split_front_matter(text, record_yaml_bounds())
+        front, body = split_front_matter(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(path, str(error)) from error
+        raise RecordReadError.from_format(path, error) from error
     decision = Decision(slug=match["slug"], front=_decision_front(path, front), body=body)
     if decision.id != match["id"]:
         raise RecordReadError(
@@ -592,18 +606,15 @@ def _scan(root: Path, directory: Path, pattern: str) -> list[Path]:
     return sorted(path for path in directory.glob(pattern) if not is_junk(path.relative_to(root)))
 
 
-def _part_folders(root: Path, directory: Path, limit: int) -> list[str] | None:
+def _part_folders(root: Path, directory: Path) -> list[str]:
     """The names of the folders in `directory`, without OS and tool junk, in name order: the ones the reader
-    looks for a part.yaml in. None once the scan meets a folder past `limit`, which it doesn't read past. A
-    directory that can't be listed holds none."""
+    looks for a part.yaml in. A directory that can't be listed holds none."""
     names: list[str] = []
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
                 if is_junk(Path(entry.path).relative_to(root)) or not entry.is_dir():
                     continue
-                if len(names) >= limit:
-                    return None
                 names.append(entry.name)
     except OSError:
         return []
@@ -611,9 +622,31 @@ def _part_folders(root: Path, directory: Path, limit: int) -> list[str] | None:
 
 
 class _Reader:
-    def __init__(self, root: Path) -> None:
+    """One read pass. With `from_legacy`, each document path under design/ is read at its place under hw/, the
+    prototype record root, and every error still names the design/ path."""
+
+    def __init__(self, root: Path, *, from_legacy: bool = False) -> None:
         self.root = root
+        self.from_legacy = from_legacy
         self.read = RecordRead()
+
+    def at(self, path: str) -> str:
+        """Where the project path `path`, under design/, is read."""
+        return documents.legacy(path) if self.from_legacy else path
+
+    def text(self, path: str) -> str:
+        return read_text(self.root, path, self.at(path))
+
+    def document(self, spec: DocumentSpec) -> Any:
+        if self.from_legacy:
+            return document_from_text(spec, self.text(spec.path))
+        return read_document(self.root, spec)
+
+    def decision(self, file_name: str) -> Decision:
+        if self.from_legacy:
+            _decision_match(file_name)  # a misnamed file is refused before it is read
+            return decision_from_text(file_name, self.text(documents.decision_path(file_name)))
+        return read_decision(self.root, file_name)
 
     def keep(self, error: RecordError) -> None:
         """Keep `error`; one past a work bound also names its path in `refused_paths`."""
@@ -623,7 +656,7 @@ class _Reader:
 
     def attempt(self, spec: DocumentSpec) -> Any:
         try:
-            return read_document(self.root, spec)
+            return self.document(spec)
         except RecordError as error:
             self.keep(error)
             return None
@@ -632,7 +665,7 @@ class _Reader:
         """An optional document: None when it is absent. A file the system refuses to read gives a fixed
         message with the errno's name, never its own text, which can name a host path."""
         try:
-            text = _optional_text(self.root, spec.path)
+            text = _optional_text(self.root, spec.path, self.at(spec.path))
             return None if text is None else document_from_text(spec, text)
         except RecordError as error:
             self.keep(error)
@@ -641,7 +674,7 @@ class _Reader:
     def verification(self) -> None:
         """The matrix, every row of it, and its faults; the strict rows only when it has no fault."""
         try:
-            matrix, errors = matrix_from_text(read_text(self.root, documents.VERIFICATION.path))
+            matrix, errors = matrix_from_text(self.text(documents.VERIFICATION.path))
         except RecordError as error:
             self.keep(error)
             return
@@ -651,15 +684,11 @@ class _Reader:
             self.read.verification = [row.model for row in matrix.rows if row.model is not None]
 
     def parts(self) -> None:
-        directory = self.root / documents.PARTS_DIR
+        directory = self.root / self.at(documents.PARTS_DIR)
         if not directory.is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
-        names = _part_folders(self.root, directory, MAX_PART_FOLDERS.value)
-        if names is None:
-            self.keep(RecordTooLargeError(documents.PARTS_DIR, MAX_PART_FOLDERS))
-            self.read.parts_too_large = True
-            return
+        names = _part_folders(self.root, directory)
         found: dict[str, list[str]] = {}
         for name in names:
             part = self._part(name)
@@ -677,7 +706,7 @@ class _Reader:
         part.yaml past its byte, depth or alias bound puts `name` in `refused_parts`."""
         spec = documents.part(name)
         try:
-            text = _optional_text(self.root, spec.path)
+            text = _optional_text(self.root, spec.path, self.at(spec.path))
             return None if text is None else document_from_text(spec, text)
         except RecordError as error:
             self.keep(error)
@@ -686,11 +715,11 @@ class _Reader:
         return None
 
     def decisions(self) -> None:
-        directory = self.root / documents.DECISIONS_DIR
+        directory = self.root / self.at(documents.DECISIONS_DIR)
         names = [path.name for path in _scan(self.root, directory, "DR-*.md")] if directory.is_dir() else []
         for file_name in names:
             try:
-                decision = read_decision(self.root, file_name)
+                decision = self.decision(file_name)
             except RecordError as error:
                 self.keep(error)
                 if (candidate := DECISION_ID.match(file_name)) is not None:
@@ -715,16 +744,39 @@ class _Reader:
             document = self.optional(documents.manufacturing(name))
             if document is not None:
                 self.read.manufacturing[name] = document
-        directory = self.root / documents.GUIDELINES_DIR
+        directory = self.root / self.at(documents.GUIDELINES_DIR)
         for path in _scan(self.root, directory, "*.yaml") if directory.is_dir() else []:
             document = self.attempt(documents.guideline(path.stem))
             if document is not None:
                 self.read.guidelines[path.stem] = document
 
 
-def read_record(root: Path) -> RecordRead:
-    """Every record document under `root/hw` that reads and meets its contract, and every error met."""
-    reader = _Reader(root)
+def read_record(root: Path, *, from_legacy: bool = False) -> RecordRead:
+    """Every record document under `root/design` that reads and meets its contract, and every error met, all of one
+    committed state (FR-081): read once more when the transaction state changed from its first file to its last,
+    and given up on the second change. A transaction open when a pass starts, a second change, or a transaction
+    state that can't be read gives one `RecordTransactionError` and no document. It takes no lock and writes
+    nothing. With `from_legacy`, the documents are read where a prototype record lies, under `root/hw`, with the
+    same caps, and each document and error keeps its design/ path (spec 003, FR-002)."""
+    try:
+        for _ in range(READ_PASSES):
+            before = settled_transaction_state(root)
+            read = _read_once(root, from_legacy=from_legacy)
+            if transaction_state(root) == before:
+                return read
+    except RecordTransactionError as refusal:
+        return RecordRead(errors=[refusal])
+    return RecordRead(errors=[read_inconsistent()])
+
+
+def read_inconsistent() -> RecordTransactionError:
+    """`record.read_inconsistent`: the transaction state changed during each of a reader's passes (FR-081)."""
+    message = "the record changed twice while it was read, so no one state of it was read"
+    return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
+
+
+def _read_once(root: Path, *, from_legacy: bool) -> RecordRead:
+    reader = _Reader(root, from_legacy=from_legacy)
     read = reader.read
     read.product = reader.attempt(documents.PRODUCT)
     read.requirements = reader.attempt(documents.REQUIREMENTS)
@@ -742,8 +794,8 @@ def read_record(root: Path) -> RecordRead:
 
 def load_record(root: Path) -> Record:
     """The record of the project at `root`; raises the first RecordError (record_version problems first)."""
-    if not (root / documents.HW).is_dir():
-        raise RecordMissingError(documents.HW, "the project has no hw/ directory")
+    if not (root / documents.DESIGN).is_dir():
+        raise RecordMissingError(documents.DESIGN, "the project has no design/ directory")
     return read_record(root).record()
 
 
@@ -759,11 +811,11 @@ def _as_data(spec: DocumentSpec, document: Document) -> Any:
 def _on_disk(root: Path, spec: DocumentSpec) -> Any:
     """What the file at `spec` states now, or None if it is absent or unreadable. The matrix is read by header
     name, so a file in another column order or with a byte-order mark that states the same rows is unchanged.
-    hw/trials.yaml is read only by `_refuse_past_bounds`, which refuses it past a work bound; it is never compared,
-    so it always reaches save_document_text's no-follow walk. A file past a work bound is not absent: its
-    RecordTooLargeError is raised, so a save never replaces a file it couldn't read."""
+    design/trials.yaml is read only by `_refuse_past_bounds`, which refuses it past a work bound; it is never
+    compared. A file past a work bound is not absent: its RecordTooLargeError is raised, so a save never replaces
+    a file it couldn't read."""
     if spec == documents.TRIALS:  # STUB(bhn-cisl): a guarded read lets trials compare as every document does
-        _preflight_existing(root, spec)
+        _refuse_past_bounds(root, spec)
         return None
     try:
         if spec == documents.VERIFICATION:
@@ -794,9 +846,8 @@ def _check_publishable(path: str, text: str, spec: DocumentSpec | None = None) -
     """Refuse a `text` that the next read of `path` would refuse: past its byte bound with RecordTooLargeError,
     and, given its `spec`, on any error the reader raises when it reads `text` back. A save never writes a file
     it can't read back, since that leaves the record stuck."""
-    limit = byte_limit(path)
-    if len(text.encode("utf-8", "surrogatepass")) > limit.value:
-        raise RecordTooLargeError(path, limit)
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
+        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
     if spec is not None:
         document_from_text(spec, text)
 
@@ -868,27 +919,39 @@ def render_new_decision(decision: Decision) -> tuple[str, str]:
 def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str | None]:
     """The decision file's path and new text (None when unchanged), after checking its front matter, that
     its id is `key`, the id the record holds it under, and that no other file holds that id. It compares with
-    and merges into the file already at its path."""
+    and merges into the file already at its path. A trace the file lacks, or states otherwise, or one the file
+    holds that the decision lacks, is refused with `decision.migrated_gate` (FR-053): only `record migrate` writes
+    the trace, so a save that keeps it as it is succeeds."""
     path, front = _checked_decision(key, decision)
     _check_one_file_per_decision(root, key, path)
     try:
-        current_front, current_body = split_front_matter(read_text(root, path), record_yaml_bounds())
+        current_front, current_body = split_front_matter(read_text(root, path))
     except TooLarge as refusal:  # a file past a work bound is not absent, so it is never replaced
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except RecordTooLargeError:
         raise
-    except (RecordError, FormatError):
+    except RecordMissingError:
         current_front, current_body = None, None
+    except (RecordError, FormatError):
+        # An existing file that can't be read may hold a trace, so a save over it is refused rather than
+        # treating it as new and dropping that trace (FR-053).
+        raise RecordMigratedGateError(path, unreadable=True) from None
+    if current_body is not None and not isinstance(
+        current_front, dict
+    ):  # a file that is there: null front too
+        raise RecordMigratedGateError(path, unreadable=True)
     if current_body == decision.body and same(front, current_front):
         return path, None
+    if front.get("migrated_gate") != (current_front or {}).get("migrated_gate"):
+        raise RecordMigratedGateError(path)
     text = join_front_matter(ordered_like(front, current_front), decision.body)
     _check_publishable(path, text)
     try:
-        split_front_matter(text, record_yaml_bounds())
+        split_front_matter(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(path, str(error)) from error
+        raise RecordReadError.from_format(path, error) from error
     return path, text
 
 
@@ -929,176 +992,71 @@ def _check_record(record: Record) -> None:
         _checked_decision(key, decision)
 
 
-def _replace(root: Path, path: str, text: str) -> None:
-    """Replace the file at `path` by `text`. A caller that writes a flow effect target holds `flow_lock`."""
-    if path == documents.TRIALS.path:  # STUB(bhn-cisl): every document joins the no-follow write
-        _save_text(root, documents.TRIALS, text)
-        return
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-
-
-def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
-    """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it. The
-    checks that read no file come first, so a document that breaks its contract creates nothing. A flow effect
-    target is then rendered and replaced under the flow lock, because rendering reads the live file: that
-    creates the project folder and `.benchhand/flow/.lock` when missing."""
+def save_document(root: Path, spec: DocumentSpec, document: Document) -> list[Finding]:
+    """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it, as one
+    `RecordTransaction`, and give what its start recovered. The checks that read no file come first, so a document
+    that breaks its contract creates nothing. The document is then rendered under the project lock, because
+    rendering reads the live file: the save creates the project folder, and the lock its lock file, when
+    missing."""
     _checked(spec, document)
-    if _is_flow_effect_target(spec.path):
-        root.mkdir(parents=True, exist_ok=True)
-    with _flow_locked(root, spec.path):
+    _make_project_folder(root)
+    with RecordTransaction(root) as transaction:
         text = _render(root, spec, document)
         if text is not None:
-            _replace(root, spec.path, text)
+            transaction.write(spec.path, text)
+    return transaction.recovered
 
 
-def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
+def save_document_text(root: Path, spec: DocumentSpec, text: str) -> list[Finding]:
     """Write `text` as `spec`'s file, after checking it as `read_document` does, so a text that breaks its
-    contract is refused before any file is touched (FR-007). The text is written as it is, so its comments,
-    key order and flow style stay.
+    contract is refused before any file is touched (FR-007), and give what the transaction's start recovered. The
+    text is written as it is, so its comments, key order and flow style stay.
 
-    The file is reached from `root` one folder at a time without following a link, missing folders are
-    created, and it is written through those folder handles: a private temporary file in its folder, flushed
-    to disk, then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent,
-    or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
-    read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`."""
+    The file is resolved under `root` by `inside`, missing folders are created, and it is replaced whole by
+    `write_atomic` (FR-080). A target that resolves outside `root`, or one that is not a regular file, gives
+    `record.path_refused`, and nothing outside `root` is changed. The file it replaces is checked against the work
+    bounds first, under the project lock."""
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
-    try:
-        with _flow_locked(root, spec.path):
-            _save_text(root, spec, text)
-    except OSError as failure:  # the lock's folders, reached as the file's are
-        raise RecordError(spec.path, _write_failure(failure)) from None
+    with RecordTransaction(root) as transaction:
+        _refuse_past_bounds(root, spec)
+        transaction.write(spec.path, text)
+    return transaction.recovered
 
 
-def _save_text(root: Path, spec: DocumentSpec, text: str) -> None:
-    """`save_document_text`'s no-follow write, for a caller that holds the lock the file needs. The file it
-    replaces is checked against the work bounds first, through the held folders."""
-    try:
-        with walk_to(root, spec.path) as walk:
-            _refuse_past_bounds(list(walk.fds), list(walk.folders), walk.name, spec)
-            _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
-    except OSError as failure:
-        raise RecordError(spec.path, _write_failure(failure)) from None
+# --- the flow effect documents (spec 001, FR-061) ---------------------------------------------------------------
 
-
-# --- the flow write boundary's lock (spec 001, FR-061) ------------------------------------------------------
-# A save of a file the flow write boundary also writes holds the boundary's flock from before it renders the
-# file, or checks a decision id, through the replace, so between benchhand writers the boundary's hash check
-# and its swap, and a save's checks and its replace, are each one critical section.
-
-FLOW_FOLDER_MODE = 0o700  # .benchhand/flow/ is machine data of this user only
-FLOW_LOCK_PATH = ProjectLayout(Path("/")).flow_lock.relative_to("/").as_posix()
 # the record documents a flow write may change as its effect, besides its decision file (spec 001, FR-061)
 FLOW_EFFECT_DOCUMENTS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
 
 
-def _is_flow_effect_target(path: str) -> bool:
-    return path in FLOW_EFFECT_DOCUMENTS or path.startswith(f"{documents.DECISIONS_DIR}/")
+PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
+_LOCK_OUTSIDE = (
+    "the project lock's folder or file resolves outside the project folder, so nothing was created"
+)
 
 
 @contextlib.contextmanager
-def flow_lock(root: Path | int) -> Iterator[None]:
-    """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
-    path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070).
-
-    Before it waits for the lock, the writer holds its intent: an exclusive flock on its handle of the flow
-    folder, kept until it releases the lock. A reader passes that fence before it takes the lock shared
-    (`flow_read_lock`), so once a writer waits, no new reader joins the ones it waits for."""
-    with walk_to(root, FLOW_LOCK_PATH) as walk:
-        os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with fd_fence(walk.folder), file_fence(walk.folder, walk.name):
-            yield
-
-
-def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[None]:
-    return flow_lock(root) if _is_flow_effect_target(path) else contextlib.nullcontext()
-
-
-@contextlib.contextmanager
-def flow_read_lock(root: Path | int) -> Iterator[bool]:
-    """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
-    nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
-    mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`.
-
-    The reader first waits out a writer that holds its intent on the flow folder, and holds nothing of that
-    fence while it reads, so it yields to a writer that waits and never keeps one from declaring its intent.
-    A caller never takes it again, or takes `flow_lock`, while it holds it: a writer that declared its intent
-    in between would wait for this read while this read waits for it."""
+def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[ProjectLock]:
+    """Hold the project lock of `root` (spec 003, FR-069) for a record writer. A wait that runs out gives
+    `record.busy` (FR-081), or `busy_code` when the caller passes one, as a flow write passes `storage.busy`. A lock
+    path that resolves outside the project gives `storage.path_refused` (FR-063), and any other failure to take it
+    a fixed message with its errno's name."""
     with contextlib.ExitStack() as stack:
         try:
-            walk = stack.enter_context(walk_to(root, FLOW_LOCK_PATH, create=False))
-        except FileNotFoundError:  # a folder of the fence's path is absent: no writer has run
-            yield False
-            return
-        pass_fence(walk.folder)
-        yield stack.enter_context(shared_file_fence(walk.folder, walk.name))
+            held = stack.enter_context(ProjectLock.hold(root))
+        except StorageBusyError as busy:
+            raise RecordError(LOCK_PATH, busy.finding().message, code=busy_code or BUSY) from None
+        except PathOutsideRootError:
+            raise RecordError(LOCK_PATH, _LOCK_OUTSIDE, code=PATH_REFUSED) from None
+        except OSError as failure:
+            raise RecordError(LOCK_PATH, _write_failure(failure)) from None
+        yield held
 
-
-# --- no-follow containment (FR-080) -----------------------------------------------------------------------
-# STUB(bhn-cisl): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
-# Every folder is held open and is checked to be still linked by name from the root down; the module
-# docstring states the limit of that check.
 
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
-_PRIVATE_MODE = 0o600  # the temporary file, whatever the umask, until it is renamed into place
-_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
-_TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-# what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
-_LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
-_NOT_REGULAR = "is a symbolic link or not a regular file"
-
-
-@dataclass(frozen=True)
-class FolderWalk:
-    """The folders from the root down to a file's folder, each held open, reached without following a link.
-    STUB(bhn-cisl): storage/paths.py's SafeRoot replaces it."""
-
-    fds: tuple[int, ...]  # the root, then each folder of `folders`
-    folders: tuple[str, ...]
-    name: str  # the file's name in the last folder
-    path: str
-
-    @property
-    def folder(self) -> int:
-        return self.fds[-1]
-
-    def check_still_placed(self) -> None:
-        _check_still_placed(list(self.fds), list(self.folders), self.path)
-
-
-@contextlib.contextmanager
-def walk_to(root: Path | int, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
-    """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
-    `root` is the project folder's path, or a handle to it already open, which the walk duplicates and so
-    leaves open. A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any
-    folder gives `record.path_refused`. Every handle the walk opens is closed on exit."""
-    *folders, name = _plain_parts(path)
-    fds: list[int] = []
-    try:
-        fds.append(os.dup(root) if isinstance(root, int) else os.open(root, _ROOT))
-        for index, folder in enumerate(folders):
-            shown = "/".join(folders[: index + 1])
-            opened = _enter_folder if create else _open_folder
-            fd = opened(fds[-1], folder, path, shown)
-            if fd is None:
-                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
-            fds.append(fd)
-        yield FolderWalk(tuple(fds), tuple(folders), name, path)
-    finally:
-        for fd in fds:
-            os.close(fd)
+_NOT_REGULAR = "is not a regular file"
 
 
 def _write_failure(failure: OSError) -> str:
@@ -1120,92 +1078,28 @@ def _plain_parts(path: str) -> list[str]:
     return parts
 
 
-def _open_folder(parent: int, name: str, path: str, shown: str) -> int | None:
-    """The folder `name` below `parent`, opened without following a link; None when it does not exist."""
+# --- containment of the store's own writes (FR-080) ---------------------------------------------------------
+
+
+def _target(root: Path, path: str) -> Path:
+    """The project-relative `path` under `root`, resolved by `inside`; one that resolves outside the project
+    folder, as through a link that leads out, gives `record.path_refused`."""
     try:
-        return os.open(name, _FOLDER, dir_fd=parent)
-    except FileNotFoundError:
-        return None
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS:
-            raise _path_refused(path, f"{shown} is a symbolic link or not a folder") from None
-        raise
+        return inside(root, path)
+    except PathOutsideRootError:
+        raise _path_refused(path, "resolves outside the project folder") from None
 
 
-def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
-    """The folder `name` below `parent`, created when missing, opened without following a link."""
-    fd = _open_folder(parent, name, path, shown)
-    if fd is None:
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(name, dir_fd=parent)
-        fd = _open_folder(parent, name, path, shown)
-    if fd is None:
-        raise _path_refused(path, f"{shown} was removed while it was opened")
-    return fd
-
-
-def _target_mode(folder: int, name: str, path: str) -> int | None:
-    """The permissions of the regular file `name` in `folder`, None when it is absent; refused otherwise."""
+def _refuse_past_bounds(root: Path, spec: DocumentSpec) -> None:
+    """RecordTooLargeError when the file at `spec` is past a work bound, before anything is replaced, so a save
+    never replaces a file it couldn't read. An absent file, or one that can't be read as text, is replaceable: the
+    transaction's own read of it refuses one that isn't a regular file."""
     try:
-        status = os.stat(name, dir_fd=folder, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(status.st_mode):
-        raise _path_refused(path, "is a symbolic link or not a regular file")
-    return stat.S_IMODE(status.st_mode)
-
-
-def _check_still_placed(fds: list[int], folders: list[str], path: str) -> None:
-    """Refuse when a folder held open is no longer the one its name in the folder before it points at, from
-    the root down: one swapped for a link, or one moved away."""
-    for index, (parent, name, held) in enumerate(zip(fds[:-1], folders, fds[1:], strict=True)):
-        try:
-            placed = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        except FileNotFoundError:
-            placed = None
-        opened = os.fstat(held)
-        if placed is None or (placed.st_dev, placed.st_ino) != (opened.st_dev, opened.st_ino):
-            shown = "/".join(folders[: index + 1])
-            raise _path_refused(path, f"{shown} was moved or replaced while the file was written")
-
-
-def _create_temporary(folder: int, name: str) -> tuple[str, int]:
-    """A new, private file in `folder`, beside `name`: its name and its open handle."""
-    temporary = f".{name}.{secrets.token_hex(8)}.tmp"
-    return temporary, os.open(temporary, _TEMPORARY, _PRIVATE_MODE, dir_fd=folder)
-
-
-def _write_private(fd: int, text: str) -> None:
-    """Write `text` to the temporary file `fd`, which stays readable by its owner only."""
-    os.fchmod(fd, _PRIVATE_MODE)
-    data = memoryview(text.encode("utf-8"))
-    while data:
-        data = data[os.write(fd, data) :]
-
-
-def _refuse_past_bounds(fds: list[int], folders: list[str], name: str, spec: DocumentSpec) -> None:
-    """Preflight of the file `name` in the last folder of `fds`, before anything is replaced: RecordTooLargeError
-    when it is past a work bound, so a save never replaces a file it couldn't read. The held folders are checked to
-    be still under the root first, and only then is the file opened, without following a link, and found regular
-    on the open descriptor. An absent file, or one this user may not read, is replaceable as it always was."""
-    _check_still_placed(fds, folders, spec.path)
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fds[-1])
-    except (FileNotFoundError, PermissionError):
+        data = read_regular(_target(root, spec.path), MAX_DOCUMENT_BYTES.value)
+    except FileOverCapError:
+        raise RecordTooLargeError(spec.path, MAX_DOCUMENT_BYTES) from None
+    except OSError:
         return
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS | {errno.ENXIO}:
-            raise _path_refused(spec.path, _NOT_REGULAR) from None
-        raise
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise _path_refused(spec.path, _NOT_REGULAR)
-        stream = os.fdopen(fd, "rb", buffering=0)
-    except BaseException:
-        os.close(fd)
-        raise
-    with stream:
-        data = bounded_read(stream, spec.path, byte_limit(spec.path))
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -1213,80 +1107,889 @@ def _refuse_past_bounds(fds: list[int], folders: list[str], name: str, spec: Doc
     _past_row_bounds(spec, text)
 
 
-def _preflight_existing(root: Path, spec: DocumentSpec) -> None:
-    """`_refuse_past_bounds` for the file at `spec` as `save_record` meets it before its first replacement, walking
-    from `root` without following a link and without creating a folder."""
-    *folders, name = _plain_parts(spec.path)
-    fds: list[int] = []
-    try:
-        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
-        for index, folder in enumerate(folders):
-            held = _open_folder(fds[-1], folder, spec.path, "/".join(folders[: index + 1]))
-            if held is None:
-                return
-            fds.append(held)
-        _refuse_past_bounds(fds, folders, name, spec)
-    except OSError as failure:
-        raise RecordError(spec.path, _read_failure(failure)) from None
-    finally:
-        for fd in fds:
-            os.close(fd)
-
-
-def _replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str) -> None:
-    """Replace `name` in the last folder of `fds` by `text`, through a temporary file and a rename. The file it
-    replaces was checked before the save's first replacement; only the replacement text is checked here."""
-    folder = fds[-1]
-    mode = _target_mode(folder, name, path)
-    _check_still_placed(fds, folders, path)
-    temporary, fd = _create_temporary(folder, name)
-    try:
-        _write_private(fd, text)
-        _check_still_placed(fds, folders, path)
-        _target_mode(folder, name, path)
-        os.fchmod(fd, NEW_DOCUMENT_MODE if mode is None else mode)
-        os.fsync(fd)
-        os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporary, dir_fd=folder)
-        raise
-    finally:
-        os.close(fd)
-    os.fsync(folder)
-
-
-def _flow_locked_save(root: Path) -> contextlib.AbstractContextManager[None]:
-    """The flow lock a save holds from its checks that read live files through its last replace. It creates
-    the project folder and `.benchhand/flow/.lock` when missing: a flock needs a file, and taking it after
-    those checks would let a flow write publish the id they found free. STUB(bhn-cisl): the lock and the saves
-    reopen the project by its path; storage/paths.py's SafeRoot gives them one handle (spec 003, FR-063)."""
-    root.mkdir(parents=True, exist_ok=True)
-    return flow_lock(root)
-
-
-def save_decision(root: Path, decision: Decision) -> None:
-    """Write one decision record file. Its file name, front matter and id are checked first, which creates
-    nothing; then, under the flow lock, that no other file holds its id, and the replace (`_flow_locked_save`
-    says what the lock creates)."""
+def save_decision(root: Path, decision: Decision) -> list[Finding]:
+    """Write one decision record file as one `RecordTransaction`, and give what its start recovered. Its file
+    name, front matter and id are checked first, which creates nothing; then, under the project lock, that no
+    other file holds its id, and the write."""
     key = str(as_json(decision.front).get("id", ""))
-    _checked_decision(key, decision)
-    with _flow_locked_save(root):
+    target, _ = _checked_decision(key, decision)
+    _make_project_folder(root)
+    with RecordTransaction(root) as transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
-            _replace(root, path, text)
+            transaction.write(path, text)
+    return transaction.recovered
 
 
-def save_record(root: Path, record: Record) -> None:
-    """Write every document of `record` under `root/hw`. Every document is checked first, so a violation
-    leaves every file as it was. Files the record does not hold are left alone; nothing is deleted. The checks
-    that read no file come first and create nothing; the ones that read live files (whether a file already
-    states its document, and that no other file holds a decision's id) and the replaces run under the flow
-    lock, as the record holds flow effect targets (`_flow_locked_save` says what the lock creates)."""
+def save_record(root: Path, record: Record) -> list[Finding]:
+    """Write every document of `record` under `root/design` as one `RecordTransaction`, and give what its start
+    recovered. Every document is checked first, so a violation leaves every file as it was. Files the record does
+    not hold are left alone; nothing is deleted. The checks that read no file come first and create nothing; the
+    ones that read live files (whether a file already states its document, that no other file holds a
+    decision's id, and that the next read of each new text would accept it) run under the project lock,
+    before its first write. A failure in any write restores every earlier byte and removes
+    every file the save created (FR-006). Every folder it creates is linked durably (`make_dirs`)."""
     _check_record(record)
-    with _flow_locked_save(root):
+    _make_project_folder(root)
+    with RecordTransaction(root) as transaction:
         files = _record_files(root, record)
-        (root / documents.PARTS_DIR).mkdir(parents=True, exist_ok=True)
+        _make_folder(root, documents.PARTS_DIR)
         for path, text in files:
             if text is not None:
-                _replace(root, path, text)
+                transaction.write(path, text)
+    return transaction.recovered
+
+
+def _make_folder(root: Path, path: str) -> None:
+    """The folder at the project-relative `path` and every folder above it, created when missing, each new one
+    linked durably (`make_dirs`)."""
+    try:
+        make_dirs(_target(root, path))
+    except OSError as failure:
+        raise RecordError(path, _write_failure(failure)) from None
+
+
+def _make_project_folder(root: Path) -> None:
+    """Make the project folder `root`, and every missing folder above it, as the save that needs it starts, each
+    new one flushed into its parent before anything is made inside (`make_dirs`). A refusal is the fixed message
+    with the errno's name."""
+    try:
+        make_dirs(root)
+    except OSError as failure:
+        raise RecordError(documents.DESIGN, _write_failure(failure)) from None
+
+
+def recover(root: Path) -> list[Finding]:
+    """Open the store for writing and write nothing: settle what an interrupted transaction left, as every write
+    does first, and give `record.transaction_recovered` when it restored one. It refuses, as every write then
+    does, with `record.transaction_unrecoverable` when the journal can't be restored, and with
+    `record.recovery_conflict` when a target changed since the transaction was interrupted."""
+    with RecordTransaction(root) as transaction:
+        pass
+    return transaction.recovered
+
+
+# --- the record transaction (spec 005, FR-006, FR-080, FR-081) ----------------------------------------------
+# The module docstring states the design: the lock, what the next store open is, and what a reader reports.
+
+TXN_FOLDER = f"{ProjectLayout(Path('/')).machine.relative_to('/').as_posix()}/record-txn"
+TXN_GENERATION = f"{TXN_FOLDER}/generation"
+TXN_JOURNAL = f"{TXN_FOLDER}/journal"
+TXN_FOLDER_MODE = 0o700  # recovery state of this user only
+
+BUSY = "record.busy"
+TRANSACTION_OPEN = "record.transaction_open"
+TRANSACTION_RECOVERED = "record.transaction_recovered"
+TRANSACTION_UNRECOVERABLE = "record.transaction_unrecoverable"
+COMMIT_UNCONFIRMED = "record.commit_unconfirmed"
+RECOVERY_CONFLICT = "record.recovery_conflict"
+TRANSACTION_TOO_LARGE = "record.transaction_too_large"
+READ_INCONSISTENT = "record.read_inconsistent"
+
+# The fixed read cap of a journal: a save whose journal would pass it is refused before any target is touched, so
+# every journal written can be read back.
+MAX_JOURNAL_BYTES = 64 * 1024 * 1024
+_GENERATION_LIMIT = WorkLimit("record.txn_generation_bytes", 32, "bytes")  # the counter's own format
+READ_PASSES = 2  # a read, and the one more FR-081 allows when a transaction starts or commits during it
+
+_GENERATION_NAME = "generation"
+_JOURNAL_NAME = "journal"
+_MANIFEST_NAME = "manifest.json"  # the entry list of a /1 journal, a folder
+# a journal being written: `write_atomic`'s temporary file, or a /1 journal's staging folder
+_STAGING_PREFIX = ".journal"
+_DISCARD_PREFIX = ".discard-"  # a retired journal, renamed away in one step, then removed
+_JOURNAL_FORMAT = "benchhand.record-txn.journal/2"
+_JOURNAL_FORMAT_1 = "benchhand.record-txn.journal/1"  # the previous release's, read for recovery only
+_LENGTH_DIFFERS = "an earlier copy in the journal is missing or has another length than the journal records"
+_UNMATCHED = object()  # a target past the text cap or not a regular file: no state a journal records
+_GENERATION_TEXT = re.compile(rb"[0-9]{1,20}\n")
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_DECISION_ONLY = re.compile(r"DR-[0-9]{3}")
+_LAST_DECISION = 999
+
+# A /1 manifest entry: its path, whether that path is a resolved destination, and its earlier bytes' size (None:
+# absent).
+ManifestEntry = tuple[str, bool, int | None]
+
+
+@dataclass(frozen=True)
+class Journalled:
+    """One target of a journal: its path, whether that path is a resolved destination (`destination`, as every
+    `/2` entry and a `/1` entry of a later build hold) rather than a record path (`path`, as an early `/1` build
+    wrote), its bytes before the transaction (None: absent), and the sha256 of the bytes the transaction leaves
+    (None: absent, or unknown, for a `/1` entry)."""
+
+    path: str
+    resolved: bool
+    earlier: bytes | None
+    after_sha256: str | None = None
+
+
+class RecordTargetExistsError(RecordError):
+    """A file a record transaction creates (`RecordTransaction.create`) is there already, or landed at its name
+    before the link: the transaction writes nothing, and the file stays as it is."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            path,
+            "a file is at this new record file's name, so nothing is written over it",
+            code="record.path_refused",
+        )
+
+
+class RecordTransaction:
+    """Several record file writes as one (spec 005, FR-006, FR-081; data-model.md, Record transaction).
+
+    Entering takes the project lock (`record_lock`), waiting up to its bound, or `record.busy`; a caller that holds
+    it already passes it as `lock`, and the transaction takes none of its own. It then settles what an earlier
+    transaction left, into `recovered`. The body reads what it needs and stages each
+    file with `write`, which resolves its name once, by `inside` (`_destination`). A body that raises writes
+    nothing. On a clean exit every resolved target is found a regular file or absent (`record.path_refused`
+    otherwise), and its earlier bytes and after-state are journalled (`_apply`); each target is replaced whole by
+    `write_atomic`, the generation is bumped, and the journal is renamed away and its folder synced, the commit
+    point, before the lock is released, when it took it. A failure before that rename restores every earlier
+    byte, removes every created file and retires the journal before it is raised; a sync that fails after it
+    gives `record.commit_unconfirmed`."""
+
+    def __init__(self, root: Path, *, lock: ProjectLock | None = None) -> None:
+        self.root = root
+        self.recovered: list[Finding] = []
+        self._lock = lock
+        self._writes: dict[
+            str, str | None
+        ] = {}  # each staged text, None for a removal, by its resolved destination
+        self._named: dict[str, str] = {}  # each resolved destination, to the record path that staged it
+        self._created: set[str] = (
+            set()
+        )  # each resolved destination `create` staged, installed without a replace
+        self._allocated: set[str] = set()
+        self._stack = contextlib.ExitStack()
+        self._entered = False
+
+    def __enter__(self) -> RecordTransaction:
+        stack = contextlib.ExitStack()
+        try:
+            if self._lock is None:
+                stack.enter_context(record_lock(self.root))
+            else:
+                self._lock.check(self.root)
+            folder = _target(self.root, TXN_FOLDER)  # made only by a write that passed staging (`_apply`)
+            self.recovered = _recover(self.root, folder) if os.path.lexists(folder) else []
+        except BaseException:
+            stack.close()
+            raise
+        self._entered, self._stack = True, stack
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, value: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        with self._stack:
+            if kind is None and self._writes:
+                self._held()
+                _apply(self.root, self._writes, self._created)
+
+    def _held(self) -> None:
+        if not self._entered:
+            raise ValueError("a record transaction is used inside its with block")
+
+    def write(self, path: str, text: str) -> None:
+        """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
+        resolved now, once (`_destination`), and that destination is the one backed up, written, journalled and
+        rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
+        before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
+        a target within that cap to recognise its after-state."""
+        self._stage(path, text, _destination)
+
+    def _stage(self, path: str, text: str, resolve: Callable[[Path, str], str]) -> str:
+        self._held()
+        if not _is_record_path(path):
+            raise ValueError("a record transaction writes record files only")
+        destination = resolve(self.root, path)
+        named = self._named.setdefault(destination, path)
+        if named != path:
+            raise _path_refused(path, f"resolves to the same file as {named}")
+        if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
+            raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
+        self._writes[destination] = text
+        return destination
+
+    def create(self, path: str, text: str) -> None:
+        """Stage `text` as the new record file at `path`, staged and refused as `write` does, and installed by a
+        link that never replaces a file (`write_new`): a file at its name when the transaction exits, or one
+        that lands there before the link, refuses the transaction with `RecordTargetExistsError`, and nothing
+        is written. Only its folder is resolved (`_new_destination`), so a link at its name, a dangling one
+        included, takes the name."""
+        self._created.add(self._stage(path, text, _new_destination))
+
+    def remove(self, path: str) -> None:
+        """Stage the removal of the record file at `path`, resolved and refused as `write` does. Its journal entry's
+        after-state is absent, so a recovery restores the file or leaves it removed; a file that is already absent
+        stays absent."""
+        self._held()
+        if not _is_record_path(path):
+            raise ValueError("a record transaction removes record files only")
+        destination = _destination(self.root, path)
+        named = self._named.setdefault(destination, path)
+        if named != path:
+            raise _path_refused(path, f"resolves to the same file as {named}")
+        self._writes[destination] = None
+
+    def allocate_decision_id(self) -> str:
+        """The next free `DR-###`, chosen under the lock by the project's one allocator (`next_decision_id`),
+        also past every id this transaction allocated or claimed."""
+        self._held()
+        found = next_decision_id(self.root, self._allocated)
+        self._allocated.add(found)
+        return found
+
+    def claim_decision_id(self, decision_id: str) -> None:
+        """Take the new decision id `decision_id` under the lock; a malformed or existing id is refused."""
+        self._held()
+        taken = _taken_decision_ids(self.root) | self._allocated
+        if _DECISION_ONLY.fullmatch(decision_id) is None:
+            message = "a decision id is DR- and three digits"
+            raise RecordError(documents.DECISIONS_DIR, message, code="decision.file_name")
+        if decision_id in taken:
+            message = f"{decision_id} is already taken"
+            raise RecordError(documents.DECISIONS_DIR, message, code="decision.duplicate")
+        self._allocated.add(decision_id)
+
+
+def _is_record_path(path: str) -> bool:
+    return _is_plain_path(path) and path.startswith(f"{documents.DESIGN}/")
+
+
+def _is_plain_path(path: str) -> bool:
+    try:
+        _plain_parts(path)
+    except ValueError:
+        return False
+    return True
+
+
+def _destination(root: Path, path: str) -> str:
+    """The project-relative path the record path `path` resolves to, by `inside` (FR-080). One that resolves
+    outside the project folder, onto it, or into its state folder `.benchhand/`, the project lock included, gives
+    `record.path_refused`, so a record write never replaces project state. The state folder is refused both where
+    it is named and where it resolves to, as through a link to another folder of the project, which is where the
+    lock is opened. A path that resolves into the prototype's sealed trees, `hw/versions/` and `hw/checks/`, is
+    refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle."""
+    return _contained(root, path, _target(root, path))
+
+
+def _new_destination(root: Path, path: str) -> str:
+    """The project-relative path of the new record file at `path`: its folder resolved and refused as
+    `_destination` does, and its own name kept as named, so a link at that name is the file there."""
+    parent, name = posixpath.split(path)
+    return _contained(root, path, _target(root, parent) / name)
+
+
+def _contained(root: Path, path: str, resolved: Path) -> str:
+    """`resolved`, the record path `path` resolved under `root`, as a project-relative path, refused as
+    `_destination` says."""
+    top = root.resolve()
+    state = ProjectLayout(top).machine
+    if resolved == top or resolved.is_relative_to(state) or resolved.is_relative_to(state.resolve()):
+        raise _path_refused(path, "resolves to the project folder or into its state folder .benchhand/")
+    if any(resolved.is_relative_to(top / documents.LEGACY / sealed) for sealed in ("versions", "checks")):
+        raise _path_refused(path, f"resolves into a sealed folder under {documents.LEGACY}/")
+    return resolved.relative_to(top).as_posix()
+
+
+def _at(root: Path, destination: str) -> Path:
+    """The file at the resolved project-relative `destination` (`_destination`), not resolved again."""
+    return root.resolve() / destination
+
+
+def next_decision_id(root: Path, also_taken: Iterable[str] = ()) -> str:
+    """The project's one decision-id allocator (spec 001, FR-061; spec 005, FR-081; spec 012, FR-005), for a
+    caller that holds the project lock: spec 001's write boundary and every `RecordTransaction` that allocates. It
+    gives one past every id a decision file starts with and every id in `also_taken`, so neither writer reuses an id
+    the other published. `root` is the project folder."""
+    taken = _taken_decision_ids(root) | set(also_taken)
+    number = max((int(taken_id.removeprefix("DR-")) for taken_id in taken), default=0) + 1
+    if number > _LAST_DECISION:
+        message = "every decision id up to DR-999 is taken"
+        raise RecordError(documents.DECISIONS_DIR, message, code="decision.ids_exhausted")
+    return f"DR-{number:03d}"
+
+
+def _taken_decision_ids(root: Path) -> set[str]:
+    """Every id a decision file name starts with. Superseded by security cut S26 (bead bhn-5wqf.26): the
+    `.benchhand/flow/commits/` listing is no longer read."""
+    return {
+        found[0] for name in _listing(root, documents.DECISIONS_DIR) if (found := DECISION_ID.match(name))
+    }
+
+
+def _listing(root: Path, path: str) -> list[str]:
+    """The names in the folder at `path` under `root`; none when it is absent."""
+    try:
+        return os.listdir(_target(root, path))
+    except FileNotFoundError:
+        return []
+    except OSError as failure:
+        raise RecordError(path, _read_failure(failure)) from None
+
+
+# --- the reader's view of the transaction state
+
+
+def transaction_state(root: Path) -> tuple[bytes | None, bool]:
+    """Whether a journal is present and then the generation's bytes (None when absent), in that order (FR-081),
+    given as (generation, present). Read without a lock, without write access and without creating anything: a
+    reader samples it after its last file, and compares it with `settled_transaction_state` sampled before its
+    first. `root` is the project folder. A state folder that resolves outside it, or a state that can't be read,
+    gives a RecordTransactionError: a reader never takes an unknown state for a settled one."""
+    try:
+        folder = _target(root, TXN_FOLDER)
+        present = os.path.lexists(folder / _JOURNAL_NAME)
+        generation = _read_generation(folder)
+    except RecordError as refusal:
+        raise RecordTransactionError(refusal.path, refusal.message, code=refusal.code) from None
+    except OSError as failure:
+        raise RecordTransactionError(
+            TXN_FOLDER, _read_failure(failure), code=TRANSACTION_UNRECOVERABLE
+        ) from None
+    return generation, present
+
+
+def settled_transaction_state(root: Path) -> tuple[bytes | None, bool]:
+    """The transaction state at the start of a read pass, refused with `record.transaction_open` when a journal
+    is present: a writer holds it, or one was interrupted and the next write restores it."""
+    state = transaction_state(root)
+    if state[1]:
+        message = (
+            "a record transaction is open or was interrupted, so the record is not read until it settles"
+        )
+        raise RecordTransactionError(TXN_JOURNAL, message, code=TRANSACTION_OPEN)
+    return state
+
+
+def _read_generation(folder: Path) -> bytes | None:
+    """The bytes of the generation in `folder`, `.benchhand/record-txn/`; None when it is absent."""
+    try:
+        return read_regular(folder / _GENERATION_NAME, _GENERATION_LIMIT.value)
+    except FileNotFoundError:
+        return None
+    except FileOverCapError:
+        raise RecordTooLargeError(TXN_GENERATION, _GENERATION_LIMIT) from None
+
+
+def _transaction_folder(root: Path) -> Path:
+    """`.benchhand/record-txn/` under `root`, made when missing and kept to this user."""
+    folder = _target(root, TXN_FOLDER)
+    try:
+        make_dirs(folder)
+        os.chmod(folder, TXN_FOLDER_MODE)
+    except OSError as failure:
+        raise RecordError(TXN_FOLDER, _write_failure(failure)) from None
+    return folder
+
+
+def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
+    """For spec 001's write boundary, which holds the project lock `lock`: settle what an interrupted record
+    transaction left before the boundary reads its snapshot, as a transaction's start does, and give
+    `record.transaction_recovered` when it restored one. `project` is the project folder.
+
+    It takes no lock of its own: the boundary's lock keeps every record writer out. A project
+    without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored
+    refuses with `record.transaction_unrecoverable`, and one whose targets changed since with
+    `record.recovery_conflict`, which the boundary then refuses its publication with; it never proceeds as if
+    there were no journal."""
+    lock.check(project)
+    folder = _target(project, TXN_FOLDER)
+    if not os.path.lexists(folder):  # no record transaction ever ran here
+        return []
+    return _recover(project, folder)
+
+
+# --- writing, committing and rolling back
+
+
+def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None:
+    """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
+    the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
+    generation, then commit by renaming the journal away (`_commit`). Each target of `created` is installed
+    without a replace: one that is there already, or lands before its link, refuses with
+    `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A failure
+    before that rename rolls every target the transaction reached back, then raises."""
+    # A new file's name is checked before any target is read, without following a link there, so a link at
+    # that name refuses as taken even when reading through it would fail (S13 final delta).
+    taken = [path for path in writes if path in created and os.path.lexists(_at(root, path))]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
+    entries = [_journal_entry(root, path, text) for path, text in writes.items()]
+    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
+    data = _journal_data(entries)
+    folder = _transaction_folder(root)
+    _write_journal(folder, data)
+    attempted = 0
+    try:
+        for path, text in writes.items():
+            attempted += 1
+            if path in created and text is not None:
+                _create_target(root, path, text)
+            else:
+                _write_target(root, path, text)
+        _bump_generation(folder)
+        discard = _rename_journal_away(folder)
+    except RecordTargetExistsError:  # its link found the name taken: that target was never reached
+        # Accepted gap (S13 r2): losing this race still made the journal folder and bumps the generation in
+        # the roll-back; only `.benchhand/` transaction state changes, and the write is refused.
+        _roll_back(root, folder, entries[: attempted - 1])
+        raise
+    except BaseException:
+        _roll_back(root, folder, entries[:attempted])
+        raise
+    _commit(folder, discard)
+
+
+def _journal_entry(root: Path, path: str, text: str | None) -> Journalled:
+    """The journal entry of the target at the resolved destination `path`: its earlier bytes and the sha256 of
+    `text`, its after-state, which is absent for a removal (`text` None)."""
+    after = None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return Journalled(path, resolved=True, earlier=_earlier(root, path), after_sha256=after)
+
+
+def _earlier(root: Path, path: str) -> bytes | None:
+    """The bytes of the target at the resolved destination `path` (`_destination`) before the transaction, None
+    when it is absent. It is read by `read_regular`; one that isn't a regular file is refused with
+    `record.path_refused` (FR-080)."""
+    try:
+        return read_regular(_at(root, path), MAX_DOCUMENT_BYTES.value)
+    except FileNotFoundError:
+        return None
+    except FileOverCapError:
+        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
+    except NotRegularFileError:
+        raise _path_refused(path, _NOT_REGULAR) from None
+    except OSError as failure:
+        raise RecordError(path, _read_failure(failure)) from None
+
+
+def _write_target(root: Path, path: str, text: str | None) -> None:
+    """Replace the target at the resolved destination `path` (`_destination`) whole by `write_atomic`, which syncs
+    its folder; a folder it makes is synced into its parent (`make_dirs`). A removal (`text` None) unlinks it, if
+    it is there, and syncs its folder."""
+    target = _at(root, path)
+    try:
+        if text is None:
+            _remove(target)
+            return
+        make_dirs(target.parent)
+        write_atomic(target, text.encode("utf-8"))
+    except OSError as failure:
+        raise RecordError(path, _write_failure(failure)) from None
+
+
+def _create_target(root: Path, path: str, text: str) -> None:
+    """Create the target at the resolved destination `path` (`_destination`) by `write_new`, which never replaces
+    a file and syncs its folder; a name already taken refuses with `RecordTargetExistsError`, nothing written."""
+    target = _at(root, path)
+    try:
+        make_dirs(target.parent)
+        try:
+            write_new(target, text.encode("utf-8"))
+        except FileExistsError:
+            raise RecordTargetExistsError(path) from None
+    except OSError as failure:
+        raise RecordError(path, _write_failure(failure)) from None
+
+
+def _journal_data(entries: list[Journalled]) -> bytes:
+    """The journal of `entries` as `.benchhand/record-txn/journal` holds it. One past `MAX_JOURNAL_BYTES` refuses
+    with `record.transaction_too_large`, before anything is made or touched."""
+    listed = [
+        {
+            "destination": entry.path,
+            "size": None if entry.earlier is None else len(entry.earlier),
+            "earlier": None if entry.earlier is None else base64.b64encode(entry.earlier).decode("ascii"),
+            "after_sha256": entry.after_sha256,
+        }
+        for entry in entries
+    ]
+    data = json.dumps({"format": _JOURNAL_FORMAT, "entries": listed}).encode("utf-8")
+    if len(data) > MAX_JOURNAL_BYTES:
+        message = (
+            f"the save's journal would be {len(data):,} bytes, past the fixed cap of {MAX_JOURNAL_BYTES:,} bytes "
+            "a recovery reads, so nothing is written; save fewer or smaller files at a time"
+        )
+        raise RecordTransactionError(TXN_JOURNAL, message, code=TRANSACTION_TOO_LARGE)
+    return data
+
+
+def _write_journal(folder: Path, data: bytes) -> None:
+    """Write the journal `data` (`_journal_data`) to `.benchhand/record-txn/journal` in one step, by
+    `write_atomic`. A failure leaves no journal, and no target is touched. One published before its folder sync
+    failed is retired, as far as it can be."""
+    try:
+        write_atomic(folder / _JOURNAL_NAME, data)
+    except OSError as failure:
+        if os.path.lexists(folder / _JOURNAL_NAME):  # renamed into place, then the folder sync failed
+            with contextlib.suppress(RecordError):
+                _retire(folder)
+        raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
+
+
+def _bump_generation(folder: Path) -> None:
+    """Add one to `.benchhand/record-txn/generation`, replaced whole; an unreadable counter refuses the write."""
+    try:
+        data = _read_generation(folder)
+        if data is not None and _GENERATION_TEXT.fullmatch(data) is None:
+            message = "the generation can't be read, so writes are refused until it is repaired by hand"
+            raise RecordTransactionError(TXN_GENERATION, message, code=TRANSACTION_UNRECOVERABLE)
+        number = 0 if data is None else int(data)
+        write_atomic(folder / _GENERATION_NAME, f"{number + 1}\n".encode())
+    except OSError as failure:
+        raise RecordError(TXN_GENERATION, _write_failure(failure)) from None
+
+
+def _rename_journal_away(folder: Path) -> str:
+    """Rename the journal to a `.discard-<hex>` name in `folder`, and give that name: the step that retires it."""
+    discard = f"{_DISCARD_PREFIX}{secrets.token_hex(8)}"
+    try:
+        os.rename(folder / _JOURNAL_NAME, folder / discard)
+    except OSError as failure:
+        raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
+    return discard
+
+
+def _commit(folder: Path, discard: str) -> None:
+    """The commit point, once the journal is renamed to `discard`: sync `folder`, then remove the discard. A sync
+    that fails leaves every target written but the commit not known to be on disk: `record.commit_unconfirmed`,
+    which is not a rollback."""
+    try:
+        sync_folder(folder)
+    except OSError:
+        _remove_flat_folder(folder / discard)
+        message = (
+            f"the save is in place, but the sync of {TXN_FOLDER} after its journal was retired failed, so it is "
+            "not known to be on disk; check the record, and save again if it isn't as you wrote it"
+        )
+        raise RecordTransactionError(TXN_JOURNAL, message, code=COMMIT_UNCONFIRMED) from None
+    _remove_flat_folder(folder / discard)
+
+
+def _retire(folder: Path) -> None:
+    """Retire the journal once every target is as it was: bump the generation, rename the journal away and sync
+    `folder`, then remove the discard. A sync that fails after the rename leaves the discard in place, since a `/1`
+    discard is a folder emptied one file at a time, and the next open syncs before it removes it
+    (`_clear_leftovers`). The targets already hold their earlier bytes, so a journal that comes back finds nothing
+    to restore."""
+    _bump_generation(folder)
+    discard = _rename_journal_away(folder)
+    try:
+        sync_folder(folder)
+    except OSError:
+        return
+    _remove_flat_folder(folder / discard)
+
+
+def _roll_back(root: Path, folder: Path, entries: list[Journalled]) -> None:
+    """Restore every earlier byte of the targets the transaction reached, `entries`, and remove every file it
+    created, then retire the journal; when that fails, the journal stays and `record.transaction_unrecoverable`
+    refuses writes until a store open restores it. A target edited meanwhile stops it with
+    `record.recovery_conflict` (`_restore`)."""
+    _restore_all(root, entries, checked=True)
+    try:
+        _retire(folder)
+    except RecordError as refusal:
+        raise _unrecoverable("the rolled-back journal can't be deleted", refusal) from None
+
+
+def _restore_all(root: Path, entries: list[Journalled], *, checked: bool) -> None:
+    for entry in entries:
+        try:
+            _restore(root, entry, checked=checked)
+        except RecordTransactionError:
+            raise
+        except RecordError as refusal:
+            raise _unrecoverable("a file of the journal can't be restored", refusal) from None
+        except OSError as failure:
+            cause = RecordError(entry.path, _write_failure(failure))
+            raise _unrecoverable("a file of the journal can't be restored", cause) from None
+
+
+def _restore(root: Path, entry: Journalled, *, checked: bool) -> None:
+    """Put the target of `entry`, at its resolved destination (`_destination`), back as it was: its earlier bytes,
+    replaced whole unless it holds them already, or, for a target that was absent, no file. Its folder is synced
+    even when it was as it was already, since a recovery killed before that sync may have left the change in
+    memory only. When `checked`, as for an entry with an after-state, the bytes read just before the replace or
+    the removal must be its earlier bytes or its after-state, or it stops with `record.recovery_conflict`: an
+    edit made since the all-target check (`_refuse_conflicts`) is never overwritten."""
+    target = _at(root, entry.path)
+    if not checked and entry.earlier is None:  # a /1 entry for a created file: remove it, no read needed
+        _remove(target)
+        return
+    now = _current(target)
+    if now == entry.earlier:
+        with contextlib.suppress(FileNotFoundError):  # no folder left, so no entry to sync
+            sync_folder(target.parent)
+        return
+    if checked and not _is_journalled_state(entry, now):
+        raise _recovery_conflict([entry.path])
+    if entry.earlier is None:
+        _remove(target)
+    else:
+        make_dirs(target.parent)
+        write_atomic(target, entry.earlier)
+
+
+def _remove(target: Path) -> None:
+    """Unlink `target` if it is there, then sync its folder if that is there."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(target)
+    with contextlib.suppress(FileNotFoundError):
+        sync_folder(target.parent)
+
+
+def _current(target: Path) -> object:
+    """The bytes of the file `target` now: None when it is absent, and `_UNMATCHED` when it is past the text cap
+    or not a regular file, which matches no state a journal records."""
+    try:
+        return read_regular(target, MAX_DOCUMENT_BYTES.value)
+    except FileNotFoundError:
+        return None
+    except (FileOverCapError, NotRegularFileError):
+        return _UNMATCHED
+
+
+def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTransactionError:
+    shown = f"{message}, so writes are refused until the journal is restored or removed by hand"
+    return RecordTransactionError(TXN_JOURNAL, shown, code=TRANSACTION_UNRECOVERABLE, cause=cause)
+
+
+def _remove_flat_folder(folder: Path) -> None:
+    """Remove the scratch entry `folder`: a real folder and the files in it, as a `/1` journal holds only files;
+    a link or a file at that name is unlinked itself, never followed, so a removal never reaches outside
+    `record-txn/`. One that can't be removed stays, and the next writer tries again."""
+    try:
+        if not stat.S_ISDIR(os.lstat(folder).st_mode):
+            os.unlink(folder)
+            return
+        for entry in os.listdir(folder):
+            os.unlink(folder / entry)
+        os.rmdir(folder)
+    except OSError:
+        return
+
+
+# --- recovery: the next store open
+
+
+def _recover(root: Path, folder: Path) -> list[Finding]:
+    """Under the project lock, before a writer's own work: clear what an interrupted journal write or retirement
+    left, then restore a journal's earlier bytes and report it. A `/2` journal is restored only when every target
+    holds its earlier bytes or its after-state (`_refuse_conflicts`); a `/1` journal records no after-state and is
+    restored as it is. A journal that can't be read or restored is never treated as absent: it refuses with
+    `record.transaction_unrecoverable`."""
+    try:
+        _clear_leftovers(folder)
+        if not os.path.lexists(folder / _JOURNAL_NAME):
+            return []
+        entries, with_after_states = _read_journal(folder)
+    except OSError as failure:
+        raise _unrecoverable(f"the journal {_read_failure(failure)}") from None
+    restorable = _resolved_entries(root, entries)
+    if with_after_states:
+        _refuse_conflicts(root, restorable)
+    _restore_all(root, restorable, checked=with_after_states)
+    try:
+        _retire(folder)
+    except RecordError as refusal:
+        raise _unrecoverable("the restored journal can't be deleted", refusal) from None
+    message = (
+        f"an interrupted record transaction was rolled back: {len(entries)} files are as they were before it"
+    )
+    return [info(TRANSACTION_RECOVERED, TXN_JOURNAL, message)]
+
+
+def _resolved_entries(root: Path, entries: list[Journalled]) -> list[Journalled]:
+    """The journal's `entries` by their resolved destinations (`_destination`). One that holds its resolved
+    destination is resolved once more, and one that resolves to another file now, as through a link placed since,
+    can't be restored, so a recovery never writes or removes a file the transaction didn't. One of an early `/1`
+    build, which holds its record path, resolves as it did when it was written. One that resolves outside the
+    project folder or into `.benchhand/` can't be restored. A refusal comes before any restore."""
+    restorable: list[Journalled] = []
+    try:
+        for entry in entries:
+            destination = _destination(root, entry.path)
+            if entry.resolved and destination != entry.path:
+                raise _path_refused(entry.path, "resolves to another file than the one journalled")
+            restorable.append(dataclasses.replace(entry, path=destination))
+    except RecordError as refusal:
+        raise _unrecoverable("a file of the journal can't be restored", refusal) from None
+    return restorable
+
+
+def _refuse_conflicts(root: Path, entries: list[Journalled]) -> None:
+    """Refuse with `record.recovery_conflict`, before anything is restored, when a target of `entries` holds
+    neither its earlier bytes nor its after-state, absent counting as a state: it was edited since the
+    transaction was interrupted, and a restore would overwrite that edit."""
+    conflicted = [entry.path for entry in entries if not _holds_a_journalled_state(root, entry)]
+    if conflicted:
+        raise _recovery_conflict(conflicted)
+
+
+def _recovery_conflict(conflicted: list[str]) -> RecordTransactionError:
+    message = (
+        f"{', '.join(conflicted)} changed since an interrupted record transaction, so it is not rolled back "
+        f"and writes are refused; keep or revert each edit by hand, then delete {TXN_JOURNAL}"
+    )
+    return RecordTransactionError(TXN_JOURNAL, message, code=RECOVERY_CONFLICT)
+
+
+def _holds_a_journalled_state(root: Path, entry: Journalled) -> bool:
+    try:
+        now = _current(_at(root, entry.path))
+    except OSError as failure:
+        cause = RecordError(entry.path, _read_failure(failure))
+        raise _unrecoverable("a file of the journal can't be read", cause) from None
+    return _is_journalled_state(entry, now)
+
+
+def _is_journalled_state(entry: Journalled, now: object) -> bool:
+    """Whether `now`, a target's bytes as `_current` gives them, is the earlier state of `entry` or its
+    after-state, absent counting as a state."""
+    if now == entry.earlier:
+        return True
+    if now is None:
+        return entry.after_sha256 is None
+    return isinstance(now, bytes) and hashlib.sha256(now).hexdigest() == entry.after_sha256
+
+
+def _clear_leftovers(folder: Path) -> None:
+    """Remove what an interrupted journal write or retirement left in `record-txn/`: a journal's temporary file
+    (`write_atomic`), a `/1` staging folder, or a journal renamed away. `folder` is synced first, so the rename
+    that retired a discard is on disk before the discard is emptied; a sync that fails leaves them all, and the
+    next open tries again."""
+    leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
+    if not leftovers:
+        return
+    try:
+        sync_folder(folder)
+    except OSError:
+        return
+    for name in leftovers:
+        _remove_flat_folder(folder / name)
+
+
+def _read_journal(folder: Path) -> tuple[list[Journalled], bool]:
+    """The journal's entries, and whether they record after-states: a `/2` journal is a file, and a `/1` journal,
+    of the previous release, a folder (`_read_journal_1`). Any fault refuses."""
+    journal = folder / _JOURNAL_NAME
+    if journal.is_dir():
+        return _read_journal_1(journal), False
+    try:
+        data = read_regular(journal, MAX_JOURNAL_BYTES)
+    except FileOverCapError:
+        raise _unrecoverable("the journal is past its fixed read cap") from None
+    except NotRegularFileError:
+        raise _unrecoverable("the journal is not a regular file") from None
+    entries = [_entry_2(entry) for entry in _journal_listing(data, _JOURNAL_FORMAT)]
+    _refuse_duplicates(entries)
+    return entries, True
+
+
+def _journal_listing(data: bytes | None, known: str) -> list[Any]:
+    """The entries of the journal document `data` in format `known`; one that doesn't parse refuses."""
+    try:
+        document = json.loads(b"" if data is None else data)
+    except (UnicodeDecodeError, ValueError):
+        raise _unrecoverable("the journal can't be read") from None
+    listed = (
+        document.get("entries") if isinstance(document, dict) and document.get("format") == known else None
+    )
+    if not isinstance(listed, list):
+        raise _unrecoverable("the journal is not one this release reads")
+    return listed
+
+
+def _refuse_duplicates(entries: list[Journalled]) -> None:
+    if len({entry.path for entry in entries}) != len(entries):
+        raise _unrecoverable("the journal names a file twice")
+
+
+def _entry_2(entry: Any) -> Journalled:
+    """A `/2` journal entry: its destination, the base64 of its earlier bytes and their size (both null for a
+    target that was absent), and the sha256 of its after-state (null for one left absent)."""
+    malformed = _unrecoverable("an entry of the journal is malformed")
+    if not isinstance(entry, dict) or set(entry) != {"destination", "size", "earlier", "after_sha256"}:
+        raise malformed
+    path, size, encoded, after = entry["destination"], entry["size"], entry["earlier"], entry["after_sha256"]
+    if not (isinstance(path, str) and _is_plain_path(path)):
+        raise malformed
+    if not (after is None or (isinstance(after, str) and _SHA256_HEX.fullmatch(after) is not None)):
+        raise malformed
+    return Journalled(path, resolved=True, earlier=_earlier_copy(size, encoded), after_sha256=after)
+
+
+def _earlier_copy(size: Any, encoded: Any) -> bytes | None:
+    """The earlier bytes of a `/2` entry, from their base64 `encoded`, checked against their recorded `size`."""
+    if size is None and encoded is None:
+        return None
+    if not (_is_size(size) and isinstance(encoded, str)):
+        raise _unrecoverable("an entry of the journal is malformed")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:  # binascii.Error, and the ValueError of text that isn't ASCII
+        raise _unrecoverable("an entry of the journal is malformed") from None
+    if len(data) != size:
+        raise _unrecoverable(_LENGTH_DIFFERS)
+    return data
+
+
+def _is_size(size: Any) -> bool:
+    return isinstance(size, int) and not isinstance(size, bool) and size >= 0
+
+
+def _read_journal_1(journal: Path) -> list[Journalled]:
+    """A `/1` journal, of the previous release: `manifest.json` lists each target with the size of its earlier
+    bytes, and `<n>` holds the earlier bytes of the n-th entry, each checked against its recorded size."""
+    try:
+        manifest: bytes | None = read_regular(journal / _MANIFEST_NAME, MAX_JOURNAL_BYTES)
+    except FileNotFoundError:
+        manifest = None
+    except FileOverCapError:
+        raise _unrecoverable("the journal is past its fixed read cap") from None
+    listed = [_entry_1(entry) for entry in _journal_listing(manifest, _JOURNAL_FORMAT_1)]
+    if sum(size for _, _, size in listed if size is not None) > MAX_JOURNAL_BYTES:  # each size is at least 0
+        raise _unrecoverable("the journal is past its fixed read cap")
+    entries = [
+        Journalled(path, resolved=resolved, earlier=_entry_bytes(journal, index, size))
+        for index, (path, resolved, size) in enumerate(listed)
+    ]
+    _refuse_duplicates(entries)
+    return entries
+
+
+def _entry_1(entry: Any) -> ManifestEntry:
+    """A `/1` manifest entry: its path, under `destination` (resolved) or `path` (a record path, as an early build
+    wrote), with its earlier bytes' size and sha256, both null for a target that was absent. The sha256 isn't
+    checked: the size is."""
+    keys = set(entry) if isinstance(entry, dict) else set()
+    named = keys - {"size", "sha256"}
+    if len(keys) != len(named) + 2 or named not in ({"destination"}, {"path"}):
+        raise _unrecoverable("an entry of the journal's manifest is malformed")
+    [key] = named
+    path, size = entry[key], entry["size"]
+    if not (isinstance(path, str) and _is_plain_path(path)) or not (size is None or _is_size(size)):
+        raise _unrecoverable("an entry of the journal's manifest is malformed")
+    return path, key == "destination", size
+
+
+def _entry_bytes(journal: Path, index: int, size: int | None) -> bytes | None:
+    """The earlier bytes of `/1` entry `index`, read within its recorded `size`; a copy of another length refuses."""
+    if size is None:
+        return None
+    try:
+        data = read_regular(journal / str(index), size)
+    except (FileNotFoundError, FileOverCapError):
+        raise _unrecoverable(_LENGTH_DIFFERS) from None
+    if len(data) != size:
+        raise _unrecoverable(_LENGTH_DIFFERS)
+    return data

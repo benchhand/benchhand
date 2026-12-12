@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Specification Quality Checklist: Project storage
 
+_Dated record of an earlier review. [ADR-0026](../../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any lease, fence, pin, no-follow, private-mode (0600, 0700, umask), redaction or URL-userinfo-warning mechanism named below, and the spec, research and data model govern. The text stays as history._
+
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 
 **Created**: 2026-11-28

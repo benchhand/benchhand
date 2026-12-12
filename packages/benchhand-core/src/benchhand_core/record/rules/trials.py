@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Trials in hw/trials.yaml (spec 001, FR-073): each trial's revision and specimen must be bound to seals that
+"""Trials in design/trials.yaml (spec 001, FR-073): each trial's revision and specimen must be bound to seals that
 verify. The revision's manifest_sha256 must be the verified version digest of the trial's version, which binds
 the build the revision names; its id needs only to be a well-formed revision, which the contract checks. The
 specimen's bundle must verify, have the sha256 that made_from names and be bound to that same version. A trial
@@ -34,9 +34,9 @@ from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Trials
 
-# STUB(bhn-05iz): spec 009's limit registry gives `trials.max_trials`.
+# A fixed bound, not a setting: the most trials one record holds.
 MAX_TRIALS = 1_000
-# STUB(bhn-05iz): spec 009's limit registry gives `trials.max_text_length`, of conditions and observed.
+# A fixed bound, not a setting: the longest conditions or observed text.
 MAX_TEXT_LENGTH = 4_000
 
 TRIALS = documents.TRIALS.path
@@ -176,7 +176,7 @@ def _too_many(count: int) -> Finding:
 
 
 def check(trials: Trials, seals: TrialSeals, decisions: Collection[str]) -> list[Finding]:
-    """The trial findings on a contract-valid hw/trials.yaml, against `seals` and the ids of the record's
+    """The trial findings on a contract-valid design/trials.yaml, against `seals` and the ids of the record's
     readable `decisions`. A file past MAX_TRIALS gives one finding, and none of its trials is checked."""
     if len(trials.trials) > MAX_TRIALS:
         return [_too_many(len(trials.trials))]

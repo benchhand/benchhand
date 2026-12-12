@@ -61,9 +61,9 @@ class Bundle(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    path: Annotated[str, Field(pattern="^hw/[^\\\\]+$")]
+    path: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
     """
-    A file path relative to the project root, under hw/, with no . or .. segment
+    A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
     """
     manifest_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
@@ -204,7 +204,7 @@ class Entry2(ContractModel):
     note: Annotated[str | None, Field(min_length=1)] = None
 
 
-class BenchhandEvidenceLedgerHwManufacturingEvidenceYaml(ContractModel):
+class BenchhandEvidenceLedgerDesignManufacturingEvidenceYaml(ContractModel):
     """
     Accepted evidence per requirement, part, component, interface or operation, one entry per evidence level: CAD-valid, geometrically manufacturable, process planned, simulation-supported and physically validated are independent facets. A pass or fail cites its artifacts or sealed bundle and the configuration, material, process and conditions it applies to; physically validated evidence also records the specimen, protocol, instrument calibration, results, date, approver and scope. Planned and unknown are never a pass, and waived stays waived
     """

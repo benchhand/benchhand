@@ -9,7 +9,7 @@ The [selection contract](/reference/contracts/record/manufacturing-selection/) l
 
 ## What selection records
 
-`hw/manufacturing/selection.yaml` compares whole candidate routes, side by side, and records the recommendation.
+`design/manufacturing/selection.yaml` compares whole candidate routes, side by side, and records the recommendation.
 A candidate is a complete answer, not one choice at a time:
 
 - its architecture;

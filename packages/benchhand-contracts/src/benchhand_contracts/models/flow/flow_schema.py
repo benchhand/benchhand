@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
-from ..record import common_schema, decision_schema
+from ..record import common_schema
 from typing import Annotated, Any, Dict, Literal
 from ..common import cel_schema
 from . import rules_schema
@@ -194,27 +194,54 @@ class FlowEdge(ContractModel):
     """
 
 
-class GateDecisionStatus(Enum):
-    approved = "approved"
-    void = "void"
+class ReleaseDecision(ContractModel):
+    """
+    Spec 001's release marker: the release gate's decision request, with status approved (spec 001, FR-057)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    gate: Literal["release"]
+    status: Literal["approved"]
+
+
+class TransitionApprovalChannel(Enum):
+    """
+    The human channels of record/decision's approval_channel: app (an MCP App) or chat (the user's words in the conversation)
+    """
+
+    app = "app"
+    chat = "chat"
 
 
 class ApprovedItemStatus(Enum):
     approved = "approved"
     changed_since_approval = "changed_since_approval"
+    removed = "removed"
+    unreadable = "unreadable"
 
 
 class ApprovedItemKind(Enum):
+    """
+    The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+    """
+
     concept = "concept"
     envelope = "envelope"
     interface = "interface"
     joint = "joint"
     part = "part"
+    requirement = "requirement"
+    verification = "verification"
+    variant = "variant"
+    scores = "scores"
 
 
 class ApprovedItemState(ContractModel):
     """
-    Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it. The stage stays where it is
+    Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it; removed: the item is gone, and a later decision's removes confirms it; unreadable: a file the item relies on doesn't read. A removed or unreadable item has no fingerprint, and every other item has one (spec 012, FR-059, FR-069). decision is the item's baseline, so an item that was never approved is never an ApprovedItemState. The stage stays where it is
     """
 
     model_config = ConfigDict(
@@ -228,9 +255,102 @@ class ApprovedItemState(ContractModel):
     The decision that approved it
     """
     status: ApprovedItemStatus
-    fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    fingerprint: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
     """
     The item's fingerprint now
+    """
+
+
+class GateTransition(ContractModel):
+    """
+    A flow edge a gate decision approves, by the stage it moves from and the stage it moves to. record/decision's gate_decision.transition refers to it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[common_schema.Stage, Field(alias="from")]
+    to: common_schema.Stage
+
+
+class GateViewItemStatus(Enum):
+    """
+    How an item of the gate view differs from its baseline: changed, added (no approval scope lists it), removed or unreadable
+    """
+
+    changed = "changed"
+    added = "added"
+    removed = "removed"
+    unreadable = "unreadable"
+
+
+class GateViewBaseline(ContractModel):
+    """
+    An item's baseline: the decision that last approved it, the version it was on, and the fingerprint that decision's scope recorded
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
+    """
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class GateViewMigratedDecision(ContractModel):
+    """
+    An unconfirmed migrated decision, by its id and its gate-key trace, the from and to of its design_decision.migrated_gate in record/decision
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
+    """
+    migrated_gate: GateTransition
+
+
+class GateViewEvidenceBlocker(ContractModel):
+    """
+    An evidence blocker: the decision whose stored evidence_sha256 no longer matches the current digest, with that stored digest
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
+    """
+    evidence_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class GateViewIncompleteItem(ContractModel):
+    """
+    An item that was never approved and can't be fingerprinted, with the path of the file that doesn't read when there is one
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: ApprovedItemKind
+    id: Annotated[str, Field(min_length=1)]
+    path: Annotated[str | None, Field(pattern="^(design|hw)/[^\\\\]+$")] = None
+    """
+    A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
     """
 
 
@@ -361,54 +481,41 @@ class FlowGuides(ContractModel):
     """
 
 
-class GateDecisionRequest(ContractModel):
+class TransitionApproval(ContractModel):
     """
-    What the flow engine takes to record a human-gate decision, from the gate card (app) or from the user's reply in chat. status approved passes the gate. status void withdraws the gate's provisional approval because of a change the user named at the human gate, so it needs a human channel (app or chat) and cites that provisional decision; the VOID the interpreter records itself, after a failing full check or a MAJOR light-review finding, doesn't go through this request. provisional cites the provisional decision of a provisional+full+human gate. The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left: the engine supplies that citation from the record, the decision on the same version that accepts them. Every channel but auto names who decided and quotes their words, and each has at least one character that isn't whitespace (NonblankText): an empty answer is no answer, and a blank name is nobody. form is refused: form elicitation is not used (ADR-0018)
+    The user's approval in a transition request: the human channel, who decided and their words, quoted
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    """
-    A flow gate id; flow.yaml names the gates
-    """
-    status: GateDecisionStatus
-    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
-    """
-    The built version the decision is on
-    """
-    channel: decision_schema.Channel
+    channel: TransitionApprovalChannel
     by: Annotated[
-        str | None,
+        str,
         Field(
             min_length=1,
             pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
-    ] = None
+    ]
     """
     Who decided
     """
     quote: Annotated[
-        str | None,
+        str,
         Field(
             min_length=1,
             pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
-    ] = None
+    ]
     """
     The user's words, quoted
-    """
-    provisional: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
     """
 
 
 class ApprovedItem(ContractModel):
     """
-    Provisional (ADR-0019): one approved item
+    Provisional (ADR-0019): one approved item. reapproves names the item's baseline decision when this approval approves the item again (spec 012, FR-066)
     """
 
     model_config = ConfigDict(
@@ -421,6 +528,31 @@ class ApprovedItem(ContractModel):
     The item's id in the record, such as an interface id or a PN
     """
     fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    reapproves: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    The item's baseline decision, which this approval approves it again after
+    """
+
+
+class GateViewItem(ContractModel):
+    """
+    One item of the gate view. baseline is the item's baseline decision with its version and fingerprint (FR-066): an added item has none, and every other item has one. fingerprint is the current one: a removed or unreadable item has none, and every other item has one. diff is the item's rendered diff as text, baseline values against current values, an added or removed item against nothing, and for an unreadable item the file that doesn't read. It is cut at a constant per-item cap, and truncated is true when it was cut
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: ApprovedItemKind
+    id: Annotated[str, Field(min_length=1)]
+    status: GateViewItemStatus
+    baseline: GateViewBaseline | None = None
+    fingerprint: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The item's fingerprint now
+    """
+    diff: str
+    truncated: bool
 
 
 class FlowCommitments(ContractModel):
@@ -458,16 +590,85 @@ class FlowStage(ContractModel):
     """
 
 
-class ApprovalScope(ContractModel):
+class TransitionRequest(ContractModel):
     """
-    Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. The decision contract refers to it once Phase 2 adds it there
+    Provisional: the request of flow.transition (spec 012, FR-001). to is the stage the step moves to: release for the edgeless release gate, its one exception; otherwise the engine resolves it from the recorded step or the one declared edge out of the current stage when it is absent (FR-062). version is the built version the step decides on, and a provisional step needs it (FR-020). decision is void, a VOID the user names, which withdraws the gate's provisional decision that the engine finds by gate and version and so carries the user's approval (FR-010), or spec 001's release marker, which goes with to release (FR-062). approval is the user's: channel app or chat, who decided and their words, each with at least one character that isn't whitespace (NonblankText). The request never takes channel form, as form elicitation is not used (ADR-0018), nor auto, which only the engine records (FR-002). listing_sha256 is the digest of the gate view the user saw, which a request that approves a human gate carries and the write boundary rechecks (FR-065). The request names no items (research R4) and has no field for the decision that accepts unproved between-sample intervals: the engine supplies that citation from the record (FR-004)
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    items: Annotated[list[ApprovedItem], Field(min_length=1)]
+    to: common_schema.Stage | None = None
+    """
+    The stage the step moves to
+    """
+    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
+    """
+    The built version the step decides on
+    """
+    decision: Literal["void"] | ReleaseDecision | None = None
+    """
+    The decision a transition request names: void, a VOID the user names, or spec 001's release marker
+    """
+    approval: TransitionApproval | None = None
+    listing_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The listing_sha256 of the gate view the user saw
+    """
+
+
+class ApprovalScope(ContractModel):
+    """
+    Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. An empty list covers no items: the approved version held none of the approved item kinds (spec 012, FR-057). record/decision's gate_decision.scope refers to it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[ApprovedItem]
+
+
+class GateView(ContractModel):
+    """
+    Provisional: the gate view a human gate shows (spec 012, FR-065, FR-073). It holds the gate, the transition the engine resolved (none on the edgeless release gate), the version, the current evidence digest (none when spec 007 gives none, FR-068) and four sections that match the card. listing_sha256 is the sha256 of the canonical JSON of the whole view with only listing_sha256 left out, every section included (FR-025's digest()). Each section is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A flow gate id; flow.yaml names the gates
+    """
+    transition: GateTransition | None = None
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+    items: list[GateViewItem]
+    """
+    The changed, added, removed and unreadable items, each with its diff inline
+    """
+    migrated_decisions: list[GateViewMigratedDecision]
+    """
+    Each unconfirmed migrated decision (FR-040, FR-042)
+    """
+    evidence_blockers: list[GateViewEvidenceBlocker]
+    """
+    Each evidence blocker (FR-068)
+    """
+    incomplete_scope: list[GateViewIncompleteItem]
+    """
+    Each item that was never approved and can't be fingerprinted. An approval is refused while it isn't empty (FR-069)
+    """
+    evidence_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The current evidence digest
+    """
+    listing_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
 class FlowStages(ContractModel):

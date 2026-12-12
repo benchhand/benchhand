@@ -6,7 +6,7 @@ The YAML front matter between the two --- lines at the top of a decision record;
 
 ## Diagrams
 
-7 types in 1 diagrams.
+10 types in 1 diagrams.
 
 ### 1. `decision`
 
@@ -18,20 +18,25 @@ Relationships in diagram 1:
 |---|---|---|---|
 | gate_decision | composition via `approval` | approval | 0..1 |
 | gate_decision | composition via `commits` | commitment_scope | 0..1 |
+| gate_decision | association via `transition` | GateTransition (flow/flow) | 0..1 |
+| gate_decision | association via `scope` | ApprovalScope (flow/flow) | 0..1 |
+| gate_decision | composition via `removes` | removed_item | 0..* |
 | OwnerDecision (flow/view) | inheritance (the source is the parent) | gate_decision | — |
 | design_decision | composition via `accepts` | acceptance_scope | 0..1 |
 | design_decision | composition via `migrated_gate` | migrated_gate | 0..1 |
+| design_decision | composition via `carry_forward` | carry_forward | 0..1 |
+| design_decision | composition via `policy` | policy_scope | 0..1 |
 | OwnerDecision (flow/view) | inheritance (the source is the parent) | design_decision | — |
 | decision | inheritance (the source is the parent) | gate_decision | — |
 | decision | inheritance (the source is the parent) | design_decision | — |
 
-Types of other contracts, drawn as stubs: [`flow/view`](../flow/view.md).
+Types of other contracts, drawn as stubs: [`flow/flow`](../flow/flow.md), [`flow/view`](../flow/view.md).
 
 ## Types
 
 ### `gate_decision`
 
-A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void the user names carries their approval, and the engine's own VOIDs carry none; that a void's approval isn't channel auto is a validation rule (spec 012, FR-047). A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule. The writer fills transition, scope and evidence_sha256 (spec 012, FR-015, FR-024 and FR-032); a gate decision in the 2.0.0 shape has none of them and authorises no transition (FR-063)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -47,16 +52,24 @@ A flow gate state. provisional: the fast checks passed and the flow may build on
 | `supersedes` | `decisions` | no |  |
 | `approval` | `approval` | no |  |
 | `commits` | `commitment_scope` | no | The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment |
+| `transition` | `GateTransition` | no | The declared edge the decision approves. The edgeless release gate has none (spec 012, FR-015, FR-054) |
+| `scope` | `ApprovalScope` | no | The items a human-gate approval covers, each with its fingerprint at approval. An empty scope covers no items; a decision without scope is unscoped (spec 012, FR-024, FR-057) |
+| `evidence_sha256` | `sha256` | no | The evidence assessment's canonical digest at the decision (spec 012, FR-032) |
+| `confirms` | `decisions` | no | The migrated decisions the owner confirms by this approval, as design_decision.confirms (spec 012, FR-046) |
+| `relaxation` | `decision` | no | The decision that set this gate's policy mode other than ask (spec 012, FR-051) |
+| `accepts_intervals` | `decision` | no | The decision on the same version that accepts the unproved between-sample intervals of the full check (spec 012, FR-051) |
+| `removes` | `removed_item[1..*]` | no | The removed items this approval confirms, each by its kind and id (spec 012, FR-059) |
 
 ### `approval`
 
-Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
+Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `channel` | `enum app\|form\|chat\|auto` | yes |  |
 | `by` | `text` | no |  |
 | `quote` | `text` | no |  |
+| `manifest_sha256` | `sha256` | no | The sha256 of the sealed version manifest the approver saw |
 
 ### `commitment_scope`
 
@@ -67,6 +80,15 @@ What a commitment decision commits to: the commitment's kind, the version it is 
 | `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
 | `version` | `version` | yes |  |
 | `basis` | `sha256` | yes |  |
+
+### `removed_item`
+
+A removed approved item, by its kind and its id in the record
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `ApprovedItemKind` | yes |  |
+| `id` | `string` | yes |  |
 
 ### `design_decision`
 
@@ -86,6 +108,9 @@ A design decision. superseded names the decisions that replace it in superseded_
 | `accepts` | `acceptance_scope` | no | The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result |
 | `confirms` | `decisions` | no | The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue |
 | `migrated_gate` | `migrated_gate` | no | The prototype gate this decision recorded, kept by record migrate when it turns a prototype gate decision into a design decision (docs/contract/record-migration.md). Provenance only: it grants no consent, and the commitment a migration to the hybrid profile takes from it is unconfirmed (spec 001, FR-075). Only record migrate writes it; the engine only reads it, and its write boundary refuses it on any other write |
+| `chosen_options` | `nonblank_text[1..*]` | no | The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018) |
+| `carry_forward` | `carry_forward` | no | The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018) |
+| `policy` | `policy_scope` | no | The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) |
 
 ### `acceptance_scope`
 
@@ -107,6 +132,24 @@ A prototype gate, by the flow edge it approved: the stage it moved from and the 
 |---|---|---|---|
 | `from` | `stage` | yes |  |
 | `to` | `stage` | yes |  |
+
+### `carry_forward`
+
+The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `version` | yes |  |
+| `evidence` | `evidence_id[1..*]` | yes |  |
+
+### `policy_scope`
+
+A policy change, by the sha256 of design/policy.yaml before and after it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `before` | `sha256` | yes |  |
+| `after` | `sha256` | yes |  |
 
 ### `decision` «abstract»
 

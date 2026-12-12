@@ -23,7 +23,7 @@ the merged content of the user's and the project's `benchhand.toml`.
 | --- | --- | --- | --- |
 | `audit` | `Tool.Audit.AuditSettings`: `retention_days`, default 30 | spec 011 | FR-062 |
 | `jobs` | `Jobs.Job.JobSettings`: `journal_retention_days`, default 30 | spec 004 | FR-062 |
-| `providers` | spec 010's provider settings model: the provider list and the deadline overrides | spec 010 | FR-062 |
+| `providers` | spec 010's provider settings model: the provider list, the selection (`select`) and the deadline overrides | spec 010 | FR-062 |
 
 Rules:
 
@@ -32,22 +32,27 @@ Rules:
 - Each file is validated on its own as a partial config before the merge, so a valid project value can't hide
   a broken user value (FR-063).
 - The project's file overrides the user's, per key within a table (FR-061).
-- The project's file may select among the providers the user installed or authorized, and override their
-  deadlines. A manifest location that only the project's file names stays unstarted until the user's file
-  authorizes it (FR-061). Spec 010's discovery enforces it.
+- The project's file may narrow the providers it uses with `providers.select`, a list of provider names, and
+  override their deadlines. No key means every authorized provider; an empty list selects none; a refused item
+  is dropped and the key still counts as set, so a refusal never widens the selection. Selection only narrows:
+  it authorizes nothing. A manifest location that only the project's file names stays unstarted until the
+  user's file authorizes it (FR-061). Spec 010's discovery enforces it, and applies the selection by manifest
+  name.
 - A later spec adds its table as a minor version, such as spec 42's `container`.
 - Each finding names the file, the line, the key and the expected type, and never copies the value (FR-063,
   FR-065, research R6).
-- `load_config` checks each path, links followed, before the read. A file that leads outside the folder that
+- Superseded by ADR-0026: `load_config` no longer checks links. It reads each file once, as a regular file up to
+  the fixed text cap, and raises no `settings.outside_roots` finding. The text below stays as history. `load_config` checks each path, links followed, before the read. A file that leads outside the folder that
   holds it is never read. The finding is `settings.outside_roots` (provisional wording). Its fix says to
   replace the link with the file, or to move the file inside that folder. The refused file contributes no
   settings, and the values of the other valid layer still apply, so its keys take their defaults only where no
   other layer sets them (FR-058, FR-061, FR-063, FR-065).
 - A field that is a registered limit takes its default and its minimum from its owner's model. The registry
-  adds its ceiling and whether a project may raise it. A layer's value outside the range is refused per layer,
-  and a project's raise of an entry without `project_may_raise` is ignored (FR-071 to FR-074, research R16).
-- `config set` and `provider trust` write a file through `tomlkit`, which keeps its comments and layout
-  (FR-075, FR-078).
+  adds its ceiling. A layer's value outside the range is refused per layer. Precedence is plain, so a project's
+  value overrides the user's within the range (FR-071 to FR-074, research R16; superseded by ADR-0026: the
+  `project_may_raise` field and the ignoring of a project's raise).
+- `config set` writes a file through `tomlkit`, which keeps its comments and layout
+  (FR-075).
 
 ### Limit list
 
@@ -67,44 +72,18 @@ holds one `LimitReport` per limit, sorted by name. `get` and `set` return the on
 | `unit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds` or `days` | enum | FR-071 |
 | `source` | `default`, `user`, `project` or `cli` | enum | FR-075 |
 | `file` | the file that set it | for `user` and `project` only; shown by FR-065 | FR-075 |
-| `project_may_raise` | whether a project's file may raise it; it may always lower it | boolean | FR-074 |
+| ~~`project_may_raise`~~ | Superseded by ADR-0026; see FR-074: no such field exists. A project's value overrides the user's within the range. | removed | FR-074 |
 
-**The envelope**: `ok` with the list. `config.set` with a name no entry has, a value out of range, or for
-`project` a value above the lower layers' value on an entry without `project_may_raise` gives `refused` with
-`settings.limit_unknown`, `settings.limit_out_of_range` or `settings.limit_project_raise`, and the file is
-unchanged (FR-075).
+**The envelope**: `ok` with the list. `config.set` with a name no entry has, or a value out of range, gives
+`refused` with `settings.limit_unknown` or `settings.limit_out_of_range`, and the file is unchanged (FR-075).
+`settings.limit_project_raise` is superseded by ADR-0026; see FR-074.
 
-### Provider trust (Phase 4)
+### Provider trust (Removed, ADR-0026)
 
-Source: `contracts/config/trust.tsp`, namespace `Config.Trust`.
-
-`ProviderTrustInput`, which carries the `provider.trust` descriptor:
-
-| Field | Meaning | Rule | FR |
-| --- | --- | --- | --- |
-| `location` | the manifest location, as the user or the project's file wrote it | non-empty; relative to the project root | FR-078 |
-| `consent` | the user confirmed in a terminal | boolean, default false | FR-078 |
-| `manifest_sha256` | the digest the user saw | required with `consent`; `Provider.Protocol.Sha256` | FR-078 |
-
-`ProviderTrustResult`, the payload:
-
-| Field | Meaning | Rule | FR |
-| --- | --- | --- | --- |
-| `location` | the resolved location | shown by FR-065 | FR-078 |
-| `name` | the manifest's provider name | spec 010's `ProviderName` | FR-078 |
-| `manifest_sha256` | the SHA-256 of the manifest's bytes | `Provider.Protocol.Sha256` | FR-078 |
-| `written` | whether this call wrote the pinned entry to the user's file | boolean | FR-078 |
-| `already_trusted` | the user's file already pins it with this SHA-256 | boolean | FR-078 |
-| `previous_sha256` | the stale pin that this call replaced | present only when one was replaced; `Provider.Protocol.Sha256` | FR-078 |
-
-The entry written is spec 010's `PinnedManifest`, `{ path, sha256 }`, in `providers.manifests` (spec 010
-data-model, Provider settings).
-
-**The envelope**: `ok` with `written: false` for the first call and for a location already pinned with this
-SHA-256. `consent` with a different digest gives `refused` with `provider.trust.manifest_changed` and the new
-identity, and writes nothing. A manifest that doesn't read or validate gives spec 010's manifest finding and
-writes nothing. The edge refuses `provider.trust.needs_terminal` before any call when standard input isn't a
-terminal.
+`benchhand provider trust`, the `provider.trust` descriptor and `contracts/config/trust.tsp` (`Config.Trust`,
+`ProviderTrustInput`, `ProviderTrustResult`) are gone. A `PinnedManifest` entry in `providers.manifests` is read as
+its path, its SHA-256 is ignored, and `settings.provider_pin_ignored` (info) appears once per process (FR-078). The
+`Config.Trust` schema is deleted before the `v0.3.0` tag.
 
 ### Doctor input and report
 
@@ -184,8 +163,8 @@ Source: `contracts/env/setup.tsp`, namespace `Env.Setup`.
 | `applied` | whether any step ran | boolean | FR-032 |
 | `steps` | the `SetupStep` list, in plan order | empty when nothing is missing | FR-032 |
 | `unavailable` | what stays unavailable, such as drawings, assemblies and FEA without FreeCAD | list of text, empty when nothing is | FR-035 |
-| `project_root` | the project root the plan was made for, by its resolved path | shown by FR-065; the digest also binds the folder's file-system identity, which is not shown | FR-067 |
-| `plan_sha256` | the digest of the project root, by resolved path and file-system identity, the planned steps, their destinations, the main-line branch and each download's pinned identity | spec 011's canonical digest of those fields; `Provider.Protocol.Sha256` | FR-067 |
+| `project_root` | the project root the plan was made for, by its resolved path | shown by FR-065; the digest binds this resolved path | FR-067 |
+| `plan_sha256` | the digest of the resolved project root path and the planned steps | spec 011's canonical digest of those two fields; `Provider.Protocol.Sha256` | FR-067 |
 
 `SetupStep`:
 
@@ -222,7 +201,7 @@ planner adds these codes beyond the two above, until the owner settles them:
 | --- | --- | --- |
 | `setup.source_failed` | A step source raised while making its plan, or gave a step the contract refuses. The planner refuses the planning call and any apply, and keeps none of that source's steps. | A setup step source couldn't plan its steps (errno or exception name), so the plan isn't complete. |
 | `setup.step_failed` | A step's source raised while it ran, or gave an outcome the planner doesn't know. Only that step fails. | The step (step id) failed (errno or exception name). |
-| `setup.root_unreadable` | The planner can't read the project root's file-system identity, which the digest binds. It refuses the planning call and any apply before it calls a source. | Setup can't read the project folder's identity (errno name), so it made no plan. |
+| `setup.root_unreadable` | Superseded by ADR-0026; see FR-067: the digest binds the resolved project root path and the steps, so no identity read exists and this finding is not raised. | Not shown. |
 | `setup.freecad_declined` | The user declined the FreeCAD download. This warning's action names both ways to add FreeCAD later. | The FreeCAD download was declined, so drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present. |
 
 ### Warm-up (Phase 4)
@@ -256,9 +235,8 @@ Source: `contracts/rules/compile.tsp`, namespace `Rules.Compile`.
 A list that fails gives a finding and no entry (FR-043). A missing or wrong-version compile tool gives
 `infra.celcheck.missing` or `infra.celcheck.version` (research R9). A link out of `root`, or a run past the
 limits of FR-069, gives a named finding and no bundle for the list or the run. A root under a project's
-`design/rules/` runs spec 002's host compile, with origin `project`: each bundle and its MAC go under the
-project's `.benchhand/rules/`, and an unreadable key gives spec 002's `cel.bundle.key_unavailable` warning
-(FR-043). The command adds no finding code of its own for a project's list.
+`design/rules/` runs spec 002's host compile, with origin `project`: each bundle goes under the
+project's `.benchhand/rules/`, with no MAC and no key (FR-043). The command adds no finding code of its own for a project's list.
 
 ### Descriptors
 
@@ -278,8 +256,8 @@ tool call fits. The stub reads and writes nothing. Each owner replaces its stub:
 
 | Entity | What it holds | Rule |
 | --- | --- | --- |
-| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. When a configuration file's bytes differ from those the edge parsed, the call gets finding `cli.config_changed` (provisional wording); FR-011, FR-013, FR-058, FR-072 |
-| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
+| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. Superseded by ADR-0026: configuration is read once, so a call never gets finding `cli.config_changed`; FR-011, FR-013, FR-058, FR-072 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |
@@ -297,7 +275,6 @@ Every body reports the files it reads and the providers it calls to spec 011's `
 - `env.warm`: the provider manifests and the providers whose environments it builds;
 - `rules.compile`: each rule list and the environment profile manifest;
 - `config.list`, `config.get` and `config.set`: each `benchhand.toml` read, and the one `set` writes;
-- `provider.trust`: the manifest it reads and the user's `benchhand.toml`.
 
 A file outside the project, such as the user's `benchhand.toml`, is stamped under spec 011's named roots
 `user-config`, `package` and `provider`, whose folders the edge sets in the call context (spec 011, FR-065).

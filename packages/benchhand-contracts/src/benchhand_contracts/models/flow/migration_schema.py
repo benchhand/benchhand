@@ -68,7 +68,7 @@ class KeptGate(ContractModel):
     )
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
     """

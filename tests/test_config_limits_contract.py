@@ -61,15 +61,14 @@ def _examples(definition: str | None = None) -> list[dict[str, Any]]:
 
 def _report(source: str, **fields: Any) -> dict[str, Any]:
     report = {
-        "name": "doctor.probe_timeout_s",
-        "owner": "009",
-        "value": 5,
-        "default": 5,
+        "name": "providers.hook_timeout_s",
+        "owner": "010",
+        "value": 300,
+        "default": 300,
         "minimum": 1,
-        "ceiling": 80,
+        "ceiling": 4800,
         "unit": "seconds",
         "source": source,
-        "project_may_raise": False,
     }
     return report | fields
 
@@ -103,7 +102,7 @@ def test_each_input_example_validates(definition: str, schema_id: str) -> None:
 
 
 def test_list_takes_no_argument() -> None:
-    paths = _schema_paths(LIST_INPUT_ID, {"name": "doctor.probe_timeout_s"})
+    paths = _schema_paths(LIST_INPUT_ID, {"name": "providers.hook_timeout_s"})
 
     assert paths == ["/$defs/LimitListInput/additionalProperties"]
 
@@ -120,19 +119,19 @@ def test_set_needs_its_name_value_and_target() -> None:
 
 @pytest.mark.parametrize("target", ["user", "project"])
 def test_set_writes_the_users_or_the_projects_file(target: str) -> None:
-    assert _pointers(SET_INPUT_ID, {"name": "doctor.probe_timeout_s", "value": 3, "target": target}) == []
+    assert _pointers(SET_INPUT_ID, {"name": "providers.hook_timeout_s", "value": 3, "target": target}) == []
 
 
 @pytest.mark.parametrize("target", ["cli", "default", "system"])
 def test_set_writes_no_other_layer(target: str) -> None:
-    instance = {"name": "doctor.probe_timeout_s", "value": 3, "target": target}
+    instance = {"name": "providers.hook_timeout_s", "value": 3, "target": target}
 
     assert _pointers(SET_INPUT_ID, instance) == ["/target"]
 
 
 @pytest.mark.parametrize("value", [3.5, "3", None])
 def test_a_limit_value_is_an_integer(value: Any) -> None:
-    instance = {"name": "doctor.probe_timeout_s", "value": value, "target": "user"}
+    instance = {"name": "providers.hook_timeout_s", "value": value, "target": "user"}
 
     assert _pointers(SET_INPUT_ID, instance) == ["/value"]
     assert _pointers(REPORT_ID, _report("default", value=value)) == ["/value"]
@@ -184,8 +183,8 @@ def test_the_payload_of_each_tool_is_the_limit_list() -> None:
     entries = _entries()
 
     for name, input_id in INPUTS.items():
-        assert entries[name]["input"] == {"id": input_id, "version": "0.2.0"}
-        assert entries[name]["payload"] == {"id": LIMITS_ID, "version": "0.2.0"}
+        assert entries[name]["input"] == {"id": input_id, "version": "0.3.1"}
+        assert entries[name]["payload"] == {"id": LIMITS_ID, "version": "0.3.1"}
 
 
 # The descriptors

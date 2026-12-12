@@ -28,7 +28,6 @@ from benchhand_contracts import ContractViolation, violations
 from benchhand_contracts.models.flow import flow_schema
 from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequirements
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_contracts.validation import redacted_pointer
 from pydantic import BaseModel
 
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
@@ -66,6 +65,7 @@ from benchhand_core.flow.findings import (
     DUPLICATE_KEY,
     EXPRESSION,
     FULL_SWEEP_REMAPPED,
+    LIMIT_EXCEEDED,
     LOAD_FIDELITY_NONE,
     NOT_BOOLEAN,
     NOT_YAML,
@@ -83,7 +83,7 @@ from benchhand_core.flow.literals import scan
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import pointer as json_pointer
-from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 
 FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -190,6 +190,9 @@ class _Document:
     data: Any
     locator: YamlLocator
     ambiguous: tuple[str, ...] = ()
+    # Exact pointers (DuplicateKey.pointer), which escape ~ and /, so equality and a "/"-bounded prefix match the
+    # path tuples. Accepted gap (S19 r3): a lone-surrogate key cuts a finding's pointer at its parent, so an error
+    # under that key's ambiguous value reads as clear. That needs a crafted file.
     readings: tuple[Any, ...] = ()
     """For a file with repeated keys, each way of reading it with every repeated key set (`YamlLocator.readings`)."""
 
@@ -231,12 +234,11 @@ def _structural_location(error: FormatError) -> Location:
     return Location(int(found.group(1)), 1) if found else Location(1, 1)
 
 
-def _duplicate_issue(file: str, schema_id: str, found: DuplicateKey) -> LoadIssue:
-    # The raw pointer names the key as the file writes it; the finding's names only the keys the contract declares.
+def _duplicate_issue(file: str, found: DuplicateKey) -> LoadIssue:
     return LoadIssue(
         DUPLICATE_KEY,
         file,
-        redacted_pointer(schema_id, found.parts),
+        json_pointer(*found.parts),
         found.location.line,
         found.location.column,
         None,
@@ -268,7 +270,7 @@ def _with_duplicates(
         return None, _not_yaml(file, error)
     if not duplicates:
         return None, _not_yaml(file, error)
-    issues = [_duplicate_issue(file, schema_id, found) for found in duplicates]
+    issues = [_duplicate_issue(file, found) for found in duplicates]
     ambiguous = tuple(found.pointer for found in duplicates)
     return _Document(file, data, locator, ambiguous, tuple(locator.readings(data))), issues
 
@@ -283,6 +285,9 @@ def _parse(file: str, schema_id: str, raw: bytes) -> tuple[_Document | None, lis
         ]
     try:
         data = parse_yaml(text)
+    except TooLarge:
+        message = "this file is past a fixed YAML bound (bytes, depth or aliases), so it isn't parsed"
+        return None, [_issue(LIMIT_EXCEEDED, file, None, message)]
     except FormatError as error:
         return _with_duplicates(file, schema_id, text, error)
     return _Document(file, data, YamlLocator(text, compose(text))), []
@@ -318,7 +323,7 @@ def _contract_issues(document: _Document, schema_id: str) -> list[LoadIssue]:
             LoadIssue(
                 CONTRACT,
                 document.file,
-                violation.public_pointer,
+                violation.pointer,
                 location.line,
                 location.column,
                 None,
@@ -672,7 +677,7 @@ def _check_ids(document: _Document) -> list[LoadIssue]:
             LoadIssue(
                 CHECK_UNKNOWN,
                 document.file,
-                redacted_pointer(FLOW_SCHEMA, ("check_evidence", key)),
+                json_pointer("check_evidence", key),
                 location.line,
                 location.column,
                 None,
@@ -770,10 +775,11 @@ def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> 
 
 
 def _rule_lists(
-    document: _Document, verified: Mapping[RuleListKind, VerifiedRuleList], limits: FlowLimits
+    document: _Document, verified: Mapping[RuleListKind, VerifiedRuleList]
 ) -> tuple[dict[RuleListKind, tuple[str, VerifiedRuleList]], list[LoadIssue]]:
     """Each rule list flow.yaml names, with the verified list bound to that file and its bytes (FR-005). A list
-    whose bytes are over a bound of `limits` gives its one `flow.load.limit_exceeded` issue and isn't admitted
+    whose bytes are over the fixed text-read cap or YAML depth gives its one `flow.load.limit_exceeded` issue and
+    isn't admitted
     (FR-063)."""
     bound: dict[RuleListKind, tuple[str, VerifiedRuleList]] = {}
     issues = []
@@ -786,7 +792,7 @@ def _rule_lists(
             continue
         rule_list = verified.get(kind)
         if rule_list is not None and _bound(rule_list, kind, file):
-            over = file_bound(file, rule_list.source, limits)
+            over = file_bound(file, rule_list.source)
             if over is None:
                 bound[kind] = (file, rule_list)
             else:
@@ -832,7 +838,7 @@ def provider_file(provider: str, relative: str) -> str:
 
     Limit: `Finding` has no field for a named root, so a provider's file is `provider/<name>/<rel>` in `path`
     until it has one. A project file can't take that name: the loader refuses a flow's rule list in a top-level
-    `provider` folder (`flow.load.reserved_root`), and every record file is under `hw/`.
+    `provider` folder (`flow.load.reserved_root`), and every record file is under `design/`.
 
     It never holds a host path. A name the host gives that isn't a plain relative path, such as an absolute path,
     one with a `..` segment or one that starts with `~`, has no provenance the loader can verify: the finding
@@ -882,7 +888,7 @@ def _last_choice(cel: FlowCel, kind: RuleListKind, document: _Document) -> list[
 
 
 def _contributed_list(
-    cel: FlowCel, contribution: Contribution, kind: RuleListKind, file: str, limits: FlowLimits
+    cel: FlowCel, contribution: Contribution, kind: RuleListKind, file: str
 ) -> list[LoadIssue]:
     """One contributed rule list: bound to the file and bytes its bundle verified, within the bounds before any
     parse, a valid list, and ending in its kind's no-match value. A file over a bound is refused, never absent."""
@@ -894,7 +900,7 @@ def _contributed_list(
             "verified for this file and its bytes, so it can't run (FR-005)"
         )
         return [_issue(BUNDLE_UNVERIFIED, name, None, message)]
-    over = file_bound(name, verified.source, limits)
+    over = file_bound(name, verified.source)
     if over is not None:
         return [over]
     document, issues = _parse(name, RULES_SCHEMA, verified.source)
@@ -909,7 +915,7 @@ def _contributed_list(
         return [*issues, _issue(CEL_UNAVAILABLE, FLOW_FILE, None, _CEL_UNAVAILABLE_MESSAGE)]
 
 
-def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLimits) -> list[LoadIssue]:
+def _contributed_lists(cel: FlowCel, contribution: Contribution) -> list[LoadIssue]:
     rules = contribution.contribution.rules
     named = {
         kind: reference.file
@@ -917,9 +923,7 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
         if rules is not None and (reference := getattr(rules, kind.value)) is not None
     }
     issues = [
-        issue
-        for kind, file in named.items()
-        for issue in _contributed_list(cel, contribution, kind, file, limits)
+        issue for kind, file in named.items() for issue in _contributed_list(cel, contribution, kind, file)
     ]
     for kind in contribution.rule_lists:
         if kind not in named:
@@ -933,12 +937,13 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
 
 
 def _requirement_issue(code: str, document: _Document, parts: tuple[str, ...], message: str) -> LoadIssue:
-    """An issue at `parts` of a contribution file: located in the file, with the pointer's gate id redacted (FR-064)."""
-    location = document.locator.at(json_pointer(*parts))
+    """An issue at `parts` of a contribution file, located in the file."""
+    at = json_pointer(*parts)
+    location = document.locator.at(at)
     return LoadIssue(
         code,
         document.file,
-        redacted_pointer(CONTRIBUTION_SCHEMA, parts),
+        at,
         location.line,
         location.column,
         None,
@@ -999,13 +1004,11 @@ def _requirement_check(
     checker found, an output that isn't bool, or no program with no issue, which is refused too (fail closed).
 
     Each is located and excerpted as a flow expression's is: its source line with each literal's content elided,
-    or none when the literal scan is unsure, and its caret (FR-004, FR-064). It carries no checker text, and the
-    pointer's gate id is redacted."""
+    or none when the literal scan is unsure, and its caret (FR-004, FR-064). It carries no checker text."""
     found = FoundExpression(json_pointer(*parts), text)
-    redacted = redacted_pointer(CONTRIBUTION_SCHEMA, parts)
 
     def issue(code: str, offset: int, message: str) -> LoadIssue:
-        return replace(source.expression_issue(code, found, offset, message), pointer=redacted)
+        return source.expression_issue(code, found, offset, message)
 
     if result.issues:
         return [
@@ -1041,14 +1044,14 @@ def _checked_requirements(
 
 
 def _read_contribution(
-    item: ContributionSource, limits: FlowLimits
+    item: ContributionSource,
 ) -> tuple[Contribution | None, _Document | None, list[LoadIssue]]:
     """The contribution file's bytes, bounded before any parse (FR-063), parsed and validated against the
     contribution contract, then built as the generated model. A refused file gives its issues and no contribution:
     it is never treated as absent."""
     name = provider_file(item.provider, item.path)
     raw = bytes(item.source)
-    over = file_bound(name, raw, limits)
+    over = file_bound(name, raw)
     if over is not None:
         return None, None, [over]
     document, issues = _parse(name, CONTRIBUTION_SCHEMA, raw)
@@ -1068,20 +1071,20 @@ def _read_contribution(
 
 
 def _contribution_issues(
-    cel: FlowCel, items: Iterable[ContributionSource], flow: _Document, limits: FlowLimits
+    cel: FlowCel, items: Iterable[ContributionSource], flow: _Document
 ) -> tuple[tuple[Contribution, ...], list[LoadIssue]]:
     gates_clear = flow.clear(json_pointer("gates"))
     contributions: list[Contribution] = []
     issues: list[LoadIssue] = []
     for item in items:
-        contribution, source, found = _read_contribution(item, limits)
+        contribution, source, found = _read_contribution(item)
         issues.extend(found)
         if contribution is None or source is None:
             continue
         checked, expression_issues = _checked_requirements(cel, contribution, source)
         contributions.append(replace(contribution, expressions=checked))
         issues.extend(expression_issues)
-        issues.extend(_contributed_lists(cel, contribution, limits))
+        issues.extend(_contributed_lists(cel, contribution))
         if gates_clear:
             issues.extend(_contributed_requirements(contribution, source, flow))
     return tuple(contributions), issues
@@ -1125,7 +1128,7 @@ def load_flow(
 ) -> FlowLoad:
     """Load flow.yaml from its bytes, checking its expressions with `cel` and taking each rule list it names
     from `rule_lists`, which spec 002's host verified, keyed by kind. Every issue is reported, up to
-    `limits.max_issues`, and the flow loads only when there is none. Bytes over `limits`' size or depth bound
+    `limits.max_issues`, and the flow loads only when there is none. Bytes over the fixed text-read cap or YAML depth
     give their one `flow.load.limit_exceeded` issue and are not parsed.
 
     `contributions` are the policy providers' contribution files as spec 002's host loaded them (FR-006; research R15):
@@ -1137,7 +1140,7 @@ def load_flow(
 
     Without `cel`, the default `CelHostUnavailable` refuses the load with `flow.load.cel_unavailable`."""
     source = bytes(source)
-    over = file_bound(FLOW_FILE, source, limits)
+    over = file_bound(FLOW_FILE, source)
     if over is not None:
         return FlowLoad(None, (over,))
     verified = {
@@ -1151,8 +1154,8 @@ def load_flow(
         return FlowLoad(None, _in_file_order(issues, limits))
     checker = CelHostUnavailable() if cel is None else cel
     expressions = _Expressions(checker)
-    bound, bundle_issues = _rule_lists(document, verified, limits)
-    contributed, contribution_issues = _contribution_issues(checker, contributions, document, limits)
+    bound, bundle_issues = _rule_lists(document, verified)
+    contributed, contribution_issues = _contribution_issues(checker, contributions, document)
     issues = [
         *issues,
         *_flow_checks(document),

@@ -20,8 +20,8 @@ Evidence is what settles an obligation.
 It comes from three sources only:
 
 - **the record itself**, for facts the record states;
-- **the sealed check bundles** of the version, under `hw/checks/<V>/<S>/`, one for each check producer;
-- **the accepted evidence ledger**, [`hw/manufacturing/evidence.yaml`](/reference/contracts/record/manufacturing-evidence/).
+- **the sealed check bundles** of the version, under `.benchhand/sealed/checks/<V>/<S>/`, one for each check producer;
+- **the accepted evidence ledger**, [`design/manufacturing/evidence.yaml`](/reference/contracts/record/manufacturing-evidence/).
 
 A check producer writes its bundle for one version.
 Its [`result.json`](/reference/contracts/record/manufacturing-check-result/) lists the obligations it was asked to cover, one outcome for each, its findings, and the fingerprints of the inputs it read.
@@ -91,7 +91,7 @@ They are `not_applicable`, with the reason:
 
 ## Assembly steps and joint evidence
 
-Each step of an assembly in [`hw/assembly.yaml`](/reference/contracts/record/assembly/) has one of 13 kinds: `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`.
+Each step of an assembly in [`design/assembly.yaml`](/reference/contracts/record/assembly/) has one of 13 kinds: `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`.
 
 - **`place`** installs a part, or a sub-build, without a joint: a sleeve, a ring, washers, a collar held by a pinch screw, a harness held by ties. Its order, access and interference are checked as for any step.
 - **`retained_by`** names what holds a placed part: one or more later joining steps in the same build, or an open fact with its reason. A placed part that is delivered, with the role `product`, must have it.

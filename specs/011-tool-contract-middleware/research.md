@@ -125,8 +125,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 - **Decision**: the digest is the sha256 of the validated arguments, less the descriptor's idempotency key field,
   serialised as RFC 8785 (JCS) canonical JSON (FR-049, ledger 004-Q5). `digest.py` lands in B1, so that specs 003
-  and 004 reuse it without waiting on spec 008 (ledger 004-M4, 003-M10). Spec 007's `canonical_sha` in
-  `record/evidence/digest.py` is sorted-key JSON, not JCS, and that is spec 007's item.
+  and 004 reuse it without waiting on spec 008 (ledger 004-M4, 003-M10). Spec 007's evidence digest
+  (`fingerprints.digest`, once `canonical_sha` in `record/evidence/digest.py`, merged by bhn-aebo) is sorted-key
+  JSON, not JCS, and that is spec 007's item.
 - **Package**: the `rfc8785` package from PyPI, which is pure Python and Apache-2.0 licensed. That is a fact
   from memory, untested here, and the implementation task checks the licence and pins the package. A test checks
   the RFC 8785 test vectors.
@@ -191,6 +192,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `chain.policy.stage_unknown`;
   - `chain.audit.not_written`;
   - `chain.provenance.not_stamped`;
+  - `chain.job.mismatch`, `chain.job.output_invalid` and `chain.job.not_succeeded` (FR-062);
   - `chain.<step>.failed`.
 
   Each matches the finding code pattern (`contracts/common/finding.tsp:18`). Steps add their findings through the
@@ -218,29 +220,30 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R9. The audit
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-043, FR-066, FR-068 and FR-071. The 1 s lock wait and its skipped write, the 0700 and 0600 modes, the 64 MiB byte budget and the SHA-256 of an unknown tool name are gone: an unknown name is recorded as `unknown_tool: true`, with no name and no hash. Current rule (FR-068): the step takes the lock with `LOCK_EX | LOCK_NB`, so it never waits. On contention it writes no entry and adds `chain.audit.not_written`. The bullets below state the current rule.*
+
 - **Decision**:
   - The audit is JSON Lines, one file per UTC day, under `.benchhand/logs/audit/`, with one `AuditEntry` per call.
   - Each entry is the generated `AuditEntry` model's JSON, one line with control characters escaped, written with
-    one `write()` on a file opened with `O_APPEND`, then flushed. A failed or partial write adds
+    one `write()` on a file opened with `O_APPEND`. A failed or partial write adds
     `chain.audit.not_written` (FR-068).
   - A short write leaves a partial line, and the next append can come from another process or after a restart.
-    So no process keeps a memory of it. Before each append, the step takes `fcntl.flock(fd, LOCK_EX)` on the
-    file, waiting at most 1 s, and reads the file's last byte with `os.pread`. When the file is not empty and
+    So no process keeps a memory of it. Before each append, the step takes `fcntl.flock(fd, LOCK_EX | LOCK_NB)` on the
+    file, without waiting, and reads the file's last byte with `os.pread`. When the file is not empty and
     doesn't end in `\n`, the append writes `\n` first. The partial line then stays one unreadable line and the
     next entry is whole. The lock is released after the one write, and a process that dies releases it. A lock
-    not taken within 1 s skips the write and adds `chain.audit.not_written`. A reader such as `tail` or a
+    that another process holds skips the write and adds `chain.audit.not_written`. A reader such as `tail` or a
     person skips a line that doesn't parse. Tests run two processes appending at once, and check that every
     line that parses is a whole entry. They leave a torn tail from one process and append from a fresh one, and
     check that the new entry is whole and on its own line.
-  - The folder is created mode 0700 and each file 0600 on POSIX.
-  - At chain start, files older than the retention setting are removed. The default is 30 days, the same
-    estimate as spec 004's journal (spec 004, A-4).
-  - A byte budget holds the folder under 64 MiB, with a file rotated at 8 MiB or the UTC day. The oldest files go
-    first, at chain start and at each rotation. When the budget can't be met, the step stops writing and adds
-    `chain.audit.not_written` (FR-071, analyze S8).
+  - The folder and files are made with the process's own umask and no mode is set (ADR-0026).
+  - At chain start and at each rotation, files older than the retention setting are removed. The default is 30
+    days, the same estimate as spec 004's journal (spec 004, A-4). A file that can't be removed is left for the
+    next time.
+  - A file is rotated at 8 MiB or the UTC day. There is no byte budget (FR-071, ADR-0026).
   - The day's first file is `<YYYY-MM-DD>.jsonl`, and each rotation by size starts `<YYYY-MM-DD>.<n>.jsonl`,
-    where n is 1, 2 and so on. Under the write lock, a writer picks n as the day's highest n plus 1. The oldest
-    file goes first by the parsed date and then n as a number, never by the name's text (lead, PR 141).
+    where n is 1, 2 and so on. A writer picks n as the day's highest n plus 1, with n as a number, never as the
+    name's text (lead, PR 141).
   - The entry's fields come from an allowlist: codes and digests, and a `reason_code` in place of the free-text
     reason (FR-066, analyze S3).
 - **What the audit is** (owner, 2026-11-28, analyze S5): best-effort local history that isn't tamper-evident.
@@ -422,6 +425,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R18. Containment of reported files
 
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-065. Current work resolves the path under an allowed root and checks by `stat`, before the open, that it is a regular file. The descriptor walk, `O_NOFOLLOW`, the post-open `fstat` and the identity pinning below are not required. The text stays as history.*
+
 - **Decision** (analyze S2; verify 2026-11-28): `containment.py` opens a reported path in three steps:
   1. `os.path.realpath` resolves it, and the result must lie under an allowed root;
   2. starting from a descriptor of the root folder, it opens each part of the resolved path relative to the one
@@ -455,6 +460,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R19. Startup integrity
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-070. A `contracts-check` test proves each bundled schema has no external `$ref`, and the runtime does not reject one. The registry load checks and the clean-environment smoke test stay. The text below stays as history.*
+
 - **Decision** (analyze S7): the runtime registry refuses to load when `registry.json` fails its contract, a
   bundled schema is missing or lies outside the installed `benchhand_contracts` package, a bundled schema holds a
   non-local `$ref`, a schema's `$id` or version differs from its entry, or a body and an entry don't pair up
@@ -475,6 +482,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R21. Tunable limits (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history. `audit.budget_bytes` and `audit.lock_wait_ms` are retired (FR-071).*
+
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `chain` and `audit` tables in
   `benchhand.toml`. Its default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default
@@ -486,9 +495,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   | `chain.max_arguments_bytes` | 1 MiB | 16 MiB | no | FR-069 |
   | `chain.max_arguments_depth` | 64 | 256 | no | FR-069 |
   | `audit.retention_days` | 30 | 480 | yes | FR-047 |
-  | `audit.budget_bytes` | 64 MiB | 1 GiB | no | FR-071 |
-  | `audit.rotate_bytes` | 8 MiB | 128 MiB, and at most `audit.budget_bytes` | no | FR-071 |
-  | `audit.lock_wait_ms` | 1,000 | 16,000 | no | R9 |
+  | `audit.rotate_bytes` | 8 MiB | 128 MiB | no | FR-071 |
 
 - **Not tunable**:
   - `CHAIN_RESERVE_BYTES`, `FALLBACK_BYTES` and `FALLBACK_REASON_BYTES` (R17), which a test computes from the

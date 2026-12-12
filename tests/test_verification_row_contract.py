@@ -41,7 +41,7 @@ def _row(result: str, **columns: Any) -> dict[str, Any]:
 
 
 def test_the_contract_is_version_2() -> None:
-    assert SCHEMA["x-version"] == "2.0.0"
+    assert SCHEMA["x-version"] == "2.0.1"
 
 
 @pytest.mark.parametrize(

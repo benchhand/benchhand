@@ -7,30 +7,15 @@
         {
           "jobId": "3f9c1a7b02de",
           "kind": "collision/sweep",
+          "idempotencyKey": "sweep:LMP-0003:7f1c",
+          "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
           "status": "running",
           "progress": {
             "fraction": 0.4,
             "message": "pair 12 of 30"
           },
-          "argv": [
-            "python3",
-            "-m",
-            "sweep",
-            "--version",
-            "LMP-0003"
-          ],
-          "cwd": "/work/lamp",
-          "host": "workstation",
-          "owner": {
-            "pid": 4121,
-            "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
-          },
-          "process": {
-            "pid": 4188,
-            "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
-          },
-          "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-          "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+          "resultPath": null,
+          "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
           "exitCode": null,
           "error": null,
           "createdAt": "2026-03-02T09:14:07Z",
@@ -40,13 +25,15 @@
         {
           "jobId": "3f9c1a7b02de",
           "kind": "collision/sweep",
+          "idempotencyKey": "sweep:LMP-0003:7f1c",
+          "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
           "status": "succeeded",
           "progress": {
             "fraction": 1,
             "message": "30 of 30 pairs"
           },
-          "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-          "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+          "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+          "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
           "exitCode": 0,
           "error": null,
           "createdAt": "2026-03-02T09:14:07Z",
@@ -56,13 +43,15 @@
         {
           "jobId": "a81e5c0d77b4",
           "kind": "fem/solve",
+          "idempotencyKey": null,
+          "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
           "status": "failed",
           "progress": {
             "fraction": null,
             "message": null
           },
           "resultPath": null,
-          "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+          "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
           "exitCode": 3,
           "error": "the job exited with status 3",
           "createdAt": "2026-03-02T09:20:00Z",
@@ -95,30 +84,15 @@
           "pointer": "/jobId",
           "instance": {
             "kind": "collision/sweep",
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "running",
             "progress": {
               "fraction": 0.4,
               "message": "pair 12 of 30"
             },
-            "argv": [
-              "python3",
-              "-m",
-              "sweep",
-              "--version",
-              "LMP-0003"
-            ],
-            "cwd": "/work/lamp",
-            "host": "workstation",
-            "owner": {
-              "pid": 4121,
-              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
-            },
-            "process": {
-              "pid": 4188,
-              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
-            },
-            "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "resultPath": null,
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
             "createdAt": "2026-03-02T09:14:07Z",
@@ -133,30 +107,15 @@
           "instance": {
             "jobId": "3f9c1a7b02de",
             "kind": "collision/sweep",
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "running",
             "progress": {
               "fraction": 0.4,
               "message": "pair 12 of 30"
             },
-            "argv": [
-              "python3",
-              "-m",
-              "sweep",
-              "--version",
-              "LMP-0003"
-            ],
-            "cwd": "/work/lamp",
-            "host": "workstation",
-            "owner": {
-              "pid": 4121,
-              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
-            },
-            "process": {
-              "pid": 4188,
-              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
-            },
-            "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "resultPath": null,
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
             "createdAt": "2026-03-02T09:14:07Z",
@@ -172,30 +131,15 @@
           "instance": {
             "jobId": 12345,
             "kind": "collision/sweep",
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "running",
             "progress": {
               "fraction": 0.4,
               "message": "pair 12 of 30"
             },
-            "argv": [
-              "python3",
-              "-m",
-              "sweep",
-              "--version",
-              "LMP-0003"
-            ],
-            "cwd": "/work/lamp",
-            "host": "workstation",
-            "owner": {
-              "pid": 4121,
-              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
-            },
-            "process": {
-              "pid": 4188,
-              "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
-            },
-            "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "resultPath": null,
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
             "createdAt": "2026-03-02T09:14:07Z",
@@ -209,13 +153,15 @@
           "pointer": "/jobId",
           "instance": {
             "kind": "collision/sweep",
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "succeeded",
             "progress": {
               "fraction": 1,
               "message": "30 of 30 pairs"
             },
-            "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": 0,
             "error": null,
             "createdAt": "2026-03-02T09:14:07Z",
@@ -230,13 +176,15 @@
           "instance": {
             "jobId": "3f9c1a7b02de",
             "kind": "collision/sweep",
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "succeeded",
             "progress": {
               "fraction": 1,
               "message": "30 of 30 pairs"
             },
-            "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": 0,
             "error": null,
             "createdAt": "2026-03-02T09:14:07Z",
@@ -252,13 +200,15 @@
           "instance": {
             "jobId": 12345,
             "kind": "collision/sweep",
+            "idempotencyKey": "sweep:LMP-0003:7f1c",
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "succeeded",
             "progress": {
               "fraction": 1,
               "message": "30 of 30 pairs"
             },
-            "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-            "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": 0,
             "error": null,
             "createdAt": "2026-03-02T09:14:07Z",
@@ -272,13 +222,15 @@
           "pointer": "/jobId",
           "instance": {
             "kind": "fem/solve",
+            "idempotencyKey": null,
+            "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
             "status": "failed",
             "progress": {
               "fraction": null,
               "message": null
             },
             "resultPath": null,
-            "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
             "exitCode": 3,
             "error": "the job exited with status 3",
             "createdAt": "2026-03-02T09:20:00Z",
@@ -293,13 +245,15 @@
           "instance": {
             "jobId": "a81e5c0d77b4",
             "kind": "fem/solve",
+            "idempotencyKey": null,
+            "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
             "status": "failed",
             "progress": {
               "fraction": null,
               "message": null
             },
             "resultPath": null,
-            "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
             "exitCode": 3,
             "error": "the job exited with status 3",
             "createdAt": "2026-03-02T09:20:00Z",
@@ -315,13 +269,15 @@
           "instance": {
             "jobId": 12345,
             "kind": "fem/solve",
+            "idempotencyKey": null,
+            "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
             "status": "failed",
             "progress": {
               "fraction": null,
               "message": null
             },
             "resultPath": null,
-            "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+            "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
             "exitCode": 3,
             "error": "the job exited with status 3",
             "createdAt": "2026-03-02T09:20:00Z",

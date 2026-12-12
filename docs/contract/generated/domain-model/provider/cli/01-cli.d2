@@ -1,0 +1,28 @@
+...@../../classes
+direction: right
+
+"provider_cli": {
+  class: document
+  label: "cli  «document»"
+  shape: sql_table
+  "provider": "ProviderName" { constraint: "req" }
+  "command": "CliCommandName" { constraint: "req" }
+  "args": "string[]"
+}
+"provider_cli__ProviderCliReadInput": {
+  class: owned
+  label: "ProviderCliReadInput  «type»"
+  shape: sql_table
+  "provider": "ProviderName" { constraint: "req" }
+  "command": "CliCommandName" { constraint: "req" }
+  "args": "string[]"
+}
+"provider_cli__ProviderCliAdminInput": {
+  class: owned
+  label: "ProviderCliAdminInput  «type»"
+  shape: sql_table
+  "provider": "ProviderName" { constraint: "req" }
+  "command": "CliCommandName" { constraint: "req" }
+  "args": "string[]"
+}
+

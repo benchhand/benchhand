@@ -11,9 +11,9 @@ using TypeSpec.JsonSchema;
 namespace Records.Requirements;
 
 /** Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty. */
-@summary("benchhand requirements record (hw/requirements.yaml)")
+@summary("benchhand requirements record (design/requirements.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.2.0")
 model Requirements {
   /** What ranks feasible options; a preference never compensates a mandatory failure */
   preferences?: {
@@ -140,6 +140,7 @@ model RequirementsAssumptionsItem {
   reason: Common.text;
 
   @oneOf
+  @extension("x-dimension", "any")
   bounds?: Common.quantity_alias | Common.text;
 
   requirements?: Common.requirement_ids;

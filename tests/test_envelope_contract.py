@@ -181,9 +181,9 @@ def _stamped(status: str, name_field: str) -> dict[str, Any]:
     return {**_example(status), "provenance": _stamp(name_field)}
 
 
-def _with_tool_and_digest() -> dict[str, Any]:
+def _with_tool_and_unknown_tool() -> dict[str, Any]:
     envelope = _stamped("ok", "tool")
-    envelope["provenance"]["tool_sha256"] = _stamp("tool_sha256")["tool_sha256"]
+    envelope["provenance"]["unknown_tool"] = True
     return envelope
 
 
@@ -214,13 +214,13 @@ NAMES_OUTSIDE_THE_TOOL_NAME_PATTERN = [
 ]
 
 
-@pytest.mark.parametrize(("status", "name_field"), [("ok", "tool"), ("error", "tool_sha256")])
+@pytest.mark.parametrize(("status", "name_field"), [("ok", "tool"), ("error", "unknown_tool")])
 def test_an_envelope_with_a_provenance_stamp_validates(status: str, name_field: str) -> None:
     assert violations(ENVELOPE_ID, _stamped(status, name_field)) == []
 
 
 @pytest.mark.parametrize(
-    "envelope", [_with_tool_and_digest(), _known_tool_without_contracts(), _input_digest_in_capitals()]
+    "envelope", [_with_tool_and_unknown_tool(), _known_tool_without_contracts(), _input_digest_in_capitals()]
 )
 def test_an_envelope_with_an_invalid_provenance_stamp_is_refused(envelope: dict[str, Any]) -> None:
     pointers = [violation.pointer for violation in violations(ENVELOPE_ID, envelope)]
@@ -239,11 +239,11 @@ def test_every_validator_holds_the_provenance_stamp_and_the_tool_name(validator:
     accepts = VALIDATORS[validator]
     valid = [
         _stamped("ok", "tool"),
-        _stamped("error", "tool_sha256"),
+        _stamped("error", "unknown_tool"),
         _next_action_named("flow.record_provisional"),
     ]
     invalid = [
-        _with_tool_and_digest(),
+        _with_tool_and_unknown_tool(),
         _known_tool_without_contracts(),
         _input_digest_in_capitals(),
         *(_next_action_named(name) for name in NAMES_OUTSIDE_THE_TOOL_NAME_PATTERN),

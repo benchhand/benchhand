@@ -24,15 +24,13 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     │   ├── versions/<V>/                record/, build/, build.json, manifest.json (FR-015)
     │   └── versions/<V>.<sha12>.claim.json   the label claim (research R9, owner answer 003-Q1)
     ├── objects/sha256/<sha256>          read-only objects (FR-032)
-    ├── objects/pins/<holder>/<sha256>   pins: hard links held from put to durable publication (FR-034, research R4)
     ├── staging/<job-id>/                build/, build.json (the complete mark), results/<kind>/<S>/ (FR-022, FR-055)
     ├── staging/<job-id>/results.taken/  the results a seal took (FR-061, research R6)
     ├── staging/<job-id>/seal.json       the seal intent, written before the commit point (FR-060, research R6)
     ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
-    ├── staging/.removing-<job-id>/      a stale folder spec 004's start is removing; stale, never a build (FR-022)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
-    ├── flow/commits/<DR-NNN>/, flow/.lock   spec 001's flow commits and its fence; not in git, not collected (FR-070)
+    ├── flow/                            a previous release's flow state; settled only by rc/v0.3.0-rc.3, ignored after it (superseded by security cut S26, bead bhn-5wqf.26; history: "which spec 001 settles once (FR-070)")
     ├── jobs/<job-id>.fence              spec 004's per-job fence files (FR-069); not in git, not collected (FR-063)
     ├── work/<unit>/                     scratch workspaces, Phase 4, spec 48 (FR-025)
     └── logs/                            jobs/ for job result files (spec 004) and audit/ (spec 011) (FR-044)
@@ -119,8 +117,8 @@ A claim is derived from its version folder. A version folder without its claim i
 ### Seal intent (new, analyze check C1)
 
 Source: `contracts/record/seal-intent.tsp`, namespace `Records.SealIntent`, model `SealIntent`. It is
-`staging/<job-id>/seal.json`. The seal writes it under the build's exclusive fence, which it holds until its
-staging cleanup ends: to a temporary file, synced, renamed into place, with the folder synced, all before the
+`staging/<job-id>/seal.json`. The seal writes it under the project lock, which it holds until its staging
+cleanup ends (FR-060, FR-069): to a temporary file, synced, renamed into place, with the folder synced, all before the
 commit point. The cleanup removes it before the build (FR-060, research R6). It is never sealed and never
 cited.
 
@@ -131,8 +129,8 @@ cited.
 | `build_digest` | the staged build it seals | `Common.sha256` | FR-054 |
 | `carried[]` | each check it chose to carry: `kind`, `subject` and `staged_manifest_sha256` | sorted by `kind`, then `subject` | FR-057, FR-060 |
 
-Recovery takes the build's fence without waiting, and refuses with `version.seal_busy` while it is held. An
-abandoned intent is completed when its version folder and `manifest.json` exist. Completion hashes the
+Recovery runs under the project lock, so an intent it finds belongs to an abandoned seal (FR-060; the build
+fence and `version.seal_busy` of the earlier design are superseded by ADR-0026). An abandoned intent is completed when its version folder and `manifest.json` exist. Completion hashes the
 version's files against that manifest and carries exactly `carried[]`. A check is carried only when every
 file of its staged result matches its staged manifest and that manifest has the listed sha256. It reads no
 table to do so.
@@ -212,7 +210,27 @@ returns `pending` with its own job (FR-050).
 | `managed_files_restored[]` | each managed file the seal restored | FR-030 |
 | `staging_removed[]` | the job ids of the staged builds removed | FR-058 |
 | `staging_retained_bytes` | the bytes that staging still holds after the cleanup | FR-064 |
-| `recovered?` | the label of an interrupted seal that this seal completed first, with what it completed | FR-060 |
+| `recovered?` | `version`, the label of the interrupted seal that this seal completed first, and `completed[]`, the recovery steps below that it performed, each at most once, in the order of the list | FR-060 |
+
+**Recovery steps** (`recovered.completed[]`). Superseded by bead bhn-8r96: FR-060 listed the steps of a
+completed seal in prose only, and the payload gave them no identifiers. The identifiers are a closed set, in
+this order. A step is listed when recovery performed it. A step that the interrupted seal had already finished
+is not listed, and `completed` is empty when recovery found every step done. Nothing outside this set is ever
+listed.
+
+| Identifier | The step recovery performed | FR-060 |
+| --- | --- | --- |
+| `claim` | wrote the missing label claim, derived from the version folder | step 3 |
+| `carried_checks` | landed at least one check the intent lists, which hashed as the intent says and was not at its target yet | step 4 |
+| `managed_files` | restored at least one managed file | step 5 |
+| `staging_cleanup` | completed the staging cleanup of the interrupted seal, which removes its intent; a cleanup that failed with a warning is not listed | step 6 |
+
+Recovery doesn't verify the version's files or the published manifest as a step. A mismatch is
+`version.check_conflict` and nothing is completed. Garbage collection (FR-068) belongs to the seal's own
+step 6, not to recovery.
+
+History: `recovered?` was "the label of an interrupted seal that this seal completed first, with what it
+completed", and the contract held only `version` behind a stub.
 
 A refusal is the envelope's `refused` with a reason and a next action, or `error` with findings, never a
 payload (FR-052). A collection failure after the cleanup is a warning finding beside the payload (FR-068).
@@ -232,16 +250,15 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | --- | --- | --- | --- |
 | `version.record_changed` | error | a build or seal whose record inputs differ; names each path and the record root; next action a rebuild | FR-019 |
 | `version.build_changed` | error | a seal whose staged output bytes differ from `build.json`; names each output; next action a rebuild | FR-062 |
-| `version.no_staged_build` | error | a seal with no completed staged build; next action a build | edge cases |
+| `version.no_staged_build` | error | a seal that finds no eligible completed staged build under the lock, including one that got the lock after another seal sealed the build; next action a build | FR-060 |
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
 | `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
-| `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads | FR-023 |
+| `version.git_unavailable` | error | a Git project whose `git` is missing, fails or times out; the project is not treated as outside git; next action install git or fix the repository | FR-023 |
 | `version.flow_unsettled` | error | a build's input hash or a seal's snapshot that finds a `*.flow-prev-*` file under `design/`; names it, with a flow call as next action | FR-070 |
-| `version.git_unsupported` | error | a `gitdir:` target that is neither a linked worktree's admin folder nor a submodule's folder; names the target | FR-023 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
-| `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |
+| `version.label_taken` | error | a seal or publish that found a claim, a version folder or any entry already at its label; only for a label already taken | FR-008, FR-060 |
 | `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
-| `version.seal_busy` | refused reason | recovery that found an intent's fence held by a live seal; names the label | FR-060 |
+| `version.seal_busy` | superseded | not raised: the project lock replaces the build fence, and a waiter gets `storage.busy` (ADR-0026) | FR-060, FR-069 |
 | `version.check_conflict` | error | recovery that found other bytes at a listed check's target, naming the path, or a published manifest whose digest differs from the intent's, naming the version; changes nothing | FR-060 |
 | `version.seal_incomplete` | error | a seal that failed after its commit point, naming the version, which stands, and the steps left; or recovery of an uncommitted intent whose build is gone, with a new build as next action | FR-060 |
 | `version.carry_lost` | warning | recovery of a check the intent lists whose staged manifest is gone or changed; not assessed | FR-060 |
@@ -250,27 +267,26 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.no_freeze` | info | a comparison with the freeze when none exists | FR-021 |
 | `bundle.exists` | error | a publish of a non-version bundle onto any entry at its target; also a check of a sealed version whose bundle already stands | FR-008, FR-067 |
 | `staging.build_gone` | error | a staged result for a build whose folder is gone; names the build | FR-055 |
-| `staging.build_taken` | error | a staged result that would land after a seal took its build; next action a check of the sealed version | FR-061 |
-| `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file | FR-063 |
+| `staging.build_taken` | error | a staged result that would land after a seal took its build; next action: run seal recovery, then check the published version if one exists, and retry staging only if the build is still eligible | FR-061 |
+| `storage.path_refused` | error | a path that resolves outside its root, or a manifest key with `..` or an absolute or empty part, or a read of a file that isn't regular | FR-063 |
 | `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
 | `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation before its commit point; nothing published | FR-064 |
-| `storage.publish_unsupported` | error | a publish on a file system without a no-replace rename; names the file system | FR-008 |
-| `storage.fence_busy` | error | a step whose fence stayed held past its bounded wait; names the fence | FR-069 |
-| `storage.fence_unsupported` | error | a step on a file system without the advisory lock; nothing done | FR-069 |
-| `storage.collect_deferred` | info | a collection that found a writer holding the object store's fence; removes nothing | FR-035, FR-069 |
+| `storage.publish_unsupported` | superseded | not raised: the publish checks that the target is absent and calls `os.rename` under the project lock (FR-008, ADR-0026) | FR-008 |
+| `storage.busy` | error | a step that couldn't take the project lock within 10 s; nothing done | FR-069 |
+| `storage.fence_busy`, `storage.fence_unsupported`, `storage.collect_deferred` | superseded | not raised: the project lock replaces the folder and object-store fences (ADR-0026); a failure to take the lock that isn't contention refuses and changes nothing | FR-069 |
 | `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure | FR-060 |
 | `storage.durability_unconfirmed` | warning | a seal whose `fsync` of `sealed/versions/` failed after the publishing rename; the version counts as published | FR-060 |
 | `objects.changed` | error | an object whose bytes don't match its name; names every bundle that names it | edge cases |
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
-| `state.database_reset` | info | a torn, unreadable or unknown-version database replaced by a fresh one | FR-041 |
-| `state.unavailable` | info | a locked or read-only database; the work runs without it | FR-040 |
-| `storage.state_unsafe` | error | a database sidecar, `-wal`, `-shm` or `-journal`, that is a link or not a regular file before the open; names it, and the database isn't opened | FR-063 |
+| `state.reset` | info | a database with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) moved aside with its `-wal` and `-shm`, and a fresh file started; names the kept copy | FR-041 |
+| `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once with the kept copy's name; or, when an error or corruption stopped the probe of its `jobs` table or its schema, that its jobs couldn't be checked | FR-041 |
+| `state.kept_table_changed` | warning | a kept table, such as `jobs`, whose statements in the file differ from its owner's; never dropped, the file stays in place and the work runs without it | FR-041 |
+| `state.unavailable` | info | a busy, locked or read-only database, an open failure or a `quick_check` timeout; the file stays in place and the work runs without it | FR-041 |
+| `state.check_skipped` | info | a database past `quick_check_max_pages` (65,536 pages, 256 MiB at SQLite's 4 KiB default page), whose `quick_check` is skipped; the file opens without the check and names the skipped check | FR-041 |
+| `storage.state_unsafe` | superseded | not raised: storage makes no link, owner, mode or identity check on the database or its sidecars (FR-063, ADR-0026) | FR-063 |
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
-| `lease.held` | refused reason | a lease another live process holds; names the holder and its start time | FR-046 |
-| `lease.taken_over` | info | a stale lease taken over | FR-047 |
-| `lease.lost` | error | a renew that finds the lease taken over; the holder stops before it publishes | FR-047 |
-| `lease.unavailable` | info | work that ran without a lease because the database was unavailable | FR-048 |
+| `lease.held`, `lease.taken_over`, `lease.lost`, `lease.unavailable` | superseded | not raised: the run leases are removed and the project lock replaces them (FR-046 to FR-048, ADR-0026) | FR-069 |
 | `ignores.restored` | info | a managed file restored to its managed content | FR-030 |
 | `migrate.deprecated` | refused reason | migrate's apply, `--resume` or `--undo`; writes nothing | FR-002 |
 | `evidence.scratch_path` | unchanged | a cited path under `.benchhand/` outside `sealed/`; the existing code of `record/evidence/paths.py` | FR-012 |
@@ -278,17 +294,21 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 ## The state database's tables
 
 These are SQLite tables of benchhand's own storage. They cross no process boundary other than benchhand's own, and no
-other program reads them. Each is derivable or disposable (FR-040).
+other program reads them. Each is derivable, disposable or kept (FR-040).
 
 | Table | Owner | Columns, in prose | Kind |
 | --- | --- | --- | --- |
-| `jobs` | spec 004 | the job journal (spec 004, FR-003 to FR-006) | disposable |
+| `jobs` | spec 004 | the job journal (spec 004, FR-003 to FR-006) | kept: a schema change never drops it (FR-040) |
 | `objects_index` | this spec | an object's sha256 (key), size, media type and last use | derivable |
 | `object_uses` | this spec | an object's sha256 and the project-relative path of each bundle or staged build that names it | derivable |
-| `leases` | this spec | the subject (key), the acquisition token, the holder's pid, start identity and host, the start time and the last heartbeat | disposable |
 | `staged_results` | this spec | a staged result's build digest, kind, subject and manifest sha256, the job id of the build, and when the writer published it | disposable: losing a row costs that check a rerun, never a false credit (FR-062) |
 
-The file's `user_version` is the schema version of all registered tables together.
+Each table's schema version is the statements its owner registers, compared with the ones the file holds. A
+disposable table whose statements differ is dropped and created again on its own, with no reset of the file. A
+kept table whose statements differ is never dropped: the open refuses with `state.kept_table_changed`, rolls
+back, keeps the file and runs without it (FR-041). A table no registered owner names is left as it is. There is
+no `leases` table (FR-043). A file with confirmed corruption is moved aside with its `-wal` and `-shm`, and a
+fresh file starts; the kept copy holds the `jobs` rows, which `jobs.journal_reset` reports (FR-041).
 
 ## In-process entities, which are not wire shapes
 
@@ -298,13 +318,12 @@ above.
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `ProjectLayout` | the project root, every zone path, `legacy_record` (the flag's value from the edge) | the one source of zone paths; research R13 |
-| `SafeRoot` | an open folder handle on one allowed root, and the opens, links, renames and removals relative to it | FR-063; research R16 |
+| `inside`, `read_regular` (`storage.inside`) | a path's containment under the root its caller allows, and a capped read of a regular file | FR-063. Superseded by security cut S18 (bead bhn-5wqf.18): `SafeRoot` is deleted with `storage/paths.py`. History: "`SafeRoot`: one allowed root, with its listed access; a path is accepted only when it resolves inside the root, and a read opens regular files only. FR-063; research R16 is history" |
 | `Budgets` | the byte, entry and depth limits, and a cancellation token | FR-064; research R17 |
 | `StateDatabase` or `StateUnavailable` | an open connection, or the reason none could be opened | research R11 |
-| `TableSchema` | a table's name and statements, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` |
+| `TableSchema` | a table's name and statements, and whether it is kept, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` as kept |
 | `UserFolders` | the user state folder and the user cache folder | FR-042; the edge passes `BENCHHAND_STATE_DIR` |
-| `ObjectStore` | `put`, `link_into`, `has`, `verify`, `collect`, and the pin each `put` returns | a Protocol with one filesystem implementation; research R4, R14 |
-| `Lease` | subject, token, holder, start, heartbeat thread | a context manager; research R12 |
+| `ObjectStore` | `put`, `link_into`, `has`, `verify`, `collect` | a Protocol with one filesystem implementation; FR-034, FR-035; research R14. `put` returns no pin (research R4 is history) |
 | `StagedBuild` | job id, folder, manifest, build digest | research R5 |
 | `SealOutcome` | the payload's facts, plus the input files read for provenance | the tool body maps it to the payload and reports the inputs to spec 011's chain (FR-051) |
 | `SetupOutcome` | whether the main line was recorded, and the managed files restored | FR-066 |
@@ -324,17 +343,17 @@ created by a build (incomplete) ─┬─ build fails or is killed ─ job ended
                                                                    └─ after the sealed one in the order ─ kept for a later seal
 ```
 
-**A lease** (FR-045 to FR-047): free, then held under one acquisition token with heartbeats, then released. A held
-lease turns stale when its holder's process is gone or its heartbeat expires, and the next request takes it over
-with a new token. The old holder's next renew fails with `lease.lost`, and it stops before it publishes. Its final
-renew and its publish share a fence with any takeover (FR-069), so no takeover lands between them.
+**The project lock** (FR-045, FR-069): free, then held across one mutating step (or across a seal, from its policy
+check through its staging cleanup), then released when the step ends or its process exits. A waiter that can't
+take it within 10 s is refused with `storage.busy`. There is no lease, token, heartbeat or takeover.
 
 **A version label** (FR-016, FR-024, FR-060): free, then committed when its version folder publishes, then
 claimed when its claim lands. A merge that brings a second claim makes the label collided. It is resolved when
 the user deletes the losing claim in git and `<V>/` verifies against the one left (owner answer 003-Q1).
 
-**An object** (FR-034, FR-035): put and pinned, then named by a durable manifest and unpinned, then collectable
-once no root names it, its link count is 1, and the collection holds the object store's fence (FR-069).
+**An object** (FR-034, FR-035): put under a temporary name and renamed to its sha256 name, then named by a
+durable manifest, then collectable once no sealed manifest, staged build, staging folder or borrowed part names
+it, it is older than 24 hours, and the collection holds the project lock (FR-069).
 
 **The state database** (FR-041): absent or bad, then fresh, then open. Deleting it at any point brings it back to
 absent.

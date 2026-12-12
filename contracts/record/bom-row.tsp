@@ -10,10 +10,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/bom-row/")
 namespace Records.BomRow;
 
-/** One hw/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty */
-@summary("benchhand EBOM row (hw/bom.csv)")
+/** One design/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty */
+@summary("benchhand EBOM row (design/bom.csv)")
 @id("https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.0.1")
 @extension(
   "dependentRequired",
   #{

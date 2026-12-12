@@ -44,21 +44,22 @@ def seal(directory: Path, **fields: Any) -> str:
     return sha256(manifest)
 
 
-def snapshot(hw: Path, version: str, shipped: Path | None = None) -> Path:
-    """Copy the record documents to hw/versions/<V>/record/, as a build does: the project's guideline sets
-    as they are, and each shipped set in `shipped` the project does not override as shipped--<file name>
-    (guidelines.py:343 snapshot_files)."""
-    record = hw / "versions" / version / "record"
+def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = None) -> Path:
+    """Copy the record documents of the authored folder `source` to `sealed`/versions/<V>/record/, as a build
+    does: the project's guideline sets as they are, and each shipped set in `shipped` the project does not
+    override as shipped--<file name> (guidelines.py:343 snapshot_files). `sealed` is the prototype's hw/, where
+    the evidence reader finds sealed history until bhn-9rr9 (FR-005)."""
+    record = sealed / "versions" / version / "record"
     for rel in SNAPSHOT_DOCUMENTS:
-        if (hw / rel).is_file():
+        if (source / rel).is_file():
             (record / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(hw / rel, record / rel)
-    for part in sorted((hw / "parts").glob("*/part.yaml")):
+            shutil.copy2(source / rel, record / rel)
+    for part in sorted((source / "parts").glob("*/part.yaml")):
         target = record / "parts" / part.parent.name / "part.yaml"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(part, target)
     guidelines = record / "manufacturing" / "guidelines"
-    own = sorted((hw / "manufacturing" / "guidelines").glob("*.yaml"))
+    own = sorted((source / "manufacturing" / "guidelines").glob("*.yaml"))
     ids = {yaml.safe_load(path.read_text(encoding="utf-8")).get("id") for path in own}
     copies = [(path, path.name) for path in own]
     for path in sorted(shipped.glob("*.yaml")) if shipped is not None else []:
@@ -71,12 +72,13 @@ def snapshot(hw: Path, version: str, shipped: Path | None = None) -> Path:
 
 
 def build(root: Path, version: str = "v1", shipped: Path | None = None) -> str:
-    """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256."""
-    hw = root / "hw"
-    snapshot(hw, version, shipped)
-    models = sorted((hw / "parts").glob("*/model.py"))
+    """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256. The
+    snapshot is of design/, sealed at hw/versions/<V>/, where the prototype seals one."""
+    design, sealed = root / "design", root / "hw"
+    snapshot(design, sealed, version, shipped)
+    models = sorted((design / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": sha256(path)} for path in models}
-    return seal(hw / "versions" / version, version=version, parts=parts)
+    return seal(sealed / "versions" / version, version=version, parts=parts)
 
 
 def write_yaml(path: Path, data: Any) -> None:

@@ -154,7 +154,7 @@ export interface MigrationPreview {
   /**
    * The accepted design decisions that name no accepts scope and no owner confirmation confirms, in id order. They stay unscoped (FR-071)
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   unscoped_acceptances: string[];
   /**
@@ -238,7 +238,7 @@ export interface Commitment {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -246,7 +246,7 @@ export interface Commitment {
    */
   basis: [BasisItem, ...BasisItem[]];
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   migrated_from?: string;
   /**
@@ -314,7 +314,7 @@ export interface CommitmentFacts {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -345,7 +345,7 @@ export interface CommitmentFacts {
  */
 export interface KeptGate {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -401,7 +401,7 @@ export interface BenchhandFinding {
    */
   pointer?: string;
   /**
-   * The 1-based line in the file at path
+   * The 1-based line in the file at path or at host_path
    */
   line?: number;
   /**
@@ -409,7 +409,7 @@ export interface BenchhandFinding {
    */
   column?: number;
   /**
-   * A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
    */
   host_path?: string;
   message: string;

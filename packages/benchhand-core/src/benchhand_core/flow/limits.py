@@ -4,22 +4,19 @@
 
 """The flow engine's bounds (spec 001, FR-063; research R18, R19; ADR-0024).
 
-A flow, policy or contribution file over its byte bound, or nested deeper than its depth bound, is refused with one
-`flow.load.limit_exceeded` finding that names the bound, before it is parsed. One with an alias to a collection is
+A flow, policy or contribution file over the fixed text-read cap, or nested deeper than the fixed YAML depth, is
+refused with one `flow.load.limit_exceeded` finding that names the bound, before it is parsed. Both are the record
+store's constants, `MAX_TEXT_BYTES` and `MAX_YAML_DEPTH` (ADR-0026). One with an alias to a collection is
 refused with one `flow.load.alias_not_allowed` finding, since a shallow file of such aliases can expand without
-bound, or cycle, when it is built. `file_bound` is the check each loader runs on the bytes it was given. One load reports at most its issue bound, then one `flow.load.too_many_issues`
-finding with the count of the rest (`capped`). A finding's excerpt is cut to its character bound around the column
-(`bounded_excerpt`). An evaluation whose activation holds a list over its entry bound is
-refused with `flow.eval.limit_exceeded` before the CEL program runs, so before any write (`bounded_eval`). Spec 002
-sets no CEL cost budget (002, FR-048), so the list bound caps a comprehension's work.
+bound, or cycle, when it is built. `file_bound` is the check each loader runs on the bytes it was given. One load
+reports at most its issue bound, then one `flow.load.too_many_issues` finding with the count of the rest
+(`capped`). A finding's excerpt is cut to its character bound around the column (`bounded_excerpt`).
 
-No finding quotes the file's text or an activation's values: each message names the bound and its value only.
+No finding quotes the file's text: each message names the bound and its value only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 
@@ -28,30 +25,25 @@ from benchhand_contracts.models.config.benchhand_schema import FlowSettings
 from benchhand_contracts.models.config.limits_schema import LimitUnit
 
 from benchhand_core.config.limits import LimitEntry
-from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadIssue
 from benchhand_core.flow.findings import (
     ALIAS_NOT_ALLOWED,
-    EVAL_LIMIT_EXCEEDED,
     LIMIT_EXCEEDED,
     TOO_MANY_ISSUES,
 )
+from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
 
 OWNER = "001"
 
 LIMITS: tuple[LimitEntry, ...] = (
-    LimitEntry("flow.max_file_bytes", OWNER, FlowSettings, LimitUnit.bytes),
-    LimitEntry("flow.max_depth", OWNER, FlowSettings, LimitUnit.levels),
     LimitEntry("flow.max_issues", OWNER, FlowSettings, LimitUnit.entries),
-    LimitEntry("flow.max_activation_entries", OWNER, FlowSettings, LimitUnit.entries),
-    LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars, project_may_raise=True),
-    LimitEntry("flow.settled_retention_days", OWNER, FlowSettings, LimitUnit.days, project_may_raise=True),
+    LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars),
     LimitEntry("flow.escalate_after_attempts", OWNER, FlowSettings, LimitUnit.attempts),
     LimitEntry("flow.max_view_packets", OWNER, FlowSettings, LimitUnit.entries),
 )
-"""Research R19's eight entries, in its order. Each default and minimum comes from the `flow` table's generated
-field, and each ceiling is derived (ADR-0024, decision 7). A project may raise only the excerpt length and the
-retention (ADR-0024, decision 5). It may lower `flow.escalate_after_attempts`, which escalates sooner."""
+"""Research R19's entries that stay settings, in its order. Each default and minimum comes from the `flow` table's
+generated field, and each ceiling is derived (ADR-0024, decision 7). Each layer overrides the ones below it within
+that range (ADR-0026). The file-size and YAML-depth bounds are fixed (security cut S23)."""
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""
@@ -61,16 +53,11 @@ _BY_FIELD = MappingProxyType({entry.key_path[1]: entry for entry in LIMITS})
 
 @dataclass(frozen=True)
 class FlowLimits:
-    """FR-063's bounds, FR-070's escalation bound and FR-067's packet bound. Each value is an estimate that a project and the CLI tune, up
-    to its ceiling (ADR-0024); a project may only lower them (research R19). A field is the limit
+    """FR-063's issue bound, FR-064's excerpt bound, FR-070's escalation bound and FR-067's packet bound. Each value
+    is an estimate that a project and the CLI tune, up to its ceiling (ADR-0024, ADR-0026). A field is the limit
     `flow.<field>`."""
 
-    max_file_bytes: int = ENTRIES["flow.max_file_bytes"].default
-    max_depth: int = ENTRIES["flow.max_depth"].default
-    """The top-level collection of a file is level 1, and each collection inside it adds a level. An alias to a
-    collection is refused (`flow.load.alias_not_allowed`), so the levels written are the levels there are."""
     max_issues: int = ENTRIES["flow.max_issues"].default
-    max_activation_entries: int = ENTRIES["flow.max_activation_entries"].default
     escalate_after_attempts: int = ENTRIES["flow.escalate_after_attempts"].default
     """K of FR-070: a finding goes to chat for the owner once it has this many attempts in a row
     (`flow/routing.py`)."""
@@ -84,7 +71,7 @@ class FlowLimits:
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
             value, ceiling = getattr(self, name), self.ceiling(name)
-            if not 1 <= value <= ceiling:
+            if type(value) is not int or not 1 <= value <= ceiling:
                 raise ValueError(f"flow.{name} must be from 1 to {ceiling}")
 
     @classmethod
@@ -107,15 +94,17 @@ def _alias_issue(file: str, alias: yaml.AliasEvent) -> LoadIssue:
     return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message)
 
 
-def _depth_issue(file: str, max_depth: int) -> LoadIssue:
-    message = f"this file nests deeper than flow.max_depth, {max_depth} levels, so it isn't parsed"
+def _depth_issue(file: str) -> LoadIssue:
+    message = f"this file nests deeper than the fixed YAML depth, {MAX_YAML_DEPTH} levels, so it isn't parsed"
     return _whole_file(LIMIT_EXCEEDED, file, message)
 
 
-def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
+def _event_scan(file: str, text: str) -> LoadIssue | None:
     """One pass over the YAML events of `text`, building no node and recursing nowhere: the first collection
-    deeper than `max_depth`, or the first alias to a collection, open or closed, gives the one issue. An alias
-    to a scalar stays allowed: it can't nest or repeat a collection, so it can't multiply the work."""
+    deeper than `MAX_YAML_DEPTH`, or the first alias to a collection, open or closed, gives the one issue. The
+    top-level collection of a file is level 1, and each collection inside it adds a level; since an alias to a
+    collection is refused, the levels written are the levels there are. An alias to a scalar stays allowed: it
+    can't nest or repeat a collection, so it can't multiply the work."""
     depth = 0
     scalar_anchor: dict[str, bool] = {}
     """Each anchor seen so far, by whether its latest node is a scalar; a later anchor of one name replaces it."""
@@ -123,8 +112,8 @@ def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
             if isinstance(event, yaml.CollectionStartEvent):
                 depth += 1
-                if depth > max_depth:
-                    return _depth_issue(file, max_depth)
+                if depth > MAX_YAML_DEPTH:
+                    return _depth_issue(file)
             elif isinstance(event, yaml.CollectionEndEvent):
                 depth -= 1
             elif isinstance(event, yaml.AliasEvent) and scalar_anchor.get(event.anchor) is False:
@@ -137,25 +126,25 @@ def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
     return None
 
 
-def over_byte_bound(file: str, limits: FlowLimits) -> LoadIssue:
-    """The one `flow.load.limit_exceeded` issue of `file`, a flow, policy or contribution file over
-    `flow.max_file_bytes`, which isn't parsed. A caller whose confined read stops at the bound gives this."""
-    message = f"this file is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
+def over_byte_bound(file: str) -> LoadIssue:
+    """The one `flow.load.limit_exceeded` issue of `file`, a flow, policy or contribution file over the fixed
+    text-read cap, `MAX_TEXT_BYTES`, which isn't parsed. A caller whose confined read stops at the cap gives this."""
+    message = f"this file is over the fixed text-read cap, {MAX_TEXT_BYTES} bytes, so it isn't parsed"
     return _whole_file(LIMIT_EXCEEDED, file, message)
 
 
-def file_bound(file: str, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
+def file_bound(file: str, raw: bytes) -> LoadIssue | None:
     """The one issue for the bytes `raw` of `file`, a flow, policy or contribution file, that keeps it from being
-    parsed; else None. Bytes over the byte bound, or nesting deeper than the depth bound, give
+    parsed; else None. Bytes over `MAX_TEXT_BYTES`, or nesting deeper than `MAX_YAML_DEPTH`, give
     `flow.load.limit_exceeded`, and an alias to a collection gives `flow.load.alias_not_allowed`. Nothing is
     parsed into nodes, and text that isn't UTF-8 is left to the parse that follows."""
-    if len(raw) > limits.max_file_bytes:
-        return over_byte_bound(file, limits)
+    if len(raw) > MAX_TEXT_BYTES:
+        return over_byte_bound(file)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    return _event_scan(file, text, limits.max_depth)
+    return _event_scan(file, text)
 
 
 def too_many(rest: int, file: str, limits: FlowLimits) -> LoadIssue:
@@ -191,46 +180,3 @@ def bounded_excerpt(issue: LoadIssue, limits: FlowLimits) -> LoadIssue:
     start = min(max(at - width // 2, 0), max(len(issue.excerpt) - width, 0))
     excerpt = issue.excerpt[start : start + width].rstrip()
     return replace(issue, excerpt=excerpt, caret=" " * min(at - start, len(excerpt)) + "^")
-
-
-class ActivationLimitExceeded(ValueError):
-    """An activation holding a list over `flow.max_activation_entries`: the evaluation is refused before its
-    program runs. `message` names the bound only, never an activation value."""
-
-    code = EVAL_LIMIT_EXCEEDED
-
-    def __init__(self, max_entries: int) -> None:
-        self.message = (
-            f"an activation list holds more than flow.max_activation_entries, {max_entries} entries, so the "
-            "evaluation is refused before any write"
-        )
-        super().__init__(self.message)
-
-
-def _over_entries(activation: Mapping[str, object], max_entries: int) -> bool:
-    # Iterative, and each container once, so data shared or repeated inside the activation costs one walk.
-    seen: set[int] = set()
-    pending: list[object] = [activation]
-    while pending:
-        value = pending.pop()
-        if id(value) in seen:
-            continue
-        seen.add(id(value))
-        if isinstance(value, Mapping):
-            pending.extend(value.values())
-        elif isinstance(value, Sequence | AbstractSet) and not isinstance(value, str | bytes | bytearray):
-            if len(value) > max_entries:
-                return True
-            pending.extend(value)
-    return False
-
-
-def bounded_eval(
-    cel: FlowCel, program: object, activation: Mapping[str, object], limits: FlowLimits
-) -> object:
-    """`cel.eval(program, activation)`, once every list in `activation`, at any depth, holds at most
-    `flow.max_activation_entries` entries. Raises `ActivationLimitExceeded` before the program runs otherwise. The
-    engine evaluates through this call only, and writes nothing before it returns."""
-    if _over_entries(activation, limits.max_activation_entries):
-        raise ActivationLimitExceeded(limits.max_activation_entries)
-    return cel.eval(program, activation)

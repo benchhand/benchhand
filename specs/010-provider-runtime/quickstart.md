@@ -132,9 +132,8 @@ Expected:
 - An invalid manifest is reported with its path and the schema path, and isn't used.
 - Two providers with one name: the built-in one is used, and a `provider.name_collision` finding names both sources.
 - Two `cli` entries with one name in a manifest are both refused with `provider.cli_name_taken`, and the provider's other entries stay. A provider named like a core command, such as `doctor`, is spec 009's rule: it isn't mounted, and doctor shows the finding.
-- A manifest location that only the project's `benchhand.toml` names is listed with its reason and the fix `benchhand provider trust <location>`, and nothing is installed, built or started for it.
-- `read_manifest_identity()` on that location returns its path, the manifest's `name` and its SHA-256. An open spy shows the manifest as the only file opened, and zero processes start (spec 009 FR-078).
-- A pinned location whose manifest changes after the pin is written isn't started: a launch and the inspection report `provider.trust_stale` with the fix `benchhand provider trust <location>`, and zero processes start.
+- A manifest location that only the project's `benchhand.toml` names is listed with its reason and the fix of adding it to the user's `providers.manifests`, and nothing is installed, built or started for it.
+- A `PinnedManifest` entry in the user's file is read as its path. Its sha256 is ignored, a later change to the manifest doesn't refuse it, and `settings.provider_pin_ignored` appears once per process (spec 009 FR-078).
 - The inspection of every provider starts zero processes, counted by the test.
 
 ## 9. A long call runs as a job (B10; US6; FR-047 to FR-050; SC-010)

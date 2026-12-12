@@ -96,6 +96,7 @@ The owner approved the analysis (`011-analyze.md`, findings C1 to C9 and S1 to S
 
 - Q: How is the audit's integrity stated? → A: The audit is best effort and not tamper-evident. It is stated
   plainly, with private file permissions, structured lines, and a finding when an append fails. Applied in FR-068.
+  Superseded (ADR-0026): the audit has no private file modes.
 - C1: FR-022 gains its enforcement, an import rule and a check for each entry surface. Applied in FR-060.
 - C2: the outcome of a step failure is a table by step and pass. Applied in FR-031 to FR-034, FR-061 and
   SC-007.
@@ -116,7 +117,8 @@ The owner approved the analysis (`011-analyze.md`, findings C1 to C9 and S1 to S
 - S6: arguments have a size and depth budget, and a saved result is bound to its project and session. Applied in
   FR-069.
 - S7: an inconsistent registry, schema or body refuses startup. Applied in FR-070.
-- S8: the audit has a byte budget and rotates. Applied in FR-071 and SC-011.
+- S8: the audit has a byte budget and rotates. Applied in FR-071 and SC-011. Superseded (ADR-0026): there is
+  no byte budget. The audit rotates by day and at `audit.rotate_bytes`, and prunes by `audit.retention_days`.
 
 Cross-spec ledger items applied in the same pass:
 
@@ -155,12 +157,14 @@ open. This pass closes those findings and five smaller ones:
 - S4: the parser returns plain JSON values, and the body's model is built from the canonical bytes. A probe
   shows the frozen form fails both checks (research R4). Applied in FR-067.
 - S2: the file is opened without blocking, its type checked, then switched to blocking reads (research R18).
+  Superseded by ADR-0026; see FR-065: the type is checked by `stat` before the open.
 - C2: each failure row lists the kinds of call it's reached on, and FR-033 matches the outbound cache row.
   Applied in FR-021, FR-033, FR-061 and SC-007.
 - S5: the torn-tail check reads the file under a lock, so it works across processes and restarts. Applied in
-  FR-068.
+  FR-068. Superseded (ADR-0026): the audit has no lock wait.
 - S3: an unknown tool name is digested, and the secret test seeds only sources the chain emits from. Applied in
-  FR-043, FR-066 and SC-009.
+  FR-043, FR-066 and SC-009. Superseded by ADR-0026; see FR-066: an unknown name is recorded as
+  `unknown_tool: true`, with no name and no hash, and there is no seeded-secret test.
 - C9: the host timeouts are 60 s, and the hit and miss difference is stated. Applied in FR-011, FR-050 and
   SC-005.
 
@@ -171,6 +175,7 @@ A third re-verify (`727103d1`) found two more gaps and one partial fix, closed i
 - S4: the body's model comes from the whole object, and the digest from the object less the idempotency key.
   Applied in FR-067.
 - S3: the secret test also seeds the sources around the metadata the allowlists copy. Applied in FR-066.
+  Superseded by ADR-0026; see FR-066: there is no seeded-secret test.
 
 ### Session 2026-11-28 (verify fix pass)
 
@@ -188,6 +193,8 @@ closes them:
 - C8: the raw arguments reach the validation step alone. Applied in FR-024.
 - C9: the threshold is 30 s, measured from the body's start. Applied in FR-011.
 - S2: the open walks from the root's folder, and the body reads through the chain's handle. Applied in FR-065.
+  Superseded by ADR-0026 in part; see FR-065: the path resolves inside a root and is a regular file, with no
+  walk from the root's folder.
 - S3: provider fields come from the registered manifest, and the digest's limit is stated. Applied in FR-066.
 - S4: the chain owns the one strict parser. Applied in FR-067.
 - S5: concurrent and partial appends. Applied in FR-068.
@@ -629,11 +636,10 @@ their calls, and compare the envelopes.
   the duration, the job id and the provenance stamp. The job id is on the entry of a `pending` start and on the
   entry that finalising the job writes (FR-062), and on no other entry. The reason code is the refusal's first
   finding code. The free-text reason MUST NOT be written. A dispatch refusal (FR-064) has no access or class. For an
-  unknown tool name, the entry and the stamp MUST NOT copy the name the caller sent: they carry the sha256 of its
-  UTF-8 bytes in its place. The telemetry record leaves the tool out, because it carries no digests (FR-066). (Source: owner, 2026-11-28, clarify; ADR-0003;
+  unknown tool name, the entry and the stamp MUST NOT copy the name the caller sent: they carry `unknown_tool: true`
+  in its place, with no name and no hash (FR-066). The telemetry record leaves the tool out (FR-066). (Source: owner, 2026-11-28, clarify; ADR-0003;
   analyze S3.)
-- **FR-044**: An entry MUST NOT hold argument values, file contents, secrets or home-directory paths outside the
-  project. (Source: constitution X.)
+- **FR-044**: An entry MUST NOT hold argument values or file contents. (Source: constitution X; ADR-0026.)
 - **FR-045**: The audit MUST be disposable machine data, kept as log files in the logs zone of `.benchhand/`. A
   call with no project MUST write its entry to `logs/audit/` under the user state directory:
   `BENCHHAND_STATE_DIR` when set, or else the platform's user state folder for `benchhand`. That folder is
@@ -647,7 +653,7 @@ their calls, and compare the envelopes.
 - **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023
   §5.)
 - **FR-047**: The audit MUST NOT grow without bound. Old audit files MUST be removed by an age limit, default 30
-  days (registry entry `audit.retention_days`; ceiling 480), and the byte budget of FR-071 MUST hold. Spec 009 owns that file.
+  days (registry entry `audit.retention_days`; ceiling 480), and the daily files and size rotation of FR-071 MUST hold. Spec 009 owns that file.
   (Source: assumption, following spec 004, FR-009; lead, 2026-11-28; analyze S8.)
 
 **The provenance step**
@@ -659,7 +665,8 @@ their calls, and compare the envelopes.
   clarify; constitution V.)
 - **FR-049**: A stamp MUST hold:
   - the tool name, the benchhand version and the versions of the tool's input and payload contracts. For an
-    unknown tool name (FR-064), the stamp carries the name's sha256 and no contract versions;
+    unknown tool name (FR-064), the stamp carries `unknown_tool: true`, with no name, no hash and no contract
+    versions;
   - the arguments digest: the sha256 of the validated arguments in RFC 8785 canonical JSON, leaving out the
     descriptor's idempotency key field, so that a retry under the same key gives the same digest. A call that
     validation refused has no arguments digest;
@@ -770,8 +777,14 @@ their calls, and compare the envelopes.
   - refuse a `FinishedJob` whose tool name or arguments digest differ from the ones it holds, with status `error`
     and `chain.job.mismatch`;
   - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the
-    tool's result, gives status `error` with `chain.job.output_invalid`;
-  - run the outbound steps and commit once, with the held context and descriptor;
+    tool's result, gives status `error` with `chain.job.output_invalid`. Output whose arrays and objects nest
+    deeper than 64 levels, the outermost counting as one, is refused the same way, before the envelope is built:
+    a fixed cap, so the outbound pass can't exhaust the stack (lead decision on bhn-zjg6, 2026-12-08);
+  - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
+    message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29);
+  - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut:
+    the kept bytes stay whole, and the `jobs.result` call that sends them is cut (lead decision on bhn-zjg6,
+    2026-11-29);
   - return the envelope as RFC 8785 canonical JSON, so that spec 004's result digest is the sha256 of the bytes;
   - on a second call for the same job, return the first call's bytes and run no step again;
   - never raise: a failure inside gives the outcome of FR-061.
@@ -844,45 +857,17 @@ their calls, and compare the envelopes.
   The edge code sets the surface in the call context. A client never sets it. A process that runs as the user
   can still run the command line itself, so this guides the agent and proves no human presence (ADR-0003).
   (Source: constitution I; ADR-0003; analyze S1; ledger 009-M7.)
-- **FR-065**: A file that a tool or a provider report names MUST be opened only inside an allowed root, and only
-  when it is a regular file. The allowed roots are the project folder for a call with a project, and the named
-  roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain:
-  1. resolves the path, links followed, and checks that the result lies inside a root;
-  2. opens that resolved path one part at a time, starting from the root's open folder, and refuses a link at
-     any part, so that a link put in place after step 1 can't move the open outside the root;
-  3. checks that the opened file is a regular file.
+- **FR-065**: A file that a tool or a provider report names MUST resolve inside an allowed root and be a regular file. The allowed roots are the project folder for a call with a project, and the named roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain:
+  1. resolves the path and checks that the result lies inside a root;
+  2. checks that the resolved path is a regular file, by `stat`, before it opens the file for reading. An open of a FIFO would block, so the check MUST NOT wait for the opened descriptor.
 
-  A body MUST read a reported input only through the file handle that the step interface returns for it, and the
-  stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that
-  root's name and a path relative to it. A path outside every root, a link out of them, a part that became a
-  link, or a file that isn't regular MUST give a finding `chain.provenance.input_outside_roots` that names the
-  path as given. It MUST NOT produce a digest or an outside path.
-
-  The walk guards against a link put in place after step 1. It doesn't guard against someone who moves a folder
-  that the walk already holds open, out of the root, while the walk runs: the walk pins each folder's identity,
-  not its ancestry. Whoever can do that already has the user's own write access, so the limit stands under the
-  single-user model. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review;
-  CWE-22, CWE-59 and CWE-367.)
+  A body MUST read a reported input only through the file handle that the step interface returns for it, and the stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that root's name and a path relative to it. A path outside every root, or a file that isn't regular, MUST give a finding `chain.provenance.input_outside_roots` that names the path as given. It MUST NOT produce a digest or an outside path. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review; ADR-0026.)
 - **FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value:
   - the audit entry: the fields of FR-043, codes and digests only, and no free text;
-  - the stamp: the fields of FR-049. A provider's name and version come from the manifest that spec 010's host
-    registered, never from the provider's own reply, and its code digest must match the sha256 pattern. Each
-    path is the contained relative path of FR-065. A value that fails its contract pattern or length is left out
-    with the warning `chain.provenance.field_invalid`;
-  - telemetry: the tool name, access, class, status, finding codes, duration and `cached`, and no paths or
-    digests.
+  - the stamp: the fields of FR-049. A provider's name and version come from the manifest that spec 010's host registered, never from the provider's own reply, and its code digest must match the sha256 pattern. Each path is the contained relative path of FR-065. A value that fails its contract pattern or length is left out with the warning `chain.provenance.field_invalid`;
+  - telemetry: the tool name, access, class, status, finding codes, duration and `cached`, and no paths or digests.
 
-  Arguments MUST be digested, never copied. The arguments digest is a plain sha256, so that the audit, the stamp
-  and spec 004's journal agree (ledger 004-Q5). It doesn't hide an argument value that someone could guess. So no
-  tool input contract MAY carry a credential: credentials reach providers from the environment. An acceptance
-  case MUST seed a secret in sources whose values the chain does handle, each value valid where it's sent:
-  an argument value that its input contract accepts, an unknown tool name that matches the tool-name pattern, a
-  refusal's message and reason, and the content of an input file the body reads. The secret MUST appear in none
-  of the three outputs. The metadata the allowlists emit is copied as it is: a contained relative path, a named
-  root's name, and a registered provider's name and version. So the case MUST also seed a valid secret in the
-  sources around that metadata: the absolute folder above the project and above a named root, and a provider
-  manifest field that isn't on the allowlist. That secret MUST appear in none of the three outputs, while the
-  emitted metadata appears unchanged. (Source: constitution X; analyze S3; CWE-532.)
+  An unknown tool name MUST be recorded as `unknown_tool: true`, with no name and no hash. Arguments MUST be digested, never copied. The arguments digest is a plain sha256, so that the audit, the stamp and spec 004's journal agree (ledger 004-Q5). No tool input contract MAY carry a credential: credentials reach providers from the environment. The chain scans, masks and replaces no value. (Source: constitution X; analyze S3; ADR-0026, cut 11.)
 - **FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no
   duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The chain MUST provide
   the one strict parser, and every edge MUST use it to parse a request's arguments once. The parser returns
@@ -896,34 +881,21 @@ their calls, and compare the envelopes.
   A call with an idempotency key MUST give the body that key. A value
   outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input
   contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)
-- **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history that isn't
-  tamper-evident. Its folder MUST be private to the user (mode 0700, files 0600 on POSIX). Each entry MUST be
-  one line of JSON written by the generated model, with control characters escaped. An append that fails or
-  writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave
-  whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own
-  memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append
-  MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The
-  check and the append MUST happen under one exclusive lock on the file, held for that one write. Retention and deletion are deliberate gaps. (Source:
-  owner, 2026-11-28, analyze S5; ADR-0003.)
+- **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history. Each entry MUST be one line of JSON, one per call, written by the generated model, with control characters escaped. An append that fails or writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The check and the append MUST happen under one exclusive lock on the file, held for that one write. The step MUST take that lock without waiting: when another process holds it, the step MUST write no entry and add `chain.audit.not_written`, so the best-effort audit never stalls the tool. There is no lock wait setting (`audit.lock_wait_ms` is retired, ADR-0026). (Source: owner, 2026-11-28, analyze S5; ADR-0003; ADR-0026.)
 - **FR-069**: The chain MUST refuse arguments over its byte bound, default 1 MiB (registry entry `chain.max_arguments_bytes`; ceiling 16 MiB), or nested
   deeper than its depth bound, default 64 levels (registry entry `chain.max_arguments_depth`; ceiling 256), before validation,
   with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008
   the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session from the call
   context, so that spec 008 can refuse a handle from another project or session. Spec 008 owns the handle's
-  scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
+  scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. Every layer follows plain precedence within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024, amendment). Research R21 lists the entries.
 - **FR-070**: Loading the registry MUST refuse to start the chain when:
   - `registry.json` fails its contract;
-  - a bundled schema is missing, lies outside the installed package, or holds a `$ref` that isn't local;
+  - a bundled schema is missing;
   - a bundled schema's `$id` or version differs from its registry entry;
   - a body is bound to no entry, or an entry has no body.
 
-  A smoke test MUST install the built packages into a clean environment and load the registry there. (Source:
-  analyze S7; CWE-345.)
-- **FR-071**: The audit MUST hold a byte budget, default 64 MiB (registry entry `audit.budget_bytes`; ceiling 1 GiB), with files rotated
-  at default 8 MiB (registry entry `audit.rotate_bytes`; ceiling 128 MiB and at most the budget) or at the UTC
-  day, whichever comes first. The oldest files MUST be removed at chain start and at each rotation. When the
-  budget can't be met, the step MUST stop writing and add `chain.audit.not_written`, and the tool's outcome MUST
-  stay. (Source: analyze S8; CWE-400.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
+  A `contracts-check` test MUST prove that each bundled schema has no external `$ref`. A smoke test MUST install the built packages into a clean environment and load the registry there. (Source: analyze S7; ADR-0026.)
+- **FR-071**: The audit MUST rotate by UTC day and at its size limit, default 8 MiB (registry entry `audit.rotate_bytes`; ceiling 128 MiB), whichever comes first. It MUST prune files older than the retention, default 30 days (registry entry `audit.retention_days`; ceiling 480), at chain start and at each rotation. A write or prune that fails MUST add `chain.audit.not_written`, and the tool's outcome MUST stay. There is no byte budget (ADR-0024, amendment). (Source: analyze S8; ADR-0026.) Research R21 lists the entries.
 
 ### Key Entities
 
@@ -973,11 +945,9 @@ their calls, and compare the envelopes.
   provenance failure after a successful write keeps status `ok`.
 - **SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of
   validation, stage check, audit or provenance code of their own.
-- **SC-009**: A secret seeded in a valid argument value, an unknown tool name, a refusal's message and reason,
-  and an input file's content appears in 0 audit lines, 0 stamps and 0 telemetry records.
-- **SC-010**: 0 files outside the allowed roots are hashed or named in a stamp, including through links.
-- **SC-011**: In a long-lived run that writes more than the audit byte budget, the audit folder stays under it,
-  and 100% of tool outcomes are unchanged.
+- **SC-009**: Removed (ADR-0026).
+- **SC-010**: Removed (ADR-0026).
+- **SC-011**: In a long-lived run, audit files older than the retention are pruned, and 100% of tool outcomes are unchanged.
 - **SC-012**: In the cut-seam test, 100% of oversized results validate, fit under spec 008's bound after the
   chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`. A handle
   whose save failed answers `envelope.handle_not_saved`, and one dropped at the session limits answers
@@ -1002,8 +972,8 @@ their calls, and compare the envelopes.
   envelope's artifacts and by the sealed manifest that holds it.
 - **The arguments digest.** RFC 8785 is the canonical JSON that the design plan already makes normative for the
   CEL profile manifest, so the stamp uses the same.
-- **The budgets.** The 1 MiB and 64-level argument budget and the 64 MiB audit budget are estimates. The phase
-  review checks them against the record-copy run.
+- **The budgets.** The 1 MiB and 64-level argument budget is an estimate. The phase
+  review checks it against the record-copy run. *Superseded by ADR-0026: the earlier 64 MiB audit budget is gone; the audit rotates by day and by `audit.rotate_bytes` only.*
 - **No human-only guarantee.** The admin refusal of FR-064 guides the agent. An agent that can run commands as
   the user can run the command line too, and only an OS or harness control could stop that (ADR-0003).
 

@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json",
+  "title": "benchhand recheck.verify verdict, provisional",
+  "description": "Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "required",
+    "status",
+    "changed_inputs",
+    "changed_inputs_omitted",
+    "findings"
+  ],
+  "properties": {
+    "mode": {
+      "$ref": "#/$defs/RecheckMode"
+    },
+    "required": {
+      "description": "A recheck is due at the judged tree",
+      "type": "boolean"
+    },
+    "status": {
+      "$ref": "#/$defs/RecheckStatus"
+    },
+    "changed_inputs": {
+      "description": "The record files changed since the stamp, sorted by path, at most RECHECK_MAX_CHANGED_INPUTS",
+      "type": "array",
+      "items": {
+        "$ref": "../record/common.schema.json#/$defs/project_path"
+      }
+    },
+    "changed_inputs_omitted": {
+      "description": "How many changed paths changed_inputs leaves out",
+      "type": "integer",
+      "minimum": 0
+    },
+    "findings": {
+      "description": "In spec 008's order",
+      "type": "array",
+      "items": {
+        "$ref": "../common/finding.schema.json"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "not_required"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "required": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "pass"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "required": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "fail"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "findings": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "mode": "staged",
+      "required": true,
+      "status": "pass",
+      "changed_inputs": [],
+      "changed_inputs_omitted": 0,
+      "findings": []
+    },
+    {
+      "mode": "committed",
+      "required": false,
+      "status": "not_required",
+      "changed_inputs": [],
+      "changed_inputs_omitted": 0,
+      "findings": []
+    },
+    {
+      "mode": "staged",
+      "required": true,
+      "status": "fail",
+      "changed_inputs": [
+        "design/parts/TST-0001/part.yaml",
+        "design/requirements.yaml"
+      ],
+      "changed_inputs_omitted": 0,
+      "findings": [
+        {
+          "code": "recheck.stamp_stale",
+          "severity": "error",
+          "path": ".benchhand/recheck.json",
+          "message": "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
+          "action": "Run the recheck again, then stamp it with recheck.stamp"
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "RecheckMode": {
+      "description": "staged judges the index, against the baseline of HEAD; committed judges HEAD, against the baseline of its first parent",
+      "enum": [
+        "staged",
+        "committed"
+      ]
+    },
+    "RecheckStatus": {
+      "enum": [
+        "pass",
+        "not_required",
+        "fail"
+      ]
+    },
+    "RecheckVerifyArguments": {
+      "description": "The arguments of recheck.verify (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "committed": {
+          "description": "Judge the HEAD commit rather than the staged record",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "examples": [
+        {},
+        {
+          "committed": true
+        }
+      ]
+    }
+  }
+}

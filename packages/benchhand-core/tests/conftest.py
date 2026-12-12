@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.jobs import JobService
-from job_support import running, wait_until
+from job_support import STARTUP_SECONDS, running, wait_until
 
 
 class Pids:
@@ -24,8 +24,8 @@ class Pids:
         self.root = root
         self.known: list[int] = []
 
-    def family(self, path: Path, timeout: float = 10.0) -> tuple[int, int]:
-        assert wait_until(path.exists, timeout), "the job did not start"
+    def family(self, path: Path, timeout: float = STARTUP_SECONDS) -> tuple[int, int]:
+        assert wait_until(path.exists, timeout), f"the job did not write its pids to {path} within {timeout}s"
         child, grandchild = (int(pid) for pid in path.read_text().split())
         self.known += [child, grandchild]
         return child, grandchild

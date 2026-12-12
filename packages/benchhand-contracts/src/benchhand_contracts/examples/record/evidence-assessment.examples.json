@@ -46,7 +46,7 @@
             "status": "formed",
             "evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "inventory": {
-              "hw/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+              "design/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
             }
           }
         }
@@ -97,7 +97,7 @@
               "status": "formed",
               "evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
               "inventory": {
-                "hw/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                "design/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
               }
             }
           }
@@ -148,7 +148,7 @@
               "status": "formed",
               "evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
               "inventory": {
-                "hw/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                "design/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
               }
             },
             "x-conformance-unknown": true
@@ -200,7 +200,7 @@
               "status": "formed",
               "evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
               "inventory": {
-                "hw/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                "design/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
               }
             }
           }

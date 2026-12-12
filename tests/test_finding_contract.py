@@ -6,7 +6,9 @@
 its subject, never both a file and an argument (FR-043, FR-044, FR-047), with an optional 1-based line and
 column (FR-007), and the marks synthetic and after_cut, which are only ever true (FR-036, FR-039). A project
 path has no drive letter (1.1.1). A finding about a measured quantity can carry the measured value and its limit
-as spec 005's Common.Quantity.quantity (1.2.0, B8, FR-012)."""
+as spec 005's Common.Quantity.quantity (1.2.0, B8, FR-012). A line and its column can sit beside host_path as
+well as beside path, so a finding about the user's benchhand.toml points at its line (1.3.0, spec 009 FR-063).
+The published schema, the checked Pydantic ``Finding`` and the generated Ajv validator agree on every case."""
 
 from __future__ import annotations
 
@@ -42,6 +44,7 @@ SUBJECT_FINDING = {
     "subject": "user.toml",
     "message": "no",
 }
+HOST_FINDING = SUBJECT_FINDING | {"host_path": "~/.config/benchhand/user.toml"}
 QUANTITY_FINDING = FILE_FINDING | {
     "subject": "LMP-0001",
     "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
@@ -55,7 +58,9 @@ VALID: dict[str, dict[str, Any]] = {
     "an argument at the root of the arguments": ARGUMENT_FINDING | {"argument": {**ARGUMENT, "pointer": ""}},
     "an argument finding that also names a subject": ARGUMENT_FINDING | {"subject": "LMP-0001"},
     "neither path nor argument, with a subject": SUBJECT_FINDING,
-    "a host_path finding with a subject": SUBJECT_FINDING | {"host_path": "~/.config/benchhand/user.toml"},
+    "a host_path finding with a subject": HOST_FINDING,
+    "a line beside host_path": HOST_FINDING | {"line": 2},
+    "a line and column beside host_path": HOST_FINDING | {"line": 2, "column": 4},
     "line and column on a file": FILE_FINDING | {"pointer": "/name", "line": 1, "column": 1},
     "synthetic true": FILE_FINDING | {"synthetic": True},
     "after_cut true": SUBJECT_FINDING | {"after_cut": True},
@@ -75,10 +80,14 @@ INVALID: dict[str, dict[str, Any]] = {
     | {"host_path": "~/x.toml"},
     "host_path with path": FILE_FINDING | {"host_path": "~/x.toml"},
     "line 0": FILE_FINDING | {"line": 0},
-    "line without path": SUBJECT_FINDING | {"line": 3},
+    "line without path or host_path": SUBJECT_FINDING | {"line": 3},
+    "line beside argument alone": ARGUMENT_FINDING | {"line": 3},
     "column without line": FILE_FINDING | {"column": 2},
+    "column beside host_path without line": HOST_FINDING | {"column": 2},
     "column 0": FILE_FINDING | {"line": 1, "column": 0},
     "pointer without path": ARGUMENT_FINDING | {"pointer": "/PN"},
+    "pointer beside host_path": HOST_FINDING | {"pointer": "/jobs"},
+    "line 0 beside host_path": HOST_FINDING | {"line": 0},
     "synthetic false": FILE_FINDING | {"synthetic": False},
     "after_cut false": FILE_FINDING | {"after_cut": False},
     "an argument without schema_path": ARGUMENT_FINDING | {"argument": {"pointer": "/PN"}},
@@ -89,6 +98,8 @@ INVALID: dict[str, dict[str, Any]] = {
     "a path with a .. segment": FILE_FINDING | {"path": "hw/../x.yaml"},
     "an absolute path": FILE_FINDING | {"path": "/hw/x.yaml"},
     "an explicit null optional field": FILE_FINDING | {"subject": None},
+    "a null host_path with a line": SUBJECT_FINDING | {"host_path": None, "line": 2},
+    "a null line with a column": FILE_FINDING | {"line": None, "column": 4},
     "a Windows drive path": FILE_FINDING | {"path": "C:/hw/x.yaml"},
     "a drive-relative path": FILE_FINDING | {"path": "c:hw/x.yaml"},
     "a measured quantity in a unit outside the fixed list": QUANTITY_FINDING
@@ -160,7 +171,7 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "1.2.0"
+    assert schema["x-version"] == "1.3.0"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []

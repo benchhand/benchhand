@@ -22,17 +22,21 @@ from benchhand_contracts.quantity import UnitEntry, canonical_unit, unit_entry
 __all__ = [
     "ABSOLUTE_TOLERANCE",
     "RELATIVE_TOLERANCE",
+    "REVERSED_INTERVAL",
     "UNIT_INCOMPARABLE",
     "UNIT_OVERFLOW",
     "Ordering",
     "Unknown",
     "compare",
+    "equal",
+    "reversed_interval",
     "to_canonical",
 ]
 
 UNIT_INCOMPARABLE = "record.unit_incomparable"
 UNIT_OVERFLOW = "record.unit_overflow"
-
+# The code of a reversed interval: the one `record.rules.assembly_steps` gives a hold interval (spec 005 FR-049).
+REVERSED_INTERVAL = "intent.schema"
 # The equality tolerance of FR-056 and SC-011: |a - b| <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * max(|a|, |b|).
 # It decides equality only: between two values, and between the matching ends of two intervals.
 ABSOLUTE_TOLERANCE = 1e-12
@@ -57,10 +61,32 @@ class Unknown:
     message: str
 
 
-def to_canonical(quantity: Quantity | Quantity4) -> Quantity | Quantity4 | Unknown:
+def reversed_interval(where: str, lower: float, upper: float) -> Unknown | None:
+    """UNKNOWN with `intent.schema` when `lower` is above `upper`, else None. The schema states `lower <= upper` but
+    doesn't enforce it, so every reader of an interval asks here before it reads the bounds as a fact. Equal bounds
+    are an interval. The message names `where` and quotes no bound or unit."""
+    if lower > upper:
+        return Unknown(
+            REVERSED_INTERVAL, f"{where} must not be a reversed interval: its lower bound is above its upper"
+        )
+    return None
+
+
+def _reversed(quantity: Quantity | Quantity4, where: str) -> Unknown | None:
+    if isinstance(quantity, Quantity4):
+        return reversed_interval(where, quantity.lower, quantity.upper)
+    return None
+
+
+def to_canonical(
+    quantity: Quantity | Quantity4, *, where: str = "the interval"
+) -> Quantity | Quantity4 | Unknown:
     """`quantity` in the canonical unit of its dimension, as a new quantity of the same form: `value * factor +
-    offset`, or both ends of an interval, in order. A result that is not a finite number gives UNKNOWN with
+    offset`, or both ends of an interval, in order. A reversed interval gives UNKNOWN with `intent.schema`, naming
+    `where`, before anything is converted. A result that is not a finite number gives UNKNOWN with
     `record.unit_overflow`. The function never changes `quantity`."""
+    if (refused := _reversed(quantity, where)) is not None:
+        return refused
     entry = _entry(quantity)
     units = Units(canonical_unit(entry.dimension))
     if isinstance(quantity, Quantity4):
@@ -83,8 +109,13 @@ def compare(a: Quantity | Quantity4, b: Quantity | Quantity4) -> Ordering | Unkn
     ends are equal within that tolerance. Otherwise an interval is less or greater only when the canonical bounds are
     strictly disjoint: touching (bounds exactly equal) or overlapping intervals, and a value inside an interval or on
     one of its ends, overlap. A value and an interval are never equal. Different dimensions give UNKNOWN with
-    `record.unit_incomparable`, and a conversion that is not finite gives UNKNOWN with `record.unit_overflow`.
+    `record.unit_incomparable`, and a conversion that is not finite gives UNKNOWN with `record.unit_overflow`. A
+    reversed interval gives UNKNOWN with `intent.schema`, naming the operand (the first quantity, else the second):
+    it is never ordered.
     """
+    for quantity, where in ((a, "the first quantity"), (b, "the second quantity")):
+        if (refused := _reversed(quantity, where)) is not None:
+            return refused
     dimension_a = _entry(a).dimension
     dimension_b = _entry(b).dimension
     if dimension_a != dimension_b:
@@ -115,21 +146,22 @@ def _bounds(quantity: Quantity | Quantity4) -> tuple[float, float]:
     return quantity.value, quantity.value
 
 
-def _equal(a: float, b: float) -> bool:
+def equal(a: float, b: float) -> bool:
+    """Whether two canonical numbers are equal within the tolerance above."""
     return abs(a - b) <= ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * max(abs(a), abs(b))
 
 
 def _order(a: Quantity | Quantity4, b: Quantity | Quantity4) -> Ordering:
     if isinstance(a, Quantity) and isinstance(b, Quantity):
-        if _equal(a.value, b.value):
+        if equal(a.value, b.value):
             return Ordering.equal
         return Ordering.less if a.value < b.value else Ordering.greater
     (lower_a, upper_a), (lower_b, upper_b) = _bounds(a), _bounds(b)
     if (
         isinstance(a, Quantity4)
         and isinstance(b, Quantity4)
-        and _equal(lower_a, lower_b)
-        and _equal(upper_a, upper_b)
+        and equal(lower_a, lower_b)
+        and equal(upper_a, upper_b)
     ):
         return Ordering.equal
     if upper_a < lower_b:

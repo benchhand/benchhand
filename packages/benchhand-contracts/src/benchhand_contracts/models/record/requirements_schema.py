@@ -30,7 +30,7 @@ class Resolution(ContractModel):
     source: common_schema.Source
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -43,7 +43,7 @@ class Resolution1(ContractModel):
     source: common_schema.Source | None = None
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -163,7 +163,7 @@ class Assumption(ContractModel):
     status: Status
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -241,7 +241,7 @@ class Requirement(ContractModel):
     """
 
 
-class BenchhandRequirementsRecordHwRequirementsYaml(ContractModel):
+class BenchhandRequirementsRecordDesignRequirementsYaml(ContractModel):
     """
     Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty.
     """

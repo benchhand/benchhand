@@ -18,12 +18,14 @@ from importlib.resources import files
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.product_schema import FlowDefinition
 from pydantic import ValidationError
 
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import CONTRACT, NOT_YAML
-from benchhand_core.flow.limits import DEFAULT_LIMITS, file_bound
+from benchhand_core.flow.limits import file_bound
 from benchhand_core.flow.loader import FLOW_FILE, FLOW_SCHEMA
+from benchhand_core.flow.migration import HYBRID
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info
@@ -31,7 +33,7 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.store import RecordRead
 
 StageOutputs = Mapping[str, Stage]
-"""Each record document, named relative to hw/ as `FlowStage.outputs` names it (a directory ends in /), to the
+"""Each record document, named relative to design/ as `FlowStage.outputs` names it (a directory ends in /), to the
 stage that produces it."""
 
 STAGES = list(Stage)
@@ -61,24 +63,50 @@ class FlowUnreadableError(Exception):
         return error(self.code, FLOW_FILE, "the packaged flow does not read")
 
 
-def _packaged_flow_bytes() -> bytes:
-    return (files("benchhand_core.flow") / "data" / FLOW_FILE).read_bytes()
+def _packaged_flow_bytes(name: str = FLOW_FILE) -> bytes:
+    return (files("benchhand_core.flow") / "data" / name).read_bytes()
+
+
+# The packaged file of each known flow profile, by its product.yaml pin: None, no pin, runs the legacy flow.yaml, and
+# hybrid revision 1 runs data/hybrid.yaml.
+_PROFILE_FILES: Mapping[tuple[str, int] | None, str] = {
+    None: FLOW_FILE,
+    (HYBRID.id, HYBRID.revision): "hybrid.yaml",
+}
+
+
+def known_profile(pin: FlowDefinition | None) -> bool:
+    """Whether `pin`, a product.yaml flow profile pin or None for none, names a packaged flow (`shipped_flow`)."""
+    return _profile_key(pin) in _PROFILE_FILES
+
+
+def _profile_key(pin: FlowDefinition | None) -> tuple[str, int] | None:
+    return None if pin is None else (pin.id, pin.revision)
 
 
 def shipped_stage_outputs() -> StageOutputs:
-    """The stage-output map of the shipped flow, `flow/data/flow.yaml`.
+    """The stage-output map of the shipped legacy flow (`shipped_flow`)."""
+    return stage_outputs(shipped_flow())
 
-    The shipped file is parsed and checked against the published flow schema, then built into the generated
+
+def shipped_flow(pin: FlowDefinition | None = None) -> Flow:
+    """The packaged flow of the known profile `pin`: `flow/data/flow.yaml` for None, the legacy flow, and
+    `flow/data/hybrid.yaml` for hybrid revision 1. ValueError for any other pin (`known_profile`).
+
+    The packaged file is parsed and checked against the published flow schema, then built into the generated
     flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002
     (`bhn-fl87`, `bhn-6dy`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
     isn't YAML (`flow.load.not_yaml`), uses an alias to a collection or nests too deep (the loader's
     `flow.load.alias_not_allowed` or `flow.load.limit_exceeded`), or breaks the schema or the model (`flow.load.contract`)."""
+    name = _PROFILE_FILES.get(_profile_key(pin))
+    if name is None:
+        raise ValueError("no packaged flow for this profile pin")
     # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
     try:
-        raw = _packaged_flow_bytes()
+        raw = _packaged_flow_bytes(name)
     except OSError as failure:
         raise FlowUnreadableError(CONTRACT) from failure
-    over = file_bound(FLOW_FILE, raw, DEFAULT_LIMITS)
+    over = file_bound(name, raw)
     if over is not None:  # the loader's bounds: an alias to a collection (maybe a cycle), or nesting too deep
         raise FlowUnreadableError(over.code)
     try:
@@ -92,7 +120,7 @@ def shipped_stage_outputs() -> StageOutputs:
     if not isinstance(data, dict) or violations(FLOW_SCHEMA, data):
         raise FlowUnreadableError(CONTRACT)
     try:
-        return stage_outputs(Flow.model_validate(data))
+        return Flow.model_validate(data)
     except ValidationError as failure:
         raise FlowUnreadableError(CONTRACT) from failure
 
@@ -103,7 +131,7 @@ def _reached(stage: Stage, producer: Stage) -> bool:
 
 def _producer(path: str, outputs: StageOutputs) -> Stage | None:
     """The stage that produces `path`, or None when the map doesn't name it."""
-    name = path.removeprefix(f"{documents.HW}/")
+    name = path.removeprefix(f"{documents.DESIGN}/")
     return outputs.get(name, outputs.get(f"{name}/"))
 
 

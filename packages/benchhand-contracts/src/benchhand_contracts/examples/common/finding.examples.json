@@ -7,7 +7,7 @@
         {
           "code": "record.version_unsupported",
           "severity": "error",
-          "path": "hw/product.yaml",
+          "path": "design/product.yaml",
           "pointer": "/record_version",
           "message": "record_version 2 is not supported; this release reads record_version 3",
           "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -15,9 +15,9 @@
         {
           "code": "bom.unknown_part",
           "severity": "error",
-          "path": "hw/bom.csv",
+          "path": "design/bom.csv",
           "pointer": "/3/PN",
-          "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+          "message": "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
           "subject": "LMP-0099"
         },
         {
@@ -39,18 +39,27 @@
           "subject": "user.toml"
         },
         {
+          "code": "settings.invalid_value",
+          "severity": "error",
+          "host_path": "~/.config/benchhand/benchhand.toml",
+          "line": 2,
+          "column": 1,
+          "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+          "subject": "benchhand.toml"
+        },
+        {
           "code": "record.unreadable",
           "severity": "error",
-          "path": "hw/parts/LMP-0001/part.yaml",
+          "path": "design/parts/LMP-0001/part.yaml",
           "line": 4,
           "column": 7,
-          "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+          "message": "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
           "subject": "LMP-0001"
         },
         {
           "code": "manufacturing.wall_too_thin",
           "severity": "error",
-          "path": "hw/parts/LMP-0001/part.yaml",
+          "path": "design/parts/LMP-0001/part.yaml",
           "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
           "subject": "LMP-0001",
           "measured": {
@@ -70,7 +79,7 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
-            "path": "hw/product.yaml",
+            "path": "design/product.yaml",
             "pointer": "/record_version",
             "message": "record_version 2 is not supported; this release reads record_version 3",
             "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -83,7 +92,7 @@
           "instance": {
             "code": "record.version_unsupported",
             "severity": "error",
-            "path": "hw/product.yaml",
+            "path": "design/product.yaml",
             "pointer": "/record_version",
             "message": "record_version 2 is not supported; this release reads record_version 3",
             "action": "Use the benchhand release that wrote this record; nothing was changed.",
@@ -97,7 +106,7 @@
           "instance": {
             "code": 12345,
             "severity": "error",
-            "path": "hw/product.yaml",
+            "path": "design/product.yaml",
             "pointer": "/record_version",
             "message": "record_version 2 is not supported; this release reads record_version 3",
             "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -109,9 +118,9 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
-            "path": "hw/bom.csv",
+            "path": "design/bom.csv",
             "pointer": "/3/PN",
-            "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+            "message": "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
             "subject": "LMP-0099"
           }
         },
@@ -122,9 +131,9 @@
           "instance": {
             "code": "bom.unknown_part",
             "severity": "error",
-            "path": "hw/bom.csv",
+            "path": "design/bom.csv",
             "pointer": "/3/PN",
-            "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+            "message": "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
             "subject": "LMP-0099",
             "x-conformance-unknown": true
           }
@@ -136,9 +145,9 @@
           "instance": {
             "code": 12345,
             "severity": "error",
-            "path": "hw/bom.csv",
+            "path": "design/bom.csv",
             "pointer": "/3/PN",
-            "message": "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+            "message": "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
             "subject": "LMP-0099"
           }
         },
@@ -232,11 +241,11 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
-            "path": "hw/parts/LMP-0001/part.yaml",
-            "line": 4,
-            "column": 7,
-            "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
-            "subject": "LMP-0001"
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml"
           }
         },
         {
@@ -244,13 +253,13 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "code": "record.unreadable",
+            "code": "settings.invalid_value",
             "severity": "error",
-            "path": "hw/parts/LMP-0001/part.yaml",
-            "line": 4,
-            "column": 7,
-            "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
-            "subject": "LMP-0001",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml",
             "x-conformance-unknown": true
           }
         },
@@ -261,11 +270,11 @@
           "instance": {
             "code": 12345,
             "severity": "error",
-            "path": "hw/parts/LMP-0001/part.yaml",
-            "line": 4,
-            "column": 7,
-            "message": "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
-            "subject": "LMP-0001"
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml"
           }
         },
         {
@@ -274,7 +283,49 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
-            "path": "hw/parts/LMP-0001/part.yaml",
+            "path": "design/parts/LMP-0001/part.yaml",
+            "line": 4,
+            "column": 7,
+            "message": "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+            "subject": "LMP-0001"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "record.unreadable",
+            "severity": "error",
+            "path": "design/parts/LMP-0001/part.yaml",
+            "line": 4,
+            "column": 7,
+            "message": "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+            "subject": "LMP-0001",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "path": "design/parts/LMP-0001/part.yaml",
+            "line": 4,
+            "column": 7,
+            "message": "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+            "subject": "LMP-0001"
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
+            "path": "design/parts/LMP-0001/part.yaml",
             "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
             "subject": "LMP-0001",
             "measured": {
@@ -288,13 +339,13 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
             "code": "manufacturing.wall_too_thin",
             "severity": "error",
-            "path": "hw/parts/LMP-0001/part.yaml",
+            "path": "design/parts/LMP-0001/part.yaml",
             "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
             "subject": "LMP-0001",
             "measured": {
@@ -309,13 +360,13 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/code",
           "instance": {
             "code": 12345,
             "severity": "error",
-            "path": "hw/parts/LMP-0001/part.yaml",
+            "path": "design/parts/LMP-0001/part.yaml",
             "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
             "subject": "LMP-0001",
             "measured": {

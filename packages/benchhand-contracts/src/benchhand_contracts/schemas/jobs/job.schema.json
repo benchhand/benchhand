@@ -2,11 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json",
   "title": "benchhand job",
-  "description": "A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord.",
-  "x-version": "2.0.0",
+  "description": "A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.",
+  "x-version": "4.0.0",
   "oneOf": [
     {
-      "$ref": "#/$defs/JobRecord"
+      "$ref": "#/$defs/JobJournalEntry"
     },
     {
       "$ref": "#/$defs/JobHandle"
@@ -16,30 +16,15 @@
     {
       "jobId": "3f9c1a7b02de",
       "kind": "collision/sweep",
+      "idempotencyKey": "sweep:LMP-0003:7f1c",
+      "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
       "status": "running",
       "progress": {
         "fraction": 0.4,
         "message": "pair 12 of 30"
       },
-      "argv": [
-        "python3",
-        "-m",
-        "sweep",
-        "--version",
-        "LMP-0003"
-      ],
-      "cwd": "/work/lamp",
-      "host": "workstation",
-      "owner": {
-        "pid": 4121,
-        "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213377"
-      },
-      "process": {
-        "pid": 4188,
-        "identity": "6f3a0c1e-9d1b-4a52-8d0e-0b7d2f5f1c11:48213391"
-      },
-      "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-      "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+      "resultPath": null,
+      "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
       "exitCode": null,
       "error": null,
       "createdAt": "2026-03-02T09:14:07Z",
@@ -49,13 +34,15 @@
     {
       "jobId": "3f9c1a7b02de",
       "kind": "collision/sweep",
+      "idempotencyKey": "sweep:LMP-0003:7f1c",
+      "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
       "status": "succeeded",
       "progress": {
         "fraction": 1,
         "message": "30 of 30 pairs"
       },
-      "resultPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.result",
-      "logPath": "/work/lamp/.benchhand/runs/3f9c1a7b02de.log",
+      "resultPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.result.json",
+      "logPath": "/work/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
       "exitCode": 0,
       "error": null,
       "createdAt": "2026-03-02T09:14:07Z",
@@ -65,13 +52,15 @@
     {
       "jobId": "a81e5c0d77b4",
       "kind": "fem/solve",
+      "idempotencyKey": null,
+      "inputsDigest": "f7c8d46e9478f46edf23fc68138057c57acdd386a6c9518f3ed7f99353787194",
       "status": "failed",
       "progress": {
         "fraction": null,
         "message": null
       },
       "resultPath": null,
-      "logPath": "/work/lamp/.benchhand/runs/a81e5c0d77b4.log",
+      "logPath": "/work/lamp/.benchhand/logs/jobs/a81e5c0d77b4.log",
       "exitCode": 3,
       "error": "the job exited with status 3",
       "createdAt": "2026-03-02T09:20:00Z",
@@ -134,7 +123,7 @@
       ]
     },
     "JobSettings": {
-      "description": "The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.",
+      "description": "The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning.",
       "type": "object",
       "properties": {
         "journal_retention_days": {
@@ -155,23 +144,11 @@
           "minimum": 1,
           "default": 8
         },
-        "max_arguments_bytes": {
-          "description": "Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.",
-          "type": "integer",
-          "minimum": 1,
-          "default": 65536
-        },
         "log_max_bytes": {
           "description": "Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.",
           "type": "integer",
           "minimum": 1,
           "default": 16777216
-        },
-        "result_max_bytes": {
-          "description": "Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.",
-          "type": "integer",
-          "minimum": 1,
-          "default": 8388608
         },
         "writer_wait_ms": {
           "description": "Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.",
@@ -298,103 +275,6 @@
       ],
       "additionalProperties": false
     },
-    "JobRecord": {
-      "type": "object",
-      "properties": {
-        "jobId": {
-          "$ref": "#/$defs/JobId"
-        },
-        "kind": {
-          "$ref": "#/$defs/JobKind"
-        },
-        "status": {
-          "$ref": "#/$defs/JobStatus"
-        },
-        "progress": {
-          "$ref": "#/$defs/JobProgress"
-        },
-        "argv": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "host": {
-          "description": "The host the job runs on. A record of another host cannot be checked.",
-          "type": "string"
-        },
-        "owner": {
-          "description": "The process of the job service that started the job. It reaps the job and writes its final status.",
-          "$ref": "#/$defs/ProcessIdentity"
-        },
-        "process": {
-          "description": "The job's supervisor: it starts the command in a process group of its own, ends that group when the command ends or its owner does, and exits with the command's status. Null while queued.",
-          "oneOf": [
-            {
-              "$ref": "#/$defs/ProcessIdentity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "resultPath": {
-          "description": "Where the job is to write its result. Absolute.",
-          "type": "string"
-        },
-        "logPath": {
-          "description": "The job's standard output and error. Absolute.",
-          "type": "string"
-        },
-        "exitCode": {
-          "description": "The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": -255,
-          "maximum": 255
-        },
-        "error": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "createdAt": {
-          "$ref": "#/$defs/UtcTimestamp"
-        },
-        "startedAt": {
-          "$ref": "#/$defs/OptionalUtcTimestamp"
-        },
-        "finishedAt": {
-          "$ref": "#/$defs/OptionalUtcTimestamp"
-        }
-      },
-      "required": [
-        "jobId",
-        "kind",
-        "status",
-        "progress",
-        "argv",
-        "cwd",
-        "host",
-        "owner",
-        "process",
-        "resultPath",
-        "logPath",
-        "exitCode",
-        "error",
-        "createdAt",
-        "startedAt",
-        "finishedAt"
-      ],
-      "additionalProperties": false
-    },
     "JobHandle": {
       "type": "object",
       "properties": {
@@ -405,7 +285,7 @@
           "$ref": "#/$defs/JobKind"
         },
         "idempotencyKey": {
-          "description": "The key the job runs under, or null. Required from 3.0.0.",
+          "description": "The key the job runs under, or null.",
           "oneOf": [
             {
               "$ref": "#/$defs/IdempotencyKey"
@@ -416,7 +296,7 @@
           ]
         },
         "inputsDigest": {
-          "description": "The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.",
+          "description": "The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.",
           "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
         },
         "status": {
@@ -471,6 +351,8 @@
       "required": [
         "jobId",
         "kind",
+        "idempotencyKey",
+        "inputsDigest",
         "status",
         "progress",
         "resultPath",
@@ -542,7 +424,7 @@
           "$ref": "#/$defs/JobFilePath"
         },
         "resultPath": {
-          "description": "The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.",
+          "description": "The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept.",
           "oneOf": [
             {
               "$ref": "#/$defs/JobFilePath"

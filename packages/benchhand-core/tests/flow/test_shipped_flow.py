@@ -20,7 +20,7 @@ import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
 from benchhand_core.flow.definition import LoadedFlow
-from benchhand_core.flow.limits import DEFAULT_LIMITS, file_bound
+from benchhand_core.flow.limits import file_bound
 from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
@@ -278,7 +278,7 @@ def test_the_shipped_profile_names_the_four_rule_lists_beside_it(name: str) -> N
 
 @pytest.mark.parametrize("name", PROFILES)
 def test_the_shipped_profile_is_within_the_bounds(name: str) -> None:
-    assert file_bound(name, _source(name), DEFAULT_LIMITS) is None
+    assert file_bound(name, _source(name)) is None
 
 
 # --- the prototype's graph (FR-002, SC-002) ----------------------------------------------------------------

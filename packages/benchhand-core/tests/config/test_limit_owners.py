@@ -24,17 +24,8 @@ from pathlib import Path
 import pytest
 from benchhand_core.config import REGISTRY, DuplicateLimitError, LimitRegistry, limit_owners, resolve_limits
 
-SPEC_009_NAMES = [
-    "doctor.probe_max_output_bytes",
-    "doctor.probe_timeout_s",
-    "rules.max_lists",
-    "rules.max_walk_depth",
-    "rules.max_walk_entries",
-    "setup.download_max_bytes",
-    "setup.download_timeout_s",
-    "setup.extract_max_bytes",
-    "setup.extract_max_entries",
-]
+RETIRED_TABLES = {"doctor", "setup", "rules"}
+"""Spec 009's tables: their bounds are fixed constants, so no entry has one of these as its table (security cut S24)."""
 
 FRESH = """\
 import json, sys
@@ -65,26 +56,21 @@ def test_a_fresh_process_resolves_the_owners_limits_without_importing_them(tmp_p
 
     out = json.loads(done.stdout)
     assert out["env_before"] is False, "the config API alone must not import the owner"
-    assert [
-        name for name in out["names"] if name.split(".")[0] in {"doctor", "setup", "rules"}
-    ] == SPEC_009_NAMES
+    assert [name for name in out["names"] if name.split(".")[0] in RETIRED_TABLES] == []
 
 
 def test_the_module_registry_loads_the_listed_owners() -> None:
-    assert limit_owners.LIMIT_OWNERS[0] == "benchhand_core.env.limits"
-    assert len(limit_owners.LIMIT_OWNERS) == 8
+    assert limit_owners.LIMIT_OWNERS[0] == "benchhand_core.flow.limits"
+    assert len(limit_owners.LIMIT_OWNERS) == 5
     assert {entry.owner for entry in REGISTRY.entries()} == {
         "001",
-        "002",
-        "003",
         "004",
         "006",
         "007",
-        "009",
         "010",
         "011",
     }
-    assert {entry.name for entry in REGISTRY.entries()} >= set(SPEC_009_NAMES)
+    assert not {entry.name for entry in REGISTRY.entries() if entry.name.split(".")[0] in RETIRED_TABLES}
 
 
 def test_an_owner_that_fails_to_import_fails_every_read() -> None:

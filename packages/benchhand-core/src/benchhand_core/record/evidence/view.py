@@ -55,11 +55,15 @@ class RecordView:
     verification: tuple[JsonMap, ...]
     approved: frozenset[str]
     selection: JsonMap = field(default_factory=dict)
-    # the project's own guideline sets (hw/manufacturing/guidelines/), by file stem order
+    # the project's own guideline sets (design/manufacturing/guidelines/), by file stem order
     guidelines: tuple[JsonMap, ...] = ()
     # capability profile id -> material profile name -> id@revision -> sha256 of every guideline set it
     # resolves through (guidelines.record_digests); empty until `with_guideline_digests`
     guideline_digests: Mapping[str, Mapping[str, Mapping[str, str]]] = field(default_factory=dict)
+    # design-relative path -> the sha256 the reader read for each source artifact the record names, or
+    # fingerprints.ABSENT (fingerprints.with_cited_files); None for a sealed snapshot, whose `source` values are
+    # the sha256 it names
+    cited_files: Mapping[str, str] | None = None
 
     @property
     def use_case(self) -> JsonMap:

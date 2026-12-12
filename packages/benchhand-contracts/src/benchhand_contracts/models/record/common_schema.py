@@ -139,7 +139,7 @@ class Source(ContractModel):
         str | None, Field(pattern="^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")
     ] = None
     """
-    A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+    A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
     """
     sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
     conditions: Annotated[str | None, Field(min_length=1)] = None
@@ -157,7 +157,7 @@ class Source(ContractModel):
     reason: Annotated[str | None, Field(min_length=1)] = None
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     date: Annotated[str | None, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")] = None
     """
@@ -213,7 +213,7 @@ class FactKnown(ContractModel):
     """
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     note: Annotated[str | None, Field(min_length=1)] = None
 
@@ -240,7 +240,7 @@ class FactNotApplicable(ContractModel):
     reason: Annotated[str, Field(min_length=1)]
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -678,7 +678,7 @@ class Waiver1(ContractModel):
     )
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     subject: Subject1 | Subject2 | Subject3 | Subject4
     """
@@ -713,7 +713,7 @@ class Waiver2(ContractModel):
     )
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     subject: Subject1 | Subject2 | Subject3 | Subject4
     """
@@ -754,9 +754,9 @@ class Revision(RootModel[str]):
 
 
 class ProjectPath(RootModel[str]):
-    root: Annotated[str, Field(pattern="^hw/[^\\\\]+$")]
+    root: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
     """
-    A file path relative to the project root, under hw/, with no . or .. segment
+    A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
     """
 
 
@@ -866,9 +866,9 @@ class FileHash(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    path: Annotated[str, Field(pattern="^hw/[^\\\\]+$")]
+    path: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
     """
-    project-relative, under hw/
+    project-relative, under design/
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 

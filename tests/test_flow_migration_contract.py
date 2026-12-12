@@ -96,5 +96,5 @@ def test_the_descriptor_is_a_write_tool_behind_its_flag() -> None:
         "idempotent": True,
         "open_world": False,
     }
-    assert entry["input"] == {"id": MIGRATION_ID, "version": "0.1.0"}
-    assert entry["payload"] == {"id": RESULT_ID, "version": "0.1.0"}
+    assert entry["input"] == {"id": MIGRATION_ID, "version": "0.1.1"}
+    assert entry["payload"] == {"id": RESULT_ID, "version": "0.1.1"}

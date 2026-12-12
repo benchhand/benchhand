@@ -46,7 +46,7 @@ queued ─ running ─┬─ succeeded
 | `owner` | the server process that started the job | `ProcessIdentity` | FR-005 |
 | `process` | the supervisor, null while queued | `ProcessIdentity` or null; judged, never signalled | FR-015 |
 | `logPath` | the log file | absolute, at most 512 characters, no control characters; under `.benchhand/logs/jobs/` | FR-006, FR-058 |
-| `resultPath` | the host-owned kept result file, once written | absolute, at most 512 characters, no control characters, or null; null with a `resultSha256` set means the finalised result was over `result_max_bytes` and wasn't kept | FR-032, FR-049, FR-051, FR-055 |
+| `resultPath` | the host-owned kept result file, once written | absolute, at most 512 characters, no control characters, or null; null with a `resultSha256` set means the finalised result was over the fixed 8 MiB cap and wasn't kept | FR-032, FR-049, FR-051, FR-055 |
 | `resultSha256` | sha256 of the finalised result's bytes, which are RFC 8785 JSON; set for every finalised job, kept or not | `Provider.Protocol.Sha256` or null | FR-051, FR-057 |
 | `recoveryAction` | what to call when the kept result is gone: null to re-run the original call under a fresh key (a repeatable kind), otherwise the originating tool's action, recorded at start | `ReRunCall` or null | FR-032 |
 | `exitCode` | the exit status, negative for a signal | `ExitCode`, -255 to 255 | FR-003, FR-058 |
@@ -96,13 +96,16 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 | `journal_retention_days` | 30, at least 1 | pruned at start and after each final write |
 | `journal_max_rows` | 20,000 finished rows | the oldest finished rows, and their files, are pruned at start and after each final write |
 | `max_running_jobs` | 8 per service | `jobs.too_many_running` |
-| `max_arguments_bytes` | 65,536 of RFC 8785 JSON | `jobs.arguments_too_large` |
-| `log_max_bytes` | 16 MiB | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` |
-| `result_max_bytes` | 8 MiB | a worker output over it isn't read: a job that would have succeeded ends `failed`, and is finalised with no output. A finalised result over it isn't kept: `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart |
-| `writer_wait_ms` | 5,000 | `jobs.journal_busy`, nothing spawned |
-| `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, nothing is spawned, `jobs.journal_busy` |
+| `log_max_bytes` | 16 MiB | the log keeps the first `<N>` bytes of the worker's output, as written, then one line, `benchhand: log truncated at <N> bytes`. The supervisor stops writing at the bound while the job runs, and the job runs on. Nothing in it is masked |
+| fixed 8 MiB result cap, not a setting (ADR-0024 amendment) | a worker output over it isn't read: a job that would have succeeded ends `failed`, and is finalised with no output. A finalised result over it isn't kept: `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart |
+| `writer_wait_ms` | 5,000 | `jobs.journal_busy` for a keyed start, nothing spawned; an unkeyed start runs from memory |
+| `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, `jobs.journal_busy` for a keyed start, nothing spawned; an unkeyed start runs from memory |
 
-Spec 009 composes it into `benchhand.toml` (plan M8). The defaults are unvalidated estimates, measured at the Phase 2 review gate (lead decision LD1 in [analyze.md](analyze.md)).
+A start's argument size is the chain's bound (spec 011 FR-069); the service has no argument limit of its own, and `jobs.max_arguments_bytes` and `jobs.result_max_bytes` are retired keys (ADR-0024 amendment, ADR-0026). Spec 009 composes the remaining fields into `benchhand.toml` (plan M8). The defaults are unvalidated estimates, measured at the Phase 2 review gate (lead decision LD1 in [analyze.md](analyze.md)).
+
+The job's files are user data. The log holds the worker's output text as written, within `log_max_bytes`. `<jobId>.output.json` and `<jobId>.result.json` are raw files with default modes that never go through spec 003's log writer, and a credential-shaped string in them is kept byte for byte (FR-053, research R9 and R10).
+
+- Superseded by security cut (owner item 62). History: the log was to record counts of the worker's output until a whole-output redaction landed, and the three files went through spec 003's log writer, which replaces a field a credential row recognises with `[removed]`.
 
 ### Tool inputs and payloads
 
@@ -128,13 +131,17 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | `execution_mode` | `job` | `sync` | `sync` | `sync` |
 | `idempotency_key` | `idempotency_key` | absent | absent | absent |
 | `phase` | 4, when the first registered kind ships (lead decision LD2) | 3 | 3 | 3 |
-| `flag` | absent | absent | absent | absent |
+| `flag` | `jobs-start` | absent | absent | absent |
 | input contract | `JobStartInput` | `JobStatusInput` | `JobResultInput` | `JobCancelInput` |
 | payload contract | `NoPayload` | `JobHandle` | `JobResult` | `JobHandle` |
 | `read_only` | false | true | true | false |
 | `destructive` | false | false | false | true |
 | `idempotent` | false | true | true | true |
 | `open_world` | false | false | false | false |
+
+`jobs.start` carries the flag `jobs-start`, off by default until Phase 4 registers the first job kind (spec 014, FR-035; bead `bhn-1i5p`). The other three tools carry no flag.
+
+History: the `flag` row of the `jobs.start` column read `absent`. Superseded by spec 014 FR-035 (bhn-1i5p).
 
 `jobs.start` isn't idempotent as a hint, because the key is optional: without one, a second call starts a second job. `jobs.cancel` is destructive, because it ends work, and idempotent, because a second call returns the same status (US4 scenario 4).
 
@@ -145,21 +152,25 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `JobSpec` | kind, argv, cwd, env, output path | as today (`service.py:53`) |
-| `JobStart` | tool, call arguments, key, kind, `JobSpec` or `JobWork`, `ResultFinaliser`, and the recovery action for a lost result (`ReRunCall` or none) | what a tool body passes to `JobService.start`; none means "re-run under a fresh key" (FR-032). The service writes the action into the entry's `recoveryAction` at start, so a fresh service answers it (C3) |
+| `JobStart` | tool, call arguments, key, kind, `JobSpec` or `WorkSpec` (the launcher builds the `JobWork`), `ResultFinaliser`, and the recovery action for a lost result (`ReRunCall` or none) | what a tool body passes to `JobService.start`; none means "re-run under a fresh key" (FR-032). The service writes the action into the entry's `recoveryAction` at start, so a fresh service answers it (C3) |
 | `StartOutcome` | `Started(handle)`, `Replayed(handle)` or `Refused(code, reason, next_action)` | FR-021, FR-022, FR-025, FR-048. `Replayed` carries the handle's status: spec 24 answers `pending` for `queued` or `running`, and `ok` with the handle and a `jobs.result` next action for `succeeded` (critique C4) |
-| `JobWork` | identity, provider id or none, `exited()`, `terminate(grace)`, exit status | FR-054, FR-056, research R18. `exited()` decides "done" during a session. Several jobs may share one identity, judged only after a restart. `SupervisedProcess` implements it with no provider id. Work that isn't a POSIX process exits 0 or 1 (FR-058) |
-| `JobKinds` | kind to its generated argument model, its approved executables (for a `JobSpec`) or provider ids (for a `JobWork`), whether a re-run is safe, and a factory from validated arguments to `JobSpec` or `JobWork` | FR-054, research R13 |
-| `FinishedJob` | job id, tool, validated call arguments, final status (`succeeded`, `failed` or `cancelled`), the redacted output or none | FR-053, FR-057; spec 011 FR-062 |
-| `ResultFinaliser` | `finalise(finished: FinishedJob) -> bytes`, the RFC 8785 bytes of the finalised envelope | FR-057, research R10; spec 011's `CallState.job_finaliser()` builds one per start; the stub `KeepOutput` returns RFC 8785 JSON of an object holding the final status and the output (null when none), which isn't an envelope |
+| `JobWork` | identity, provider id or none, `exited()`, `terminate(grace)`, exit status | FR-054, FR-056, research R18. `exited()` decides "done" during a session. Several jobs may share one identity, judged only after a restart. `SupervisedProcess` implements it with no provider id. Work that isn't a POSIX process exits 0 or 1 (FR-058). A `WorkSpec`'s launcher builds the `JobWork` after the `queued` row is committed and read back (FR-050); a built `JobWork` is never passed in `JobStart` |
+| `JobKinds` | kind to its generated argument model, its approved executables (for a `JobSpec`) or provider ids (for a `WorkSpec`), whether a re-run is safe, and a factory from validated arguments to `JobSpec` or `WorkSpec` | FR-054, research R13 |
+| `FinishedJob` | job id, tool, validated call arguments, final status (`succeeded`, `failed` or `cancelled`), the worker's output unchanged, or none | FR-053 (removed: no redaction), FR-057; spec 011 FR-062 |
+| `ResultFinaliser` | `finalise(finished: FinishedJob) -> bytes`, the RFC 8785 bytes of the finalised envelope | FR-057, research R10; spec 011's `CallState.job_finaliser()` builds one per start, and every `JobStart` carries it. Superseded by bhn-3rzy; History: the stub `KeepOutput` returned RFC 8785 JSON of an object holding the final status and the output (null when none), which isn't an envelope |
 | `JobJournal` | the `jobs` table over spec 003's database, or unavailable with a reason | research R2, R3, R14 |
 | `OwnerState` | `owned`, `orphaned`, `gone`, `unverifiable` | research R6; the fast path for what an answer shows. A transfer needs `JobFence` |
-| `JobFence` | the job's lock, always `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`, never spec 003's staged-build fence; `take_exclusive_now()` | FR-014, FR-050; held by the job runner, the worker process, which stays outside the job's process group P, signals it with `os.killpg(P, sig)` and releases the fence only once `os.killpg(P, 0)` raises `ProcessLookupError` (lead decision LD3). The staging cleanup takes it before spec 003's staged-build fence, never after (FR-052) |
-| `StagingState` | `complete`, `running`, `stale`, `unverifiable` | research R8; a `.removing-<jobId>` folder is `stale` (FR-052) |
+| `JobFence` | the job's lock, always `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`, never spec 003's project lock; `take_exclusive_now()` | FR-014, FR-050; held by the job runner, the worker process, which stays outside the job's process group P, signals it with `os.killpg(P, sig)` and releases the fence only once `os.killpg(P, 0)` raises `ProcessLookupError` (lead decision LD3). Staging removal doesn't take it: it takes the project lock only, after its owner identity check (FR-052; the two-lock order is superseded by ADR-0026) |
+| `StagingState` | `complete`, `running`, `stale`, `unverifiable` | research R8; FR-052 |
 | `StartReport` | interrupted ids, unverifiable entries, staging folders removed and kept with reasons, the legacy run folder, the journal's availability, entries pruned | replaces `Recovery`; FR-007, FR-035 |
 | `ReRunCall` | tool and arguments | the generated `Jobs.Job.ReRunCall`; becomes an envelope next action; FR-012, FR-032 |
 | `CheckpointScope` | inputs digest, code digest | FR-040 |
 | `CheckpointStore` | `get(scope, unit)`, `put(scope, unit, value)` | `MemoryCheckpointStore` until the fact cache; FR-039 |
 | `Checkpoints` | `done(unit)`, `record(unit, value)`, `resumed` | FR-042 |
+
+Known limitation (bhn-mol-zg6.8): `JobWork.terminate(grace)` documents a grace period, but `SupervisedProcess` fixes the TERM-to-KILL escalation at launch. A longer `grace` has no effect on the work. A shorter one can end it early: after `grace` plus five seconds, `terminate` kills the supervisor and the anchor kills the job group.
+
+History: the `JobStart` row named `JobSpec` or `JobWork` as the work. Superseded by bhn-mol-zg6.8: a tool body passes a `JobSpec` or a `WorkSpec`, and the service builds the `JobWork` through the launcher after the `queued` row is committed (FR-050), or in memory for an unkeyed start while the journal is unavailable or busy (FR-055).
 
 ## Finding codes
 
@@ -174,17 +185,17 @@ Stable codes in `findings.py`, each under the finding contract's code pattern (`
 | `jobs.kind_requires_own_tool` | `jobs.start` names an `OwnToolJobKind` | `refused`, next action: the kind's tool |
 | `jobs.key_conflict` | the key exists with another tool or digest | `refused`, the reason names the key; next action: `jobs.status` of the existing job |
 | `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start with the key once the journal is restored, or `jobs.status` of earlier work; the start without a key only as a separate, named choice (S6) |
-| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error`, nothing spawned (FR-050, FR-055) |
+| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error` for a keyed start, nothing spawned; an unkeyed start runs from memory and the journal stays on (FR-007, FR-050, FR-055) |
 | `jobs.start_undetermined` | the commit raised, or the reread after it failed | `error`, nothing spawned; next action: the same call with the same key. A retry spawns a confirmed `queued` row once, or starts fresh when no row exists (FR-050) |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction, and the key starts a fresh run (FR-024, FR-050) |
 | `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job |
-| `jobs.arguments_too_large` | the arguments exceed `max_arguments_bytes` | `refused`, no row |
+| `jobs.arguments_too_large` | superseded: not raised by the service. A call over the chain's argument bound (spec 011 FR-069) never reaches it | none |
 | `jobs.owned_elsewhere` | `jobs.cancel` of a job that another live server owns | `refused`, next action: `jobs.status` |
 | `jobs.unverifiable` | a job journaled on another host | `error` |
 | `jobs.not_finalised` | `jobs.result` of a `queued`, `running` or `interrupted` job | `refused`, next action: `jobs.status`, or the re-run call for `interrupted` |
 | `jobs.result_missing` | `jobs.result` of a finished job whose result file is gone | `refused`, next action from the entry's `recoveryAction`: null gives the original inputs under a fresh key, otherwise that action (C3); a fresh service answers it from the journal |
-| `jobs.result_changed` | the result file isn't a regular file inside `.benchhand/logs/jobs/`, is a link, or its sha256 differs from the journal's | `refused`, the content isn't served (S1) |
-| `jobs.result_too_large` | the finalised result was over `result_max_bytes` and wasn't kept (`resultSha256` set, `resultPath` null), or the file read is over it | `refused`, the content isn't served; the same answer after a restart (FR-055) |
+| `jobs.result_changed` | superseded, not raised: a read doesn't compare the result's sha256 with the journal's (FR-032, FR-051). The digest is written at finalisation only | none |
+| `jobs.result_too_large` | the finalised result was over the fixed 8 MiB cap and wasn't kept (`resultSha256` set, `resultPath` null), or the file read is over it | `refused`, the content isn't served; the same answer after a restart (FR-055) |
 
 A refusal's finding names a tool argument, not a project file. It needs spec 008's argument finding (plan M9).
 

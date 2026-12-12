@@ -19,8 +19,10 @@
 - [ADR-0017: Contracts are generated from one TypeSpec source and enforced](0017-contracts.md)
 - [ADR-0018: Plain tool calls are the baseline; forms are dropped from v1](0018-baseline-and-no-forms.md)
 - [ADR-0019: A design change reopens the approvals it touches, not the stage](0019-scoped-reapproval.md)
-- [ADR-0020: The CEL rule pipeline](0020-cel-rule-pipeline.md)
+- [ADR-0020: The CEL rule pipeline](0020-cel-rule-pipeline.md), superseded in part by ADR-0026
 - [ADR-0021: Assembly operation kinds](0021-assembly-operation-kinds.md)
 - [ADR-0022: A hazards and risk-assessment contract](0022-hazards-risk-assessment.md)
-- [ADR-0023: The project storage layout](0023-storage-layout.md)
-- [ADR-0024: Settings and tunable limits](0024-settings-tunable-limits.md)
+- [ADR-0023: The project storage layout](0023-storage-layout.md), superseded in part by ADR-0026
+- [ADR-0024: Settings and tunable limits](0024-settings-tunable-limits.md), superseded in part by ADR-0026
+- [ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits](0026-threat-model.md)
+- [ADR-0027: release-please cuts the release candidates](0027-release-please.md)

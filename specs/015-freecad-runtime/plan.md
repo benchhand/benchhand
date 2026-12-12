@@ -166,8 +166,8 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | --- | --- | --- | --- |
 | **F1. Contracts, the shipped list and the limits** | spec 009's registry on main (`benchhand_core.config.limits`) | spec 009's stamps of the list (`bhn-mfw8`, `bhn-unr7`); F2 to F7 | none |
 | **F2. Lookup and locator** | F1; spec 010's seam contract task `bhn-1jr5`; `bhn-dfpt` | `bhn-k9ib`, `bhn-mfw8` | none |
-| **F3. Managed download step** | F1, F2; spec 009's registry entries `setup.download_*` (`bhn-9ljy`, related) | `bhn-unr7` | the four `setup.download_*` defaults as constants marked `STUB(<bhn-9ljy swap>)` until the entries are registered (ADR-0024 Consequences) |
-| **F4. The `freecad` environment build** | F2; spec 010's freecad kind `bhn-5lyd`, the key `bhn-utti` and the builder policy (FR-076); bead `bhn-kumu`'s extraction rules (related); `bhn-vmsq` | F5; list item 34 | none |
+| **F3. Managed download step** | F1, F2; spec 009's fixed download bounds (`bhn-9ljy`, related) | `bhn-unr7` | the download and extraction bounds, fixed constants in `benchhand_core.env.limits` (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_ENTRIES`; 009 FR-068; security cut S24). The keys `setup.download_*` are retired, so no registry entry holds them |
+| **F4. The `freecad` environment build** | F2; spec 010's freecad kind `bhn-5lyd`, the key `bhn-utti` and the builder policy (FR-076); spec 009 FR-068's extraction rules (the earlier bead `bhn-kumu` rules are superseded by ADR-0026); `bhn-vmsq` | F5; list item 34 | none |
 | **F5. The provider and its job runner** | F4, spec 010 B4 (the runtime package), `bhn-arv0`, `bhn-jo67`, `bhn-dfpt` and `bhn-vmsq` | the hook specs: drawings, assembly solve and motion, list item 34 | the runtime report (FR-033) as a provider-side `STUB(<swap bead>)` until spec 010's protocol minor and `bhn-jo67` land. The swap moves it into `initialize`. Then `test_runtime_report_reaches_the_stamp` and `test_stamp_follows_the_runtime_report` pass. The package is `benchhand-freecad`, MPL-2.0. Its publishing at every release is list item 42's, and its first PyPI publish is an owner action (owner decision, 2026-12-03) |
 | **F6. The probe subcommand** | F5; spec 010's CLI mount (010 B11) | doctor's fix text can name `benchhand freecad probe` | none |
 | **F7. Compatibility suite and its workflow** | F5, F6; spec 010's code digest (010 FR-029) for the evidence key | the `supported` status of every new version | none |
@@ -199,12 +199,12 @@ No bead moves. Each stays in its own spec. The FreeCAD-specific tasks are F-bloc
 - `test_select_platform_version`
 - `test_install_location`
 - `test_sha256_refused`
-- `test_extract_escape_refused`
-- `test_extract_link_refused`
+- `test_extract_escape_refused` (a member that escapes staging)
+- `test_extract_filter_refused` (the tar `data` filter refuses a special or escaping member, and a zip refuses an escaping member name, per 009 FR-068; superseded by ADR-0026: the earlier blanket `test_extract_link_refused`)
 - `test_failure_cleans_staging`
 - `test_transfer_deadline`
 - `test_fetch_limit`
-- `test_extract_limits`
+- `test_extract_fixed_caps` (extraction stops at the fixed 8 GiB expanded and 200,000 entry caps, tested with the caps patched small; supersedes `test_extract_limits`, since the extraction caps are no longer registry entries)
 - `test_publish_destination_link_refused`
 - `test_interrupted_publish_keeps_install`
 
@@ -219,9 +219,9 @@ The prior branch's install tests cover most of them under longer names (research
   - `versions.py` and the contract tests in `tests/`.
 
   Ported from the prior branch: `contracts/env/freecad-versions.tsp` and `freecad-install.tsp`, `versions.py` and `test_freecad_versions.py`, minus Windows, the Intel Mac and the `7z` and `zip` kinds (research R5).
-- **F2**: `host.py`, `lookup.py`, `locator.py` and `findings.py` (FR-005 to FR-012, FR-042, FR-044). Ported from the prior branch: `probe.py`'s lookup and version judgement, whose order is already managed then PATH, and `install.py`'s ownership and ancestor checks. Its cases include the prototype's lookup tests (research R11).
-- **F3**: `install.py` and `unpack.py`: staging, the `dmg` and AppImage extractors, the budgets, atomic publication and cleanup (FR-013 to FR-019). Ported from the prior branch, with three changes: the managed root follows research R4, the bounds read the registry, and the step takes consent as an argument for spec 009.
-- **F4**: `addons.py`, called from spec 010's freecad branch. It checks the lock's ABI against FreeCAD's, fetches each addon's commit archive and checks its SHA-256, extracts it, installs the lock's packages for FreeCAD's Python and builds the private FreeCAD user folder (FR-020 to FR-025, FR-041, FR-046, research R6 and R7).
+- **F2**: `host.py`, `lookup.py`, `locator.py` and `findings.py` (FR-005 to FR-012, FR-042, FR-044). Ported from the prior branch: `probe.py`'s lookup and version judgement, whose order is already managed then PATH. `install.py`'s ownership and ancestor checks are not ported (superseded by ADR-0026; FR-012 is removed). Its cases include the prototype's lookup tests (research R11).
+- **F3**: `install.py` and `unpack.py`: staging, the `dmg` and AppImage extractors, extraction by 009 FR-068's rules with its fixed caps, atomic publication and cleanup (FR-013 to FR-019). Ported from the prior branch, with three changes: the managed root follows research R4, the transfer bounds are the fixed constants `DOWNLOAD_TIMEOUT_S` and `DOWNLOAD_MAX_BYTES` of `benchhand_core.env.limits` (superseded by security cut S24: they once read the registry), and the step takes consent as an argument for spec 009.
+- **F4**: `addons.py`, called from spec 010's freecad branch. It checks the lock's ABI against FreeCAD's, fetches each addon's commit archive and checks its SHA-256, extracts it inside staging by 009 FR-068's rules, installs the lock's packages for FreeCAD's Python and builds the private FreeCAD user folder (FR-020 to FR-025, FR-041, FR-046, research R6 and R7).
 - **F5**: `providers/freecad`, the package `benchhand-freecad` under MPL-2.0 with its PyPI metadata (owner decision, 2026-12-03): its manifest, its lock, the entry point, `runner.py` and `job_main.py`, the runtime report with its stub, and the runner tests (FR-026 to FR-035, FR-043, FR-047, FR-048). It also holds `contracts/provider/freecad-job.tsp` with its examples and generated bindings. spec 010's kit runs against it. Its tests beyond the ported cases (research R11):
   - `test_provider_answers_after_a_lingering_job_is_reaped`: a job that writes its result and lingers is reaped, and the provider then answers a second request on the same connection;
   - `test_reaping_one_job_leaves_a_sibling_running`: two calls in flight, one job reaped at its deadline, and the other call still returns its result;
@@ -264,7 +264,7 @@ The design changes no result of the first check. Two points are rechecked:
 - **D2, accepted.** The runtime report goes in the `initialize` result, kept per process like `codeDigest`, as a minor change to spec 010's `provider/protocol` (FR-033). F5 carries a `STUB` until spec 010's PR lands.
 - **D3, accepted.** FR-036 stays. For an absent or refused FreeCAD, `benchhand freecad probe` answers with the lookup's refusal, and FR-037's verdict list is amended in the spec. The probe report carries `supported`, `deprecated`, `unsupported` (a failed import or a non-zero exit) and `unknown`.
 - **The host side** stays in `benchhand_core.freecad`. The catalogue's owner field for `freecad-runtime` gains `packages/benchhand-core` when F1 publishes its contracts.
-- **Addon fetches use no git** (FR-020, FR-021, research R7). Each addon arrives as the HTTPS archive of its pinned commit, such as GitHub's codeload tarball, checked against the lock's SHA-256 and extracted with the standard library under bead `bhn-kumu`'s rules. An addon host with no archive endpoint is a stated limit.
+- **Addon fetches use no git** (FR-020, FR-021, research R7). Each addon arrives as the HTTPS archive of its pinned commit, such as GitHub's codeload tarball, checked against the lock's SHA-256 and extracted with the standard library inside staging by spec 009 FR-068's rules (superseded by ADR-0026: bead `bhn-kumu`'s rules). An addon host with no archive endpoint is a stated limit.
 - **`providers/freecad`** is a uv workspace member, with its runtime packages from its lock.
 - **Platforms** (owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`): `macos-arm64`, `linux-x86_64` and `linux-aarch64`. No Intel Mac: no download and no CI. Windows, with its `7z` and `zip` archives, Windows paths and a Windows CI runner, is the future-spec epic `bhn-7z0z` (FR-004, spec Out of scope).
 

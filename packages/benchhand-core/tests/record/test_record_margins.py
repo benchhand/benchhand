@@ -38,8 +38,8 @@ PLACEHOLDER = 12345.678
 
 
 def edit(root: Path, path: str, change: Callable[[Any], None], value: str | None = None) -> None:
-    """Change hw/`path` as YAML; `value`, when given, is the YAML text written where the change put PLACEHOLDER."""
-    file = root / "hw" / path
+    """Change design/`path` as YAML; `value`, when given, is the YAML text written where the change put PLACEHOLDER."""
+    file = root / "design" / path
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(document)
     text = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
@@ -117,7 +117,7 @@ def test_a_malformed_product_margin_is_a_named_finding_and_no_default(lamp_arm: 
     assert product is not None
     unchecked = product.model_copy(update={"design": Design.model_construct(clearance_margin_mm=value)})
     margins, findings = clearance_margins(unchecked, None)
-    assert coded(findings, MALFORMED) == [(MALFORMED, "hw/product.yaml", "/design/clearance_margin_mm")]
+    assert coded(findings, MALFORMED) == [(MALFORMED, "design/product.yaml", "/design/clearance_margin_mm")]
     assert margins.for_interface(None) is None
 
 
@@ -132,7 +132,7 @@ def test_a_malformed_interface_margin_is_a_named_finding_and_no_default(
     entries[-1] = entries[-1].model_copy(update={"margin_mm": value})
     unchecked = Interfaces.model_construct(interfaces=entries)
     margins, findings = clearance_margins(found.product, unchecked)
-    assert coded(findings, MALFORMED) == [(MALFORMED, "hw/interfaces.yaml", "/interfaces/5/margin_mm")]
+    assert coded(findings, MALFORMED) == [(MALFORMED, "design/interfaces.yaml", "/interfaces/5/margin_mm")]
     assert margins.for_interface("IF-006") is None
     assert margins.for_interface(None) == 0.1
     assert [item.message for item in findings] == ["IF-006 margin_mm must be a finite number of at least 0"]
@@ -164,7 +164,7 @@ def test_validate_reports_a_malformed_interface_margin_once_without_raising(
     add_interfaces(lamp_arm, clearance("IF-006", margin_mm=PLACEHOLDER), value=YAML_VALUES[value])
     at_margin = [item for item in validate(lamp_arm) if item.pointer == "/interfaces/5/margin_mm"]
     assert coded(at_margin, "record.schema", MALFORMED) == [
-        ("record.schema", "hw/interfaces.yaml", "/interfaces/5/margin_mm")
+        ("record.schema", "design/interfaces.yaml", "/interfaces/5/margin_mm")
     ]
 
 
@@ -175,7 +175,7 @@ def test_validate_reports_a_malformed_product_margin_once_without_raising(
     product_margin(lamp_arm, PLACEHOLDER, YAML_VALUES[value])
     findings = validate(lamp_arm)
     assert coded(findings, "record.schema", MALFORMED) == [
-        ("record.schema", "hw/product.yaml", "/design/clearance_margin_mm")
+        ("record.schema", "design/product.yaml", "/design/clearance_margin_mm")
     ]
 
 
@@ -183,30 +183,30 @@ def test_validate_reports_a_margin_without_a_minimum_clearance_as_a_schema_findi
     add_interfaces(lamp_arm, clearance("IF-006", margin_mm=0.1, min_clearance_mm=None, pair=None))
     findings = [item for item in validate(lamp_arm) if item.code in ("record.schema", MALFORMED)]
     assert findings != []
-    assert {(item.code, item.path) for item in findings} == {("record.schema", "hw/interfaces.yaml")}
+    assert {(item.code, item.path) for item in findings} == {("record.schema", "design/interfaces.yaml")}
 
 
 def test_a_product_that_is_no_mapping_fails_the_version_check_without_raising(lamp_arm: Path) -> None:
-    (lamp_arm / "hw" / "product.yaml").write_text("- not\n- a\n- product\n", encoding="utf-8")
+    (lamp_arm / "design" / "product.yaml").write_text("- not\n- a\n- product\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert coded(findings, MALFORMED) == []
     blocking = [item for item in findings if item.severity.value == "error"]
-    product = [(item.code, item.pointer) for item in blocking if item.path == "hw/product.yaml"]
+    product = [(item.code, item.pointer) for item in blocking if item.path == "design/product.yaml"]
     assert product == [("record.version_unsupported", "/record_version")]
 
 
 def test_an_unread_product_skips_the_margin_of_an_interface_without_its_own(lamp_arm: Path) -> None:
     add_interfaces(lamp_arm, clearance("IF-006", margin_mm=0.2), clearance("IF-007"))
-    (lamp_arm / "hw" / "product.yaml").write_text("design: [\n", encoding="utf-8")
+    (lamp_arm / "design" / "product.yaml").write_text("design: [\n", encoding="utf-8")
     skipped = [item for item in validate(lamp_arm) if "clearance-margin" in item.message]
     assert [(item.code, item.severity.value, item.path) for item in skipped] == [
-        ("record.check_skipped", "info", "hw/product.yaml")
+        ("record.check_skipped", "info", "design/product.yaml")
     ]
 
 
 def test_an_unread_product_skips_nothing_when_every_clearance_has_its_own_margin(lamp_arm: Path) -> None:
     add_interfaces(lamp_arm, clearance("IF-006", margin_mm=0.2))
-    (lamp_arm / "hw" / "product.yaml").write_text("design: [\n", encoding="utf-8")
+    (lamp_arm / "design" / "product.yaml").write_text("design: [\n", encoding="utf-8")
     assert [item for item in validate(lamp_arm) if "clearance-margin" in item.message] == []
 
 

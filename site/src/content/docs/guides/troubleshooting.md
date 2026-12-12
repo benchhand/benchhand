@@ -74,7 +74,7 @@ A gate that needs the check to pass stays closed.
 | The flow doesn't load, and names `benchhand rules compile`. | A rule list changed, or a benchhand upgrade changed its scope, so its compiled entry is stale or missing. | Run `benchhand rules compile --project .` ([Writing CEL rules](/guides/writing-cel-rules/#when-a-list-fails-to-load)). |
 | A gate stays open after you answered. | An empty or declined answer is no answer. | Approve explicitly, or name the change you want. |
 | Claude Desktop doesn't find the project. | Claude Desktop starts servers without a project directory. | Set the project in the bundle's settings, or have the agent call `project.open`. |
-| Validation reports a file under `hw/` you edited by hand. | benchhand doesn't stop direct edits, and reports what they break. | Fix the file as the finding says, or let the agent change it through its `record.*` tools. |
+| Validation reports a file under `design/` you edited by hand. | benchhand doesn't stop direct edits, and reports what they break. | Fix the file as the finding says, or let the agent change it through its `record.*` tools. |
 
 ## Provider errors
 

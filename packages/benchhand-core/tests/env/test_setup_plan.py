@@ -25,7 +25,6 @@ from benchhand_core.env.setup import (
     FREECAD_DOWNLOAD_STEP,
     MAIN_LINE_STEP,
     PLAN_CHANGED,
-    ROOT_UNREADABLE,
     SOURCE_FAILED,
     STEP_FAILED,
     WITHOUT_FREECAD,
@@ -40,6 +39,7 @@ from benchhand_core.env.setup import (
     render_plan,
 )
 from benchhand_core.env.steps import LIBRARIES_STEP, StorageSource, SystemLibrariesSource, read_os_release
+from benchhand_core.middleware.digest import canonical_sha256
 
 FREECAD_URL = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.0/FreeCAD_1.1.0-Linux-x86_64.AppImage"
 FREECAD_SHA = "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a"
@@ -68,8 +68,8 @@ def step(identifier: str, **fields: Any) -> SetupStep:
 @dataclass
 class Source:
     """A step source double: plans ``steps`` (or raises ``plan_error``), and runs a step by writing a marker under
-    ``effects`` and returning its outcome in ``outcomes`` (or raising it), StepDone by default. ``plans`` counts
-    its planning calls and ``runs`` names the steps it ran."""
+    ``effects`` and returning its outcome in ``outcomes`` (or raising it), StepDone by default. ``runs`` names the
+    steps it ran."""
 
     name: str
     steps: list[SetupStep]
@@ -77,10 +77,8 @@ class Source:
     outcomes: dict[str, StepOutcome | Exception] = field(default_factory=dict)
     plan_error: Exception | None = None
     runs: list[str] = field(default_factory=list)
-    plans: int = 0
 
     def plan(self, context: SetupContext) -> list[SetupStep]:
-        self.plans += 1
         if self.plan_error is not None:
             raise self.plan_error
         return [item.model_copy(deep=True) for item in self.steps]
@@ -517,37 +515,6 @@ def test_malformed_step_fails_its_source_inside_its_boundary(machine: Machine) -
     assert "Unserialisable" not in reviewed.findings[0].message
 
 
-@pytest.mark.parametrize("parent_mode", [None, 0o000], ids=["root gone", "parent unreadable"])
-@pytest.mark.parametrize("path", sorted(CONSENT))
-def test_unreadable_root_refuses_plan_and_apply(machine: Machine, path: str, parent_mode: int | None) -> None:
-    """With no file-system identity for the root, the digest would match on nothing at all, so neither call asks a
-    source for anything, and no step, which could write, runs."""
-    source = machine.source("record.storage", machine.main_line(), step("record.hooks"))
-    planner = SetupPlanner([source], machine.home)
-    projects = machine.root.parent
-    if parent_mode is None:
-        machine.root.rmdir()
-    else:
-        projects.chmod(parent_mode)
-    try:
-        before = snapshot(machine.effects)
-        reviewed = planner.plan(machine.root)
-        applied = approve(planner, machine.root, reviewed, path)
-    finally:
-        projects.chmod(0o755)
-
-    for outcome in (reviewed, applied):
-        assert outcome.refusal == ROOT_UNREADABLE
-        (finding,) = outcome.findings
-        assert (finding.code, finding.severity.value) == (ROOT_UNREADABLE, "error")
-        assert ("ENOENT" if parent_mode is None else "EACCES") in finding.message
-        assert str(machine.home) not in finding.model_dump_json()
-        assert outcome.result.steps == []
-        assert "Nothing to set up" not in render_plan(outcome)
-    assert (source.plans, source.runs) == (0, [])
-    assert snapshot(machine.effects) == before
-
-
 # --- FR-067, security S2: the plan digest --------------------------------------------------------------------------
 
 
@@ -567,7 +534,6 @@ class Scenario:
         """Change ``what`` between the two calls and return the root that the apply names."""
         changes: dict[str, Callable[[], Path]] = {
             "root": self._other_root,
-            "root identity": self._replaced_root,
             "branch": lambda: self._storage([self.machine.main_line("trunk"), self._hooks()]),
             "destination": lambda: self._storage(
                 [self.machine.main_line(), self._hooks().model_copy(update={"destination": "~/x"})]
@@ -584,12 +550,6 @@ class Scenario:
 
     def _hooks(self) -> SetupStep:
         return self.storage.steps[1].model_copy(deep=True)
-
-    def _replaced_root(self) -> Path:
-        root = self.machine.root
-        root.rename(root.with_name("lamp.old"))
-        root.mkdir()
-        return root
 
     def _storage(self, steps: list[SetupStep]) -> Path:
         self.storage.steps = steps
@@ -609,9 +569,7 @@ def scenario(machine: Machine) -> Scenario:
 
 
 @pytest.mark.parametrize("path", sorted(CONSENT))
-@pytest.mark.parametrize(
-    "change", ["root", "root identity", "branch", "destination", "download url", "download sha256"]
-)
+@pytest.mark.parametrize("change", ["root", "branch", "destination", "download url", "download sha256"])
 def test_plan_digest_binds(scenario: Scenario, change: str, path: str) -> None:
     machine = scenario.machine
     planner = SetupPlanner(scenario.sources, machine.home)
@@ -629,6 +587,52 @@ def test_plan_digest_binds(scenario: Scenario, change: str, path: str) -> None:
     assert not outcome.result.applied
     assert (scenario.storage.runs, scenario.freecad.runs) == ([], [])
     assert snapshot(machine.home.parent) == before
+
+
+@pytest.mark.parametrize("path", sorted(CONSENT))
+def test_same_resolved_root_keeps_the_digest(scenario: Scenario, path: str) -> None:
+    """The digest binds the resolved path, so a link to the root, or the root replaced by a new folder at the same
+    path, is the same root."""
+    machine = scenario.machine
+    planner = SetupPlanner(scenario.sources, machine.home)
+    reviewed = planner.plan(machine.root)
+    link = machine.home / "link"
+    link.symlink_to(machine.root)
+
+    assert planner.plan(link).result.plan_sha256 == reviewed.result.plan_sha256
+    machine.root.rename(machine.root.with_name("lamp.old"))
+    machine.root.mkdir()
+
+    assert approve(planner, machine.root, reviewed, path).refusal is None
+
+
+@pytest.mark.parametrize("path", sorted(CONSENT))
+def test_digest_made_with_the_file_system_identity_is_refused(machine: Machine, path: str) -> None:
+    """Before ADR-0026 the digest bound the root's device and inode as well. Such a digest is refused as a changed
+    plan, with the fix to preview again."""
+    source = machine.source("record.hooks", step("record.hooks"))
+    planner = SetupPlanner([source], machine.home)
+    status = machine.root.stat()
+    old_document = {
+        "project_root": {
+            "path": str(machine.root.resolve()),
+            "device": str(status.st_dev),
+            "inode": str(status.st_ino),
+        },
+        "steps": [
+            {"id": "record.hooks", "kind": "automatic", "destination": None, "branch": None, "downloads": []}
+        ],
+    }
+    old = SetupInput(apply=True, plan_sha256=canonical_sha256(old_document), **CONSENT[path])
+
+    outcome = planner.call(machine.root, old)
+
+    assert outcome.refusal == PLAN_CHANGED
+    assert [finding.action for finding in outcome.findings] == [
+        "Review the new plan, then run benchhand setup again."
+    ]
+    assert outcome.result.plan_sha256 != old.plan_sha256
+    assert source.runs == []
 
 
 @pytest.mark.parametrize("path", sorted(CONSENT))
@@ -869,3 +873,18 @@ def test_storage_source_refuses_as_not_built(machine: Machine) -> None:
         assert [finding.subject for finding in outcome.findings] == ["record.storage"]
         assert "NotBuilt" in outcome.findings[0].message
     assert snapshot(machine.home.parent) == before
+
+
+def test_a_root_that_cant_be_resolved_is_refused_before_any_source(machine: Machine) -> None:
+    """A symbolic-link loop as the project root gives the incomplete-plan refusal and names the folder, even with a
+    source that never reads the root, so the preview can't report nothing to set up."""
+    loop = machine.home / "loop"
+    loop.symlink_to(loop)
+    planner = SetupPlanner([SystemLibrariesSource(lambda: {}, linux=False)], machine.home)
+
+    outcome = planner.plan(loop)
+
+    assert outcome.refusal == SOURCE_FAILED
+    assert [finding.code for finding in outcome.findings] == [SOURCE_FAILED]
+    assert "resolve the project folder" in outcome.findings[0].message
+    assert outcome.result.steps == []

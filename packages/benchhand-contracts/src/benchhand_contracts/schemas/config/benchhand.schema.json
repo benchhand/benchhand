@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.14.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -12,29 +12,9 @@
       "description": "The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)",
       "$ref": "../provider/settings.schema.json"
     },
-    "doctor": {
-      "description": "The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)",
-      "$ref": "#/$defs/DoctorSettings"
-    },
-    "setup": {
-      "description": "The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)",
-      "$ref": "#/$defs/SetupSettings"
-    },
-    "rules": {
-      "description": "The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)",
-      "$ref": "#/$defs/RulesSettings"
-    },
     "flow": {
-      "description": "The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)",
+      "description": "The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)",
       "$ref": "#/$defs/FlowSettings"
-    },
-    "cel": {
-      "description": "The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown",
-      "$ref": "../cel/settings.schema.json#/$defs/CelLimits"
-    },
-    "storage": {
-      "description": "The storage table, the bounds of project storage (spec 003, research R18)",
-      "$ref": "#/$defs/StorageSettings"
     },
     "jobs": {
       "description": "The jobs table, spec 004's job settings (spec 004, research R21)",
@@ -45,12 +25,8 @@
       "$ref": "#/$defs/AssemblySettings"
     },
     "record": {
-      "description": "The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16)",
+      "description": "The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)",
       "$ref": "#/$defs/RecordSettings"
-    },
-    "evidence": {
-      "description": "The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16)",
-      "$ref": "#/$defs/EvidenceSettings"
     },
     "chain": {
       "description": "The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)",
@@ -76,22 +52,12 @@
           "solver/solve": 1800
         }
       },
-      "doctor": {
-        "probe_timeout_s": 10
-      },
-      "setup": {
-        "download_timeout_s": 3600,
-        "extract_max_entries": 100000
-      },
-      "rules": {
-        "max_walk_depth": 16
-      },
       "flow": {
         "max_issues": 50,
         "excerpt_max_chars": 400
       },
       "record": {
-        "max_bom_rows": 2000
+        "quote_max_chars": 200
       },
       "audit": {
         "retention_days": 60
@@ -99,121 +65,22 @@
     }
   ],
   "$defs": {
-    "DoctorSettings": {
-      "description": "The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "probe_timeout_s": {
-          "description": "How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5
-        },
-        "probe_max_output_bytes": {
-          "description": "The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 65536
-        }
-      }
-    },
-    "SetupSettings": {
-      "description": "The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "download_timeout_s": {
-          "description": "How long the managed download may take, in seconds (FR-068)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1800
-        },
-        "download_max_bytes": {
-          "description": "The most bytes the managed download may fetch (FR-068)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 2147483648
-        },
-        "extract_max_bytes": {
-          "description": "The most bytes the extraction of a download may write (FR-068)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 8589934592
-        },
-        "extract_max_entries": {
-          "description": "The most archive entries the extraction of a download may write (FR-068)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 200000
-        }
-      }
-    },
-    "RulesSettings": {
-      "description": "The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "max_walk_entries": {
-          "description": "The most directory entries the walk of rules compile may visit under its root (FR-069)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
-        "max_walk_depth": {
-          "description": "How many levels below its root the walk of rules compile may descend (FR-069)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 32
-        },
-        "max_lists": {
-          "description": "The most rule lists one run of rules compile may compile (FR-069)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 256
-        }
-      }
-    },
     "FlowSettings": {
-      "description": "The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)",
+      "description": "The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_file_bytes": {
-          "description": "The largest flow, policy or contribution file, in bytes (spec 001, FR-063)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1048576
-        },
-        "max_depth": {
-          "description": "How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 64
-        },
         "max_issues": {
           "description": "The most issues one load reports before it counts the rest (spec 001, FR-063)",
           "type": "integer",
           "minimum": 1,
           "default": 100
         },
-        "max_activation_entries": {
-          "description": "The most entries a list in an evaluation's activation may hold (spec 001, FR-063)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
         "excerpt_max_chars": {
           "description": "The most characters of a finding's excerpt (spec 001, FR-064)",
           "type": "integer",
           "minimum": 1,
           "default": 200
-        },
-        "settled_retention_days": {
-          "description": "Days a settled commit is kept (spec 001, FR-061)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 14
         },
         "escalate_after_attempts": {
           "description": "How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)",
@@ -229,48 +96,11 @@
         }
       }
     },
-    "StorageSettings": {
-      "description": "The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "max_path_bytes": {
-          "description": "The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 4096
-        }
-      }
-    },
     "AssemblySettings": {
-      "description": "The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)",
+      "description": "The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_occurrences": {
-          "description": "The most part occurrences one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5000
-        },
-        "max_subassemblies": {
-          "description": "The most subassemblies one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1000
-        },
-        "max_steps": {
-          "description": "The most steps one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 2000
-        },
-        "max_retained_by_ids": {
-          "description": "The most retained-by ids one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
         "max_depth": {
           "description": "How many levels of subassemblies one assembly may nest (spec 006, FR-055)",
           "type": "integer",
@@ -280,52 +110,10 @@
       }
     },
     "RecordSettings": {
-      "description": "The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)",
+      "description": "The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_matrix_bytes": {
-          "description": "The largest verification matrix, in bytes (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 4194304
-        },
-        "max_matrix_rows": {
-          "description": "The most rows of the verification matrix (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
-        "max_bom_bytes": {
-          "description": "The largest bom.csv, in bytes (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 2097152
-        },
-        "max_bom_rows": {
-          "description": "The most rows of bom.csv (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5000
-        },
-        "max_document_bytes": {
-          "description": "The largest other record file, in bytes (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 4194304
-        },
-        "max_document_depth": {
-          "description": "How many levels a record file may nest (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 64
-        },
-        "max_part_folders": {
-          "description": "The most part folders a record may hold (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5000
-        },
         "quote_max_chars": {
           "description": "The most characters of a quote a finding shows (spec 007, FR-040)",
           "type": "integer",
@@ -334,21 +122,8 @@
         }
       }
     },
-    "EvidenceSettings": {
-      "description": "The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "yaml_aliases": {
-          "description": "The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1000
-        }
-      }
-    },
     "ChainSettings": {
-      "description": "The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)",
+      "description": "The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)",
       "type": "object",
       "additionalProperties": false,
       "properties": {

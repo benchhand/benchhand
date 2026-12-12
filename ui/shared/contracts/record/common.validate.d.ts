@@ -25,6 +25,7 @@ export declare const validaterequirement_ids: ValidateFunction;
 export declare const validatesemantic_ids: ValidateFunction;
 export declare const validatetext: ValidateFunction;
 export declare const validatenonblank_text: ValidateFunction;
+export declare const validateline: ValidateFunction;
 export declare const validatetexts: ValidateFunction;
 export declare const validatedate: ValidateFunction;
 export declare const validateurl: ValidateFunction;

@@ -9,9 +9,7 @@ here by validate as well as by the assessment's PathJudge through the one shared
 
 from __future__ import annotations
 
-import builtins
 import csv
-import io
 import os
 import subprocess
 from pathlib import Path
@@ -25,9 +23,9 @@ from benchhand_core.record.finding import Finding
 from benchhand_core.record.validate import validate
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
-MATRIX = "hw/verification.csv"
+MATRIX = "design/verification.csv"
 HEADER = ["requirement", "method", "criteria", "result", "evidence"]
-SWEEP = "hw/checks/sweep.json"
+SWEEP = "design/checks/sweep.json"
 EVIDENCE_CODES = frozenset(
     {
         "verification.evidence_form",
@@ -42,8 +40,8 @@ EVIDENCE_CODES = frozenset(
 
 @pytest.fixture
 def root(lamp_arm: Path) -> Path:
-    """The lamp-arm project with one current evidence file, hw/checks/sweep.json."""
-    (lamp_arm / "hw/checks").mkdir()
+    """The lamp-arm project with one current evidence file, design/checks/sweep.json."""
+    (lamp_arm / "design/checks").mkdir()
     (lamp_arm / SWEEP).write_text("{}\n", encoding="utf-8")
     return lamp_arm
 
@@ -87,9 +85,9 @@ def test_each_placeholder_form_gives_one_form_finding_on_a_row_that_is_not_pass(
 
 
 def test_a_path_that_only_contains_a_placeholder_word_is_no_placeholder(root: Path) -> None:
-    (root / "hw/checks/none").mkdir()
-    (root / "hw/checks/none/todo.json").write_text("{}\n", encoding="utf-8")
-    set_cells(root, {0: ("pass", "hw/checks/none/todo.json"), 1: ("pass", "hw/checks/<draft>.json")})
+    (root / "design/checks/none").mkdir()
+    (root / "design/checks/none/todo.json").write_text("{}\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", "design/checks/none/todo.json"), 1: ("pass", "design/checks/<draft>.json")})
     assert shown(evidence_findings(root)) == [("verification.evidence_missing", "/1/evidence")]
 
 
@@ -122,8 +120,8 @@ LOCATIONS = {
     "home": ("~/measurements/result.csv", HOME),
     "tmp": ("/tmp/result.json", OUTSIDE),
     "var folders": ("/var/folders/ab/cd/result.json", OUTSIDE),
-    "hw/.cad scratch": ("hw/.cad/builds.json", SCRATCH),
-    "dotdot into scratch": ("hw/../.cad-work/layout/regional_v1.py", SCRATCH),
+    "design/.cad scratch": ("design/.cad/builds.json", SCRATCH),
+    "dotdot into scratch": ("design/../.cad-work/layout/regional_v1.py", SCRATCH),
     ".cad-work scratch": (".cad-work/layout/regional_v1.py", SCRATCH),
 }
 
@@ -133,7 +131,7 @@ def test_each_location_outside_the_record_gives_one_location_finding_before_exis
     root: Path, cell: str, problem: str
 ) -> None:
     # the in-project files exist, so only location refuses them
-    for scratch in ("hw/.cad/builds.json", ".cad-work/layout/regional_v1.py"):
+    for scratch in ("design/.cad/builds.json", ".cad-work/layout/regional_v1.py"):
         (root / scratch).parent.mkdir(parents=True, exist_ok=True)
         (root / scratch).write_text("scratch\n", encoding="utf-8")
     (root.parent / "outside").mkdir()
@@ -159,7 +157,7 @@ def test_a_path_outside_the_project_is_named_as_outside_and_never_echoed(root: P
 
 
 def test_scratch_inside_the_project_is_named_by_its_project_path(root: Path) -> None:
-    set_cells(root, {0: ("planned", "hw/../.cad-work/layout/regional_v1.py")})
+    set_cells(root, {0: ("planned", "design/../.cad-work/layout/regional_v1.py")})
     [finding] = evidence_findings(root)
     assert finding.message == f"row 0 (line 2): evidence .cad-work/layout/regional_v1.py {SCRATCH}"
 
@@ -167,10 +165,10 @@ def test_scratch_inside_the_project_is_named_by_its_project_path(root: Path) -> 
 @pytest.mark.parametrize(
     "cell",
     [
-        "hw/../hw/checks/sweep.json",
-        "hw//checks/sweep.json",
-        "hw/checks/..",
-        "ABSOLUTE/hw/../hw/checks/sweep.json",
+        "design/../design/checks/sweep.json",
+        "design//checks/sweep.json",
+        "design/checks/..",
+        "ABSOLUTE/design/../design/checks/sweep.json",
     ],
     ids=["dotdot-inside", "empty-part", "final-dotdot", "absolute-dotdot-inside"],
 )
@@ -189,7 +187,7 @@ def test_a_path_inside_the_project_with_a_dotdot_or_empty_part_is_a_location_fin
 
 @pytest.mark.parametrize(
     "cell",
-    [f"{SWEEP}/.", "hw/checks/", "hw/checks/.", ".", f"{SWEEP}/"],
+    [f"{SWEEP}/.", "design/checks/", "design/checks/.", ".", f"{SWEEP}/"],
     ids=["file-slash-dot", "trailing-slash", "folder-slash-dot", "dot", "file-trailing-slash"],
 )
 def test_a_cell_ending_in_a_dot_part_or_a_slash_is_a_form_finding_even_below_a_current_file(
@@ -203,13 +201,13 @@ def test_a_cell_ending_in_a_dot_part_or_a_slash_is_a_form_finding_even_below_a_c
 
 def test_a_regular_file_whose_name_ends_in_a_period_is_a_current_file(root: Path) -> None:
     (root / f"{SWEEP}.").write_text("{}\n", encoding="utf-8")
-    set_cells(root, {0: ("pass", f"{SWEEP}."), 1: ("pass", "hw/checks/absent.json.")})
+    set_cells(root, {0: ("pass", f"{SWEEP}."), 1: ("pass", "design/checks/absent.json.")})
     findings = evidence_findings(root)
     assert shown(findings) == [("verification.evidence_missing", "/1/evidence")]
-    assert findings[0].message == "row 1 (line 3): evidence hw/checks/absent.json. does not exist"
+    assert findings[0].message == "row 1 (line 3): evidence design/checks/absent.json. does not exist"
 
 
-@pytest.mark.parametrize("cell", [f"./{SWEEP}", "hw/./checks/sweep.json", f"././{SWEEP}"])
+@pytest.mark.parametrize("cell", [f"./{SWEEP}", "design/./checks/sweep.json", f"././{SWEEP}"])
 def test_a_dot_part_before_the_file_name_names_the_current_file(root: Path, cell: str) -> None:
     set_cells(root, {0: ("pass", cell)})
     assert evidence_findings(root) == []
@@ -219,16 +217,14 @@ def test_an_absolute_path_inside_the_project_is_judged_as_the_project_path_it_na
     root: Path,
 ) -> None:
     """evidence_paths.py:134-149: an absolute citation that lies inside the root is judged by the usual rules."""
-    (root / "hw/.cad").mkdir()
-    (root / "hw/.cad/builds.json").write_text("scratch\n", encoding="utf-8")
-    (root / "hw/linked-checks").symlink_to("checks")
+    (root / "design/.cad").mkdir()
+    (root / "design/.cad/builds.json").write_text("scratch\n", encoding="utf-8")
     absolute = root.resolve()
     cells = [
         SWEEP,
-        "hw/checks/absent.json",
-        "hw/.cad/builds.json",
-        "hw/linked-checks/sweep.json",
-        "hw/checks",
+        "design/checks/absent.json",
+        "design/.cad/builds.json",
+        "design/checks",
     ]
     set_cells(root, {index: ("pass", f"{absolute}/{cell}") for index, cell in enumerate(cells)})
     findings = evidence_findings(root)
@@ -236,14 +232,10 @@ def test_an_absolute_path_inside_the_project_is_judged_as_the_project_path_it_na
     assert shown(findings) == [
         ("verification.evidence_missing", "/1/evidence"),
         ("verification.evidence_location", "/2/evidence"),
-        (
-            "verification.evidence_not_regular",
-            "/3/evidence",
-        ),  # walked from the project folder, no link followed
-        ("verification.evidence_not_regular", "/4/evidence"),
+        ("verification.evidence_not_regular", "/3/evidence"),
     ]
-    assert findings[0].message == "row 1 (line 3): evidence hw/checks/absent.json does not exist"
-    assert findings[1].message == f"row 2 (line 4): evidence hw/.cad/builds.json {SCRATCH}"
+    assert findings[0].message == "row 1 (line 3): evidence design/checks/absent.json does not exist"
+    assert findings[1].message == f"row 2 (line 4): evidence design/.cad/builds.json {SCRATCH}"
     for finding in findings:
         assert str(absolute) not in finding.model_dump_json()
 
@@ -273,7 +265,7 @@ def test_a_project_folder_named_through_a_link_and_dotdot_has_only_its_resolved_
     (base / "elsewhere/link").symlink_to(base / "x")
     given = base / "elsewhere/link/../lamp-arm"
     assert given.resolve() == root.resolve()
-    (base / "elsewhere/lamp-arm/hw/checks").mkdir(parents=True)  # the lexical spelling: no sweep.json
+    (base / "elsewhere/lamp-arm/design/checks").mkdir(parents=True)  # the lexical spelling: no sweep.json
     cells = [str(base / "elsewhere/lamp-arm" / SWEEP), f"{given}/{SWEEP}", str(root.resolve() / SWEEP)]
     set_cells(root, {index: ("pass", cell) for index, cell in enumerate(cells)})
     findings = [f for f in validate(given) if f.code in EVIDENCE_CODES]
@@ -291,7 +283,7 @@ def test_an_absolute_path_outside_the_project_is_outside_even_beside_it_or_under
     root: Path,
 ) -> None:
     beside = root.parent / f"{root.name}-other"
-    (beside / "hw/checks").mkdir(parents=True)
+    (beside / "design/checks").mkdir(parents=True)
     (beside / SWEEP).write_text("{}\n", encoding="utf-8")
     set_cells(root, {0: ("pass", str(beside / SWEEP)), 1: ("pass", f"{root.resolve()}/../{root.name}-other")})
     findings = evidence_findings(root)
@@ -305,7 +297,7 @@ def test_an_absolute_path_outside_the_project_is_outside_even_beside_it_or_under
     ]
 
 
-TABLE = [*(cell for cell, _ in LOCATIONS.values()), SWEEP, "hw/checks/absent.json", "hw/checks"]
+TABLE = [*(cell for cell, _ in LOCATIONS.values()), SWEEP, "design/checks/absent.json", "design/checks"]
 
 
 @pytest.mark.parametrize("cell", TABLE)
@@ -326,121 +318,66 @@ def test_validate_and_the_path_judge_give_each_path_the_same_location_verdict(ro
 # --- links and files that are not regular (FR-039) --------------------------------------------------------
 
 
-@pytest.fixture
-def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The name of each path validate opens, through os.open or the io open."""
-    names: list[str] = []
-    real_os_open, real_io_open = os.open, io.open
-
-    def os_open(path: Any, *args: Any, **kwargs: Any) -> int:
-        names.append(os.fsdecode(path))
-        return real_os_open(path, *args, **kwargs)
-
-    def io_open(file: Any, *args: Any, **kwargs: Any) -> Any:
-        names.append(os.fsdecode(file) if isinstance(file, (str, bytes, os.PathLike)) else repr(file))
-        return real_io_open(file, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", os_open)
-    monkeypatch.setattr(io, "open", io_open)
-    monkeypatch.setattr(builtins, "open", io_open)
-    return names
+def test_a_directory_and_a_fifo_give_a_not_regular_finding_without_blocking(root: Path) -> None:
+    os.mkfifo(root / "design/checks/pipe.json")
+    set_cells(root, {0: ("pass", "design/checks/pipe.json"), 1: ("pass", "design/checks")})
+    findings = evidence_findings(root)
+    assert shown(findings) == [
+        ("verification.evidence_not_regular", "/0/evidence"),
+        ("verification.evidence_not_regular", "/1/evidence"),
+    ]
+    assert findings[1].message == "row 1 (line 3): evidence design/checks is not a regular file"
 
 
-def _links(root: Path) -> dict[str, str]:
-    """A cell for each link case: a link to a current file, a link below a linked folder, a link out of the
-    project, and a directory."""
-    checks = root / "hw/checks"
+def test_a_link_inside_the_project_is_followed_and_a_link_out_of_it_is_outside(root: Path) -> None:
+    """ADR-0026: containment, not link identity. A link that resolves inside the project reads as the file it
+    leads to; one that leads out is refused as outside the project."""
+    checks = root / "design/checks"
     (checks / "to-sweep.json").symlink_to("sweep.json")
-    (root / "hw/linked-checks").symlink_to("checks")
     outside = root.parent / "outside-target.json"
     outside.write_text("outside\n", encoding="utf-8")
     (checks / "to-outside.json").symlink_to(outside)
-    return {
-        "link to a current file": "hw/checks/to-sweep.json",
-        "below a linked folder": "hw/linked-checks/sweep.json",
-        "link out of the project": "hw/checks/to-outside.json",
-        "directory": "hw/checks",
-    }
-
-
-def test_a_link_at_any_part_and_a_directory_each_give_a_not_regular_finding_and_no_read(
-    root: Path, opened: list[str]
-) -> None:
-    cases = _links(root)
-    set_cells(root, {index: ("pass", cell) for index, cell in enumerate(cases.values())})
-    opened.clear()
-    findings = evidence_findings(root)
-    names = list(opened)
-
-    assert shown(findings) == [
-        ("verification.evidence_not_regular", f"/{index}/evidence") for index in range(len(cases))
-    ]
-    assert findings[0].message == (
-        "row 0 (line 2): evidence hw/checks/to-sweep.json is a symbolic link or lies below one: cite the file itself"
+    set_cells(
+        root, {0: ("pass", "design/checks/to-sweep.json"), 1: ("pass", "design/checks/to-outside.json")}
     )
-    assert findings[3].message == "row 3 (line 5): evidence hw/checks is not a regular file"
-    # no cited file, link or link target is opened; the record's own documents are
-    assert any(name.endswith("verification.csv") for name in names)
-    cited = ("sweep.json", "to-sweep.json", "to-outside.json", "outside-target.json", "linked-checks")
-    assert [name for name in names if Path(name).name in cited] == []
-
-
-def test_a_fifo_gives_a_not_regular_finding_without_blocking(root: Path) -> None:
-    os.mkfifo(root / "hw/checks/pipe.json")
-    set_cells(root, {0: ("pass", "hw/checks/pipe.json")})
-    assert shown(evidence_findings(root)) == [("verification.evidence_not_regular", "/0/evidence")]
-
-
-def test_a_folder_swapped_for_a_link_after_its_check_is_refused_and_never_followed(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The walk opens each folder with O_NOFOLLOW, so a folder replaced by a link between its stat and its open
-    fails the open instead of following the link to the current file it names."""
-    set_cells(root, {0: ("pass", SWEEP)})
-    real_stat = os.stat
-    swapped: list[str] = []
-
-    def swapping_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        found = real_stat(path, *args, **kwargs)
-        if path == "checks" and kwargs.get("dir_fd") is not None and not swapped:
-            os.rename(root / "hw/checks", root / "hw/checks-real")
-            os.symlink("checks-real", root / "hw/checks")
-            swapped.append(path)
-        return found
-
-    monkeypatch.setattr(os, "stat", swapping_stat)
     findings = evidence_findings(root)
-    monkeypatch.undo()
-    assert swapped == ["checks"]
-    assert shown(findings) == [("verification.evidence_not_regular", "/0/evidence")]
+    assert shown(findings) == [("verification.evidence_location", "/1/evidence")]
+    assert findings[0].message == (
+        "row 1 (line 3): evidence design/checks/to-outside.json resolves outside the project: cite a file "
+        "inside it"
+    )
 
 
-def test_a_project_folder_swapped_during_validation_leaves_every_cell_judged_in_the_folder_first_opened(
-    root: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_in_project_link_into_scratch_is_a_location_finding_and_an_alias_elsewhere_is_not(
+    root: Path,
 ) -> None:
-    """The project folder is opened once for the whole matrix (spec 003 FR-063's one anchor): after the first
-    cell, the folder is moved away and its name made a link to an outside folder that lacks the file, and the
-    later cells are still judged in the folder the matrix began in."""
-    set_cells(root, {0: ("pass", SWEEP), 1: ("pass", SWEEP), 2: ("pass", "hw/checks/absent.json")})
-    decoy = root.parent / "decoy"
-    (decoy / "hw/checks").mkdir(parents=True)
-    moved = root.parent / "moved"
-    real_stat = os.stat
-    swapped: list[str] = []
-
-    def swapping_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        found = real_stat(path, *args, **kwargs)
-        if path == "sweep.json" and kwargs.get("dir_fd") is not None and not swapped:
-            os.rename(root, moved)
-            os.symlink(decoy, root)
-            swapped.append(path)
-        return found
-
-    monkeypatch.setattr(os, "stat", swapping_stat)
+    """FR-013: the scratch rule applies to where a link leads as well as to the path the cell writes."""
+    scratch = root / "design/.cad"
+    scratch.mkdir()
+    (scratch / "sweep.json").write_text("{}\n", encoding="utf-8")
+    checks = root / "design/checks"
+    (checks / "to-scratch.json").symlink_to("../.cad/sweep.json")
+    (checks / "alias.json").symlink_to("sweep.json")
+    set_cells(root, {0: ("pass", "design/checks/to-scratch.json"), 1: ("pass", "design/checks/alias.json")})
     findings = evidence_findings(root)
-    monkeypatch.undo()
-    assert swapped == ["sweep.json"]
-    assert shown(findings) == [("verification.evidence_missing", "/2/evidence")]
+    assert shown(findings) == [("verification.evidence_location", "/0/evidence")]
+    assert "resolves to scratch space" in findings[0].message
+
+
+def test_a_link_loop_cited_as_evidence_is_an_unreadable_finding_and_no_exception(root: Path) -> None:
+    """Python 3.12 raises RuntimeError resolving a link loop; the cell reads as one that cannot be opened."""
+    checks = root / "design/checks"
+    (checks / "loop-a.json").symlink_to("loop-b.json")
+    (checks / "loop-b.json").symlink_to("loop-a.json")
+    set_cells(root, {0: ("pass", "design/checks/loop-a.json")})
+    assert shown(evidence_findings(root)) == [("verification.evidence_unreadable", "/0/evidence")]
+
+
+def test_a_file_past_the_text_cap_is_a_regular_file(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("benchhand_core.record.rules.evidence_cells.MAX_TEXT_BYTES", 4)
+    (root / "design/checks/big.json").write_text("longer than four bytes\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", "design/checks/big.json")})
+    assert evidence_findings(root) == []
 
 
 # --- existence (FR-011) ----------------------------------------------------------------------------------
@@ -449,7 +386,7 @@ def test_a_project_folder_swapped_during_validation_leaves_every_cell_judged_in_
 def test_a_missing_file_below_a_file_or_with_a_long_name_is_missing_and_a_long_name_is_not_echoed(
     root: Path,
 ) -> None:
-    long = f"hw/checks/{'x' * 130}.json"
+    long = f"design/checks/{'x' * 130}.json"
     set_cells(root, {0: ("planned", f"{SWEEP}/inner.json"), 1: ("pass", long)})
     findings = evidence_findings(root)
     assert shown(findings) == [
@@ -473,8 +410,7 @@ def test_a_folder_that_cannot_be_opened_is_unreadable_and_never_passes(root: Pat
         os.chmod(locked, 0o755)
     assert shown(findings) == [("verification.evidence_unreadable", "/0/evidence")]
     assert findings[0].message == (
-        "row 0 (line 2): evidence evidence/locked/result.json cannot be checked: a folder on its path cannot be "
-        "opened"
+        "row 0 (line 2): evidence evidence/locked/result.json cannot be checked: the file cannot be opened"
     )
     validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
 
@@ -568,7 +504,7 @@ def test_validate_starts_no_subprocess(root: Path, monkeypatch: pytest.MonkeyPat
     for name in ("system", "posix_spawn", "posix_spawnp", "fork", "execv", "execve"):
         monkeypatch.setattr(os, name, refuse, raising=False)
     set_cells(
-        root, {0: ("pass", SWEEP), 1: ("pass", "../outside.json"), 2: ("pass", "hw/checks/absent.json")}
+        root, {0: ("pass", SWEEP), 1: ("pass", "../outside.json"), 2: ("pass", "design/checks/absent.json")}
     )
 
     assert shown(evidence_findings(root)) == [
@@ -578,3 +514,25 @@ def test_validate_starts_no_subprocess(root: Path, monkeypatch: pytest.MonkeyPat
     # the assessment's path judge does run git, so the same refusal stops it
     with pytest.raises(NoProcess):
         judge_all(root, [PathQuery(SWEEP, True)])
+
+
+def test_the_path_judge_stops_calling_git_after_its_first_timeout(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One git timeout makes git unavailable for the rest of the observation: each later unmanaged citation is
+    refused without another git call."""
+    (root / "design/checks/other.json").write_text("{}\n", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def timing_out(argv: list[str], **kwargs: Any) -> Any:
+        calls.append(argv)
+        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout") or 0)
+
+    judge = PathJudge(root, GitView())
+    monkeypatch.setattr(subprocess, "run", timing_out)
+    verdicts = [judge.judge(PathQuery(cited, True)) for cited in (SWEEP, "design/checks/other.json")]
+    assert len(calls) == 1 and "ls-files" in calls[0]
+    assert all(
+        verdict.problem is not None and "cannot be checked against git" in verdict.problem
+        for verdict in verdicts
+    )

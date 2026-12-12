@@ -6,13 +6,13 @@ Gates guide the standard process. They are not a security control (ADR-0003).
 
 ## The project's policy file
 
-`hw/policy.yaml` sets how each gate asks for approval:
+`design/policy.yaml` sets how each gate asks for approval:
 
 - `ask`, the default, asks the user.
 - `chat` asks in the conversation.
 - `auto` approves without a human, for development and tests.
 
-**Decided 2026-11-28: key gates.** The owner decided that the design-freeze gate and the release gate always need the user's explicit approval, and can never be `auto`, in `hw/policy.yaml` or through `default`. Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file ([flow contract](flow.md#gate-decisions)).
+**Decided 2026-11-28: key gates.** The owner decided that the design-freeze gate and the release gate always need the user's explicit approval, and can never be `auto`, in `design/policy.yaml` or through `default`. Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file ([flow contract](flow.md#gate-decisions)).
 
 **Amended 2026-11-30: the four commitments.** The rule covers the four commitment gates of spec 001 (FR-027, FR-068): `brief`, `layout_freeze`, `design_freeze` and `release`. The schema refuses `auto` in the `gates` entry of any of them, so each one's mode is `ask` or `chat`. `default: auto` with its decision stays valid. The schema checks only that the default cites its decision. It doesn't settle the mode a commitment gate takes under that default. The effective-mode rule, that `default: auto` reads as `ask` on those four gates, belongs to the policy service and is pending in `bhn-et3` and `bhn-ice`. Until then, the record validator's `gate_mode` in `record/rules/decisions.py` gives every gate without its own entry the default, `auto` included. A file that sets a commitment gate to `auto` fails its contract. The violation's pointer names the gate, such as `/gates/design_freeze/mode`. The migration note is under [Version bumps](versioning.md#version-bumps).
 
@@ -20,7 +20,7 @@ Gates guide the standard process. They are not a security control (ADR-0003).
 
 `rigor` is the rigor policy, `standard` or `regulated`. Under `regulated`, the requirements of the flow's `rigor` rules apply as well as each gate's own.
 
-Without `hw/policy.yaml`, every gate asks and the rigor is `standard`. Migrate relies on this. The prototype's `flow.profile.human_approval` has no place in record version 3, so migrate removes it and writes no policy file. A migrated project therefore asks at every gate until someone adds `hw/policy.yaml` ([record migration](record-migration.md)).
+Without `design/policy.yaml`, every gate asks and the rigor is `standard`. Migrate relies on this. The prototype's `flow.profile.human_approval` has no place in record version 3, so migrate removes it and writes no policy file. A migrated project therefore asks at every gate until someone adds `design/policy.yaml` ([record migration](record-migration.md)).
 
 ## Provider contributions
 

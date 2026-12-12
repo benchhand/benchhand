@@ -47,7 +47,7 @@ Until then they identify the schemas without locating them. The JSON Schemas pag
 - `docs-site` runs on pull requests that touch the site, `docs/`, `contracts/`, the generator, or the packages whose schemas, Python API and CLI the site documents. It runs `just contracts-drift` and fails when the committed generated files differ from a fresh run, then builds the site with the links validator and runs `pnpm test`. A run by hand also deploys to Pages.
 - `release-docs` runs when a release is published and when a `v*` tag is pushed. Both run `just contracts-drift` on the tagged commit, regenerate the generated docs and build the site; a tag push stops there. A published release then
   - deploys the site to Pages, but only when its tag is the highest stable `vX.Y.Z` tag at that moment. The job checks this through the GitHub API inside the shared `pages` concurrency group, and a backport, an older release or a prerelease skips the deploy and says why in the job summary;
-  - attaches `benchhand-schemas-<tag>.tar.gz` and `SHA256SUMS` to the release in every case. An upload failure fails the job.
+  - checks that the release carries `benchhand-schemas-<tag>.tar.gz` and that it matches `SCHEMAS-SHA256SUMS`. `release-candidate` attached both to the unpublished release, so this job only reads the release and fails when they are missing (docs/release/candidates.md, "The order of the assets").
 
 The `github-pages` environment allows only the default branch by default. Add the tag pattern `v*` under Settings, Environments, `github-pages`, Deployment branches and tags, or the release run's deploy job is refused.
 
@@ -75,7 +75,7 @@ The design plan, the decision records and the architecture pages stay in the rep
 ### How the sync changes a page
 
 - The first H1 becomes the front matter `title`. Each `README.md` becomes its directory's index page.
-- A contract field page whose title names its file, such as `hw/parts/<PN>/part.yaml`, has that file name as its sidebar label.
+- A contract field page whose title names its file, such as `design/parts/<PN>/part.yaml`, has that file name as its sidebar label.
 - A relative link to a synced page becomes its site route, for example `../../common/finding.md` in a domain-model page becomes `/reference/contracts/common/finding/`. The heading anchor stays.
 - A relative link to any other file in the repository becomes its GitHub URL on `main`, for example `../design-plan.md` and `contracts/record/part.tsp`. An image becomes its raw URL.
 - A relative link to a file that doesn't exist fails the sync. Fix the link in the source doc; the sync has no exception list.

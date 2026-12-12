@@ -118,11 +118,11 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
                     "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
                     "inputs": [
                         {
-                            "path": "hw/parts/LMP-0001/part.yaml",
+                            "path": "design/parts/LMP-0001/part.yaml",
                             "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
                         },
                         {
-                            "path": "hw/product.yaml",
+                            "path": "design/product.yaml",
                             "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
                         },
                         {
@@ -141,7 +141,7 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
                     "cached": False,
                 },
                 {
-                    "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                    "unknown_tool": True,
                     "benchhand_version": "0.3.0",
                     "inputs": [],
                     "providers": [],

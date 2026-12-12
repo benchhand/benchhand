@@ -2,7 +2,7 @@
 // Source: contracts/tool/provenance.tsp
 
 /**
- * Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent, with no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+ * Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
  */
 export type BenchhandProvenanceStampProvisional = BenchhandProvenanceStampProvisional1 &
   BenchhandProvenanceStampProvisional2;
@@ -16,9 +16,9 @@ export interface BenchhandProvenanceStampProvisional2 {
    */
   tool?: string;
   /**
-   * The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+   * True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it
    */
-  tool_sha256?: string;
+  unknown_tool?: true;
   /**
    * The running benchhand version
    */

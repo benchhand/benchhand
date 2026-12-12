@@ -65,17 +65,20 @@ def _next(arguments: dict[str, Any], reason: str, *, needs_user: bool) -> dict[s
 
 
 def _of(migrated: MigrationCall) -> Envelope:
-    """The envelope of one call: ok for a preview or a made move, refused for an apply that wasn't made."""
+    """The envelope of one call: ok for a preview or a made move, refused for an apply that wasn't made. What the
+    call's settle of a record journal found follows the call's own findings (PR #184 review r5, medium); the payload's
+    preview, and so its digest, never holds it."""
     payload = migrated.result.to_wire()
+    findings = (*migrated.findings, *migrated.records)
     if migrated.refused:
         again = _next({}, _AGAIN, needs_user=False)
-        return _envelope("refused", migrated.findings, payload=payload, reason=_REFUSED, next_actions=[again])
+        return _envelope("refused", findings, payload=payload, reason=_REFUSED, next_actions=[again])
     shown = migrated.result.preview
     actions = []
     if not migrated.result.applied and shown.status.value == "ready":
         apply = {"apply": True, "preview_sha256": shown.preview_sha256}
         actions.append(_next(apply, _APPLY, needs_user=True))
-    return _envelope("ok", migrated.findings, payload=payload, next_actions=actions)
+    return _envelope("ok", findings, payload=payload, next_actions=actions)
 
 
 def hybrid_target() -> MigrationTarget | None:

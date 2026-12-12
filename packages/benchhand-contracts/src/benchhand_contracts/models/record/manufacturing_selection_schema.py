@@ -29,7 +29,7 @@ class Assessment(ContractModel):
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -120,9 +120,28 @@ class Evaluation(ContractModel):
     note: Annotated[str | None, Field(min_length=1)] = None
 
 
+class Stock(ContractModel):
+    """
+    The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    thickness: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    coating: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
 class ProposedPart(ContractModel):
     """
-    Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under hw/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
+    Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under design/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
     """
 
     model_config = ConfigDict(
@@ -165,11 +184,15 @@ class Step(ContractModel):
     """
     Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity
     """
+    stock: Stock | None = None
+    """
+    The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock)
+    """
 
 
 class CandidatePart(ContractModel):
     """
-    One part of a candidate: a declared part (hw/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
+    One part of a candidate: a declared part (design/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
     """
 
     model_config = ConfigDict(
@@ -234,7 +257,7 @@ class Candidate(ContractModel):
     preference_scores: Annotated[list[PreferenceScore] | None, Field(min_length=1)] = None
 
 
-class BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml(ContractModel):
+class BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml(ContractModel):
     """
     Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records
     """

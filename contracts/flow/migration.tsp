@@ -40,7 +40,7 @@ const flowMigrateTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section */
 @summary("flow.migrate arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 @extension("x-tool", flowMigrateTool)
 @extension("x-tool-payload", MigrationResult)
@@ -254,7 +254,7 @@ model KeptGate {
         #{
           code: "flow.migration.not_available",
           severity: "error",
-          path: "hw/product.yaml",
+          path: "design/product.yaml",
           message: "the migration can't show the failed versions yet, so it can't run",
         }
       ],

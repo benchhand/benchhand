@@ -11,9 +11,9 @@ using TypeSpec.JsonSchema;
 namespace Records.ManufacturingMaterials;
 
 /** Material identity and properties with their conditions. A family profile (PLA+, nylon, PETG, aluminium) is guidance, never a grade specification; a grade profile names the manufacturer's grade. Printed, moulded, bulk, cast and wrought properties are different profiles; every property states its test standard, temperature, conditioning and, for printed forms, orientation. A typical_not_allowable profile holds only typical or estimated values, never design allowables. Density is never strength. Property names and their dimensions are manufacturing_intent.MATERIAL_PROPERTIES */
-@summary("benchhand material profiles (hw/manufacturing/materials.yaml)")
+@summary("benchhand material profiles (design/manufacturing/materials.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-materials.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.1.0")
 model ManufacturingMaterials {
   profiles: manufacturing_materials_profile[];
 }
@@ -455,10 +455,16 @@ union scope_fact {
 )
 model `property` {
   name: Common.semantic_id;
+
+  @extension("x-dimension", "any")
   value: Common.quantity_fact;
+
   conditions: {
     test_standard: Common.text_fact;
+
+    @extension("x-dimension", "temperature")
     temperature: Common.quantity_fact;
+
     conditioning: conditioning;
 
     /** the print or grain orientation of the specimen */

@@ -206,8 +206,8 @@ The fields are in [data-model.md](data-model.md). This section lists the models,
 
 **New, in this spec**:
 
-1. `contracts/provider/settings.tsp`, namespace `Provider.Settings`, root `ProviderSettings`: `manifests` and `timeouts` (FR-019, FR-042, FR-044). Provisional `0.1.0`, then `1.0.0` with the host in Phase 4. **Early deliverable**: spec 009's `benchhand.toml` contract composes it as the `providers` table.
-2. `contracts/provider/cli.tsp`, namespace `Provider.Cli`: `ProviderCliArguments`, the input models `ProviderCliReadInput` and `ProviderCliAdminInput`, and the consts `providerCliRead` and `providerCliAdmin`, typed by `Tool.Descriptor.ToolDescriptor`. Each input model carries `x-tool` and `x-tool-payload` (spec 011, research R2). Provisional `0.1.0`, then `1.0.0` with the mount in Phase 4. The input contract waits on question Q1.
+1. `contracts/provider/settings.tsp`, namespace `Provider.Settings`, root `ProviderSettings`: `manifests`, `select`, `env_passthrough` and `timeouts` (FR-002, FR-019, FR-042, FR-044). Provisional `0.1.0`, and it stays `0.x` while benchhand is pre-release (ADR-0026, cut 13; the earlier `1.0.0` with the host in Phase 4 is superseded by ADR-0026). **Early deliverable**: spec 009's `benchhand.toml` contract composes it as the `providers` table.
+2. `contracts/provider/cli.tsp`, namespace `Provider.Cli`: `ProviderCliArguments`, the input models `ProviderCliReadInput` and `ProviderCliAdminInput`, and the consts `providerCliRead` and `providerCliAdmin`, typed by `Tool.Descriptor.ToolDescriptor`. Each input model carries `x-tool` and `x-tool-payload` (spec 011, research R2). Provisional `0.1.0`, and it stays `0.x` while benchhand is pre-release (ADR-0026, cut 13; the earlier `1.0.0` with the mount in Phase 4 is superseded by ADR-0026). The input contract waits on question Q1.
 
 **Later, with the first policy provider** (no phase): `Provider.Manifest` gains `policy.contribution`, a minor change of its own (FR-072).
 

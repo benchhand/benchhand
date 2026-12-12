@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from benchhand_core.record.migrate import Migration
 
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
-record = typer.Typer(no_args_is_help=True, help="Work on a project's hw/ record.")
+record = typer.Typer(no_args_is_help=True, help="Work on a project's design/ record.")
 app.add_typer(record, name="record")
 
 
@@ -35,42 +35,42 @@ def version() -> None:
 
 @record.callback()
 def record_group() -> None:
-    """Work on a project's hw/ record."""
+    """Work on a project's design/ record."""
 
 
 @record.command("migrate")
 def record_migrate(
     ctx: typer.Context,
-    hw: Annotated[Path | None, typer.Argument(help="The project's hw/ directory.")] = None,
-    apply: Annotated[bool, typer.Option("--apply", help="Write the changes; else print them.")] = False,
-    resume: Annotated[
-        bool, typer.Option("--resume", help="With --apply: finish a stopped apply from its backup.")
-    ] = False,
+    hw: Annotated[Path | None, typer.Argument(help="The project's prototype hw/ directory.")] = None,
+    apply: Annotated[bool, typer.Option("--apply", help="Deprecated: refused, writes nothing.")] = False,
+    resume: Annotated[bool, typer.Option("--resume", help="Deprecated: refused, writes nothing.")] = False,
     undo: Annotated[
         Path | None,
-        typer.Option("--undo", help="Put back the files an apply changed, from BACKUP.", metavar="BACKUP"),
+        typer.Option("--undo", help="Deprecated: refused, writes nothing.", metavar="BACKUP"),
     ] = None,
 ) -> None:
-    """Experimental, not offered in this release: migrate a prototype record (record_version 2) to record
-    version 3. Off unless the record-migration feature flag is on.
+    """Experimental, not offered in this release: the dry run of migrating a prototype record
+    (record_version 2) to record version 3. Off unless the record-migration feature flag is on.
 
-    A dry run unless --apply, which first backs up the files it changes to .benchhand/migrate-backups/. Stop
-    every other process that writes under hw/ first."""
+    Migrate is deprecated: it prints the changes and writes nothing. --apply, --resume and --undo refuse
+    with migrate.deprecated."""
     edge = ctx.find_object(Edge)
     if edge is None or not edge.flags.record_migration:
         _refuse_disabled()
+    from benchhand_core.record.documents import LEGACY
     from benchhand_core.record.migrate import migrate
     from benchhand_core.record.migrate import undo as undo_migration
 
     if undo is not None:
         if hw is not None or apply or resume:
             raise typer.BadParameter("--undo BACKUP takes no HW, --apply or --resume")
-        _print_migration(undo_migration(undo), diffs=False, undoing=True)
+        _print_migration(undo_migration(undo), diffs=False)
         return
-    if hw is None or hw.absolute().name != "hw" or (resume and not apply):
-        raise typer.BadParameter(f"{hw}: expected the project's hw/ directory (--resume needs --apply)")
+    if hw is None or hw.absolute().name != LEGACY:
+        raise typer.BadParameter(f"{hw}: expected the project's {LEGACY}/ directory")
+    # every --apply and --resume form refuses with migrate.deprecated (FR-002), --resume alone included
     result = migrate(hw.absolute().parent, apply=apply, resume=resume)
-    _print_migration(result, diffs=not apply, undoing=False)
+    _print_migration(result, diffs=not (apply or resume))
 
 
 def _refuse_disabled() -> None:
@@ -85,9 +85,9 @@ def _refuse_disabled() -> None:
     raise typer.Exit(1)
 
 
-def _print_migration(result: "Migration", *, diffs: bool, undoing: bool) -> None:
-    """Print a Migration: the changes (with diffs on a dry run), the findings, and the counts; exit 1 on a
-    refusal or a failure."""
+def _print_migration(result: "Migration", *, diffs: bool) -> None:
+    """Print a Migration: the changes (with diffs on a dry run), the findings, and the count; exit 1 on a
+    refusal."""
     from benchhand_core.record.migrate import MigrationStatus
 
     for change in result.changes:
@@ -99,14 +99,6 @@ def _print_migration(result: "Migration", *, diffs: bool, undoing: bool) -> None
         typer.echo(f"{finding.severity.value} {finding.code} {where}: {finding.message}")
         if finding.action:
             typer.echo(f"  fix: {finding.action}")
-    if result.recovery is not None and not undoing:
-        typer.echo(f"to undo: {result.recovery}")
-    if undoing:
-        shown = str(len(result.written))
-    elif diffs:
-        shown = str(len(result.changes))
-    else:
-        shown = f"{len(result.written)} of {len(result.changes)}"
-    typer.echo(f"{result.status.value}: {shown} files")
-    if result.status in (MigrationStatus.refused, MigrationStatus.failed) or result.refusals:
+    typer.echo(f"{result.status.value}: {len(result.changes)} files")
+    if result.status == MigrationStatus.refused or result.refusals:
         raise typer.Exit(1)

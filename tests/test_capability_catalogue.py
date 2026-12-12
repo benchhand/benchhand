@@ -796,5 +796,7 @@ def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
         item["id"] for item in catalogue.capabilities if "no-phase" in item.get("open_questions", [])
     }
     assert not uncovered & {"middleware-chain", "provider-host"}
-    provider = next(command for command in catalogue.cli if command["name"] == "<provider> <cmd>")
-    assert (provider["access"], provider["role"]) == ("read", "admin")
+    rows = {command["name"]: command for command in catalogue.cli}
+    mounted = [rows[name] for name in ("<provider> <cmd>", "<provider> <admin-cmd>")]
+    assert [(row["access"], row["role"]) for row in mounted] == [("read", "provider"), ("admin", "admin")]
+    assert [row.get("descriptor") for row in mounted] == [None, "provider.cli_admin"]

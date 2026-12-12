@@ -35,7 +35,7 @@ flowchart LR
 
   ui["ui/ pnpm workspace, TypeScript and React<br/>viewer, concept, gallery, gate card, flow view<br/>Phase 5"]:::planned
   uiShared["ui/shared/contracts<br/>generated TypeScript types and Ajv validators"]:::impl
-  hw[("hw/ design record")]:::ext
+  hw[("design/ design record")]:::ext
 
   host -.->|"MCP"| surface
   surface -.-> interaction
@@ -81,28 +81,28 @@ flowchart TB
       migrate["migrate: migrate(root, apply, resume), undo(backup), RULES"]:::impl
       evidence["evidence: read_built_version, assess, acceptance_digest"]:::impl
       versions["versions: snapshot, seal, verify<br/>Phase 2"]:::planned
-      release["release packaging: hw/releases/REV<br/>Phase 4"]:::planned
+      release["release packaging: releases/REV<br/>Phase 4"]:::planned
       recordOps["typed record ops: record.add_requirement, add_part, add_evidence and more<br/>record.* tools Phase 3"]:::planned
     end
 
     subgraph jobs["Job service: benchhand_core.jobs"]
       jobService["JobService: start, status, list_jobs,<br/>result, report_progress, cancel, reap"]:::impl
       supervisor["supervisor.py and SupervisedProcess<br/>own session, anchored process group"]:::impl
-      runStore["RecordStore<br/>run records under .benchhand/runs/"]:::impl
+      runStore["JobJournal<br/>the jobs table of .benchhand/state.sqlite"]:::impl
     end
 
     domain["fits, bom, motion: Phase 4 tools<br/>recheck, work: open, no phase in Steps"]:::open
   end
 
   contracts["benchhand-contracts<br/>validate, violations, models"]:::impl
-  hwArtifacts["Artifact placement in hw/<br/>open: the host verifies and moves artifacts; no source names the writer"]:::open
+  hwArtifacts["Artifact placement in design/<br/>open: the host verifies and moves artifacts; no source names the writer"]:::open
 
   surface -.-> middleware
   middleware -.-> flowEngine
   middleware -.-> providerHost
   surface -.-> guide
   guide -.->|"current stage"| flowEngine
-  flowEngine -.->|"writes flow.stage and hw/decisions/"| store
+  flowEngine -.->|"writes flow.stage and design/decisions/"| store
   recordOps -.-> store
   validate -->|"reads the record"| store
   store -->|"checks every document against its contract"| contracts
@@ -111,12 +111,12 @@ flowchart TB
   versions -.-|"open: how versions and evidence connect"| evidence
   release -.->|"acceptance digest against the freeze"| evidence
   providerHost -.->|"$/progress to report_progress"| jobService
-  providerHost -.-|"open: where accepted artifacts land in hw/"| hwArtifacts
+  providerHost -.-|"open: where accepted artifacts land in design/"| hwArtifacts
   providerHost -.->|"validates every message"| contracts
   jobService --> supervisor
   jobService --> runStore
-  jobService -->|"builds JobHandle from a JobRecord"| contracts
-  runStore -->|"JobRecord; validates JobId"| contracts
+  jobService -->|"builds JobHandle from a JobJournalEntry"| contracts
+  runStore -->|"JobJournalEntry; validates every row"| contracts
 
   style core fill:#fafafa,stroke:#9e9e9e,color:#1b1b1b
   style record fill:#f5f5f5,stroke:#9e9e9e,color:#1b1b1b
@@ -178,7 +178,7 @@ flowchart LR
 - **Open: no phase in Steps.** The plan names the middleware chain, the provider host, `policy-default`, and the `recheck` and `work` modules, but no phase of its Steps delivers them. The plan's [Open questions](../design-plan.md#open-questions) don't list them.
 - **No viewer provider.** The viewer is a page of the preview host and the `ui/` workspace. It reads the kernel's per-face GLB plus an edge layer, and exact measurement is a kernel call ([CAD-libraries decision D-21](../design/cad-libraries-2026-11-27.md)).
 - **Open: OpenAPI and Zod.** ADR-0017 adds them with the first HTTP or Zod consumer, which no phase names yet.
-- **Open: the integration points.** Plan section 5 puts CEL on transitions only: guards on the edges, `requires` on the gates. No source says a guard runs on every tool call. The provider host verifies artifacts and moves them into `hw/`, but no source routes them through the typed record store, which reads and writes YAML, CSV and decision documents only. No source names a call between record versions and the evidence service.
+- **Open: the integration points.** Plan section 5 puts CEL on transitions only: guards on the edges, `requires` on the gates. No source says a guard runs on every tool call. The provider host verifies artifacts and moves them into `design/`, but no source routes them through the typed record store, which reads and writes YAML, CSV and decision documents only. No source names a call between record versions and the evidence service.
 - The record counts come from the generated [domain model](../contract/generated/domain-model/README.md): the documents (blue) and the libraries (amber) of its overview.
 - The `benchhand` CLI node is solid because the CLI exists; on `main` it has `version` and `record migrate`. The `record-migration` feature flag keeps `record migrate` off: the first release offers no migration (owner, 2026-11-27). The provider and SDK packages exist on `main` as empty stubs, so their nodes stay dashed until Phase 4.
 
@@ -189,7 +189,7 @@ flowchart LR
   - [1. Layered architecture](../design-plan.md#1-layered-architecture): the MCP surface, interaction layer, preview host, the core services and the provider list.
   - [2. Repository and package layout](../design-plan.md#2-repository-and-package-layout-temporary-repo-benchhandbenchhand-next): the packages, `ui/` and `providers/`.
   - [3. Transport: stdio vs localhost HTTP (D10)](../design-plan.md#3-transport-stdio-vs-localhost-http-d10): the lifecycle of each transport, and the preview host as a separate loopback listener.
-  - [5. Flow engine and rules (D14)](../design-plan.md#5-flow-engine-and-rules-d14): the edges with CEL guards and the gates with CEL `requires`; the interpreter writes `flow.stage` and `hw/decisions/`; the CEL pipeline, with the generated profile, the cel-go tool and the rules bundle.
+  - [5. Flow engine and rules (D14)](../design-plan.md#5-flow-engine-and-rules-d14): the edges with CEL guards and the gates with CEL `requires`; the interpreter writes `flow.stage` and `design/decisions/`; the CEL pipeline, with the generated profile, the cel-go tool and the rules bundle.
   - [6. Provider protocol (D13)](../design-plan.md#6-provider-protocol-d13): the hook families.
   - [6a. Contracts: generated and enforced (D17)](../design-plan.md#6a-contracts-generated-and-enforced-d17): the contract list, the generated outputs and runtime validation.
   - [7. CLI (D1)](../design-plan.md#7-cli-d1), [11. Adaptive interaction layer (D8)](../design-plan.md#11-adaptive-interaction-layer-d8) and [12. Build API (D7)](../design-plan.md#12-build-api-d7): typed record ops.

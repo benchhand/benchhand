@@ -10,13 +10,17 @@ name: ci
 # whose run already tested that tree, so a push run would repeat it. The nightly run tests `main` as it stands, so a
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
-# on demand.
+# on demand. release-candidate.yml calls it (`workflow_call`) on every candidate tag, so a candidate's commit passes
+# the whole of CI before anything is built from it. The call takes no inputs: under `workflow_call` this run's
+# `github.sha` is the caller's, the commit the tag pointed at when it was pushed, so the default checkout of every
+# job here tests the candidate's commit. A commit taken from an input would be one CodeQL cannot trust.
 on:
   pull_request:
     paths-ignore: ["reference/**"]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -267,9 +271,9 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.6
+          version: 2026.12.2
           install: false
           cache: false
       - name: The tools pinned in mise.toml that the hooks call

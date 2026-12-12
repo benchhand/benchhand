@@ -45,7 +45,7 @@ class MadeFrom(ContractModel):
     )
     bundle: (
         Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-        | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
     )
     """
     The sealed bundle directory the specimen was made from, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path. Validation refuses a bundle that doesn't verify, or that is bound to another version
@@ -128,9 +128,9 @@ class Trial(ContractModel):
     """
 
 
-class BenchhandTrialRecordHwTrialsYamlProvisional(ContractModel):
+class BenchhandTrialRecordDesignTrialsYamlProvisional(ContractModel):
     """
-    Provisional: the trials of a project, hw/trials.yaml (spec 001, FR-073). A trial is an observation on a specimen of a revision, against one requirement, under stated conditions. It names its revision and its specimen, and binds each to a sealed manifest by its sha256, because a name alone doesn't identify what was tested. Validation verifies both against the version's seals: the revision's manifest_sha256 must be the version digest of the trial's version, and the specimen's bundle must verify, have that manifest sha256 and be bound to the same version. A trial that fails either check never counts. Which trials are due is read from the version's sealed requirements (record/requirements verification.trial), never from this file. A trial counts only when it passed, is on the candidate version and verifies; one due before issue must also name the revision the release issues (record/product flow.release_purpose)
+    Provisional: the trials of a project, design/trials.yaml (spec 001, FR-073). A trial is an observation on a specimen of a revision, against one requirement, under stated conditions. It names its revision and its specimen, and binds each to a sealed manifest by its sha256, because a name alone doesn't identify what was tested. Validation verifies both against the version's seals: the revision's manifest_sha256 must be the version digest of the trial's version, and the specimen's bundle must verify, have that manifest sha256 and be bound to the same version. A trial that fails either check never counts. Which trials are due is read from the version's sealed requirements (record/requirements verification.trial), never from this file. A trial counts only when it passed, is on the candidate version and verifies; one due before issue must also name the revision the release issues (record/product flow.release_purpose)
     """
 
     model_config = ConfigDict(

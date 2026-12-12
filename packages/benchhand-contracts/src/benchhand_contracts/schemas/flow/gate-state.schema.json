@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json",
+  "title": "benchhand gate state, provisional",
+  "description": "Provisional: the state of one flow gate. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "gate",
+    "state"
+  ],
+  "properties": {
+    "gate": {
+      "description": "The gate id",
+      "$ref": "../record/common.schema.json#/$defs/gate_id"
+    },
+    "state": {
+      "description": "open, provisional, full_passed, approved or void",
+      "enum": [
+        "open",
+        "provisional",
+        "full_passed",
+        "approved",
+        "void"
+      ]
+    },
+    "version": {
+      "description": "The version the state is on, when there is one",
+      "$ref": "../record/common.schema.json#/$defs/version"
+    }
+  },
+  "examples": [
+    {
+      "gate": "intent",
+      "state": "open"
+    },
+    {
+      "gate": "layout_freeze",
+      "state": "approved",
+      "version": "v3"
+    }
+  ]
+}

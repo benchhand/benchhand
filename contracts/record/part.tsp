@@ -10,10 +10,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/part/")
 namespace Records.Part;
 
-/** One part's record, hw/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
-@summary("benchhand part record (hw/parts/<PN>/part.yaml)")
+/** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
+@summary("benchhand part record (design/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "1.4.0")
+@extension("x-version", "1.6.0")
 @extension(
   "allOf",
   #[
@@ -197,6 +197,7 @@ model existing {
       },
     }
   )
+  @extension("x-dimension", "length")
   dimensions: Common.quantity_fact;
 }
 
@@ -389,6 +390,8 @@ model PartIntentService0 {
 
   environment?: Common.text;
   duty?: Common.text;
+
+  @extension("x-dimension", #["time", "cycle_count"])
   life?: Common.quantity_fact;
 
   /** where this part's service differs from the product use case */
@@ -562,6 +565,7 @@ model purchase {
   /** optical grade and transmission, for a transparent item */
   optical?: Common.text_fact;
 
+  @extension("x-dimension", "length")
   thickness?: Common.quantity_fact;
 
   /** a named supplier, or `commodity` (any supplier) for a standard or family designation */
@@ -642,7 +646,13 @@ model setup {
     grade?: Common.text_fact;
     form?: Common.text_fact;
     dimensions?: Common.text_fact;
+
+    @extension("x-dimension", "length")
     thickness?: Common.quantity_fact;
+
+    /** the stock's coating or film, "none" for uncoated stock; a cutting approval must name the same */
+    coating?: Common.text_fact;
+
     state?: Common.text;
     supplier?: Common.text;
   };
@@ -655,7 +665,11 @@ model setup {
     contact_regions?: Common.target[];
 
     fixture?: Common.text;
+
+    @extension("x-dimension", "force")
     clamping_force?: Common.quantity_fact;
+
+    @extension("x-dimension", "length")
     allowable_deformation?: Common.quantity_fact;
   };
 
@@ -667,8 +681,13 @@ model setup {
     tools?: {
       description: Common.text;
       capability?: Common.profile_id;
+
+      @extension("x-dimension", "length")
       diameter?: Common.quantity_fact;
+
+      @extension("x-dimension", "length")
       reach?: Common.quantity_fact;
+
       holder?: Common.text_fact;
     }[];
   };
@@ -742,7 +761,9 @@ model supports {
   @minItems(1)
   affected_surfaces?: Common.target[];
 
+  @extension("x-dimension", "length")
   allowance?: Common.quantity_alias;
+
   finish?: Common.text;
   inspection?: Common.semantic_ids;
 }
@@ -751,7 +772,10 @@ model allowance {
   feature: Common.semantic_id;
   region?: Common.semantic_id;
   dimension?: Common.semantic_id;
+
+  @extension("x-dimension", #["length", "ratio"])
   amount: Common.quantity_alias;
+
   purpose:
     | "stock"
     | "finish"

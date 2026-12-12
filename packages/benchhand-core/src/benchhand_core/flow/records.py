@@ -60,7 +60,7 @@ def safe_path(path: str) -> str:
     a backslash: a finding never carries a name it can't hold, and never the raw name."""
     while path and violations(_PROJECT_PATH, path):
         path = path.rsplit("/", 1)[0] if "/" in path else ""
-    return path or documents.HW
+    return path or documents.DESIGN
 
 
 def error_findings(record_error: RecordError) -> list[Finding]:
@@ -72,7 +72,7 @@ def error_findings(record_error: RecordError) -> list[Finding]:
                 record_error.code,
                 path,
                 f"this value breaks {shown_location(violation.schema_path) or 'its contract'}",
-                pointer=violation.public_pointer,
+                pointer=violation.pointer,
             )
             for violation in record_error.violations
         ]
@@ -92,5 +92,5 @@ def read_evaluation_record(root: Path) -> EvaluationRecord:
     except (ValueError, RecursionError):
         # A value no validator can judge, or a finding the contract refuses: neither names a file safely.
         message = "the record can't be validated, so no evaluation reads it"
-        return EvaluationRecord(None, (error(UNVALIDATED, documents.HW, message),))
+        return EvaluationRecord(None, (error(UNVALIDATED, documents.DESIGN, message),))
     return EvaluationRecord(record, findings)

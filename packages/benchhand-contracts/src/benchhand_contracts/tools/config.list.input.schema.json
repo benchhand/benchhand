@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/config.list.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.1",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitListInput",
-    "version": "0.2.0"
+    "version": "0.3.1"
   },
   "description": "The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge. Outside a project the merge has no project layer",
   "type": "object",

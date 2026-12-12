@@ -8,13 +8,17 @@
 #
 # A tag push checks that the committed contracts are what `just contracts` generates and that the
 # docs site builds from the tagged commit; it deploys nothing. A published release does the same,
-# then
+# checks the provenance rule of a stable tag (release-provenance.yml: a passed candidate
+# rc/vX.Y.Z-rc.N has the same tree, docs/release/candidates.md), then
 # - deploys the site to GitHub Pages, only when its tag is the highest stable semver tag at that
-#   moment (the check runs inside the shared `pages` concurrency group, so deploys can't race);
-# - attaches the published schemas to the release, always, so a backport or an older release
-#   still gets its schema assets and the site keeps the newest version.
+#   moment (the check runs inside the shared `pages` concurrency group, so deploys can't race).
+# It uploads nothing to the release. release-candidate.yml attaches every asset, the schema archive
+# and its SCHEMAS-SHA256SUMS included, to the draft before anyone publishes it: with immutable
+# releases on, a published release takes no new asset, and no asset is ever replaced.
 # Tags are `v*` (tools/gen/contracts_gen/breaking.py, RELEASE_TAG_PATTERN); release.toml names the
-# repository and carries no version.
+# repository and carries no version. A candidate's tag is `rc/v*`, so its prerelease never runs this
+# workflow: release-candidate.yml publishes it. A `v*` release whose tag is not vX.Y.Z, or that no
+# passed candidate proves, doesn't get the site.
 #
 # The `github-pages` environment must allow deployments from `v*` tags (Settings, Environments,
 # github-pages, Deployment branches and tags); by default it allows only the default branch.
@@ -46,23 +50,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # the version-bump gate (`just contracts-drift`) reads the base branch and the release tags
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           enable-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: site/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: site/package.json
           package-manager-cache: false
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.6
+          version: 2026.12.2
           install: false
           cache: false
       - name: D2 and buf as pinned in mise.toml
@@ -94,9 +99,19 @@ jobs:
         with:
           path: site/dist
 
+  provenance:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-provenance.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+      sha: ${{ github.sha }}
+
   deploy:
     if: github.event_name == 'release'
-    needs: build
+    needs: [build, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -133,42 +148,31 @@ jobs:
             echo "Site deployed from ${TAG}, the highest stable tag." >> "${GITHUB_STEP_SUMMARY}"
           else
             echo "deploy=false" >> "${GITHUB_OUTPUT}"
-            echo "Site not deployed: ${TAG} is not the highest stable tag (${highest:-none found}). The site keeps the newest version; the schemas are still attached to this release." >> "${GITHUB_STEP_SUMMARY}"
+            echo "Site not deployed: ${TAG} is not the highest stable tag (${highest:-none found}). The site keeps the newest version; this release keeps its own assets." >> "${GITHUB_STEP_SUMMARY}"
           fi
       - id: deploy
         if: steps.eligible.outputs.deploy == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
+  # Read-only: release-candidate.yml attached the schema archive and SCHEMAS-SHA256SUMS to the draft. This job
+  # downloads them and checks the sums, so a release that lacks them fails here instead of being patched after
+  # publication.
   schemas:
     if: github.event_name == 'release'
-    # The build job has checked that the committed schemas are the generated ones, so this job
-    # packs them from its own checkout of the same commit.
-    needs: build
+    needs: [build, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     env:
       TAG: ${{ github.event.release.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Pack the published schemas with a SHA256SUMS
+      - name: The release carries its schemas and their checksums
         run: |
           set -euo pipefail
-          mkdir release-assets
-          tarball="benchhand-schemas-${TAG}.tar.gz"
-          # The archive lays the schemas out as the site serves them, under contracts/.
-          # Sorted names, a fixed time and no owner make the bytes the same on every run.
-          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-            --transform 's,^schemas,contracts,' \
-            -C packages/benchhand-contracts/src/benchhand_contracts \
-            -cf - schemas | gzip -n > "release-assets/${tarball}"
-          (cd release-assets && sha256sum "${tarball}" > SHA256SUMS && sha256sum --check SHA256SUMS)
-          tar -tzf "release-assets/${tarball}" | wc -l
-      # No probe: an API or permission error fails the job rather than leaving the release bare.
-      - name: Attach them to the release
-        run: gh release upload "${TAG}" release-assets/* --clobber
+          gh release download "${TAG}" --dir release-assets \
+            --pattern SCHEMAS-SHA256SUMS --pattern 'benchhand-schemas-*.tar.gz'
+          (cd release-assets && sha256sum --check SCHEMAS-SHA256SUMS)
+          tar -tzf release-assets/benchhand-schemas-*.tar.gz | wc -l

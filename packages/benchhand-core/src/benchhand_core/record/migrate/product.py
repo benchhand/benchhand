@@ -17,7 +17,7 @@ HUMAN_APPROVAL = "human_approval"
 # The four commitment gates always ask the user; record/policy 2.0.0 refuses auto on them (spec 001 FR-027).
 POLICY_ACTION = (
     "To let a gate other than brief, layout_freeze, design_freeze and release go ahead without asking, add "
-    "hw/policy.yaml with policy_version: 1 and gates: {<gate id>: {mode: auto, decision: DR-###}}, citing the "
+    "design/policy.yaml with policy_version: 1 and gates: {<gate id>: {mode: auto, decision: DR-###}}, citing the "
     "decision that records it. Those four are commitment gates: they always ask, and the policy contract "
     "refuses auto on them."
 )
@@ -38,7 +38,7 @@ def _policy_note(path: str, steps: Steps, value: object) -> Finding:
         path,
         f"flow.profile.human_approval was {value!r}: the stage gates other than intent, variant, freeze and "
         "release went ahead on a passing full check without the user. Record version 3 has no such "
-        "setting, and without hw/policy.yaml every gate now asks. layout_freeze, one of those gates, is now a "
+        "setting, and without design/policy.yaml every gate now asks. layout_freeze, one of those gates, is now a "
         "commitment gate and always asks.",
         pointer=pointer(*steps, HUMAN_APPROVAL),
         action=POLICY_ACTION,
@@ -47,7 +47,7 @@ def _policy_note(path: str, steps: Steps, value: object) -> Finding:
 
 def human_approval(path: str, text: str) -> Rewrite:
     """Remove flow.profile.human_approval and its flow.profile.asked entry. The migration writes no
-    hw/policy.yaml, so every gate asks; a value other than all, which let some gates pass without the user,
+    design/policy.yaml, so every gate asks; a value other than all, which let some gates pass without the user,
     is reported."""
     document = Document.parse(text)
     findings: list[Finding] = []

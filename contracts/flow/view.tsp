@@ -23,7 +23,7 @@ namespace Flow.View;
 /** Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view */
 @summary("benchhand per-phase view data, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/view.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @oneOf
 union PhaseView {
@@ -83,10 +83,10 @@ model ObligationsView {
 
   ...PhaseViewCommon;
 
-  /** hw/requirements.yaml, each requirement with its verification method. Absent until the document exists */
+  /** design/requirements.yaml, each requirement with its verification method. Absent until the document exists */
   requirements?: Records.Requirements.Requirements;
 
-  /** The rows of hw/verification.csv. Empty until the document exists */
+  /** The rows of design/verification.csv. Empty until the document exists */
   verification: Records.VerificationRow.VerificationRow[];
 }
 
@@ -106,7 +106,7 @@ model RisksAndOptionsView {
 
   ...PhaseViewCommon;
 
-  /** hw/requirements.yaml, each requirement with its risk. Absent until the document exists */
+  /** design/requirements.yaml, each requirement with its risk. Absent until the document exists */
   requirements?: Records.Requirements.Requirements;
 
   /** The concept selection, whose candidates are the options. Absent until the document exists */
@@ -189,7 +189,7 @@ model TrialsView {
 
   ...PhaseViewCommon;
 
-  /** The trials of hw/trials.yaml, as the document holds them. Empty until the document exists */
+  /** The trials of design/trials.yaml, as the document holds them. Empty until the document exists */
   trials: Records.Trial.trial[];
 }
 

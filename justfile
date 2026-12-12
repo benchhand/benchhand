@@ -182,6 +182,22 @@ test-durations:
 test-wheel:
     uv run pytest -m wheel
 
+# The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
+# configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
+# optional: without it every configured candidate is checked. Exit 1 when an item fails, 2 when one can't run.
+# The tag reaches the script as a positional argument, never as recipe text, so the validator sees it whatever
+# characters it holds.
+[positional-arguments]
+release-gate-ci tag="":
+    PYTHONPATH=tools/release uv run --locked python -m release_gate gate --commands-only ${1:+--tag "$1"}
+
+# Every item of the release gate for `tag`, before it is pushed: the command items, the tracker items (needs bd),
+# the owner's sign-offs of the earlier candidates, read from tools/release/release-evidence.toml (not
+# committed; `--evidence` in the script names another file), and the tag ruleset (needs gh).
+[positional-arguments]
+release-gate tag:
+    PYTHONPATH=tools/release uv run --locked python -m release_gate gate --tag "$1"
+
 # The published contract schemas, generated from contracts/*.tsp.
 schemas := "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 # Every directory `just contracts` writes.
@@ -195,10 +211,13 @@ contracts: contracts-toolchain contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen generate
 
 # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
-# from a fresh run, and a breaking change without a major bump.
+# from a fresh run, a breaking change without a major bump, and a changed contract without the x-version
+# bump and history sentence that it needs (`contracts_gen bump`, against the base branch).
 contracts-check: contracts-validate contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
+    PYTHONPATH=tools/gen uv run python -m contracts_gen bump
+    uv run pytest -q -p no:cacheprovider packages/benchhand-contracts/tests/test_schema_self_contained.py
 
 # The contract errors that need no regeneration: unformatted TypeSpec, a TypeSpec warning, a schema that fails
 # meta-validation or lint. The pre-commit hook runs this; drift (a full regeneration) is `contracts-drift`.
@@ -265,8 +284,9 @@ contracts-lint:
     report=$({{bin}}/jsonschema lint --json --resolve {{schemas}} --only required_properties_in_properties {{schemas}} || [ $? -eq 2 ])
     PYTHONPATH=tools/gen uv run python -m contracts_gen lint-allowed <<< "$report"
 
-# CI: regenerate in place and fail if any generated file changed. Locally `contracts-check` compares a fresh
-# run in a scratch directory instead, so it passes before the regenerated files are committed.
+# CI: regenerate in place and fail if any generated file changed, then run the version-bump gate. Locally
+# `contracts-check` compares a fresh run in a scratch directory instead, so it passes before the regenerated
+# files are committed.
 contracts-drift: contracts
     #!/usr/bin/env bash
     set -euo pipefail
@@ -277,6 +297,7 @@ contracts-drift: contracts
         exit 1
     fi
     echo "contracts: no drift"
+    PYTHONPATH=tools/gen uv run python -m contracts_gen bump
 
 # Migration evidence (ADR-0017), on demand and not a CI gate: it compares the published schemas with the
 # hand-written ones at the migration base 41598c2, which a later contract change will rightly differ from.
@@ -351,6 +372,15 @@ capabilities *args:
 # register, and with `--write` regenerate docs/specs/phase-2.md from them. Offline and fast.
 specs *args:
     PYTHONPATH=tools/specs uv run python -m capability_specs {{args}}
+
+# Regenerate tools/eval/inventory/sources.json: one source item for each user story, acceptance scenario, edge case, FR
+# and SC of specs 001 to 016, each issue of the register, each bullet of the design plan's Verification section and each
+# test module of the prototype's skills in reference/ (spec 017 FR-006 to FR-008), then report the binding drift against
+# tools/eval/inventory/bindings/ (FR-009). With `--check` it regenerates in memory and fails on any difference from the
+# committed file, a broken binding, an unbound item, an orphan binding or a changed digest. With `--propose` it prints
+# the `cited` bindings that the tests' citations propose (research R14). Offline; reads only this checkout.
+eval-inventory *args:
+    PYTHONPATH=tools/eval uv run python -m release_eval inventory {{args}}
 
 # Install the pi packages that .pi/settings.json lists into this checkout's .pi/npm, which git ignores and so a fresh
 # worktree lacks. Without it the packages' agents (ui-ux-specialist, design-critic and so on) don't resolve there.

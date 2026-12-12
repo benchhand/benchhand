@@ -27,7 +27,7 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, PRODUCT, edit, with_mount
-from .conftest import WritePacket, build
+from .conftest import WritePacket, build, sha256
 from .test_evidence import current_fingerprints, expected, ledger_entry, packet, write_ledger
 
 IF_ID = "IF-900"
@@ -43,6 +43,7 @@ FAMILIES = (
 ROWS = [f"{family}@{MOUNT}" for family in FAMILIES]
 FIT = f"interface.fit@{IF_ID}"
 SEAT = "seat_mount"
+DIMENSIONS_SOURCE = f"parts/{MOUNT}/sources/desk-datasheet.txt"
 # The geometry and source digests of two parts without `existing`, as main 93a6ec61 computed them over the
 # lamp-arm record (no geometry source). The existing-part code path must not move them.
 MAIN_DIGESTS = {
@@ -117,14 +118,14 @@ def change_source(root: Path) -> None:
 
 def assessed(root: Path) -> dict[str, dict[str, Any]]:
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
     return {status["obligation"]["id"]: status for status in result["statuses"]}
 
 
 def fingerprints(root: Path) -> dict[str, dict[str, str]]:
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     placed, _ = inventory(record.assembly, record.parts)
     return fp.subject_fingerprints(view(record), placed, built.current_geometry)
 
@@ -194,7 +195,7 @@ def assessed_state(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[st
 
     monkeypatch.setattr(assess_module, "_ledger_sources", spy)
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
     return result, seen[0]
 
@@ -232,7 +233,9 @@ def test_the_record_decided_message_quotes_no_record_value(lamp_arm: Path) -> No
     write_ledger(lamp_arm, decided_entry(lamp_arm))
     result = assess(
         load_record(lamp_arm),
-        read_built_version(lamp_arm, load_record(lamp_arm), "v1", shipped_guidelines=None),
+        read_built_version(
+            lamp_arm, load_record(lamp_arm), "v1", shipped_guidelines=None, legacy_record=True
+        ),
         date(2026, 6, 1),
     ).model_dump(mode="json", exclude_none=True)
     (message,) = [f["message"] for f in result["findings"] if f["code"] == "evidence.record_decided"]
@@ -385,6 +388,49 @@ def test_a_changed_cited_source_changes_only_the_source_digest(
     found = assessed(lamp_arm)
     assert [found[row]["result"] for row in ROWS] == ["not_applicable"] * 5
     assert found[FIT]["result"] == "stale"
+
+
+def cite_a_dimensions_file(root: Path) -> Path:
+    """Cite a file, by artifact and its sha256, for the existing part's dimension range."""
+    cited = root / "design" / DIMENSIONS_SOURCE
+    cited.parent.mkdir(parents=True, exist_ok=True)
+    cited.write_text("Desk thickness 18-40 mm\n", encoding="utf-8")
+
+    def cite(document: dict[str, Any]) -> None:
+        document["existing"]["dimensions"]["sources"] = [
+            {
+                "kind": "supplier",
+                "reference": "Desk datasheet",
+                "artifact": DIMENSIONS_SOURCE,
+                "sha256": sha256(cited),
+            }
+        ]
+
+    edit(root, f"parts/{MOUNT}/part.yaml", cite)
+    return cited
+
+
+@pytest.mark.parametrize("change", ["removed", "changed"])
+def test_a_cited_dimensions_file_edited_alone_makes_the_interface_evidence_stale(
+    lamp_arm: Path, write_packet: WritePacket, change: str
+) -> None:
+    """Lead note on bhn-iabc (after bhn-mol-592.1): `existing.dimensions` sources join `source`, which takes the
+    cited file as read now. The file removed or changed with no record edit makes the sealed pass of the
+    interface the existing part mounts through stale in `source`; the five record-decided rows hold."""
+    with_mount(lamp_arm, (PRODUCT, MOUNT))
+    edit(lamp_arm, "interfaces.yaml", critical)
+    cited = cite_a_dimensions_file(lamp_arm)
+    version_sha = build(lamp_arm)
+    sealed_fit(lamp_arm, version_sha, write_packet)
+    assert assessed(lamp_arm)[FIT]["result"] == "pass"
+    if change == "removed":
+        cited.unlink()
+    else:
+        cited.write_text(cited.read_text(encoding="utf-8") + "revised\n", encoding="utf-8")
+    found = assessed(lamp_arm)
+    assert found[FIT]["result"] == "stale"
+    assert found[FIT]["reasons"][0] == "its inputs changed since the version was built: source"
+    assert [found[row]["result"] for row in ROWS] == ["not_applicable"] * 5
 
 
 def test_a_part_without_existing_keeps_its_digest(lamp_arm: Path) -> None:

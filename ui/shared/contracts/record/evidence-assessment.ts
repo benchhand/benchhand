@@ -40,7 +40,7 @@ export type Waiver = {
   [k: string]: unknown;
 } & {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   subject: Subject;
@@ -167,7 +167,7 @@ export type Quantity1 = {
 };
 
 /**
- * The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger hw/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
+ * The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
  */
 export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
   /**
@@ -175,7 +175,7 @@ export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
    */
   version: string;
   /**
-   * sha256 of hw/versions/<V>/manifest.json
+   * sha256 of .benchhand/sealed/versions/<V>/manifest.json
    */
   manifest_sha256: string;
   /**
@@ -288,7 +288,7 @@ export interface BenchhandFinding {
    */
   pointer?: string;
   /**
-   * The 1-based line in the file at path
+   * The 1-based line in the file at path or at host_path
    */
   line?: number;
   /**
@@ -296,7 +296,7 @@ export interface BenchhandFinding {
    */
   column?: number;
   /**
-   * A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
    */
   host_path?: string;
   message: string;
@@ -339,7 +339,7 @@ export interface CriticalFinding {
    */
   code?: string;
   /**
-   * A file path relative to the project root, under hw/, with no . or .. segment
+   * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
    */
   bundle: string;
   /**
@@ -349,7 +349,7 @@ export interface CriticalFinding {
   consequence?: string;
 }
 /**
- * The acceptance inventory (hw/ path to sha256) and its digest: sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON
+ * The acceptance inventory (project-relative path to sha256) and its digest: sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON
  */
 export interface AcceptanceFormed {
   status: "formed";

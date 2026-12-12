@@ -109,7 +109,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     applies to MCP results only (spec FR-008; spec 011, FR-063).
   - A finding, fix or doctor fact that this spec produces copies no secret-bearing value, source text, raw
     subprocess output or full host path, and a path under the home folder shows as `~` (spec FR-065). Spec
-    011's output allowlists and its seeded-secret test cover the chain's own outputs (011 FR-066).
+    011's output allowlists cover the chain's own outputs (011 FR-066; its seeded-secret test is superseded by ADR-0026).
 - **Rationale**: FR-008 and FR-009. Keeping the order rule in one place avoids a second sort in the CLI.
 
 ## R6. `benchhand.toml`
@@ -135,8 +135,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     the loaded value at the edge.
 - **Rationale**: FR-061 to FR-063. `tomllib` is in the standard library, so reading needs no dependency.
 - **Alternatives**: `tomlkit` for reading, which keeps positions. Only error lines need positions, so reading
-  stays on `tomllib`. Since ADR-0024, `tomlkit` is the writer of `config set` and `provider trust` (R16,
-  R17).
+  stays on `tomllib`. Since ADR-0024, `tomlkit` is the writer of `config set` (R16).
 
 ## R7. The doctor service
 
@@ -193,10 +192,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
        names `benchhand setup --yes`, with `needs_user: true`. The command exits 1 and makes no setup change;
        the chain writes its audit entry for each of the two calls (spec FR-070).
     4. A no at the prompt ends with the plan envelope from call 1, which exits 0: the user asked for nothing.
-  - Call 2 carries `plan_sha256` from call 1. The digest covers the project root, by resolved path and
-    file-system identity, and each step's effect-defining fields. The body recomputes the plan, and a different
-    digest gives `refused` with `setup.plan_changed` and the new plan, so a changed or replaced root, branch,
-    destination or download identity needs a new review (spec FR-067). The plan printed before approval shows
+  - Call 2 carries `plan_sha256` from call 1. The digest covers the resolved project root path and
+    the steps. The body recomputes the plan, and a different digest gives `refused` with `setup.plan_changed`,
+    the new plan and the fix "preview again", so a changed root or step needs a new review (spec FR-067;
+    superseded by ADR-0026: the digest no longer binds the folder's file-system identity). The plan printed before approval shows
     the root, each destination, the branch, and each download's URL and SHA-256. With `--yes` the two calls run
     in one invocation, the plan is printed first, and the check still applies.
   - A plan with no step exits 0 after call 1.
@@ -223,17 +222,19 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - `rules.compile` takes `root`, the directory that holds the rule lists. The body finds each `*.celpolicy`
     under it, runs spec 002's one compile operation on each (002, FR-041; `compile_rule_list`, bead `bhn-9143`),
     and returns one `Cel.Bundle.RuleListCompile` per list, with reason `requested` (ledger 002-M7).
-  - The walk and the writes stay under `root` with links resolved, and the body refuses a link that leaves it.
-    The one exception is a project list's bundle and MAC, which spec 002's compile writes under the project's
-    `.benchhand/rules/` folder. The walk visits at most 10,000 entries, descends at most 32 levels and follows
-    no link to a directory, and one run compiles at most 256 lists. Spec 002's operation bounds each list's
-    source size, its compile time of 10 seconds and the tool's output (002, FR-048; spec FR-069). The walk bounds
-    and the count are estimates, well above benchhand's own four lists, to be measured by the Phase 3 review run.
+  - The walk and the writes stay under `root`: each path resolves under it (`inside()`), and only regular files are
+    read (FR-069). The one write exception is a project list's bundle, which spec 002's compile writes under the
+    project's `.benchhand/rules/` folder. Spec 002's operation bounds each list's
+    source size, its compile time of 10 seconds and the tool's output (002, FR-048; spec FR-069).
+  - Superseded by ADR-0026; see FR-069 and FR-077: the walk's 10,000-entry and 32-level bounds, the 256-list
+    cap and the refusal to follow a link to a directory are not built. The earlier text read: "The walk visits
+    at most 10,000 entries, descends at most 32 levels and follows no link to a directory, and one run compiles
+    at most 256 lists. The walk bounds and the count are estimates, well above benchhand's own four lists, to
+    be measured by the Phase 3 review run."
   - For a root under `design/rules/`, the body calls `compile_rule_list` with origin `project`, as a load does
-    (002 FR-040 and FR-041; owner 009 Q6). That call writes each bundle and its MAC under the project's
-    `.benchhand/rules/`, signed with the user's key (002, FR-045). Without a usable key it writes no MAC and
-    gives `cel.bundle.key_unavailable`. The command and a load then write the same bytes for the same list, key
-    and tool, through one compile path.
+    (002 FR-040 and FR-041; owner 009 Q6). That call writes each bundle under the project's
+    `.benchhand/rules/`, with no MAC and no key (ADR-0026). The command and a load then write the same bytes for
+    the same list and tool, through one compile path.
   - The compile tool is found by spec 002's lookup: the installed `benchhand-celcheck` distribution's binary
     first, then only an explicitly selected repository build, never a binary from the root, the working
     directory or `PATH` (002, `bhn-9143`; spec FR-044).
@@ -343,6 +344,8 @@ imports change when `cli.py` becomes a package.
 
 ## R16. The limit registry (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision**:
   - **Libraries.** `tomllib` reads each layer and pydantic validates it, as R6 says. `tomlkit` 0.15 writes
     a `benchhand.toml`, keeping its comments and layout. `platformdirs` places the user's file. The ADR
@@ -350,13 +353,13 @@ imports change when `cli.py` becomes a package.
     not using pydantic-settings or dynaconf: both lose or don't type the provenance that `doctor` reports.
     `tomlkit` is MIT, has no dependencies, and joins `tests/test_package_licences.py`.
   - **The registry** is `benchhand_core.config.limits`: a `LimitEntry` per limit, with its name, its owner,
-    its owner's generated settings field (which gives the default and the minimum), its ceiling, its unit and
-    `project_may_raise`. An owner declares its entries in its own module (a `LIMITS` tuple), and the registry
+    its owner's generated settings field (which gives the default and the minimum), its ceiling and its unit.
+    (Superseded by ADR-0026; see FR-074: the entry's `project_may_raise` field is gone.) An owner declares its entries in its own module (a `LIMITS` tuple), and the registry
     loads the owners listed in `benchhand_core.config.limit_owners` on its first read, publishing them all at
     once; it refuses a name declared twice and publishes nothing then. Core takes values. The edge parses `--limit`.
   - **Resolution.** After R6's per-file contract check, `resolve_limits(layers)` walks default, user file,
-    project file and `--limit` for each entry. A project value above the value the default and the user's
-    file give is ignored unless the entry sets `project_may_raise`. It returns a `LimitValue` per entry, with
+    project file and `--limit` for each entry. (Superseded by ADR-0026; see FR-074: a project value above the value
+    the default and the user's file give is no longer ignored, and no entry sets `project_may_raise`.) It returns a `LimitValue` per entry, with
     its value and its
     source, and a finding for each refused or ignored value (FR-073, FR-074). A file finding carries the line
     from R6's locator. A `--limit` finding is a usage error at the edge.
@@ -374,23 +377,21 @@ imports change when `cli.py` becomes a package.
 - **This spec's limits** (FR-077). Each ceiling is 16 times the default, and a depth's ceiling is 256
   (ADR-0024, decision 7):
 
-  | Name | Default | Ceiling | Project may raise | FR |
-  | --- | --- | --- | --- | --- |
-  | `doctor.probe_timeout_s` | 5 | 80 | no | FR-066 |
-  | `doctor.probe_max_output_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | no | FR-066 |
-  | `setup.download_timeout_s` | 1,800 (30 minutes) | 28,800 (8 hours) | no | FR-068 |
-  | `setup.download_max_bytes` | 2 GiB | 32 GiB | no | FR-068 |
-  | `setup.extract_max_bytes` | 8 GiB | 128 GiB | no | FR-068 |
-  | `setup.extract_max_entries` | 200,000 | 3,200,000 | no | FR-068 |
-  | `rules.max_walk_entries` | 10,000 | 160,000 | no | FR-069 |
-  | `rules.max_walk_depth` | 32 | 256 | no | FR-069 |
-  | `rules.max_lists` | 256 | 4,096 | no | FR-069 |
+  | Name | Default | Ceiling | FR |
+  | --- | --- | --- | --- |
+  | `doctor.probe_timeout_s` | 5 | 80 | FR-066 |
+  | `setup.download_timeout_s` | 1,800 (30 minutes) | 28,800 (8 hours) | FR-068 |
+  | `setup.download_max_bytes` | 2 GiB | 32 GiB | FR-068 |
 
-  A project's file may lower each one (FR-074). A check that declares a smaller probe limit keeps it, under
-  FR-066.
+  Superseded by ADR-0026 and security cut S24; see FR-077: all nine keys of this spec, `doctor.probe_timeout_s`,
+  `doctor.probe_max_output_bytes`, `setup.download_timeout_s`, `setup.download_max_bytes`,
+  `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`, `rules.max_walk_depth` and
+  `rules.max_lists`, are retired keys that give `settings.retired_key`. The six `doctor.*` and `setup.*` bounds are
+  fixed constants in `benchhand_core.env.limits`, each at its old default, and the `rules.*` walk has no bound
+  (FR-069). The registry holds none of them, so the table above and its ceilings are
+  kept as history. An earlier table listed all nine entries, each with "Project may raise: no".
 
-  Each of the nine has a minimum of 1, held by the config contract (config/benchhand 0.3.0). The registry
-  holds the ceilings. A lower value only refuses sooner.
+  A check that declares a smaller probe limit keeps it, under FR-066.
 - **Rationale**: FR-071 to FR-077. The resolution keeps each layer's findings apart, so `doctor` can name the
   file and the line of a refused value.
 - **Alternatives**: pydantic-settings' sources, rejected in ADR-0024; a `[limits]` table of its own, which
@@ -398,24 +399,4 @@ imports change when `cli.py` becomes a package.
 
 ## R17. `benchhand provider trust` (FR-078)
 
-- **Decision**:
-  - The command runs `provider.trust` twice, as `setup` runs `env.setup` (R8). The first call, without
-    consent, resolves the location and returns its identity: the location, the manifest's `name` and the
-    SHA-256 of its bytes. Spec 010's `read_manifest_identity()` reads them: one no-follow, bounded read of
-    the manifest file, with no lock, package, pinned file or dependency read.
-  - The edge refuses at once with `provider.trust.needs_terminal` when `sys.stdin.isatty()` is false, with or
-    without `--yes`. Otherwise it prints the identity and asks, or takes `--yes`.
-  - The second call carries `consent: true` and the SHA-256 shown. The body reads the manifest again and
-    refuses with `provider.trust.manifest_changed` and the new identity when the digest differs. Otherwise it
-    writes a `PinnedManifest`, `{ path, sha256 }` with the absolute location and that SHA-256, into
-    `providers.manifests` in the user's file through R16's writer, replacing a stale pin for the same path.
-  - **The pin is checked later.** At launch and in `doctor`, spec 010's discovery compares each pinned
-    manifest's bytes with its pin and refuses a mismatch with `provider.trust_stale`, whose fix is to run
-    `benchhand provider trust <location>` again (spec 010 FR-074).
-  - The input is `Config.Trust.ProviderTrustInput` and the payload `Config.Trust.ProviderTrustResult`, in
-    `contracts/config/trust.tsp`. The manifest's `name` takes spec 010's `ProviderName` type.
-- **Rationale**: FR-078 and spec 010's FR-074. The two calls bind the write to the bytes the user saw, as
-  FR-067 binds setup, and the pin keeps binding them at each launch. Reading the manifest alone shows the user
-  what they authorize, and runs no provider code.
-- **Alternatives**: hand-editing the user's file, which the owner found harder; a bare path without a pin,
-  which the review rejected because it authorizes whatever the path later holds.
+*Removed by [ADR-0026](../../docs/adr/0026-threat-model.md), cuts 1 and 2 (owner, 2026-12-06). There is no `provider trust` command, no `provider.trust` descriptor and no pin check. A pinned entry is read as its path, with `settings.provider_pin_ignored` once per process (FR-078).*

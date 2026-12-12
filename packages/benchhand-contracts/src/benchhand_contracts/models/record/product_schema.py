@@ -36,6 +36,53 @@ class License(ContractModel):
     documentation: Annotated[str | None, Field(min_length=1)] = None
 
 
+class Identity(ContractModel):
+    """
+    Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    title: Annotated[
+        str | None,
+        Field(
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
+        ),
+    ] = None
+    """
+    The product's title
+    """
+    maker: Annotated[
+        str | None,
+        Field(
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
+        ),
+    ] = None
+    """
+    The manufacturer or author, in one field
+    """
+    contact: Annotated[
+        str | None,
+        Field(
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
+        ),
+    ] = None
+    """
+    How to reach the maker
+    """
+    licensor: Annotated[
+        str | None,
+        Field(
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
+        ),
+    ] = None
+    """
+    Who grants the license terms
+    """
+
+
 class Orientation(StrEnum):
     xyz = "xyz"
     xzy = "xzy"
@@ -135,7 +182,7 @@ class Storage(ContractModel):
     )
     results_in_git: bool | None = None
     """
-    Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked
+    Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked. Superseded by sealed_binaries, spec 003's storage choice: recording no longer writes it, and the field stays only so a record that holds it still validates (spec 005, FR-087)
     """
     sealed_binaries: SealedBinaries | None = None
     """
@@ -304,7 +351,7 @@ class Frozen(ContractModel):
     manifest_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     evidence_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
 
@@ -320,7 +367,7 @@ class Change(ContractModel):
     )
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     baseline_version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
     """
@@ -509,7 +556,7 @@ class EvidencePolicy(ContractModel):
     obligations: Annotated[list[Obligations | Obligations1], Field(min_length=1)]
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -532,7 +579,7 @@ class Profile(ContractModel):
     )
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     fea: Fea
     stack_up: StackUp
@@ -547,7 +594,10 @@ class Profile(ContractModel):
     """
     auto: on once a joint moves; stated to the user, never asked
     """
-    storage_results_in_git: bool
+    storage_results_in_git: bool | None = None
+    """
+    Whether generated results are tracked in git, the prototype's two-state storage answer. Superseded by storage.sealed_binaries, spec 003's storage choice: recording no longer writes it, so it has no default, and the field stays only so a record that holds it still validates (spec 005, FR-087)
+    """
     asked: dict[str, Asked] | None = None
     """
     How each project-start question was settled, keyed by its field path below flow.profile (fea, stack_up, processes/fdm/orientation, processes/fdm/pip_clearance_mm/xy, ...)
@@ -590,7 +640,7 @@ class Invalidation(ContractModel):
                 ),
             ]
             | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-            | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
         ],
         Field(min_length=1),
     ]
@@ -707,7 +757,7 @@ class UseCase(ContractModel):
     status: Status
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     service_class: ServiceClass | common_schema.FactUnknown
     purpose: Annotated[
@@ -752,7 +802,7 @@ class BasisItem(ContractModel):
             ),
         ]
         | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-        | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
     )
     """
     A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path
@@ -776,7 +826,7 @@ class Commitment(ContractModel):
     """
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     basis: Annotated[list[BasisItem], Field(min_length=1)]
     migrated_from: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
@@ -814,9 +864,9 @@ class Flow(ContractModel):
     release_purpose: ReleasePurpose | None = None
 
 
-class BenchhandProductRecordHwProductYaml(ContractModel):
+class BenchhandProductRecordDesignProductYaml(ContractModel):
     """
-    The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
+    The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
     """
 
     model_config = ConfigDict(
@@ -839,6 +889,10 @@ class BenchhandProductRecordHwProductYaml(ContractModel):
     license: License | None = None
     """
     Explicit SPDX license expressions approved for the product's hardware and documentation, such as CERN-OHL-S-2.0 or (MIT OR Apache-2.0); omitted means not recorded. The expression's shape is meant to be checked (identifiers, LicenseRef-, +, WITH, AND, OR, parentheses) but bundles no SPDX license list, so an unlisted identifier such as CERN-OHL-S passes
+    """
+    identity: Identity | None = None
+    """
+    Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
     """
     flow: Flow
     build_volume: BuildVolume | None = None

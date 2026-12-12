@@ -57,6 +57,9 @@ class Type2(StrEnum):
     clamp = "clamp"
     pin = "pin"
     adhesive = "adhesive"
+    weld = "weld"
+    braze = "braze"
+    solder = "solder"
 
 
 class Coupling1(ContractModel):
@@ -459,7 +462,7 @@ class TorquePath(ContractModel):
     ] = None
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -751,9 +754,9 @@ class Joints1(ContractModel):
     torque_path: TorquePath | None = None
 
 
-class BenchhandAssemblyRecordHwAssemblyYaml(ContractModel):
+class BenchhandAssemblyRecordDesignAssemblyYaml(ContractModel):
     """
-    The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
+    The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
     """
 
     model_config = ConfigDict(

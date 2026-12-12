@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json",
   "title": "benchhand sealed bundle manifest (manifest.json)",
-  "description": "The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule",
-  "x-version": "1.2.0",
+  "description": "The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote, and only such a path, and only such a manifest may carry a null version_manifest_sha256. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule",
+  "x-version": "2.0.0",
   "type": "object",
   "required": [
     "files"
@@ -23,7 +23,7 @@
           "$ref": "#/$defs/sealed_bundle_path"
         },
         {
-          "$ref": "common.schema.json#/$defs/project_path"
+          "$ref": "#/$defs/legacy_bundle_path"
         }
       ]
     },
@@ -55,8 +55,15 @@
       }
     },
     "version_manifest_sha256": {
-      "description": "A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest",
-      "$ref": "common.schema.json#/$defs/sha256"
+      "description": "A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest. The prototype's publisher wrote null for a bundle bound to no version, such as a concept screenshot, so the schema accepts null; a manifest that names its kind never carries null",
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "parts": {
       "description": "A version's parts, by PN",
@@ -83,6 +90,9 @@
     "properties": {
       "path": {
         "$ref": "#/$defs/sealed_bundle_path"
+      },
+      "version_manifest_sha256": {
+        "type": "string"
       }
     }
   },
@@ -155,6 +165,14 @@
       "description": "A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment",
       "type": "string",
       "pattern": "^\\.benchhand/sealed/[^\\\\]+$",
+      "not": {
+        "pattern": "/\\.{1,2}(/|$)"
+      }
+    },
+    "legacy_bundle_path": {
+      "description": "A prototype bundle's project-relative path, under the prototype's hw/ folder, with no . or .. segment. It is the rule Common.project_path had before the record folder became design/, so a manifest without kind never names a design/ path: benchhand writes no bundle there (spec 003, FR-001, FR-005)",
+      "type": "string",
+      "pattern": "^hw/[^\\\\]+$",
       "not": {
         "pattern": "/\\.{1,2}(/|$)"
       }

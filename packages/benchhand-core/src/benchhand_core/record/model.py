@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The in-memory record: a project's hw/ documents as the models generated from contracts/record/."""
+"""The in-memory record: a project's design/ documents as the models generated from contracts/record/."""
 
 from __future__ import annotations
 
@@ -29,28 +29,28 @@ from benchhand_contracts.models.record import (
     trial_schema,
 )
 
-Product = product_schema.BenchhandProductRecordHwProductYaml
-Requirements = requirements_schema.BenchhandRequirementsRecordHwRequirementsYaml
-Interfaces = interfaces_schema.BenchhandInterfacesRecordHwInterfacesYaml
-Assembly = assembly_schema.BenchhandAssemblyRecordHwAssemblyYaml
-BomRow = bom_row_schema.BenchhandEbomRowHwBomCsv
+Product = product_schema.BenchhandProductRecordDesignProductYaml
+Requirements = requirements_schema.BenchhandRequirementsRecordDesignRequirementsYaml
+Interfaces = interfaces_schema.BenchhandInterfacesRecordDesignInterfacesYaml
+Assembly = assembly_schema.BenchhandAssemblyRecordDesignAssemblyYaml
+BomRow = bom_row_schema.BenchhandEbomRowDesignBomCsv
 VerificationRow = benchhand_contracts.VerificationRow  # the generated row model, checked against its schema
-Part = part_schema.BenchhandPartRecordHwPartsPnPartYaml
-Policy = policy_schema.BenchhandGatePolicyHwPolicyYaml
-Trials = trial_schema.BenchhandTrialRecordHwTrialsYamlProvisional
-DecisionFrontMatter = decision_schema.BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd
+Part = part_schema.BenchhandPartRecordDesignPartsPnPartYaml
+Policy = policy_schema.BenchhandGatePolicyDesignPolicyYaml
+Trials = trial_schema.BenchhandTrialRecordDesignTrialsYamlProvisional
+DecisionFrontMatter = decision_schema.BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd
 DecisionFront = decision_schema.GateDecision | decision_schema.DesignDecision
-Guideline = manufacturing_guideline_schema.BenchhandManufacturingGuidelineSetHwManufacturingGuidelinesYaml
+Guideline = manufacturing_guideline_schema.BenchhandManufacturingGuidelineSetDesignManufacturingGuidelinesYaml
 MANUFACTURING_MODELS: dict[str, type[ContractModel]] = {
     "capabilities": (
-        manufacturing_capabilities_schema.BenchhandManufacturingCapabilityProfilesHwManufacturingCapabilitiesYaml
+        manufacturing_capabilities_schema.BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml
     ),
-    "materials": manufacturing_materials_schema.BenchhandMaterialProfilesHwManufacturingMaterialsYaml,
+    "materials": manufacturing_materials_schema.BenchhandMaterialProfilesDesignManufacturingMaterialsYaml,
     "selection": (
-        manufacturing_selection_schema.BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml
+        manufacturing_selection_schema.BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml
     ),
-    "findings": manufacturing_findings_schema.BenchhandFindingDispositionsHwManufacturingFindingsYaml,
-    "evidence": manufacturing_evidence_schema.BenchhandEvidenceLedgerHwManufacturingEvidenceYaml,
+    "findings": manufacturing_findings_schema.BenchhandFindingDispositionsDesignManufacturingFindingsYaml,
+    "evidence": manufacturing_evidence_schema.BenchhandEvidenceLedgerDesignManufacturingEvidenceYaml,
 }
 MANUFACTURING_DOCUMENTS = tuple(MANUFACTURING_MODELS)
 
@@ -79,7 +79,7 @@ class Decision:
     @property
     def approves(self) -> bool:
         """Whether citing this decision approves: a gate approved or a design accepted."""
-        status = (self.front.kind, self.front.status.value)
+        status = (self.front.kind, getattr(self.front.status, "value", None))
         return status in (("gate", "approved"), ("design", "accepted"))
 
 

@@ -13,7 +13,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("https://benchhand.github.io/benchhand/contracts/common/finding.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.3.0")
 @extension(
   "if",
   #{
@@ -30,9 +30,14 @@ namespace Common.Finding;
     ],
   }
 )
+@extension("dependentRequired", #{ pointer: #["path"], column: #["line"] })
 @extension(
-  "dependentRequired",
-  #{ pointer: #["path"], line: #["path"], column: #["line"] }
+  "dependentSchemas",
+  #{
+    line: #{
+      anyOf: #[#{ required: #["path"] }, #{ required: #["host_path"] }],
+    },
+  }
 )
 model Finding {
   code: FindingCode;
@@ -48,7 +53,7 @@ model Finding {
   @pattern("^(/([^~/]|~[01])*)*$")
   pointer?: string;
 
-  /** The 1-based line in the file at path */
+  /** The 1-based line in the file at path or at host_path */
   @minValue(1)
   line?: integer;
 
@@ -56,7 +61,7 @@ model Finding {
   @minValue(1)
   column?: integer;
 
-  /** A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path */
+  /** A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path */
   @minLength(1)
   host_path?: string;
 
@@ -110,7 +115,7 @@ model FindingArgument {
   #{
     code: "record.version_unsupported",
     severity: "error",
-    path: "hw/product.yaml",
+    path: "design/product.yaml",
     pointer: "/record_version",
     message: "record_version 2 is not supported; this release reads record_version 3",
     action: "Use the benchhand release that wrote this record; nothing was changed.",
@@ -121,9 +126,9 @@ model FindingArgument {
   #{
     code: "bom.unknown_part",
     severity: "error",
-    path: "hw/bom.csv",
+    path: "design/bom.csv",
     pointer: "/3/PN",
-    message: "BOM PN LMP-0099 has no hw/parts/LMP-0099/part.yaml and is not an assembly",
+    message: "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
     subject: "LMP-0099",
   }
 );
@@ -154,12 +159,24 @@ model FindingArgument {
 @@example(
   Finding,
   #{
+    code: "settings.invalid_value",
+    severity: "error",
+    host_path: "~/.config/benchhand/benchhand.toml",
+    line: 2,
+    column: 1,
+    message: "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+    subject: "benchhand.toml",
+  }
+);
+@@example(
+  Finding,
+  #{
     code: "record.unreadable",
     severity: "error",
-    path: "hw/parts/LMP-0001/part.yaml",
+    path: "design/parts/LMP-0001/part.yaml",
     line: 4,
     column: 7,
-    message: "hw/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+    message: "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
     subject: "LMP-0001",
   }
 );
@@ -168,7 +185,7 @@ model FindingArgument {
   #{
     code: "manufacturing.wall_too_thin",
     severity: "error",
-    path: "hw/parts/LMP-0001/part.yaml",
+    path: "design/parts/LMP-0001/part.yaml",
     message: "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
     subject: "LMP-0001",
     measured: #{ value: 0.8, units: "mm" },

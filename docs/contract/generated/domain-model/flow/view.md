@@ -77,8 +77,8 @@ Brief: the obligations, with their verification method (FR-067)
 | `decisions_on_version` | `OwnerDecision[]` | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | `ResultFacts[]` | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | `FindingsOfActivity[]` | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
-| `requirements` | `requirements` | no | hw/requirements.yaml, each requirement with its verification method. Absent until the document exists |
-| `verification` | `verification-row[]` | yes | The rows of hw/verification.csv. Empty until the document exists |
+| `requirements` | `requirements` | no | design/requirements.yaml, each requirement with its verification method. Absent until the document exists |
+| `verification` | `verification-row[]` | yes | The rows of design/verification.csv. Empty until the document exists |
 
 ### `OwnerDecision` «abstract»
 
@@ -108,7 +108,7 @@ Choose a design: the risks and the options (FR-067)
 | `decisions_on_version` | `OwnerDecision[]` | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | `ResultFacts[]` | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | `FindingsOfActivity[]` | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
-| `requirements` | `requirements` | no | hw/requirements.yaml, each requirement with its risk. Absent until the document exists |
+| `requirements` | `requirements` | no | design/requirements.yaml, each requirement with its risk. Absent until the document exists |
 | `selection` | `manufacturing-selection` | no | The concept selection, whose candidates are the options. Absent until the document exists |
 
 ### `IterationsAndCoverageView`
@@ -153,4 +153,4 @@ Make and test: the trials (FR-067)
 | `decisions_on_version` | `OwnerDecision[]` | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | `ResultFacts[]` | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | `FindingsOfActivity[]` | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
-| `trials` | `trial[]` | yes | The trials of hw/trials.yaml, as the document holds them. Empty until the document exists |
+| `trials` | `trial[]` | yes | The trials of design/trials.yaml, as the document holds them. Empty until the document exists |

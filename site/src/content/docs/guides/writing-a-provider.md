@@ -75,7 +75,7 @@ If you are still running 2 s after `exit`, benchhand kills your whole process gr
 
 - **Standard output carries protocol frames only.** Each is `Content-Length: <n>\r\n\r\n` followed by one JSON object in UTF-8. Any other byte there is fatal: benchhand kills the provider.
 - **Standard error is a plain log**, for a person reading it when something fails. Send structured logs as `$/log` notifications, with a level of `debug`, `info`, `warning` or `error`.
-- **Files go to the request's output directory**, `outDir`, and nowhere else. benchhand owns the record, `hw/`, and moves your files into it.
+- **Files go to the request's output directory**, `outDir`, and nowhere else. benchhand owns the record, `design/`, and moves your files into it.
 - **Large data travels as files.** Geometry, images, STEP files and meshes are files, and messages carry their paths. A message is at most 16 MiB, or less if you lower it in your `initialize` reply.
 
 ## Answer a hook

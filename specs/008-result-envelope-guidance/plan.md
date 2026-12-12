@@ -87,7 +87,7 @@ outputs.
 
 **Performance Goals** (estimates, measured in the tests and reported in the phase doc):
 
-- `build()` takes under 1 ms for a result with 100 findings.
+- `build()` runs one schema check per build, pinned by a work-count test; 100 findings build in under 15 ms on the laptop, which is informational and not a CI gate.
 - `bound()` is linear in the findings and the marked payload lists, and takes under 20 ms for 10,000 findings.
 - `flow.guide` returns in under 200 ms with the record read once, far inside the host's call budget of about 30 s
   (ADR-0018).
@@ -261,7 +261,7 @@ contract feature only, with a stub swap bead (beads ledger rule).
 | **B3. Envelope `0.3.0`: provenance and the tool name** | 2 | B2; spec 011 B1 (`ToolName`); spec 011's `tool/provenance` contract (its B3) | Until it lands, spec 011's contract test holds the two name patterns equal. Spec 011's provenance step blocks on this block. |
 | **B4. The guide content** | 2 | spec 001's shipped flow, for the fragment names | The guide tests run against `tests/fixtures/flow/prototype-412b5d9/flow.yaml`. **Swap**: point them at the shipped flow. |
 | **B5. The guide service and the `flow/guide` models** | 2 | B2, B4; spec 001's gate-state reader (`bhn-bmzl`), next actions (`bhn-pfx`) and checks-by-iteration evaluation (001 FR-038 to FR-040); spec 001's `GateState` (`bhn-p7y1`, or its Phase 2 split under 001's owner question 7) | A `FlowStateSource` protocol, with a fixture state for each stage in the tests. **Swap**: spec 001's engine. The `GuidePayload` model lands once spec 001's `GateState` exists. Until then the tests check the service's in-process result. |
-| **B6. Bounded results and `result.retrieve`** | 3 | B2 and B3. Spec 011's B1, for the descriptor, and its B2, for the chain's call to `bound()` with its budget and fallback (011 FR-063). Spec 003's state database (`bhn-n5h2`) and private permissions (`bhn-4upx`). Spec 004's session (004 FR-001). Lead 008-Q2 and 008-Q5, owner 008-Q3. | The tests call `bound()` directly. **Swap**: spec 011's chain calls it on the outbound pass. |
+| **B6. Bounded results and `result.retrieve`** | 3 | B2 and B3. Spec 011's B1, for the descriptor, and its B2, for the chain's call to `bound()` with its budget and fallback (011 FR-063). Spec 003's state database (`bhn-n5h2`). *Superseded by ADR-0026, cut 4 (item 66): the earlier dependency on private permissions (`bhn-4upx`) is gone, because the state store holds no private rows.* Spec 004's session (004 FR-001). Lead 008-Q2 and 008-Q5, owner 008-Q3. | The tests call `bound()` directly. **Swap**: spec 011's chain calls it on the outbound pass. |
 | **B7. `flow.guide` on MCP and the server instructions** | 3 | B5; spec 011 B1; spec 24, which registers the tools and delivers the instructions | None. The API test runs through spec 011's `Chain.call` without the server. |
 | **B8. Quantities on findings, finding `1.2.0`** | when spec 005's `common/quantity` lands (005 FR-061); Phase 2 if it lands there | spec 005's quantity contract | None. The messages already name the value and the limit (B2). |
 | **B9. The bootstrap skill and the profile bodies** | text and test in 3, with B7; installed in 6 | B7; the Phase 6 harness install | None. |

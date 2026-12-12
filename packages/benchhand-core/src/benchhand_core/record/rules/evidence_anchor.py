@@ -5,29 +5,27 @@
 """The acceptance anchor of a freeze (FR-046): flow.frozen.evidence_sha256 is the acceptance digest of the frozen
 version as it stands now.
 
-A port of the prototype's validate.py `check_acceptance_anchor` (skills/cad-record/scripts/validate.py at
-release.toml reference_commit 412b5d9, lines 871-898). The digest is the evidence service's (`version_digest`, the
-inventory and digest `assess` forms), read with no git (FR-013). These give `record.evidence_anchor`:
+The check runs on a frozen record only, one with `flow.frozen.evidence_sha256`, and makes one pass over the evidence
+the freeze cited. A port of the prototype's validate.py `check_acceptance_anchor` (skills/cad-record/scripts/
+validate.py at release.toml reference_commit 412b5d9, lines 871-898). The digest is the evidence service's
+(`version_digest`, the inventory and digest `assess` forms), read with no git (FR-013). These give
+`record.evidence_anchor`:
 
 - a changed digest;
-- a bundle a ledger entry or a finding disposition cites that fails its seal, a folder of it that does not read
-  included;
-- a check bundle of the frozen version that packet collection refuses, for its seal, a link, a missing result or
-  manifest, another build, a result that does not parse, is no packet or breaks its contract;
-- a checks folder, or its hw/checks parent, that is a link or no directory, or a sources folder that does not
-  read;
+- a cited file that is missing, which the finding names by its project path (FR-040);
+- a check bundle of the frozen version that packet collection refuses, for a missing result or manifest, a manifest
+  that does not read, another build, a result that does not parse, is no packet or breaks its contract;
+- a checks folder, or its hw/checks parent, that is no directory, or a sources folder that does not read;
+- a ledger entry citing a bundle manifest by a sha256 the manifest does not read as;
 - an inventory that cannot form;
 - a manifest or packet that does not parse or is nested too deep;
-- a frozen version that is not built or fails its seal.
+- a frozen version that is not built.
 
-A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the changed-digest
-finding: a digest over a partial record proves nothing either way. The prototype skips a frozen version that is
-not built, since its check_flow reports one; nothing here does, so it is a finding. A finding quotes no digest,
-version, path or error text (FR-040).
-
-Limit: the digest path has no work budget of its own yet. A version manifest, packet or cited bundle is read and
-hashed whatever its size or file count; only the record's size budget (FR-055) and the parser's own depth bound
-apply. The FR-041 budgets (`evidence.max_files`, `evidence.max_hashed_bytes`) come with bead bhn-mol-opew.2.
+A bundle's seal is not re-hashed here: that is `version.verify`'s, and the digest still shows a change to a cited
+file or manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
+changed-digest finding: a digest over a partial record proves nothing either way. The prototype skips a frozen
+version that is not built, since its check_flow reports one; nothing here does, so it is a finding. A finding quotes
+no digest, version or error text (FR-040).
 
 The reader is imported when the check runs, not with this module: the reader imports the migrate package, whose
 service imports validate, which imports this module.
@@ -56,15 +54,14 @@ REFUSALS = {
     DigestRefusal.UNFORMED: (
         CANNOT_CHECK
         + "the acceptance inventory of the frozen version cannot be formed, as a file it holds is "
-        "missing, a link, outside hw/ or does not read",
+        "missing, not a regular file, outside the project or does not read",
         RESTORE_ACTION,
     ),
     DigestRefusal.UNSEALED: (
         CANNOT_CHECK
-        + "a bundle the frozen version relies on, one the evidence ledger or a finding disposition cites or a check "
-        "bundle, fails its seal, "
-        "lies behind a link or is bound to another build, so its payload is not the one relied on",
-        "Restore the bundle's sealed files, or record new evidence through an engineering change.",
+        + "a check bundle of the frozen version has no result or manifest, has a manifest that does not read, is "
+        "bound to another build, or a checks folder is no directory",
+        "Restore the bundle's files, or record new evidence through an engineering change.",
     ),
     DigestRefusal.MALFORMED: (
         CANNOT_CHECK
@@ -72,8 +69,15 @@ REFUSALS = {
         "deep",
         RESTORE_ACTION,
     ),
+    DigestRefusal.MISMATCHED: (
+        CANNOT_CHECK + "a ledger entry cites a bundle manifest by a sha256 the manifest does not read as",
+        RESTORE_ACTION,
+    ),
 }
-UNBUILT = CANNOT_CHECK + "the frozen version is not built, lies behind a link or fails its seal"
+UNBUILT = CANNOT_CHECK + "the frozen version is not built or its manifest does not read"
+LEGACY_UNCHECKED = (
+    CANNOT_CHECK + "the frozen record is the prototype record under hw/, whose anchor can't be checked yet"
+)
 CHANGED = (
     "flow/frozen/evidence_sha256 is not the acceptance digest of the frozen version as it stands: the evidence, "
     "dispositions, verification, relied-on bundles or sources changed after the freeze"
@@ -95,9 +99,21 @@ def _unassessed() -> Finding:
     )
 
 
-def check(root: Path, read: RecordRead) -> list[Finding]:
+def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
+    """The finding of a refused digest, naming the cited files that are missing."""
+    message, action = REFUSALS[refusal]
+    if missing:
+        message += f"; missing: {', '.join(missing)}"
+    return _anchor_error(message, action)
+
+
+def check(
+    root: Path, read: RecordRead, *, legacy_record: bool = False, from_legacy: bool = False
+) -> list[Finding]:
     """The anchor finding of the project at `root`, whose record `read` holds: none without a frozen, anchored
-    product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026)."""
+    product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026). The frozen
+    version's sealed history under hw/ is read only with `legacy_record`; with it off the version is not built.
+    A frozen record read `from_legacy`, the prototype record under hw/ with no design/, is refused."""
     from benchhand_core.record.evidence.reader import (
         BuiltVersionError,
         version_digest,
@@ -106,18 +122,22 @@ def check(root: Path, read: RecordRead) -> list[Finding]:
     frozen = read.product.flow.frozen if read.product is not None else None
     if frozen is None or frozen.evidence_sha256 is None:
         return []  # a release refuses a freeze without an anchor
+    if from_legacy:
+        # STUB(bhn-kcveq): the digest reads the ledger files and sources at their design/ paths, so it can't be
+        # formed over a prototype record read from hw/ until design/ reads alias hw/; refused, never a pass.
+        return [_anchor_error(LEGACY_UNCHECKED, "Check the anchor once the record lies under design/.")]
     try:
         record = read.record()
     except RecordError:
         return [_unassessed()]
     try:
-        result = version_digest(root, record, frozen.version)
+        result = version_digest(root, record, frozen.version, legacy_record=legacy_record)
     except AssemblyTooLargeError:
         return [_unassessed()]  # FR-055: the size budget refuses the record; it is never read as empty
     except BuiltVersionError:
         return [_anchor_error(UNBUILT, "Build the frozen version again, or open an engineering change.")]
     if result.refusal is not None:
-        return [_anchor_error(*REFUSALS[result.refusal])]
+        return [_refused(result.refusal, result.missing)]
     if result.digest != frozen.evidence_sha256:
         return [_anchor_error(CHANGED, CHANGE_ACTION)]
     return []

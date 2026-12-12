@@ -51,7 +51,7 @@ In the tables below, such a tool's result comes back "in the call or as a job".
 
 ## Tools
 
-Access is `read` for a tool that changes nothing in the project, and `write` for one that writes `hw/`, `.benchhand/` or the flow state.
+Access is `read` for a tool that changes nothing in the project, and `write` for one that writes `design/`, `.benchhand/` or the flow state.
 
 ### Guidance and gates
 
@@ -177,7 +177,7 @@ The pages are served on a loopback address, and their URLs come back in the tool
 | `guide://stage/<stage>` | The guide for a stage. |
 | `/benchhand:stage` | The same stage guide, as a prompt. |
 | `sdk://describe` | The signatures of the part SDK that `model.py` imports. |
-| `policy.*` | The project's gate modes, from `hw/policy.yaml`. You change them with `benchhand policy set`, which records a decision record for each relaxation. |
+| `policy.*` | The project's gate modes, from `design/policy.yaml`. You change them with `benchhand policy set`, which records a decision record for each relaxation. |
 
 The stage guides have one source, published as `flow.guide` results, as resources, as prompts, and as skills over MCP where the host supports them.
 Not every host gives resources or prompts to the agent, so the workflow never depends on them.

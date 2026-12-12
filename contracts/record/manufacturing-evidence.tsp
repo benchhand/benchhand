@@ -11,9 +11,9 @@ using TypeSpec.JsonSchema;
 namespace Records.ManufacturingEvidence;
 
 /** Accepted evidence per requirement, part, component, interface or operation, one entry per evidence level: CAD-valid, geometrically manufacturable, process planned, simulation-supported and physically validated are independent facets. A pass or fail cites its artifacts or sealed bundle and the configuration, material, process and conditions it applies to; physically validated evidence also records the specimen, protocol, instrument calibration, results, date, approver and scope. Planned and unknown are never a pass, and waived stays waived */
-@summary("benchhand evidence ledger (hw/manufacturing/evidence.yaml)")
+@summary("benchhand evidence ledger (design/manufacturing/evidence.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-evidence.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.0.1")
 model ManufacturingEvidence {
   entries: entry[];
 }
@@ -171,7 +171,7 @@ model entry {
         },
         artifacts: #[
           #{
-            path: "hw/manufacturing/sources/test.csv",
+            path: "design/manufacturing/sources/test.csv",
             sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           }
         ],

@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "1.2.0",
+  "x-version": "1.2.1",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -750,7 +750,7 @@
         {
           "pn": "LMP-0003",
           "name": "arm link",
-          "model": "/work/lamp/hw/parts/LMP-0003/model.py",
+          "model": "/work/lamp/design/parts/LMP-0003/model.py",
           "step": "/work/lamp/out/LMP-0003.step"
         }
       ]

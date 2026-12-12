@@ -204,7 +204,7 @@ def test_a_record_past_the_size_budget_gets_no_nesting_and_no_nesting_finding() 
 
 
 def test_validate_reports_each_nesting_finding(lamp_arm: Path) -> None:
-    path = lamp_arm / "hw" / "assembly.yaml"
+    path = lamp_arm / "design" / "assembly.yaml"
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
     record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
     record["subassemblies"][0]["final_assembly"] = True
@@ -370,7 +370,7 @@ def frame_findings(root: Path, carrier: dict[str, Any], base: dict[str, Any]) ->
     """Each `assembly.model_frame` finding's subject and message, once the lamp arm's base_sub (whose parts are
     modelled assembly_zero) nests in a new `carrier` that holds one part_local ring and takes `carrier`'s
     placement, and base_sub takes `base`."""
-    path = root / "hw" / "assembly.yaml"
+    path = root / "design" / "assembly.yaml"
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
     base_sub, arm_sub = record["subassemblies"]
     arm_sub["occurrences"].remove("@ring-base")
@@ -424,7 +424,7 @@ def test_a_placement_with_no_rotation_axis_fails_the_check_closed(lamp_arm: Path
 def test_an_assembly_zero_part_in_a_self_loop_gets_only_the_cycle_finding(lamp_arm: Path) -> None:
     """base_sub nests in itself, so its assembly_zero parts have no composed placement; the cycle is the one
     fault, reported once (FR-026), and the inventory is still refused."""
-    path = lamp_arm / "hw" / "assembly.yaml"
+    path = lamp_arm / "design" / "assembly.yaml"
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
     record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
     path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")

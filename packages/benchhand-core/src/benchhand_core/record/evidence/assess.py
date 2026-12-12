@@ -25,6 +25,7 @@ from typing import Any
 from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
@@ -40,7 +41,12 @@ from benchhand_core.record.evidence.ledger import (
 )
 from benchhand_core.record.evidence.obligations import required_checks, subject_of, uncovered_route
 from benchhand_core.record.evidence.packets import Candidate, OutcomeReading, packet_problems, read_outcomes
-from benchhand_core.record.evidence.paths import PATH_CODES, dependents, disposition_problems
+from benchhand_core.record.evidence.paths import (
+    PATH_CODES,
+    SEALED_ROOT,
+    dependents,
+    disposition_problems,
+)
 from benchhand_core.record.evidence.record_decided import record_decided
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
@@ -51,9 +57,9 @@ from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
 from benchhand_core.record.rules.decisions import unknown_decision
 
-FINDINGS = "hw/manufacturing/findings.yaml"
-EVIDENCE = "hw/manufacturing/evidence.yaml"
-PRODUCT = "hw/product.yaml"
+FINDINGS = f"{documents.MANUFACTURING_DIR}/findings.yaml"
+EVIDENCE = f"{documents.MANUFACTURING_DIR}/evidence.yaml"
+PRODUCT = documents.PRODUCT.path
 NOT_COMPUTED = "not_computed"
 __all__ = ["EvidenceAssessment", "assess"]
 
@@ -126,7 +132,9 @@ def _stale_since_build(state: _State) -> dict[str, tuple[str, ...]]:
         message = (
             f"build staleness was not computed: {staleness.reason}; no producer outcome it decides counts"
         )
-        state.findings.append(_finding("evidence.staleness_not_computed", "error", "hw/versions", message))
+        state.findings.append(
+            _finding("evidence.staleness_not_computed", "error", f"{SEALED_ROOT}/versions", message)
+        )
         return {}
     subjects = [fp.SubjectOf(o, subject_of(o)) for o in state.expected]
     return fp.stale_obligations(subjects, staleness.changed)
@@ -153,12 +161,17 @@ def _packet_sources(state: _State) -> None:
         read_outcomes(packet, state.by_id, state.built, stale, reading)
 
 
-def _reliant(state: _State, judged: dict[str, EntryJudgement]) -> None:
+def _reliant(state: _State, judged: dict[int, EntryJudgement]) -> None:
     """An entry resting on an entry the path rules refuse is unknown too, directly or through others
-    (evidence.py:801-806, evidence_paths.py:238)."""
-    refused = {ident for ident, found in judged.items() if any(f.code in PATH_CODES for f in found.findings)}
-    reliant = dependents(state.record.evidence, refused) if refused else {}
-    for index, entry in enumerate(state.record.evidence):
+    (evidence.py:801-806, evidence_paths.py:238). `judged` holds each ledger row's judgement by its index."""
+    entries = state.record.evidence
+    refused = {
+        str(entries[index].get("id"))
+        for index, found in judged.items()
+        if any(f.code in PATH_CODES for f in found.findings)
+    }
+    reliant = dependents(entries, refused) if refused else {}
+    for index, entry in enumerate(entries):
         ident = str(entry.get("id"))
         if ident not in reliant:
             continue
@@ -171,7 +184,7 @@ def _reliant(state: _State, judged: dict[str, EntryJudgement]) -> None:
             "evidence.refused_dependency", "error", EVIDENCE, message, pointer=f"/entries/{index}"
         )
         reason = f"{ident} rests on refused evidence {names}"
-        judged[ident] = EntryJudgement("unknown", (reason,), (*judged[ident].findings, finding))
+        judged[index] = EntryJudgement("unknown", (reason,), (*judged[index].findings, finding))
 
 
 def _path_refusals(state: _State) -> None:
@@ -225,12 +238,17 @@ def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
     state.entry_results[ident] = "unknown"
 
 
+def _unread_inputs(state: _State) -> None:
+    """An input beside the inventory that exists and does not read is reported; it refuses the acceptance."""
+    state.findings.extend(state.built.unread_inputs)
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
+    # by row index: the contract allows a repeated id, and one row's judgement must not stand for another's
     judgements = {
-        str(entry.get("id")): judge_entry(entry, index, context)
-        for index, entry in enumerate(state.record.evidence)
+        index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
     # the record decides these rows; a ledger entry naming one, or one the record does not expect, credits nothing
@@ -238,7 +256,7 @@ def _ledger_sources(state: _State) -> None:
     open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
-        judged = judgements[ident]
+        judged = judgements[index]
         state.findings.extend(judged.findings)
         refused = _refused_code(entry, decided, state.by_id)
         if refused:
@@ -426,11 +444,13 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
         if _unsupported(stated, shown):
             message = (
                 f"{req} states {stated} but its accepted evidence shows {shown}: record current evidence in "
-                "hw/manufacturing/evidence.yaml (a CSV result alone is not evidence)"
+                "design/manufacturing/evidence.yaml (a CSV result alone is not evidence)"
             )
             pointer = f"/{index}/result"
             state.findings.append(
-                _finding("evidence.csv_unsupported", "error", "hw/verification.csv", message, pointer=pointer)
+                _finding(
+                    "evidence.csv_unsupported", "error", documents.VERIFICATION.path, message, pointer=pointer
+                )
             )
         unknown = unknown_decision(stated, row.get("decision"), decisions, index)
         if unknown is not None:
@@ -438,7 +458,15 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
 
 
 def _acceptance(state: _State) -> dict[str, Any]:
+    """The acceptance inventory and its digest, or why none is formed: a path refusal, a check bundle packet
+    collection did not bind or could not read, which validate's anchor refuses too (FR-046), or what
+    `acceptance_inventory` refuses, a bundle manifest that doesn't match its citation included (FR-039). A bundle
+    that reads but holds no packet, or a packet refused for its contract, does not stop it
+    (evidence.py:1326-1334)."""
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
+    unread = set(state.built.unread_packets)
+    refusals += [f for f in state.built.packet_findings if f.path in unread]
+    refusals += state.built.unread_inputs
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
@@ -453,7 +481,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
     status, facet or digest is formed over it."""
     refuse_too_large(as_json(record.assembly))
-    record_view = with_guideline_digests(view(record), built.guidelines)
+    record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
     placed, _ = inventory(record.assembly, record.parts)
     checks = required_checks(record_view)
     expected = checks.obligations
@@ -472,6 +500,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _record_sources(state)
     _packet_sources(state)
     _guideline_refusals(state)
+    _unread_inputs(state)
     _ledger_sources(state)
     _path_refusals(state)
     _dispositions(state)

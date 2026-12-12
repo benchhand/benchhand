@@ -225,21 +225,22 @@ Expected:
 ```sh
 uv run pytest packages/benchhand-core/tests/middleware/test_containment.py \
   packages/benchhand-core/tests/middleware/test_allowlists.py \
-  packages/benchhand-core/tests/middleware/test_audit_budget.py packages/benchhand-core/tests/middleware/test_cut_seam.py
+  packages/benchhand-core/tests/middleware/test_cut_seam.py
 ```
 
 Expected:
 
 - a reported input outside the project and every named root gives `chain.provenance.input_outside_roots`, and no
   digest or outside path. So does a link out of them, and a file that isn't regular;
-- a parent folder swapped for a link between the check and the open fails the open, and the digest is of the
-  bytes the body read through `open_input`;
+- the digest is of the bytes the body read through `open_input`. (Superseded by ADR-0026: the check that a parent
+  folder swapped for a link between the check and the open fails the open is not built; see FR-065.)
 - a FIFO with no writer is refused at once, and the test can't hang, because it runs the open in a subprocess
   with a timeout;
 - a file under a named root is stamped by that root and a relative path;
-- a secret seeded in a valid argument value, an unknown tool name, a refusal's message and reason, and an input
-  file's content appears in no audit line, stamp or telemetry record (SC-009);
-- the audit folder stays under its byte budget while every tool outcome stays (SC-011);
+- an unknown tool name is recorded as `unknown_tool: true`, with no name and no hash, in the audit entry and the
+  stamp, and no argument value or file content is in an audit line (FR-044, FR-066). The seeded-secret check
+  (SC-009) and the audit byte budget are superseded by ADR-0026;
+- in a long-lived run, audit files older than the retention are pruned, and every tool outcome stays (SC-011);
 - after spec 008's B6, an oversized result validates, fits under the bound after every later step's finding, keeps
   the verdict and returns the rest through `result.retrieve` (SC-012). The fallback does the same, with its
   measured size under the bound. A handle whose save failed answers `envelope.handle_not_saved`, and one dropped

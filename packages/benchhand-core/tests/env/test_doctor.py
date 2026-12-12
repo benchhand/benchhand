@@ -55,8 +55,8 @@ from benchhand_core.env import (
 )
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from job_support import running, wait_until
+from record_support import convert
 
 P, W, F, S, U = (
     CheckStatus.pass_,
@@ -355,19 +355,18 @@ SMALL = ProbeLimits(timeout_s=1.5, max_output_bytes=1024)
 def template_product(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """The project template's product.yaml, migrated to this release's record version once per session."""
     work = tmp_path_factory.mktemp("template")
-    shutil.copytree(TEMPLATE_HW, work / "hw")
-    assert migrate(work, apply=True).status == MigrationStatus.applied
-    return yaml.safe_load((work / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    design = convert(TEMPLATE_HW, work)
+    return yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
 
 
 def project_with(tmp_path: Path, template: dict[str, Any], profile: Any = None) -> Path:
-    """A project root whose hw/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
+    """A project root whose design/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
     root = tmp_path / "project"
-    (root / "hw").mkdir(parents=True)
+    (root / "design").mkdir(parents=True)
     product = json.loads(json.dumps(template))
     if profile is not None:
         product["flow"]["profile"] = profile
-    (root / "hw" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+    (root / "design" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
     return root
 
 
@@ -476,6 +475,58 @@ def test_output_at_the_cap_is_read_and_one_byte_past_it_is_refused(size: int, ou
     assert result.outcome is outcome
     if outcome is ProbeOutcome.done:
         assert (result.returncode, len(result.output)) == (0, 100)
+
+
+@pytest.mark.parametrize(
+    ("script", "outcome"),
+    [
+        ("printf 'a\\0b\\0c\\0d\\0'", ProbeOutcome.done),
+        ("printf 'a\\0b\\0c\\0d\\0e\\0'; sleep 30", ProbeOutcome.output),
+        ("yes '' | tr '\\n' '\\0'", ProbeOutcome.output),
+    ],
+    ids=["below", "at-the-limit", "endless"],
+)
+def test_stdout_ends_the_probe_at_its_entry_limit_however_short_the_entries_are(
+    script: str, outcome: ProbeOutcome
+) -> None:
+    limits = ProbeLimits(20, 10**9, max_stdout_entries=5)
+
+    result = run_probe(["/bin/sh", "-c", script], limits, {"PATH": "/usr/bin:/bin"})
+
+    assert result.outcome is outcome
+
+
+@pytest.mark.parametrize(
+    ("script", "outcome"),
+    [
+        ("printf 'abcdef\\0gh\\0ij\\0kl\\0'", ProbeOutcome.done),
+        ("printf 'abcdef\\0gh\\0ij\\0kl\\0mnopqr\\0'; sleep 30", ProbeOutcome.output),
+    ],
+    ids=["below", "fifth-nul-in-a-later-read"],
+)
+def test_an_entry_split_across_reads_is_counted_once_and_the_child_is_cut_off_at_the_limit(
+    script: str, outcome: ProbeOutcome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With 4-byte reads, ``abcdef`` starts in one read and its NUL arrives in the next. The writer stays alive
+    after the fifth NUL, so an ``output`` outcome shows the entry count ended it, not EOF, the byte cap or the
+    time limit."""
+    monkeypatch.setattr(probe_module, "_READ_CHUNK", 4)
+    limits = ProbeLimits(20, 10**9, max_stdout_entries=5)
+
+    result = run_probe(["/bin/sh", "-c", script], limits, {"PATH": "/usr/bin:/bin"})
+
+    assert result.outcome is outcome
+
+
+def test_an_entry_limit_of_the_check_and_of_the_budget_gives_the_stricter_one() -> None:
+    def entries(count: int) -> ProbeLimits:
+        return ProbeLimits(5, 100, max_stdout_entries=count)
+
+    assert entries(3).within(entries(10)).max_stdout_entries == 3
+    assert entries(10).within(entries(3)).max_stdout_entries == 3
+    assert entries(3).within(ProbeLimits(5, 100)).max_stdout_entries == 3
+    assert ProbeLimits(5, 100).within(entries(3)).max_stdout_entries == 3
+    assert ProbeLimits(5, 100).within(ProbeLimits(5, 100)).max_stdout_entries is None
 
 
 @pytest.mark.parametrize(
@@ -687,7 +738,7 @@ def test_fea_on_is_unknown_until_the_solver_provider_lands(
 def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
     """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
     root = project_with(tmp_path, template_product, None)
-    product = yaml.safe_load((root / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    product = yaml.safe_load((root / "design" / "product.yaml").read_text(encoding="utf-8"))
     assert product["flow"].get("profile") is None
     check = only(FeaSolverCheck(root))
     assert (check.status, check.reason) == (
@@ -700,7 +751,7 @@ def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product
     """FR-065: the record service's message quotes the record_version it found; the check keeps the finding's
     code and location under the doctor's own message."""
     root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
-    product = tmp_path / "project" / "hw" / "product.yaml"
+    product = tmp_path / "project" / "design" / "product.yaml"
     data = yaml.safe_load(product.read_text(encoding="utf-8"))
     product.write_text(yaml.safe_dump({**data, "record_version": SECRET}), encoding="utf-8")
     report = DoctorService([FeaSolverCheck(root)], benchhand_version="1").run()
@@ -710,7 +761,7 @@ def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product
     assert [(fact.name, fact.value) for fact in check.facts or []] == [
         ("code", "record.version_unsupported"),
         ("message", "product.yaml's record_version isn't the one this release reads."),
-        ("path", "hw/product.yaml"),
+        ("path", "design/product.yaml"),
         ("pointer", "/record_version"),
     ]
     assert SECRET not in json.dumps(report.model_dump(mode="json"))
@@ -725,7 +776,7 @@ def test_a_malformed_profile_fails_with_its_validation_finding(
     assert check.status is F
     facts = [(fact.name, fact.value) for fact in check.facts or []]
     assert ("code", "record.schema") in facts
-    assert ("path", "hw/product.yaml") in facts
+    assert ("path", "design/product.yaml") in facts
     assert ("pointer", "/flow/profile/fea/enabled") in facts
     assert SECRET not in check.model_dump_json()
     assert check.fix

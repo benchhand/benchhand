@@ -34,12 +34,6 @@ def canonical_sha256(value: JsonValue) -> str:
     return hashlib.sha256(canonical_json(value)).hexdigest()
 
 
-def text_sha256(text: str) -> str:
-    """The sha256 of the UTF-8 bytes of ``text``, such as an unknown tool name (FR-043, FR-049). A lone surrogate
-    is hashed as its UTF-8 form rather than raising, since the text comes from a client."""
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
 def arguments_digest(arguments: Mapping[str, JsonValue], idempotency_key_field: str | None) -> str:
     """The sha256 of the validated arguments in RFC 8785 canonical JSON, less the descriptor's idempotency key
     field, so that a retry under another key gives the same digest (FR-049). Only the top-level field is left

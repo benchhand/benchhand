@@ -127,7 +127,7 @@ stateDiagram-v2
     full_check.status == "pass"
     && prev_human_gate.approved
     && (policy.mode == "auto" || answer.present)
-    Gate modes ask, chat, auto: hw/policy.yaml.
+    Gate modes ask, chat, auto: design/policy.yaml.
     Under auto the approval channel may be auto.
   end note
 
@@ -213,7 +213,7 @@ stateDiagram-v2
 ## Legend
 
 - White states are stages, named by the record contract's `stage` enum. Purple states are gates.
-- Blue is PROVISIONAL, teal is APPROVED and dark grey is VOID. These are the three statuses of a gate decision, `kind: gate`, in `hw/decisions/`.
+- Blue is PROVISIONAL, teal is APPROVED and dark grey is VOID. These are the three statuses of a gate decision, `kind: gate`, in `design/decisions/`.
 - **Gate mode auto.** The two-gate diagram shows the path for the modes ask and chat. Under auto, plan section 5's APPROVED guard holds without an answer, so no question is asked; `validate` accepts an approval through channel `auto` only under that mode (`record/rules/decisions.py`).
 - **Open** (red, dotted): engineering change. The record contract has `flow.change`, and the prototype reopens affected parts and their dependents as L3 and then affected cases as L4, keeping the evidence of unaffected parts. Neither the plan nor an ADR says how `flow.yaml` represents it; the migrate service refuses frozen records until "the Phase 2 flow engine can record an engineering change". The plan's [Open questions](../design-plan.md#open-questions) don't list it.
 - The VOID cascade example uses v4 and v5 for illustration.
@@ -233,8 +233,8 @@ stateDiagram-v2
   - [5. Flow engine and rules (D14)](../design-plan.md#5-flow-engine-and-rules-d14):
     - `flow.yaml` holds the nodes, gates and edges, with the gate kinds `single-human` and `provisional+full+human`.
     - The CEL `requires` examples for PROVISIONAL and APPROVED, and the CEL `void_scope`.
-    - The interpreter is the normal writer of `flow.stage` and `hw/decisions/`.
-  - [Decisions](../design-plan.md#decisions), D3: the gate modes in `hw/policy.yaml`.
+    - The interpreter is the normal writer of `flow.stage` and `design/decisions/`.
+  - [Decisions](../design-plan.md#decisions), D3: the gate modes in `design/policy.yaml`.
   - [Steps (phased)](../design-plan.md#steps-phased), Phase 2: `flow.yaml`, the interpreter, CEL guards, decision records and the VOID cascade.
   - [Verification](../design-plan.md#verification), "Flow tests".
 - `docs/adr/`: [0003](../adr/0003-gates-guide.md) (gates guide; modes ask, chat, auto) and [0014](../adr/0014-flow-rules-cel.md) (the flow is data, the rules are CEL) and [0020](../adr/0020-cel-rule-pipeline.md) (standalone CEL is checked at load), each under "Decision".

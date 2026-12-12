@@ -7,7 +7,7 @@ sidebar:
 
 ## What an approval records
 
-An approval at a human gate is a gate decision under `hw/decisions/`, with status `approved`.
+An approval at a human gate is a gate decision under `design/decisions/`, with status `approved`.
 It records:
 
 - the channel it came through: `app` for the gate card, `chat` for the conversation, or `auto` for a gate in mode `auto`;
@@ -54,7 +54,7 @@ The stage reopens, together with the later stages built on that version, as [Gat
 
 After the DESIGN freeze, a change is an engineering change:
 
-1. An approved decision opens the change. `flow.change` in `hw/product.yaml` records that decision, the frozen version it starts from, and the affected parts.
+1. An approved decision opens the change. `flow.change` in `design/product.yaml` records that decision, the frozen version it starts from, and the affected parts.
 2. The affected parts and the parts that depend on them go back through DETAIL, with its three-step gate. Unaffected parts keep their evidence.
 3. Only the affected analysis cases run again, through ANALYSIS and its gate.
 4. A new version is frozen, with a new freeze record, and goes to the RELEASE gate.

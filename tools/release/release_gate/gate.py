@@ -1,0 +1,497 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The release-readiness gate (docs/release/readiness-gate.md).
+
+Exit 0 when every item passes, 1 when an item fails, 2 when an item could not run: a tool is missing, or the
+tracker output is empty or malformed. An exit of 2 is never a pass.
+
+Command-only mode (CI) checks that every pinned command is configured as trusted, checks the tag against the
+configured candidates, and runs the commands. Full mode, the default, adds the tracker items, which need `bd`,
+the owner's recorded sign-offs of the earlier candidates, and the tag ruleset that keeps a release tag where
+the release run found it, read with `gh`.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import rulesets
+from .tags import RC, STABLE, Tag, parse_tag
+
+PASS, FAIL, INCOMPLETE = "pass", "fail", "incomplete"
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+CONFIG = REPO_ROOT / "tools" / "release" / "release-gate.toml"
+EVIDENCE = REPO_ROOT / "tools" / "release" / "release-evidence.toml"
+RELEASE_TOML = REPO_ROOT / "release.toml"
+
+Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+
+# Each command item runs exactly one trusted argv. A config entry runs only when its `run` equals the argv here,
+# so an edit to release-gate.toml alone can't swap in a no-op, a looser selection or another program. pytest
+# exits 5 when the marker selects no test, so a candidate whose acceptance tests don't exist fails.
+TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
+    "acceptance-rc1": ("uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"),
+    "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
+    "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
+}
+
+_ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}
+_SIGN_OFF_KEYS = {"candidate", "approver", "date", "evidence"}
+
+
+@dataclass(frozen=True)
+class Result:
+    id: str
+    title: str
+    status: str
+    evidence: str
+
+
+@dataclass(frozen=True)
+class Candidate:
+    n: int
+    summary: str
+    acceptance: str
+    cut: str
+
+
+def run_process(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    """Run a gate command from the repository root, whatever the caller's directory."""
+    return subprocess.run(argv, capture_output=True, text=True, check=False, cwd=REPO_ROOT)
+
+
+# --- configuration -----------------------------------------------------------------------------------------
+
+
+def _commands(config: dict) -> tuple[dict[str, dict], list[str]]:
+    """The command entries by id, and what is wrong with the list."""
+    entries: dict[str, dict] = {}
+    problems: list[str] = []
+    for entry in config.get("command", []):
+        if not isinstance(entry, dict):
+            problems.append("a command entry is not a table")
+        elif not isinstance(entry.get("id"), str):
+            problems.append(f"command id must be a string, got {entry.get('id')!r}")
+        elif entry["id"] in entries:
+            problems.append(f"duplicate command: {entry['id']}")
+        else:
+            entries[entry["id"]] = entry
+    return entries, problems
+
+
+def _pin_problem(command_id: str, argv: object) -> str | None:
+    """Why `argv` is not the trusted argv of `command_id`, or None."""
+    trusted = TRUSTED_COMMANDS[command_id]
+    if not isinstance(argv, list) or not all(isinstance(word, str) for word in argv):
+        return "run must be a list of strings"
+    if tuple(argv) != trusted:
+        return f"run must be exactly `{' '.join(trusted)}`"
+    return None
+
+
+def check_commands_configured(config: dict) -> Result:
+    """Fail unless every trusted command is configured with its trusted argv, and nothing else is."""
+    title = "Every pinned command is configured as trusted"
+    entries, problems = _commands(config)
+    missing = [command for command in TRUSTED_COMMANDS if command not in entries]
+    if missing:
+        problems.append(f"missing: {', '.join(missing)}")
+    extra = [command for command in entries if command not in TRUSTED_COMMANDS]
+    if extra:
+        problems.append(f"not a trusted command: {', '.join(extra)}")
+    for command in TRUSTED_COMMANDS:
+        if command in entries:
+            bad = _pin_problem(command, entries[command].get("run"))
+            if bad:
+                problems.append(f"{command}: {bad}")
+    if problems:
+        return Result("commands-configured", title, FAIL, "; ".join(problems))
+    return Result("commands-configured", title, PASS, ", ".join(TRUSTED_COMMANDS))
+
+
+def _candidate(entry: object) -> Candidate:
+    if not isinstance(entry, dict):
+        raise TypeError("a candidate entry is not a table")
+    n, summary, acceptance, cut = (entry.get(key) for key in ("n", "summary", "acceptance", "cut"))
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise ValueError(f"candidate n must be a positive integer, got {n!r}")
+    if not isinstance(summary, str) or not isinstance(acceptance, str):
+        raise ValueError(
+            f'candidate {n} needs a `summary` path and an `acceptance` command id, or "" until set'
+        )
+    if cut is not None and not isinstance(cut, str):
+        raise ValueError(f"candidate {n}: `cut` must be a bead id")
+    return Candidate(n, summary, acceptance, cut or "")
+
+
+def candidates(config: dict) -> list[Candidate]:
+    """The configured candidates, numbered 1, 2, ... in order. Raises ValueError or TypeError otherwise."""
+    raw = config.get("candidate", [])
+    if not isinstance(raw, list):
+        raise TypeError("`candidate` must be an array of tables")
+    parsed = [_candidate(entry) for entry in raw]
+    numbers = [candidate.n for candidate in parsed]
+    if numbers != list(range(1, len(parsed) + 1)):
+        raise ValueError(f"candidates must be numbered 1, 2, ... in order, got {numbers}")
+    return parsed
+
+
+def release_version(config: dict) -> str:
+    version = config.get("release", {}).get("version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("release-gate.toml needs [release] version")
+    return version
+
+
+def release_label(config: dict) -> str:
+    return f"release:{release_version(config)}"
+
+
+# --- the tag against the configured candidates -------------------------------------------------------------
+
+
+def _candidate_problems(candidate: Candidate, commands: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """What is wrong with a candidate's entry, and what it still lacks before its tag: a phase summary in the
+    tree, and an acceptance command once the lead sets one. An empty `summary` or `acceptance` is not set yet."""
+    name = f"rc.{candidate.n}"
+    problems, pending = [], []
+    if not candidate.acceptance:
+        pending.append(f"{name}: no acceptance command is set yet")
+    elif candidate.acceptance not in commands:
+        problems.append(f"{name}: its acceptance command {candidate.acceptance} is not configured")
+    if not candidate.summary:
+        pending.append(f"{name}: no phase summary is set yet")
+    elif not (REPO_ROOT / candidate.summary).is_file():
+        pending.append(f"{name}: its phase summary {candidate.summary} is not in the tree")
+    return problems, pending
+
+
+def _scope(tag: Tag | None, listed: list[Candidate]) -> tuple[list[Candidate], str]:
+    """The candidates a run for `tag` covers, and how the run reads its tag."""
+    if tag is None:
+        return listed, "no --tag, so every configured candidate is checked"
+    if tag.kind == RC:
+        return [c for c in listed if c.n <= (tag.candidate or 0)], f"candidate tag {tag.name}"
+    return listed, f"stable tag {tag.name}"
+
+
+def _covered(config: dict, tag: Tag | None) -> tuple[list[Candidate], str, str | None]:
+    """The candidates a run for `tag` covers, how it reads the tag, and why the tag fails, if it does.
+    Raises ValueError or TypeError on a malformed configuration."""
+    version, listed = release_version(config), candidates(config)
+    if tag is not None and tag.base != version:
+        return [], "", f"{tag.name} is not a tag of the configured release {version}"
+    covered, reading = _scope(tag, listed)
+    if tag is not None and tag.kind == RC and len(covered) < (tag.candidate or 0):
+        return [], reading, f"{reading}: no [[candidate]] n = {tag.candidate} is configured"
+    if not covered:
+        return [], reading, f"{reading}: no candidate is configured"
+    return covered, reading, None
+
+
+def check_candidate(config: dict, tag_name: str | None) -> Result:
+    """The tag names the configured release, its candidate is configured, and each candidate up to it has its
+    acceptance command configured and its phase summary in the tree. Without a tag (a pull request run) what a
+    candidate still lacks (a summary, an acceptance command not set yet) is listed, not failed: it is needed
+    before that candidate's tag, and a tag that covers the candidate fails until then."""
+    title = "The tag's candidate is configured, with its phase summary and acceptance"
+    try:
+        tag = None if tag_name is None else parse_tag(tag_name)
+        covered, reading, refusal = _covered(config, tag)
+    except (TypeError, ValueError) as err:
+        return Result("candidate", title, INCOMPLETE, str(err))
+    if refusal is not None:
+        return Result("candidate", title, FAIL, refusal)
+    commands, _ = _commands(config)
+    problems: list[str] = []
+    missing: list[str] = []
+    for candidate in covered:
+        found, pending = _candidate_problems(candidate, commands)
+        problems += found
+        missing += pending
+    if problems or (missing and tag is not None):
+        return Result("candidate", title, FAIL, f"{reading}: " + "; ".join(problems + missing))
+    summaries = ", ".join(f"rc.{c.n} {c.summary}" for c in covered if c.summary)
+    later = f"; needed before the tag: {'; '.join(missing)}" if missing else ""
+    return Result("candidate", title, PASS, f"{reading}; {summaries}{later}")
+
+
+# --- commands ----------------------------------------------------------------------------------------------
+
+
+def check_command(runner: Runner, entry: dict) -> Result:
+    """Run one trusted command; a missing program is incomplete."""
+    argv: list[str] = entry["run"]
+    title = str(entry.get("title") or entry["id"])
+    if shutil.which(argv[0]) is None:
+        return Result(entry["id"], title, INCOMPLETE, f"{argv[0]} is not installed")
+    done = runner(argv)
+    command = f"`{' '.join(argv)}` exit {done.returncode}"
+    if done.returncode == 0:
+        return Result(entry["id"], title, PASS, command)
+    tail = (done.stdout + done.stderr).strip().splitlines()[-3:]
+    return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}")
+
+
+def _command_results(config: dict, runner: Runner) -> list[Result]:
+    """Run the commands that are configured as trusted; check_commands_configured reports the rest."""
+    entries, _ = _commands(config)
+    return [
+        check_command(runner, entry)
+        for command_id, entry in entries.items()
+        if command_id in TRUSTED_COMMANDS and _pin_problem(command_id, entry.get("run")) is None
+    ]
+
+
+# --- tracker -----------------------------------------------------------------------------------------------
+
+
+def _check_record(issue: object, index: int, what: str) -> None:
+    """Raise unless a tracker record carries every key the checks read, each of its kind."""
+    if not isinstance(issue, dict):
+        raise TypeError(f"{what}: record {index} is not an object")
+    for key, kind in _ISSUE_KEYS.items():
+        value = issue.get(key)
+        if not isinstance(value, kind) or (kind is str and not value):
+            raise ValueError(f"{what}: record {index} lacks a valid `{key}`")
+    # A label that is not a string never equals the release label, so the bead would drop out of every check.
+    if not all(isinstance(label, str) and label for label in issue["labels"]):
+        raise TypeError(f"{what}: record {index} has a label that is not a non-empty string")
+
+
+def tracker_issues(runner: Runner, label: str) -> list[dict]:
+    """The tracker's beads with `label` that are not closed.
+
+    Raises RuntimeError, ValueError or TypeError unless `bd` prints a JSON array of objects that carry the keys
+    the checks read, so empty or malformed output is never "nothing open". `--all` lists every status: without
+    it, `bd list` hides closed beads and its default filter could hide an open one too.
+    """
+    done = runner(["bd", "list", "--all", "--label", label, "--json", "--limit", "0"])
+    what = f"bd list --label {label}"
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or f"{what} failed")
+    try:
+        issues = json.loads(done.stdout)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"{what}: output is not JSON ({err.msg})") from err
+    if not isinstance(issues, list):
+        raise TypeError(f"{what}: expected a JSON array")
+    for index, issue in enumerate(issues):
+        _check_record(issue, index, what)
+    return [issue for issue in issues if issue["status"] != "closed" and label in issue["labels"]]
+
+
+def _open_ids(
+    issues: Sequence[dict], *, label: str | None = None, skip: frozenset[str] | set[str] = frozenset()
+) -> list[str]:
+    return sorted(i["id"] for i in issues if (label is None or label in i["labels"]) and i["id"] not in skip)
+
+
+def check_scope_beads(issues: Sequence[dict], config: dict, tag: Tag) -> Result:
+    """On rc.N every bead labelled `rc.N` is closed but the cut bead; on a stable tag every bead of the release
+    is closed. `[beads] allowed_open` lists the ids that may stay open."""
+    allowed = set(config.get("beads", {}).get("allowed_open", []))
+    if tag.kind == STABLE:
+        title = f"All {release_label(config)} beads closed"
+        open_ids = _open_ids(issues, skip=allowed)
+    else:
+        title = f"All rc.{tag.candidate} beads closed but its cut bead"
+        cut = next((c.cut for c in candidates(config) if c.n == tag.candidate), "")
+        open_ids = _open_ids(issues, label=f"rc.{tag.candidate}", skip=allowed | {cut})
+    if open_ids:
+        return Result("scope-beads", title, FAIL, f"{len(open_ids)} open: {', '.join(open_ids)}")
+    return Result("scope-beads", title, PASS, "none open")
+
+
+def check_stubs(issues: Sequence[dict], tag: Tag) -> Result:
+    """No open `stub` bead of the release on a stable tag; a candidate only lists them."""
+    title = "No open stub bead in the release"
+    open_ids = _open_ids(issues, label="stub")
+    listing = f"{len(open_ids)} open: {', '.join(open_ids)}" if open_ids else "none open"
+    if tag.kind == STABLE:
+        return Result("stubs", title, FAIL if open_ids else PASS, listing)
+    return Result("stubs", title, PASS, f"reported only before stable; {listing}")
+
+
+# --- the owner's sign-offs ---------------------------------------------------------------------------------
+
+
+def _sign_off_problem(record: dict) -> str | None:
+    """Why a recorded sign-off does not count, or None."""
+    unknown = sorted(set(record) - _SIGN_OFF_KEYS)
+    if unknown:
+        return f"unknown keys {', '.join(unknown)}"
+    links = record.get("evidence")
+    if not isinstance(links, list) or not links:
+        return "no evidence links"
+    for link in links:
+        parsed = urlparse(link) if isinstance(link, str) else None
+        if parsed is None or parsed.scheme != "https" or not parsed.netloc:
+            return f"evidence link is not https: {link!r}"
+    approver = record.get("approver")
+    if not isinstance(approver, str) or not approver.strip():
+        return "no approver"
+    if not isinstance(record.get("date"), date):
+        return "date is not a TOML date (YYYY-MM-DD)"
+    return None
+
+
+def _sign_offs(path: Path) -> dict[str, dict]:
+    """The sign-off records by candidate tag. Raises ValueError on an unreadable file or a duplicate."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise ValueError(f"evidence file {path.name} unusable: {err}") from err
+    records = data.get("sign-off", [])
+    if set(data) - {"sign-off"} or not isinstance(records, list):
+        raise ValueError(f"{path.name}: holds only [[sign-off]] tables")
+    by_tag: dict[str, dict] = {}
+    for record in records:
+        tag = record.get("candidate") if isinstance(record, dict) else None
+        if not isinstance(tag, str):
+            raise ValueError(f"{path.name}: a sign-off without a `candidate` tag")
+        if tag in by_tag:
+            raise ValueError(f"{path.name}: two sign-offs of {tag}")
+        by_tag[tag] = record
+    return by_tag
+
+
+def check_sign_offs(config: dict, tag: Tag, evidence: Path) -> list[Result]:
+    """The owner signed off every earlier candidate: rc.1 to rc.N-1 before rc.N, every candidate before stable.
+    The sign-off of a candidate comes after the owner tried it, so a candidate's own sign-off gates the next."""
+    listed = candidates(config)
+    due = [c for c in listed if tag.kind == STABLE or c.n < (tag.candidate or 0)]
+    if not due:
+        return [
+            Result("sign-offs", "The owner signed off the earlier candidates", PASS, "no earlier candidate")
+        ]
+    try:
+        records = _sign_offs(evidence)
+    except ValueError as err:
+        records, unusable = {}, str(err)
+    else:
+        unusable = ""
+    results = []
+    for candidate in due:
+        name = f"rc/v{tag.base}-rc.{candidate.n}"
+        title = f"The owner signed off {name} ({candidate.summary or 'no phase summary set'})"
+        record = records.get(name)
+        problem = unusable or ("no record" if record is None else _sign_off_problem(record))
+        if problem or record is None:
+            results.append(Result(f"sign-off:rc.{candidate.n}", title, FAIL, problem or "no record"))
+        else:
+            detail = f"{record['approver']} {record['date']}: {', '.join(record['evidence'])}"
+            results.append(Result(f"sign-off:rc.{candidate.n}", title, PASS, detail))
+    return results
+
+
+# --- the tag ruleset ---------------------------------------------------------------------------------------
+
+
+def release_repo(path: Path = RELEASE_TOML) -> str:
+    """The repository release.toml names (ADR-0015). Raises ValueError when it names none."""
+    try:
+        repo = tomllib.loads(path.read_text(encoding="utf-8")).get("repo")
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise ValueError(f"{path.name} unusable: {err}") from err
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        raise ValueError(f'{path.name} needs repo = "owner/name"')
+    return repo
+
+
+def _gh_json(runner: Runner, url: str) -> object:
+    done = runner(["gh", "api", url])
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or f"gh api {url} failed")
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"gh api {url}: output is not JSON ({err.msg})") from err
+
+
+def check_tag_rulesets(runner: Runner, repo: str) -> Result:
+    """A tag ruleset of the known-safe shape (rulesets.py) protects `rc/v*` and `v*`, so a release tag can't move
+    between the release run's check and the publication. Raises when the rulesets can't be read."""
+    title = "Release tags can't be moved or deleted (tag ruleset)"
+    safe, problems = rulesets.safe_ruleset(rulesets.tag_rulesets(lambda url: _gh_json(runner, url), repo))
+    if safe is None:
+        return Result("tag-rulesets", title, FAIL, f"{repo}: " + "; ".join(problems))
+    patterns = " and ".join(rulesets.REQUIRED_INCLUDES)
+    evidence = (
+        f"{repo}: {rulesets.label(safe)} restricts update and deletion of {patterns}, no exclusions, "
+        f"{rulesets.bypass_evidence(safe)}"
+    )
+    return Result("tag-rulesets", title, PASS, evidence)
+
+
+def tag_ruleset_results(runner: Runner, repo: str) -> list[Result]:
+    """The ruleset item as the gate reports it: an unreadable ruleset or a missing `gh` is incomplete."""
+    return _guard(
+        "tag-rulesets",
+        "Release tags can't be moved or deleted (tag ruleset)",
+        lambda: [check_tag_rulesets(runner, repo)],
+    )
+
+
+# --- the run -----------------------------------------------------------------------------------------------
+
+
+def _guard(result_id: str, title: str, check: Callable[[], list[Result]]) -> list[Result]:
+    try:
+        return check()
+    except FileNotFoundError as err:
+        return [Result(result_id, title, INCOMPLETE, f"{err.filename} is not installed")]
+    except (RuntimeError, TypeError, ValueError) as err:
+        return [Result(result_id, title, INCOMPLETE, str(err))]
+
+
+def _tracker_results(config: dict, runner: Runner, tag: Tag) -> list[Result]:
+    issues = tracker_issues(runner, release_label(config))
+    return [check_scope_beads(issues, config, tag), check_stubs(issues, tag)]
+
+
+def run_gate(
+    config: dict,
+    runner: Runner = run_process,
+    evidence: Path = EVIDENCE,
+    *,
+    commands_only: bool = False,
+    tag: str | None = None,
+) -> list[Result]:
+    """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag,
+    and reads the tag rulesets of the repository release.toml names."""
+    results = [check_commands_configured(config), check_candidate(config, tag)]
+    if not commands_only:
+        try:
+            release = parse_tag(tag or "")
+        except ValueError as err:
+            return [*results, Result("tag", "Full mode names a release tag", INCOMPLETE, str(err))]
+        results += _guard("tracker", "Tracker items", lambda: _tracker_results(config, runner, release))
+        results += _guard(
+            "sign-offs", "Recorded sign-offs", lambda: check_sign_offs(config, release, evidence)
+        )
+        results += tag_ruleset_results(runner, release_repo())
+    return results + _command_results(config, runner)
+
+
+def exit_code(results: Sequence[Result]) -> int:
+    if any(result.status == FAIL for result in results):
+        return 1
+    return 2 if any(result.status == INCOMPLETE for result in results) else 0
+
+
+def render_markdown(results: Sequence[Result]) -> str:
+    lines = ["| Item | Status | Evidence |", "| --- | --- | --- |"]
+    lines += [f"| {r.title} | {r.status.upper()} | {r.evidence.replace('|', '/')} |" for r in results]
+    return "\n".join(lines)

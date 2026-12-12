@@ -181,8 +181,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   - A calibration with no `samples` must name `source.revision`. The existing source rule already asks a supplier
     source for a url or an artifact (`contracts/record/common.tsp:222`), and `date` is already required.
   - So a supplier calibration written today, with samples and no revision, stays valid (FR-046).
-  - `benchhand_core.record.calibration.select(profile, characteristic, scope)` returns the winning calibration and its
-    basis: a measured calibration (any source kind other than `supplier`), then a supplier one, then the shipped
+  - `benchhand_core.record.calibration.select` returns the winning calibration and its basis (superseded signature:
+    see "Review (bhn-e8he)" below; history: `select(profile, characteristic, scope)`): a measured calibration (any source kind other than `supplier`), then a supplier one, then the shipped
     guideline.
   - The basis travels with the figure, so a result built on it can say "supplier data" (FR-020).
   - The process checks that consume it are Phase 4 (`checks-process`). Phase 2 proves FR-019 through `select` and
@@ -192,6 +192,11 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   The contract already ranks a calibration above the guideline sets (`manufacturing-capabilities.tsp:208`).
 - **Analyze (2026-11-28)**: "any source kind other than `supplier`" is narrowed. `estimate` and `calculation` aren't
   measured, `guideline` ranks as guideline, and the later date wins within a tier (critique C3, FR-022).
+- **Review (bhn-e8he)**: the signature is `select(profile, characteristic, scope, guideline=None, *, on)`. `on` is the
+  assessment date, which the caller passes and `select` never reads from the clock. A calibration whose `valid_until`
+  is before `on` is not a candidate. The `guideline` limit is already resolved and applicable (`applies_to` and
+  relative values are the Phase 4 caller's). A scope quantity that `units.compare` can't order gives UNKNOWN with the
+  unit's finding code when the calibration's tier is not below the best matching tier (FR-056).
 
 ## R10. The approval manifest hash
 
@@ -260,8 +265,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   `reference/skills/cad-record/tests/test_flow_profile_gate.py`. The cases that test a stage (`Gate`: "from specify
   on", "a build checks at layout") become spec 001 cases and are recorded so here. The `exits_2` case becomes a
   named-finding case (RULE-08). SC-001 counts both.
-- **Analyze (2026-11-28)**: `RecordTransaction` gains the writer lock, the journal and recovery of FR-081, and the
-  storage question asks spec 003's three-value choice (FR-087). A multi-file read checks a generation counter before
+- **Analyze (2026-11-28)**: `RecordTransaction` gains the journal and recovery of FR-081, under the project lock (003 FR-069; ADR-0026 replaced the writer lock), and the
+  storage question asks spec 003's three-value choice (FR-087). A multi-file read checks for an open journal and then a generation counter, which every journal retirement bumps, before
   and after, so it sees one committed state (FR-081; data-model.md, Consistent reads).
 
 ## R13. The annotation set
@@ -338,6 +343,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   it lands.
 
 ## R18. Tunable limits (ADR-0024)
+
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-083. The file-read bounds are the fixed 4 MiB text cap, YAML depth 64 and 1,000 alias expansions, and the two count bounds are constants. The registry entries, the ceilings and the `project_may_raise` column below are history._
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `record` table in `benchhand.toml`. Its

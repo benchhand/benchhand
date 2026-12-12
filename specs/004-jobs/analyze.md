@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Analyze: 004-jobs
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any redaction, private-mode (0600, 0700, umask) or staged-build-fence mechanism named below (the job fence of FR-014 stands), and the spec, research and data model govern. The text stays as history._
+
 The analyze pass for 2026-11-28. It applies the plan-level critique and security review, the checklists, the task-level review (`task-review.md`), the ledger's 004 section, and spec 011's changes A1 to A5 and A8 (spec 011 plan, "Changes listed for other specs' analyze"). Spec 011 is settled, so its items are fixes here, not `needs-011` items.
 
 Every high and medium finding is fixed. The three low findings sit in one bead, `bhn-mol-zg6.8` (lead ruling 0).

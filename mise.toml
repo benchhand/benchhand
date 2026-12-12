@@ -11,9 +11,9 @@ d2 = "0.9.0"
 # committed. The generator refuses any other version (tools/gen/contracts_gen/cel_proto.py, BUF_VERSION).
 buf = "1.75.0"
 # Git hooks (.pre-commit-config.yaml); `just hooks-install` installs them.
-prek = "0.5.11"
+prek = "0.6.0"
 # Spelling (_typos.toml), TOML formatting (.taplo.toml) and secrets (.gitleaks.toml) in the hooks.
-typos = "1.52.2"
+typos = "1.53.0"
 taplo = "0.10.0"
 gitleaks = "8.30.1"
 # Workflow checks: syntax, security audit and full-SHA action pins.
@@ -25,4 +25,4 @@ osv-scanner = "2.7.1"
 # Per-file licence and copyright data (REUSE.toml, SPDX headers). The extra is the encoding detector reuse needs.
 "pipx:reuse" = { version = "6.3.0", extras = ["charset-normalizer"] }
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.
-vale = "3.28.1"
+vale = "3.29.0"

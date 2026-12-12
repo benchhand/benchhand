@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-A benchhand project is a directory with a design record under `hw/`.
+A benchhand project is a directory with a design record under `design/`.
 You describe what you want to your agent, and the benchhand server returns the steps of each stage to the agent.
 
 ## Start a project
@@ -61,18 +61,18 @@ A blank or declined answer counts as no answer, and the gate stays open.
 
 ## Look at the record
 
-The record is plain files under `hw/`, each with its own contract:
+The record is plain files under `design/`, each with its own contract:
 
 | File | What it holds |
 |---|---|
-| [`hw/product.yaml`](/reference/contracts/record/product/) | the product's identity, units, drawing regime and general tolerance, its use case, and `flow.stage`, the stage the project is at |
-| [`hw/requirements.yaml`](/reference/contracts/record/requirements/) | the requirements, preferences, assumptions and open questions, each kept in its own list |
-| [`hw/policy.yaml`](/reference/contracts/record/policy/) | how each gate asks for approval; without the file, every gate asks you |
-| [`hw/decisions/DR-###-<slug>.md`](/reference/contracts/record/decision/) | one decision record per gate decision or design decision |
+| [`design/product.yaml`](/reference/contracts/record/product/) | the product's identity, units, drawing regime and general tolerance, its use case, and `flow.stage`, the stage the project is at |
+| [`design/requirements.yaml`](/reference/contracts/record/requirements/) | the requirements, preferences, assumptions and open questions, each kept in its own list |
+| [`design/policy.yaml`](/reference/contracts/record/policy/) | how each gate asks for approval; without the file, every gate asks you |
+| [`design/decisions/DR-###-<slug>.md`](/reference/contracts/record/decision/) | one decision record per gate decision or design decision |
 
 A new project starts with `flow.stage` at `ground`.
 A fact you haven't given isn't guessed: it is recorded as unknown, with a reason and the open question that asks for it.
-For example, this excerpt of `hw/product.yaml` is from before you describe the use case:
+For example, this excerpt of `design/product.yaml` is from before you describe the use case:
 
 ```yaml
 flow:
@@ -89,7 +89,7 @@ use_case:
 A mandatory requirement is never turned into a preference or an assumption to get past a check.
 
 The flow engine writes `flow.stage` and the gate decisions, so the agent doesn't edit them by hand.
-benchhand doesn't stop direct edits to `hw/`, but its validation reports them as findings.
+benchhand doesn't stop direct edits to `design/`, but its validation reports them as findings.
 
 To browse the project without an agent, run:
 
@@ -98,6 +98,6 @@ benchhand serve --project . --open
 ```
 
 It opens the preview host, with the viewer, the flow view and the gallery.
-[The record layout](/concepts/record/layout/) describes every file under `hw/`.
+[The record layout](/concepts/record/layout/) describes every file under `design/`.
 
 Next: [A first part](/getting-started/first-part/).

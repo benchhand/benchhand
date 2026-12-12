@@ -12,9 +12,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from contracts_gen.breaking import check_against, compare, compare_contracts, last_release_tag
+from contracts_gen.breaking import (
+    BreakingChange,
+    ContractReport,
+    check_against,
+    compare,
+    compare_contracts,
+    last_release_tag,
+)
 from contracts_gen.sources import SCHEMAS_OUT
 from jsonschema import Draft202012Validator
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
 
 WIDGET_ID = "https://example.invalid/widget.schema.json"
 OBJECT: dict[str, Any] = {
@@ -180,6 +189,52 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
             "bound-tightened",
             "/minContains",
         ),
+        (
+            {"type": "object", "properties": {"a": {}, "b": {}}},
+            {
+                "type": "object",
+                "properties": {"a": {}, "b": {}},
+                "dependentSchemas": {"a": {"required": ["b"]}},
+            },
+            {"a": 1},
+            "constraint-added",
+            "/dependentSchemas/a",
+        ),
+        (
+            {"type": "object", "dependentRequired": {"line": ["path"]}},
+            {"type": "object", "dependentSchemas": {"line": {"anyOf": [{"required": ["host_path"]}]}}},
+            {"line": 1, "path": "x"},
+            "constraint-added",
+            "/dependentSchemas/line",
+        ),
+        (
+            {"type": "object", "dependentRequired": {"line": ["path"]}},
+            {
+                "type": "object",
+                "dependentSchemas": {"line": {"anyOf": [{"required": ["path"], "maxProperties": 1}]}},
+            },
+            {"line": 1, "path": "x"},
+            "constraint-added",
+            "/dependentSchemas/line",
+        ),
+        (
+            {"type": "object", "dependentSchemas": {"a": {"required": ["b"]}}},
+            {"type": "object", "dependentSchemas": {"a": {"required": ["b", "c"]}}},
+            {"a": 1, "b": 2},
+            "unproven-change",
+            "/dependentSchemas/a",
+        ),
+        (
+            {
+                "properties": {"a": {}},
+                "unevaluatedProperties": False,
+                "dependentSchemas": {"a": {"properties": {"b": {}}}, "z": {}},
+            },
+            {"properties": {"a": {}}, "unevaluatedProperties": False, "dependentSchemas": {"z": {}}},
+            {"a": 1, "b": 2},
+            "unproven-change",
+            "/dependentSchemas/a",
+        ),
     ],
     ids=[
         "else-added",
@@ -190,6 +245,11 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
         "property-under-additionalProperties",
         "prefixItems-extended",
         "minContains-default",
+        "dependentSchemas-entry-added",
+        "dependentSchemas-not-implied",
+        "dependentSchemas-branch-asks-more",
+        "dependentSchemas-entry-changed",
+        "dependentSchemas-entry-removed-under-unevaluatedProperties",
     ],
 )
 def test_a_change_that_rejects_an_old_valid_instance_is_reported(
@@ -223,6 +283,17 @@ def test_a_change_that_rejects_an_old_valid_instance_is_reported(
                 "$defs": {"A": _kind("a", size={"type": "number"}), "B": _kind("b"), "C": _kind("c")},
             },
         ),
+        (
+            {"type": "object", "dependentRequired": {"line": ["path"], "column": ["line"]}},
+            {
+                "type": "object",
+                "dependentRequired": {"column": ["line"]},
+                "dependentSchemas": {
+                    "line": {"anyOf": [{"required": ["path"]}, {"required": ["host_path"]}]},
+                    "column": {"required": ["line"], "description": "needs line"},
+                },
+            },
+        ),
     ],
     ids=[
         "oneOf-removed",
@@ -230,9 +301,254 @@ def test_a_change_that_rejects_an_old_valid_instance_is_reported(
         "oneOf-description",
         "def-widened-outside-oneOf",
         "discriminated-oneOf-widened",
+        "dependentRequired-moved-into-a-wider-dependentSchemas",
     ],
 )
 def test_a_widening_change_is_accepted(old: dict[str, Any], new: dict[str, Any]) -> None:
+    assert _changes(old, new) == []
+
+
+NO_UNEVALUATED = {"unevaluatedProperties": True, "unevaluatedItems": True}
+CLOSED = {"unevaluatedProperties": False}
+CLOSED_ITEMS = {"unevaluatedItems": False}
+A_STRING = {"a": {"type": "string"}}
+EVALUATING_REMOVALS = [
+    (
+        {
+            **CLOSED,
+            "oneOf": [
+                {"properties": A_STRING, "required": ["a"]},
+                {"properties": {"b": {"type": "integer"}}, "required": ["b"]},
+            ],
+        },
+        {**CLOSED},
+        {"a": "x"},
+        [("evaluation-dropped", "/oneOf")],
+    ),
+    (
+        {
+            **CLOSED,
+            "properties": {"kind": {"type": "string"}},
+            "if": {"properties": {"kind": {"const": "a"}}, "required": ["kind"]},
+            "then": {"properties": {"extra": {"type": "integer"}}},
+        },
+        {**CLOSED, "properties": {"kind": {"type": "string"}}},
+        {"kind": "a", "extra": 1},
+        [("evaluation-dropped", "/if"), ("evaluation-dropped", "/then")],
+    ),
+    (
+        {
+            **CLOSED,
+            "properties": {"kind": {"type": "string"}},
+            "if": {"properties": {"kind": {"const": "a"}}, "required": ["kind"]},
+            "then": {"properties": {"extra": {"type": "integer"}}},
+        },
+        {**CLOSED, "properties": {"kind": {"type": "string"}}, "then": {"properties": {"extra": {}}}},
+        {"kind": "a", "extra": 1},
+        [("evaluation-dropped", "/if")],
+    ),
+    (
+        {
+            **CLOSED,
+            "properties": {"kind": {"type": "string"}},
+            "if": {"required": ["kind"]},
+            "then": True,
+            "else": {"properties": {"extra": {"type": "integer"}}},
+        },
+        {**CLOSED, "properties": {"kind": {"type": "string"}}, "if": {"required": ["kind"]}, "then": True},
+        {"extra": 1},
+        [("evaluation-dropped", "/else")],
+    ),
+    (
+        {**CLOSED_ITEMS, "contains": {"type": "string"}},
+        {**CLOSED_ITEMS},
+        ["a"],
+        [("evaluation-dropped", "/contains")],
+    ),
+    (
+        {**CLOSED, "allOf": [{"properties": A_STRING}, {"properties": {"b": {"type": "integer"}}}]},
+        {**CLOSED, "allOf": [{"properties": A_STRING}]},
+        {"b": 1},
+        [("evaluation-dropped", "/allOf")],
+    ),
+    (
+        {**CLOSED, "anyOf": [{"properties": A_STRING}, {"properties": {"b": {}}}]},
+        {**CLOSED},
+        {"a": "x"},
+        [("evaluation-dropped", "/anyOf")],
+    ),
+    (
+        {**CLOSED, "additionalProperties": {"type": "string"}},
+        {**CLOSED},
+        {"a": "x"},
+        [("evaluation-dropped", "/additionalProperties")],
+    ),
+    (
+        {**CLOSED_ITEMS, "items": {"type": "string"}},
+        {**CLOSED_ITEMS},
+        ["a"],
+        [("evaluation-dropped", "/items")],
+    ),
+    (
+        {**CLOSED, "$ref": "#/$defs/A", "$defs": {"A": {"properties": A_STRING}}},
+        {**CLOSED, "$defs": {"A": {"properties": A_STRING}}},
+        {"a": "x"},
+        [("evaluation-dropped", "/$ref")],
+    ),
+]
+EVALUATING_IDS = [
+    "oneOf",
+    "if-and-then",
+    "if-keeping-then",
+    "else",
+    "contains",
+    "allOf-branch",
+    "anyOf",
+    "additionalProperties",
+    "items",
+    "ref",
+]
+
+
+@pytest.mark.parametrize(("old", "new", "instance", "expected"), EVALUATING_REMOVALS, ids=EVALUATING_IDS)
+def test_removing_a_keyword_that_evaluates_under_an_unevaluated_keyword_is_reported(
+    old: dict[str, Any], new: dict[str, Any], instance: Any, expected: list[tuple[str, str]]
+) -> None:
+    assert Draft202012Validator(old).is_valid(instance)
+    assert not Draft202012Validator(new).is_valid(instance)
+    assert _changes(old, new) == expected
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ({"oneOf": [{"properties": A_STRING}, {"required": ["b"]}]}, {}),
+        ({"if": {"required": ["a"]}, "then": {"properties": A_STRING}}, {}),
+        ({"if": {"required": ["a"]}, "then": {"properties": A_STRING}}, {"then": {"properties": A_STRING}}),
+        ({"contains": {"type": "string"}}, {}),
+        ({"allOf": [{"properties": A_STRING}, {"required": ["a"]}]}, {"allOf": [{"properties": A_STRING}]}),
+        ({"anyOf": [{"properties": A_STRING}, {"required": ["a"]}]}, {}),
+        ({"additionalProperties": {"type": "string"}}, {}),
+        (
+            {"$ref": "#/$defs/A", "$defs": {"A": {"properties": A_STRING}}},
+            {"$defs": {"A": {"properties": A_STRING}}},
+        ),
+        ({"oneOf": [{"properties": A_STRING}], **NO_UNEVALUATED}, {**NO_UNEVALUATED}),
+    ],
+    ids=[
+        "oneOf",
+        "if-and-then",
+        "if-keeping-then",
+        "contains",
+        "allOf-branch",
+        "anyOf",
+        "additionalProperties",
+        "ref",
+        "unevaluated-true",
+    ],
+)
+def test_removing_a_keyword_that_evaluates_without_a_refusing_unevaluated_keyword_is_accepted(
+    old: dict[str, Any], new: dict[str, Any]
+) -> None:
+    assert _changes(old, new) == []
+
+
+def test_removing_a_keyword_that_evaluates_is_reported_when_another_contract_refuses_unevaluated() -> None:
+    def contracts(widget: dict[str, Any]) -> dict[str, Any]:
+        base = "https://example.invalid/"
+        return {
+            "w.schema.json": {"$id": f"{base}w.schema.json", **widget},
+            "closed.schema.json": closed,
+        }
+
+    closed = {"$id": "https://example.invalid/closed.schema.json", "$ref": "w.schema.json", **CLOSED}
+    old = contracts({"oneOf": [{"properties": A_STRING}]})
+    new = contracts({})
+
+    def refuses(schemas: dict[str, Any], instance: Any) -> bool:
+        registry = Registry().with_resources(
+            [(schema["$id"], DRAFT202012.create_resource(schema)) for schema in schemas.values()]
+        )
+        return not Draft202012Validator(closed, registry=registry).is_valid(instance)
+
+    assert not refuses(old, {"a": "x"})
+    assert refuses(new, {"a": "x"})
+    reports = {report.rel_path: report for report in compare_contracts(old, new)}
+    assert reports["closed.schema.json"].changes == ()
+    assert [(change.rule, change.pointer) for change in reports["w.schema.json"].changes] == [
+        ("evaluation-dropped", "/oneOf")
+    ]
+
+
+@pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf"])
+def test_replacing_a_branch_that_evaluates_with_true_under_an_unevaluated_keyword_is_reported(
+    keyword: str,
+) -> None:
+    old = {**CLOSED, keyword: [{"properties": {"a": True}}]}
+    new = {**CLOSED, keyword: [True]}
+    assert Draft202012Validator(old).is_valid({"a": 1})
+    assert not Draft202012Validator(new).is_valid({"a": 1})
+    assert _changes(old, new) == [("evaluation-dropped", f"/{keyword}/0")]
+
+
+def test_replacing_a_branch_with_true_is_accepted_when_the_unevaluated_keyword_feeds_on_other_members() -> (
+    None
+):
+    old = {**CLOSED, "allOf": [{"items": {"type": "string"}}]}
+    new = {**CLOSED, "allOf": [True]}
+    assert Draft202012Validator(old).is_valid(["a"])
+    assert Draft202012Validator(new).is_valid(["a"])
+    assert _changes(old, new) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "instance"),
+    [
+        ({**CLOSED, "items": {"type": "string"}}, {**CLOSED}, ["a"]),
+        ({**CLOSED, "prefixItems": [{"type": "string"}]}, {**CLOSED}, ["a"]),
+        ({**CLOSED, "contains": {"type": "string"}}, {**CLOSED}, ["a"]),
+        ({**CLOSED_ITEMS, "additionalProperties": {"type": "string"}}, {**CLOSED_ITEMS}, {"a": "x"}),
+        ({**CLOSED_ITEMS, "dependentSchemas": {"a": {}}}, {**CLOSED_ITEMS}, {"a": "x"}),
+    ],
+    ids=["items", "prefixItems", "contains", "additionalProperties", "dependentSchemas"],
+)
+def test_removing_a_keyword_that_evaluates_the_other_kind_of_member_is_accepted(
+    old: dict[str, Any], new: dict[str, Any], instance: Any
+) -> None:
+    assert Draft202012Validator(old).is_valid(instance)
+    assert Draft202012Validator(new).is_valid(instance)
+    assert [change for change in _changes(old, new) if change[0] == "evaluation-dropped"] == []
+
+
+def test_removing_not_never_makes_the_schema_refuse_an_old_valid_instance() -> None:
+    old = {**CLOSED, "properties": A_STRING, "not": {"required": ["b"]}}
+    new = {**CLOSED, "properties": A_STRING}
+    assert Draft202012Validator(old).is_valid({"a": "x"})
+    assert Draft202012Validator(new).is_valid({"a": "x"})
+    assert not Draft202012Validator(old).is_valid({"a": "x", "b": 1})  # the old schema refused it anyway
+    assert _changes(old, new) == []
+
+
+@pytest.mark.parametrize("keyword", ["allOf", "anyOf"])
+def test_dropping_a_property_declaration_inside_a_branch_under_an_unevaluated_keyword_is_reported(
+    keyword: str,
+) -> None:
+    old = {**CLOSED, keyword: [{"properties": A_STRING}]}
+    new = {**CLOSED, keyword: [{}]}
+    assert Draft202012Validator(old).is_valid({"a": "x"})
+    assert not Draft202012Validator(new).is_valid({"a": "x"})
+    assert _changes(old, new) == [("property-removed", f"/{keyword}/0/properties/a")]
+
+
+@pytest.mark.parametrize("keyword", ["allOf", "anyOf"])
+def test_adding_a_property_declaration_inside_a_branch_under_an_unevaluated_keyword_is_accepted(
+    keyword: str,
+) -> None:
+    old = {**CLOSED, keyword: [{"properties": A_STRING}]}
+    new = {**CLOSED, keyword: [{"properties": {**A_STRING, "b": {"type": "integer"}}}]}
+    assert Draft202012Validator(old).is_valid({"a": "x"})
+    assert Draft202012Validator(new).is_valid({"a": "x"})
+    assert Draft202012Validator(new).is_valid({"a": "x", "b": 1})
     assert _changes(old, new) == []
 
 
@@ -466,12 +782,17 @@ def _write_contract(repo: Path, schema: dict[str, Any]) -> None:
 @pytest.fixture
 def released_repo(tmp_path: Path) -> Path:
     """A repository whose published record/widget.schema.json was released as v1.0.0."""
-    _git(tmp_path, "init", "-q")
-    _write_contract(tmp_path, {"$id": WIDGET_ID, "x-version": "1.0.0", **OBJECT})
-    _git(tmp_path, "add", ".")
-    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release")
-    _git(tmp_path, "tag", "v1.0.0")
-    return tmp_path
+    return _released(tmp_path, "1.0.0")
+
+
+def _released(repo: Path, version: str) -> Path:
+    """``repo`` with record/widget.schema.json at ``version``, committed and tagged ``v<version>``."""
+    _git(repo, "init", "-q")
+    _write_contract(repo, {"$id": WIDGET_ID, "x-version": version, **OBJECT})
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release")
+    _git(repo, "tag", f"v{version}")
+    return repo
 
 
 def test_a_breaking_change_needs_a_major_bump_over_the_release_tag(released_repo: Path) -> None:
@@ -486,6 +807,42 @@ def test_a_breaking_change_needs_a_major_bump_over_the_release_tag(released_repo
     _write_contract(released_repo, {**breaking, "x-version": "2.0.0"})
     [report] = check_against(released_repo, "v1.0.0")
     assert report.allowed
+
+
+def test_a_breaking_change_on_a_0x_contract_needs_a_minor_bump_over_the_release_tag(tmp_path: Path) -> None:
+    """Below 1.0 a higher minor announces a break (semver §4; ADR-0026, cut 13), and a patch doesn't."""
+    repo = _released(tmp_path, "0.2.0")
+    breaking = {"$id": WIDGET_ID, **_with(required=["name", "kind"])}
+
+    _write_contract(repo, {**breaking, "x-version": "0.2.1"})
+    [report] = check_against(repo, "v0.2.0")
+    assert not report.allowed
+    assert [change.rule for change in report.changes] == ["required-added"]
+
+    _write_contract(repo, {**breaking, "x-version": "0.3.0"})
+    [report] = check_against(repo, "v0.2.0")
+    assert report.allowed
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "allowed"),
+    [
+        ("0.2.0", "0.3.0", True),
+        ("0.2.5", "0.10.0", True),
+        ("0.2.0", "1.0.0", True),
+        ("0.2.0", "0.2.1", False),
+        ("0.3.0", "0.2.0", False),
+        ("1.0.0", "1.1.0", False),
+        ("1.4.0", "2.0.0", True),
+        ("1.0.0", "0.9.0", False),
+        ("0.2.0", None, False),
+    ],
+)
+def test_a_break_is_announced_by_a_major_bump_or_a_minor_bump_below_1_0(
+    old: str, new: str | None, allowed: bool
+) -> None:
+    change = BreakingChange("/required", "required-added", "kind")
+    assert ContractReport("record/widget.schema.json", old, new, (change,)).allowed is allowed
 
 
 def test_removing_a_released_contract_is_breaking(released_repo: Path) -> None:

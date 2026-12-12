@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/recheck/stamp.schema.json",
+  "title": "benchhand recheck.stamp arguments, provisional",
+  "description": "Provisional: the arguments of recheck.stamp, which takes none: it stamps the staged record (spec 013, FR-032, FR-033, FR-039, FR-064). The payload is the written record/recheck-stamp",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ]
+}

@@ -29,7 +29,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -65,7 +65,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -83,7 +83,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -150,7 +150,7 @@ export type Quantity = {
   [k: string]: unknown;
 };
 /**
- * One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence
+ * One demonstrated capability: the characteristic, its exact scope and the limits with their uncertainty and evidence. A measured calibration states its sample count. A supplier calibration may leave out the sample count and the uncertainty and cite the supplier's published figure. A calibration without a sample count names the document's revision (source.revision). A supplier calibration with a sample count may still leave out the revision
  */
 export type Calibration = {
   id: string;
@@ -176,13 +176,16 @@ export type Calibration = {
     limits: Quantity1;
     distribution?: string;
     uncertainty?: Quantity2;
-    samples: number;
+    /**
+     * the number of measured samples: required unless the source kind is supplier
+     */
+    samples?: number;
   };
   source: Source;
   date: string;
   valid_until?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 };
@@ -431,7 +434,7 @@ export type QtyMinBedContactArea = {
 /**
  * What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS
  */
-export interface BenchhandManufacturingCapabilityProfilesHwManufacturingCapabilitiesYaml {
+export interface BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml {
   profiles: Profile[];
 }
 export interface Profile {
@@ -561,7 +564,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }

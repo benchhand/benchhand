@@ -216,13 +216,13 @@ def _relation(model: DomainModel, source: str, label: str) -> tuple[str, str, st
 
 
 def test_a_nullable_job_process_is_zero_or_one_process_identity(published: DomainModel) -> None:
-    assert _relation(published, "jobs_job__JobRecord", "process") == (
+    assert _relation(published, "jobs_job__JobJournalEntry", "process") == (
         "jobs_job__ProcessIdentity",
         "composition",
         "0..1",
     )
-    assert "jobs_job__JobRecord__process" not in published.classes
-    assert "process: ProcessIdentity or null" in _members(published, "jobs_job__JobRecord")
+    assert "jobs_job__JobJournalEntry__process" not in published.classes
+    assert "process: ProcessIdentity or null" in _members(published, "jobs_job__JobJournalEntry")
 
 
 def test_map_values_are_typed_and_related(published: DomainModel) -> None:

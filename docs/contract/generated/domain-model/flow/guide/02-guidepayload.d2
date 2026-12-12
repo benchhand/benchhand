@@ -1,0 +1,53 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_guide__GuidePayload": {
+  class: aggregate
+  label: "GuidePayload"
+  "flow_guide__GuideTool": {
+    class: owned
+    label: "GuideTool  «type»"
+    shape: sql_table
+    "tool": "ToolName" { constraint: "req" }
+    "note": "string" { constraint: "req" }
+  }
+  "flow_guide__GuidePayload": {
+    class: union
+    label: "GuidePayload  «union»"
+    shape: sql_table
+  }
+  "flow_guide__GuideProjectPayload": {
+    class: owned
+    label: "GuideProjectPayload  «type»"
+    shape: sql_table
+    "stage": "stage" { constraint: "req" }
+    "goal": "string" { constraint: "req" }
+    "role": "string" { constraint: "req" }
+    "fragment": "FlowGuideFragment" { constraint: "req" }
+    "unit": "string"
+    "steps": "string" { constraint: "req" }
+    "tools": "GuideTool[]" { constraint: "req" }
+    "open_gates": "gate-state[]" { constraint: "req" }
+  }
+  "flow_guide__GuideNoProjectPayload": {
+    class: owned
+    label: "GuideNoProjectPayload  «type»"
+    shape: sql_table
+    "goal": "string" { constraint: "req" }
+    "role": "string" { constraint: "req" }
+    "fragment": "FlowGuideFragment" { constraint: "req" }
+    "steps": "string" { constraint: "req" }
+    "tools": "GuideTool[]" { constraint: "req" }
+  }
+}
+"stub__flow_gate_state": {
+  class: stub
+  label: "gate-state\n(flow/gate-state)"
+  link: "../gate-state/01-gate-state.svg"
+}
+
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."open_gates" -> "stub__flow_gate_state": "open_gates [0..*]" { class: association }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }

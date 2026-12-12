@@ -11,9 +11,9 @@ using TypeSpec.JsonSchema;
 namespace Records.ManufacturingSelection;
 
 /** Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records */
-@summary("benchhand material, process and architecture selection (hw/manufacturing/selection.yaml)")
+@summary("benchhand material, process and architecture selection (design/manufacturing/selection.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-selection.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.2.0")
 @extension(
   "allOf",
   #[
@@ -89,10 +89,14 @@ model candidate {
   };
 
   /** the quantity cost and lead time are stated at */
+  @extension("x-dimension", "count")
   quantity?: Common.quantity_fact;
 
   cost?: Common.money_fact;
+
+  @extension("x-dimension", "time")
   lead_time?: Common.quantity_fact;
+
   maintenance?: Common.text_fact;
   evidence_confidence?: Common.text;
 
@@ -130,6 +134,7 @@ model ManufacturingSelectionCandidateEvaluationsItem {
   criterion?: Common.criterion;
 
   @oneOf
+  @extension("x-dimension", "any")
   value?: Common.quantity_alias | Common.text;
 
   uncertainty?: Common.text;
@@ -137,7 +142,7 @@ model ManufacturingSelectionCandidateEvaluationsItem {
   note?: Common.text;
 }
 
-/** One part of a candidate: a declared part (hw/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet */
+/** One part of a candidate: a declared part (design/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet */
 @extension(
   "allOf",
   #[
@@ -209,9 +214,18 @@ model step {
 
   provider?: "local" | "outsourced";
   purchase?: Part.purchase;
+
+  /** The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock) */
+  @minProperties(1)
+  stock?: {
+    @extension("x-dimension", "length")
+    thickness?: Common.quantity_fact;
+
+    coating?: Common.text_fact;
+  };
 }
 
-/** Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under hw/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it */
+/** Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under design/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it */
 model proposed_part {
   title: Common.text;
 

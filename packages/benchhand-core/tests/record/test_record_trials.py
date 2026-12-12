@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """record/rules/trials.py: a trial's revision and specimen are bound to seals that verify (spec 001, FR-073). Also
-covered: hw/trials.yaml read and saved against record/trial, and a requirement's verification.trial read against
+covered: design/trials.yaml read and saved against record/trial, and a requirement's verification.trial read against
 record/requirements. Each trial binds its revision to the version digest of its version, and its specimen to a
 sealed bundle bound to that version. A trial naming an unknown revision digest or specimen is refused. Until
 bhn-sqtk serves seals, validate() reads every seal as absent and refuses every trial."""
@@ -72,7 +72,7 @@ def trial(trial_id: str = "TRL-001", **changes: Any) -> dict[str, Any]:
 
 def write_trials(root: Path, *entries: dict[str, Any]) -> None:
     text = yaml.safe_dump({"trials": list(entries)}, sort_keys=False, allow_unicode=True)
-    (root / "hw/trials.yaml").write_text(text, encoding="utf-8")
+    (root / "design/trials.yaml").write_text(text, encoding="utf-8")
 
 
 def read_trials(root: Path) -> Trials:
@@ -103,7 +103,7 @@ def test_a_trial_naming_an_unknown_revision_is_refused(lamp_arm: Path) -> None:
     assert (finding.code, finding.severity.value, finding.path, finding.pointer, finding.subject) == (
         "trial.revision_unknown",
         "error",
-        "hw/trials.yaml",
+        "design/trials.yaml",
         "/trials/0/revision/manifest_sha256",
         "TRL-001",
     )
@@ -182,7 +182,7 @@ def test_validate_refuses_every_trial_until_seals_are_served(lamp_arm: Path) -> 
 
 
 def test_without_trials_yaml_validate_gives_no_trial_finding(lamp_arm: Path) -> None:
-    assert not (lamp_arm / "hw/trials.yaml").exists()
+    assert not (lamp_arm / "design/trials.yaml").exists()
     assert read_record(lamp_arm).trials is None
     assert [f for f in validate(lamp_arm) if f.code.startswith("trial.")] == []
 
@@ -204,7 +204,7 @@ def test_a_trial_that_breaks_record_trial_is_a_contract_finding(
     write_trials(lamp_arm, trial(**changes))
     read = read_record(lamp_arm)
     assert read.trials is None
-    assert [error.path for error in read.errors] == ["hw/trials.yaml"]
+    assert [error.path for error in read.errors] == ["design/trials.yaml"]
 
 
 @pytest.mark.parametrize("missing", ["revision", "specimen", "conditions", "observed"])
@@ -214,13 +214,13 @@ def test_a_trial_without_a_required_field_is_a_contract_finding(lamp_arm: Path, 
     write_trials(lamp_arm, entry)
     read = read_record(lamp_arm)
     assert read.trials is None
-    assert [error.path for error in read.errors] == ["hw/trials.yaml"]
+    assert [error.path for error in read.errors] == ["design/trials.yaml"]
 
 
 def test_a_trial_citing_a_missing_decision_names_the_trial_and_not_the_decision(lamp_arm: Path) -> None:
     write_trials(lamp_arm, trial(), trial("TRL-002", decision="DR-999"))
     [finding] = [
-        f for f in validate(lamp_arm) if f.path == "hw/trials.yaml" and f.code.startswith("decision.")
+        f for f in validate(lamp_arm) if f.path == "design/trials.yaml" and f.code.startswith("decision.")
     ]
     assert (finding.code, finding.severity.value, finding.pointer, finding.subject) == (
         "decision.reference",
@@ -267,14 +267,14 @@ def test_a_file_past_the_trial_count_limit_is_one_finding_and_no_trial_is_checke
     assert trial_findings(lamp_arm, verified_seals()) == []
 
 
-def test_a_folder_at_trials_yaml_is_refused_with_the_errno_name_and_no_host_path(lamp_arm: Path) -> None:
-    (lamp_arm / "hw/trials.yaml").mkdir()
+def test_a_folder_at_trials_yaml_is_refused_as_not_a_regular_file_with_no_host_path(lamp_arm: Path) -> None:
+    (lamp_arm / "design/trials.yaml").mkdir()
     read = read_record(lamp_arm)
     assert read.trials is None
-    [refusal] = [error for error in read.errors if error.path == "hw/trials.yaml"]
+    [refusal] = [error for error in read.errors if error.path == "design/trials.yaml"]
     [finding] = refusal.findings()
     assert finding.code == "record.unreadable"
-    assert finding.message.startswith("cannot be read: the system refused it (E")
+    assert finding.message == "cannot be read: it is not a regular file"
     assert str(lamp_arm) not in finding.model_dump_json()
 
 
@@ -284,13 +284,13 @@ def trials_model(observed: str = "no crack") -> Trials:
 
 def test_save_document_creates_trials_yaml_with_the_new_document_mode(lamp_arm: Path) -> None:
     store.save_document(lamp_arm, documents.TRIALS, trials_model())
-    assert stat.S_IMODE((lamp_arm / "hw/trials.yaml").stat().st_mode) == store.NEW_DOCUMENT_MODE
+    assert stat.S_IMODE((lamp_arm / "design/trials.yaml").stat().st_mode) == store.NEW_DOCUMENT_MODE
     assert read_trials(lamp_arm) == trials_model()
 
 
 def test_save_record_replaces_trials_yaml_and_keeps_its_mode(lamp_arm: Path) -> None:
     store.save_document(lamp_arm, documents.TRIALS, trials_model())
-    target = lamp_arm / "hw/trials.yaml"
+    target = lamp_arm / "design/trials.yaml"
     target.chmod(0o640)
     record = store.load_record(lamp_arm)
     record.trials = trials_model("a hairline crack at the clip root")
@@ -306,7 +306,7 @@ def test_a_trials_yaml_linked_outside_the_root_is_refused_and_left_alone(
     outside = tmp_path / "outside.yaml"
     outside.write_text("trials: []\n", encoding="utf-8")
     record = store.load_record(lamp_arm)
-    (lamp_arm / "hw/trials.yaml").symlink_to(outside)
+    (lamp_arm / "design/trials.yaml").symlink_to(outside)
     with pytest.raises(RecordError) as refused:
         if bulk:
             record.trials = trials_model()
@@ -315,7 +315,7 @@ def test_a_trials_yaml_linked_outside_the_root_is_refused_and_left_alone(
             store.save_document(lamp_arm, documents.TRIALS, trials_model())
     assert refused.value.code == "record.path_refused"
     assert outside.read_text(encoding="utf-8") == "trials: []\n"
-    assert os.path.islink(lamp_arm / "hw/trials.yaml")
+    assert os.path.islink(lamp_arm / "design/trials.yaml")
 
 
 @pytest.mark.parametrize("bulk", [False, True], ids=["save_document", "save_record"])
@@ -324,7 +324,7 @@ def test_a_linked_trials_yaml_with_unchanged_contents_is_refused_and_not_read(
 ) -> None:
     # The file outside states exactly what the save would write, so a compare-before-write would skip the write
     # and never reach the link refusal.
-    target = lamp_arm / "hw/trials.yaml"
+    target = lamp_arm / "design/trials.yaml"
     store.save_document(lamp_arm, documents.TRIALS, trials_model())
     outside = tmp_path / "outside.yaml"
     target.rename(outside)
@@ -352,7 +352,7 @@ def test_a_linked_trials_yaml_with_unchanged_contents_is_refused_and_not_read(
 
 
 def set_trial_due(root: Path, due: str) -> None:
-    file = root / "hw/requirements.yaml"
+    file = root / "design/requirements.yaml"
     requirements = yaml.safe_load(file.read_text(encoding="utf-8"))
     requirements["requirements"][0]["verification"]["trial"] = due
     file.write_text(yaml.safe_dump(requirements, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -371,4 +371,4 @@ def test_a_trial_due_before_anything_but_freeze_or_issue_is_a_contract_finding(l
     set_trial_due(lamp_arm, "release")
     read = read_record(lamp_arm)
     assert read.requirements is None
-    assert [error.path for error in read.errors] == ["hw/requirements.yaml"]
+    assert [error.path for error in read.errors] == ["design/requirements.yaml"]

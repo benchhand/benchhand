@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+# SPDX-License-Identifier: MPL-2.0
+#
+# Findings gitleaks may skip, one fingerprint (commit:file:rule:line) per line. Each one is a seeded fake
+# credential in a test, committed before its `# gitleaks:allow` mark. A new fake secret takes the inline mark
+# instead; an entry here only covers a commit that is already pushed.
+#
+# bhn-mol-zg6.9 (#274): the job tests keep a credential-shaped string verbatim (owner item 62, no redaction).
+e77290e2e6c638d1847da0671ecce7c1c4469f79:packages/benchhand-core/tests/test_job_service.py:generic-api-key:442
+e77290e2e6c638d1847da0671ecce7c1c4469f79:packages/benchhand-core/tests/test_job_service.py:generic-api-key:480

@@ -52,8 +52,8 @@ TypeSpec 1.18.0).
   (`docs/design-plan.md:356`), and must turn off the SDK's own input validation (research R13).
 
 **Storage**: the audit is JSON Lines files under `.benchhand/logs/audit/`, or under `logs/audit/` in the user state
-directory for a call with no project (spec FR-045). The folder is mode 0700 and its files 0600, and it holds a byte
-budget of 64 MiB with rotation at 8 MiB or the UTC day (FR-068, FR-071). The chain log, `chain.log` beside it, takes
+directory for a call with no project (spec FR-045). It uses default folder and file modes and has no byte
+budget (superseded by ADR-0026: no 0700, 0600 or 64 MiB budget), with rotation at 8 MiB or the UTC day (FR-068, FR-071). The chain log, `chain.log` beside it, takes
 telemetry failures (FR-034). There is no table in `state.sqlite`, because spec 003, FR-043 forbids an audit table.
 Nothing else is stored.
 
@@ -180,7 +180,7 @@ packages/benchhand-core/src/benchhand_core/middleware/
 
 packages/benchhand-core/tests/
 ├── middleware/test_descriptors.py, test_digest.py, test_dispatch.py, test_parse.py, test_finaliser.py, test_containment.py,
-│   test_validation_step.py, test_policy_step.py, test_audit_step.py, test_audit_budget.py,
+│   test_validation_step.py, test_policy_step.py, test_audit_step.py,
 │   test_provenance_step.py, test_allowlists.py, test_cut_seam.py, test_chain_failures.py
 └── api/test_chain_wiring.py, test_chain_acceptance.py
 
@@ -204,8 +204,9 @@ docs/contract/versioning.md          # the provisional entries for the four new 
 
 ## Contracts (TypeSpec under `contracts/`)
 
-Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contract/versioning.md:108`). It moves to
-`1.0.0` when spec 24 registers the first tools in Phase 3. The fields are in
+Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contract/versioning.md:108`). It stays
+at 0.x while benchhand is pre-release (ADR-0026, cut 13: a break bumps the minor version). *Superseded: the earlier
+plan moved it to `1.0.0` when spec 24 registered the first tools in Phase 3.* The fields are in
 [data-model.md](data-model.md); this section lists the models and their files.
 
 **New** (this spec):
@@ -224,7 +225,10 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
    `ToolRegistryEntry`. Each entry has `descriptor`, `input` and `payload`, each an `$id` with its `x-version`, and
    `input_schema` and `output_schema`. Only the generator writes its instances.
 3. `contracts/tool/provenance.tsp`, namespace `Tool.Provenance`, root `ProvenanceStamp`:
-   - `tool`, `benchhand_version` and `contracts`, which holds the input and payload `$id` and version;
+   - `tool` and `contracts`, which holds the input and payload `$id` and version, for a known tool;
+   - `unknown_tool: true` in their place for an unknown tool name (FR-043, FR-049, FR-066), with no name and no hash;
+   - `benchhand_version`;
+   - the shape change (cut-plan S15): `tool_sha256` is removed, and the `oneOf` requires exactly one of `tool` and `unknown_tool`. Contract `tool/provenance` goes from `0.1.1` to `0.2.0`, a minor bump because it breaks a 0.x contract (ADR-0026, cut 13). *Superseded: the earlier shape named an unknown tool by `tool_sha256`.*
    - `arguments_sha256`, using `Provider.Protocol.Sha256`;
    - `inputs`, a list of `{root?, path, sha256}`, where `root` names `user-config`, `package` or `provider` for a
      file outside the project (FR-065);
@@ -232,14 +236,16 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
    - `cached`.
 4. `contracts/tool/audit.tsp`, namespace `Tool.Audit`. Root `AuditEntry`:
    - `time`, using `Jobs.Job.Timestamp`;
-   - `call_id`, `tool`, `access` and `stage_gate_class`, each optional for a dispatch refusal (FR-064);
+   - `call_id`, `tool`, `access` and `stage_gate_class`, each optional for a dispatch refusal (FR-064). An unknown tool name gives `unknown_tool: true` and no `tool`, in the same exactly-one-of rule as the stamp, with no `tool_sha256`;
    - `arguments_sha256`, absent when validation refused;
    - `status`, using `Envelope.Envelope.EnvelopeStatus`;
    - `reason_code`, `finding_codes` and `duration_ms`. There is no free-text field (FR-066);
    - `job_id`, using `Jobs.Job.JobId`;
    - `provenance`.
 
-   A second model, `AuditSettings`, holds `retention_days`, `budget_bytes` and `rotate_bytes` (FR-047, FR-071).
+   A second model, `AuditSettings`, holds `retention_days` and `rotate_bytes` (FR-047, FR-071). `budget_bytes` and `lock_wait_ms` are retired (ADR-0026).
+
+   S15 hands both shape changes over together, because `AuditEntry` embeds `ProvenanceStamp` (`contracts/tool/audit.tsp`) and a change to the audit model alone can't produce a valid stamp for an unknown tool. `tool/audit` goes from `0.1.1` to `0.2.0`. The generator regenerates every composed schema that embeds the stamp, `tool/audit` and `envelope/envelope`, with the minor bump the breaking-change check asks of each. The arguments digest `arguments_sha256` stays separate and is unchanged.
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
@@ -299,8 +305,8 @@ What each block holds:
   - `containment.py` (FR-065);
   - `provenance.py` and the `tool/provenance` contract (FR-048 to FR-052);
   - `audit.py` and the `tool/audit` contract (FR-043 to FR-047, FR-068);
-  - the output allowlists and the seeded-secret test (FR-066);
-  - the audit byte budget and rotation (FR-071);
+  - the output allowlists (FR-066); the seeded-secret test is superseded by ADR-0026;
+  - the audit rotation and pruning by age (FR-071); the byte budget is superseded by ADR-0026;
   - `finaliser.py`, the chain's implementation of spec 004's `ResultFinaliser`, over the real steps (FR-062);
   - the cut-seam test, which waits on spec 008's B6 (FR-063, SC-012). It also checks the handle's
     `envelope.handle_not_saved` and `envelope.handle_expired` outcomes (FR-029) and the order of later findings
@@ -324,7 +330,7 @@ What each block holds:
   `Chain.call`, and adds the `debug call` and command-line entry checks of FR-060.
 - **Phase 3, spec 008** adds bounded results and `result.retrieve` (FR-058). The chain's cut call site then calls
   `bound()` (FR-063).
-- **Phase 3**: each owning spec declares its tools' descriptors. The four `tool/*` contracts go to `1.0.0`.
+- **Phase 3**: each owning spec declares its tools' descriptors. The four `tool/*` contracts stay at 0.x (ADR-0026, cut 13; the earlier promotion to `1.0.0` is superseded).
 - **Phase 4, spec 010** reports providers with their code digests to the provenance step, and declares the
   provider-CLI mount's two descriptors.
 - **Phase 4**: the fact cache fills the cache slot.
@@ -395,7 +401,7 @@ exception when it routes the command through the chain (FR-060).
 | VII | Not applicable | |
 | VIII | Pass | The oracle cases are ported as tests. No prototype code is ported. |
 | IX | Pass | The wiring test checks the order, and the final-chain acceptance test drives the real steps. The stand-in stage check is test-only, and no test checks a mock against itself. |
-| X | Pass | Each output has a field allowlist, and the audit holds digests and codes only. A seeded-secret test checks it, and SPDX headers are on every new file. |
+| X | Pass | Each output has a field allowlist, and the audit holds digests and codes only. The seeded-secret test is superseded by ADR-0026. SPDX headers are on every new file. |
 | Constraints | Pass | Every step method takes one argument (`PLR0913`). There is no flag (research R15). |
 
 ## Decisions on the plan's questions
@@ -428,7 +434,7 @@ The owner approved the analysis on 2026-11-28. How each finding lands in the des
 | C9 | the tool decides `pending` before it starts; hit and miss stamps differ only in `cached` | FR-011, FR-050 |
 | S1 | `dispatch.py` looks up per surface: `mcp` and `debug` leave out admin, `cli` includes it, from a surface set by edge code (ledger 009-M7) | B2; FR-064 |
 | S2 | `containment.py` resolves at open time, links followed, regular files only, inside the project or a named root (ledger 009-M2) | B3; FR-065; research R18 |
-| S3 | one allowlist per output, the seeded-secret test | B3; FR-066 |
+| S3 | one allowlist per output (the seeded-secret test is superseded by ADR-0026) | B3; FR-066 |
 | S4 | the I-JSON check before schema validation, one parsed value | B3; FR-067 |
 | S5 | best effort, private permissions, model-written lines, a finding on a failed append | B3; FR-068 |
 | S6 | 1 MiB and 64 levels at dispatch; result budgets in spec 008, request budgets in spec 24 | B2; FR-069 |

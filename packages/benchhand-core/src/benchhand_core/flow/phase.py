@@ -26,8 +26,8 @@ from benchhand_core.record import documents
 
 __all__ = ["VIEW_DOCUMENTS", "phase_of"]
 
-# STUB(bhn-8vwk): hw/trials.yaml, which the trial contract adds; record/documents.py names it once that lands.
-_TRIALS = f"{documents.HW}/trials.yaml"
+# STUB(bhn-8vwk): design/trials.yaml, which the trial contract adds; record/documents.py names it once that lands.
+_TRIALS = f"{documents.DESIGN}/trials.yaml"
 
 # The record documents each view reads (FR-067), by project-relative path. Only views that a record on main
 # grounds name their documents.

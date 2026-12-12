@@ -20,6 +20,9 @@ The migration backfills no consent:
   migrated_gate trace, of the edge it approved: an accepted one migrates as the approval on the gate the target
   profile puts on that edge, on the version the facts say it decided on, since the trace names none. The trace
   is provenance only: it never gives a brief, and its commitment is unconfirmed like any other.
+- A brief's or an approach's commitment stores its gate decision's approval scope: the named subset of it, each
+  item with the scope's fingerprint (spec 012, FR-060). Only an unscoped legacy approval, such as a traced one,
+  takes its basis from the record its version was built from, and its commitment stays unconfirmed.
 - A migrated commitment names its legacy approval as its `decision` and its `migrated_from`, so it is
   unconfirmed, and it blocks freeze and issue until the owner confirms it (FR-069). The migration writes no
   decision that commits, confirms or accepts.
@@ -38,13 +41,7 @@ migration and stays as it is.
 
 A preview is bound to its project: it carries a digest of the record's product id and the identity of the folder
 it read through, so a preview of one copy never authorizes another. `migrate` opens the project once, and every
-read it judges from goes through that folder, never by reopening its path. Every outcome carries the recovery
-the call did first, apart from its own findings. When that recovery settles a commit cleanly, `migrate` lists
-the decisions again under the same flock and reads each file the recovery installed, such as the migration's
-own decision after a stop between its publish and its decision file. If that recovery already migrated the
-record, a retry reports the recovered migration, with no conflict, and commits nothing more. Otherwise a
-judged decision lies outside the session's read set, whose bytes the boundary doesn't recheck before its
-publish, so `migrate` refuses with `flow.write.conflict`, writes nothing, and a rerun reads it in its session.
+read it judges from goes through that folder, never by reopening its path.
 
 Known limits:
 
@@ -55,7 +52,7 @@ Known limits:
   was already in the record before the call ran. The judgment's own reads (product.yaml and the decisions) go
   through the anchor and refuse a symbolic link; no read here detects a hard link.
 - The identity checks around that by-path read catch a folder replaced at the project's path. A folder swapped
-  in and back again between them needs a writer outside the flow lock, which the single-user model (spec 003,
+  in and back again between them needs a writer outside the project lock, which the single-user model (spec 003,
   FR-063) doesn't have.
 
 STUB(bhn-bmzl): the failed versions, the newly expected checks and the commitment states, with the record a
@@ -73,7 +70,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -82,7 +79,7 @@ from typing import Any, Protocol
 import pydantic
 from benchhand_contracts import Finding
 from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
-from benchhand_contracts.models.flow.flow_schema import FlowPhase
+from benchhand_contracts.models.flow.flow_schema import ApprovalScope, FlowPhase
 from benchhand_contracts.models.record.decision_schema import (
     CommitmentKind,
     DesignDecision,
@@ -92,20 +89,23 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment, FlowDefinition
 
-from benchhand_core.flow.basis import approach_items, brief_items
+from benchhand_core.flow.basis import approach_items, basis_from_scope, brief_items
 from benchhand_core.flow.boundary import (
     CONFLICT,
-    ReadState,
-    Recovery,
+    JournalRefusedError,
+    SnapshotReadError,
     WriteBoundary,
     WriteOutcome,
     WriteSession,
-    effective_text,
-    ignored_decisions,
 )
-from benchhand_core.flow.commits import decision_files
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.files import FlowFileError, ProjectAnchor, project_anchor, read_confined
+from benchhand_core.flow.files import (
+    FlowFileError,
+    ProjectAnchor,
+    decision_files,
+    project_anchor,
+    read_confined,
+)
 from benchhand_core.flow.findings import (
     INVALID_RESULT,
     MOVED,
@@ -114,7 +114,6 @@ from benchhand_core.flow.findings import (
     PREVIEW_CHANGED,
     SECTION_NOT_AVAILABLE,
     TRACE_UNGATED,
-    UNSETTLED,
 )
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.records import error_findings, read_evaluation_record
@@ -125,7 +124,16 @@ from benchhand_core.record.finding import error, warning
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Product, Record, as_json
 from benchhand_core.record.rules import commitments as commitment_rules
-from benchhand_core.record.store import check_document, decision_from_text, decoded_text, document_from_text
+from benchhand_core.record.store import (
+    READ_PASSES,
+    check_document,
+    decision_from_text,
+    decoded_text,
+    document_from_text,
+    read_inconsistent,
+    settled_transaction_state,
+    transaction_state,
+)
 
 __all__ = [
     "HYBRID",
@@ -135,10 +143,12 @@ __all__ = [
     "MigrationFacts",
     "MigrationOutcome",
     "MigrationPreview",
+    "PreviewCheck",
     "PreviewStatus",
     "Unavailable",
     "migrate",
     "preview",
+    "refused_preview",
 ]
 
 # The shipped hybrid profile and its revision, as data/hybrid.yaml's header names them.
@@ -162,7 +172,6 @@ _MESSAGES = {
     "expected_checks": "the migration can't show the newly expected checks yet, so it can't run",
 }
 _OTHER_PROFILE = "this record runs under a flow profile this migration doesn't move from"
-_UNSETTLED = "an earlier flow write to this file isn't settled, so the migration can't read it"
 _CHANGED = "this record changed after the preview, so the migration shows its preview again before it runs"
 _FILES_CHANGED = "the decision files changed after the call read them"
 _OTHER_PROJECT = "this preview is of another project, so the migration shows its preview again before it runs"
@@ -215,8 +224,8 @@ class KeptGate:
 class _LegacyGate:
     """A legacy gate decision as the migration judges it: a kind: gate decision, or a design decision with record
     migrate's migrated_gate trace (`traced`), whose gate is the one the target profile puts on the trace's edge
-    and whose version the trace doesn't name. `approved` is an approved gate or an accepted traced decision, and
-    `withdraws` what a void supersedes."""
+    and whose version the trace doesn't name. `approved` is an approved gate or an accepted traced decision,
+    `withdraws` what a void supersedes, and `scope` the gate decision's approval scope, None when unscoped."""
 
     id: str
     gate: str
@@ -224,6 +233,7 @@ class _LegacyGate:
     version: str | None
     withdraws: tuple[str, ...]
     traced: bool = False
+    scope: ApprovalScope | None = None
 
 
 class MigrationFacts(Protocol):
@@ -280,13 +290,14 @@ class MigrationPreview:
 
 @dataclass(frozen=True)
 class MigrationOutcome:
-    """What `migrate` did: the preview it judged under the flock, and the write, None when it wrote nothing. The
-    recovery the call did first is reported apart from its own findings, on every outcome (FR-061)."""
+    """What `migrate` did: the preview it judged under the flock, and the write, None when it wrote nothing."""
 
     preview: MigrationPreview
     write: WriteOutcome | None
     findings: tuple[Finding, ...] = ()
-    recovery: Recovery | None = None
+    records: tuple[Finding, ...] = ()
+    """What the write session's settles found, `record.transaction_recovered` when it restored a journal (spec 005,
+    FR-081), reported apart from the call's own findings."""
 
     @property
     def written(self) -> bool:
@@ -308,6 +319,17 @@ def _closed(status: PreviewStatus, findings: Iterable[Finding] = ()) -> Migratio
     )
 
 
+def refused_preview(findings: Iterable[Finding]) -> MigrationPreview:
+    """A refused preview with no section, carrying `findings`: what a call that couldn't judge the record shows."""
+    return _closed(PreviewStatus.refused, findings)
+
+
+PreviewCheck = Callable[[MigrationPreview], tuple[Finding, ...]]
+"""How `migrate` tells whether the preview it judged under the flock, after the record journal settled, is the one
+its caller showed: the findings that refuse it, none when it is. The surface passes one that compares the digest the
+user passed back (spec 001, FR-075), so the preview it binds is judged after the settle, never before it."""
+
+
 def _gate_kinds(flow: Flow) -> dict[str, CommitmentKind]:
     """The commitment kind of each commitment gate of the target profile."""
     commitments = flow.commitments
@@ -325,21 +347,21 @@ def _number(decision: Decision) -> int:
     return int(decision.id.removeprefix("DR-"))
 
 
-def _gate_decisions(
-    decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
-) -> list[_LegacyGate]:
+def _gate_decisions(decisions: Mapping[str, Decision], flow: Flow) -> list[_LegacyGate]:
     """The effective gate decisions, in id order (FR-061: every reader ignores the rest): each kind: gate
     decision, and each design decision that carries record migrate's migrated_gate trace of a prototype gate on
     an edge the target profile gates. A trace on an edge with no gate there names no gate, so it stays a design
     decision as it is, and gives nothing."""
     edges = {(edge.from_, edge.to): edge.gate for edge in flow.edges}
     found = []
-    for decision in _effective(decisions, ignored):
+    for decision in _effective(decisions):
         front = decision.front
         if isinstance(front, GateDecision):
             approved = front.status is Status.approved
             withdraws = tuple(front.supersedes or ()) if front.status is Status.void else ()
-            found.append(_LegacyGate(front.id, front.gate, approved, front.version, withdraws))
+            found.append(
+                _LegacyGate(front.id, front.gate, approved, front.version, withdraws, scope=front.scope)
+            )
         elif front.migrated_gate is not None:
             gate = edges.get((front.migrated_gate.from_, front.migrated_gate.to))
             if gate is not None:
@@ -348,24 +370,22 @@ def _gate_decisions(
     return found
 
 
-def _effective(decisions: Mapping[str, Decision], ignored: frozenset[str]) -> list[Decision]:
-    return sorted((d for d in decisions.values() if d.id not in ignored), key=_number)
+def _effective(decisions: Mapping[str, Decision]) -> list[Decision]:
+    return sorted(decisions.values(), key=_number)
 
 
 def _decision_file(decision: Decision) -> str:
     return documents.decision_path(f"{decision.id}-{decision.slug}.md")
 
 
-def _ungated_traces(
-    decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
-) -> tuple[Finding, ...]:
+def _ungated_traces(decisions: Mapping[str, Decision], flow: Flow) -> tuple[Finding, ...]:
     """A warning for each effective design decision whose migrated_gate trace names an edge the target profile
     gates with no gate: it names no gate decision there, so it gives nothing and stays as it is. The finding names
     the decision and quotes nothing of its trace."""
     gated = {(edge.from_, edge.to) for edge in flow.edges if edge.gate is not None}
     return tuple(
         warning(TRACE_UNGATED, _decision_file(d), _TRACE_UNGATED, subject=d.id)
-        for d in _effective(decisions, ignored)
+        for d in _effective(decisions)
         if isinstance(d.front, DesignDecision)
         and d.front.migrated_gate is not None
         and (d.front.migrated_gate.from_, d.front.migrated_gate.to) not in gated
@@ -378,13 +398,11 @@ def _owner_confirms(front: DesignDecision, owner: str | None) -> bool:
     return front.status is Status1.accepted and owner is not None and owner in (front.decision_makers or ())
 
 
-def _unscoped_acceptances(
-    decisions: Mapping[str, Decision], ignored: frozenset[str], owner: str | None
-) -> tuple[str, ...]:
+def _unscoped_acceptances(decisions: Mapping[str, Decision], owner: str | None) -> tuple[str, ...]:
     """Each effective accepted design decision with no `accepts` scope that no effective owner confirmation
     confirms, in id order: an acceptance that counts for no result until the owner confirms or scopes it (FR-071,
     ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing."""
-    designs = [d.front for d in _effective(decisions, ignored) if isinstance(d.front, DesignDecision)]
+    designs = [d.front for d in _effective(decisions) if isinstance(d.front, DesignDecision)]
     confirmed = {key for front in designs if _owner_confirms(front, owner) for key in front.confirms or ()}
     return tuple(
         front.id
@@ -419,18 +437,34 @@ def _sort_gates(
     return migrating, kept
 
 
-def _basis(kind: CommitmentKind, version: str, facts: MigrationFacts) -> tuple[BasisItem, ...] | None:
+def _named_basis(
+    kind: CommitmentKind, version: str, scope: ApprovalScope | None, facts: MigrationFacts
+) -> tuple[BasisItem, ...] | None:
+    """A brief's or an approach's basis: the named subset of `scope`, with its fingerprints, or for an unscoped
+    approval the items of the record `version` was built from. A scope item whose id no basis item takes, such as
+    a scores id that isn't a candidate id, gives no basis."""
+    if scope is not None:
+        try:
+            return basis_from_scope(kind, scope)
+        except pydantic.ValidationError:
+            return None
+    record = facts.version_record(version)
+    if record is None:
+        return None
+    return brief_items(record) if kind is CommitmentKind.brief else approach_items(record)
+
+
+def _basis(
+    kind: CommitmentKind, version: str, scope: ApprovalScope | None, facts: MigrationFacts
+) -> tuple[BasisItem, ...] | None:
     """The basis of a `kind` commitment on `version`, each item once, or None when it can't be supplied."""
     if kind in (CommitmentKind.brief, CommitmentKind.approach):
-        record = facts.version_record(version)
-        if record is None:
-            return None
-        items = brief_items(record) if kind is CommitmentKind.brief else approach_items(record)
+        items = _named_basis(kind, version, scope, facts)
     else:
         sealed = facts.sealed_basis(kind, version)
-        if sealed is None:
-            return None
-        items = tuple(item.model_copy(deep=True) for item in sealed)
+        items = None if sealed is None else tuple(item.model_copy(deep=True) for item in sealed)
+    if items is None:
+        return None
     names = [item.item for item in items]
     return items if names and len(set(names)) == len(names) else None
 
@@ -443,7 +477,7 @@ def _migrated(
     commitments = []
     for front in approvals:
         version = facts.migrated_gate_version(front.id) if front.traced else front.version
-        basis = None if version is None else _basis(kinds[front.gate], str(version), facts)
+        basis = None if version is None else _basis(kinds[front.gate], str(version), front.scope, facts)
         if basis is None:
             return NOT_AVAILABLE
         commitments.append(
@@ -514,22 +548,20 @@ def _result_refusals(product: Product, commitments: Sequence[Commitment]) -> tup
 
 @dataclass(frozen=True)
 class _Read:
-    """What the judgment read through the anchor: product.yaml, the decisions, the ids no reader takes, and the
-    digest of the project."""
+    """What the judgment read through the anchor: product.yaml, the decisions and the digest of the project."""
 
     product: Product
     decisions: Mapping[str, Decision]
-    ignored: frozenset[str]
     project: str
 
 
 def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     """The preview of a legacy record's migration to `flow`."""
-    product, decisions, ignored = read.product, read.decisions, read.ignored
+    product, decisions = read.product, read.decisions
     kinds = _gate_kinds(flow)
     existing = tuple(product.flow.commitments or ())
     held = {key for c in existing for key in (c.decision, c.migrated_from) if key is not None}
-    approvals, kept = _sort_gates(_gate_decisions(decisions, ignored, flow), kinds, held)
+    approvals, kept = _sort_gates(_gate_decisions(decisions, flow), kinds, held)
     commitments = _migrated(approvals, kinds, facts)
     states = (
         NOT_AVAILABLE if isinstance(commitments, Unavailable) else _states((*existing, *commitments), facts)
@@ -542,8 +574,8 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
         kept=tuple(kept),
         failed_versions=_listed(facts.failed_versions()),
         expected_checks=_listed(facts.newly_expected_checks()),
-        unscoped_acceptances=_unscoped_acceptances(decisions, ignored, product.owner),
-        findings=_ungated_traces(decisions, ignored, flow),
+        unscoped_acceptances=_unscoped_acceptances(decisions, product.owner),
+        findings=_ungated_traces(decisions, flow),
         project=read.project,
     )
     missing = tuple(
@@ -614,20 +646,16 @@ def _judge(
     read it makes goes through the anchor, never by reopening the project's path."""
     try:
         product, decisions = _parsed(files)
-        settled = effective_text(at, PRODUCT) == files.get(PRODUCT)
-        ignored = ignored_decisions(at)
     except (FlowFileError, RecordTooLargeError) as failure:
         return _closed(PreviewStatus.refused, _refusal(failure))
     except RecordError as failure:
         return _closed(PreviewStatus.refused, error_findings(failure))
-    if not settled:
-        return _closed(PreviewStatus.refused, (error(UNSETTLED, PRODUCT, _UNSETTLED),))
     definition = product.flow.definition
     if definition == HYBRID:
         return _closed(PreviewStatus.migrated)
     if definition is not None:
         return _closed(PreviewStatus.refused, (error(OTHER_PROFILE, PRODUCT, _OTHER_PROFILE),))
-    return _plan(_Read(product, decisions, ignored, _project(at, product)), flow, facts)
+    return _plan(_Read(product, decisions, _project(at, product)), flow, facts)
 
 
 def _names_anchor(at: ProjectAnchor) -> bool:
@@ -642,7 +670,7 @@ def _names_anchor(at: ProjectAnchor) -> bool:
 def _record_refusals(at: ProjectAnchor) -> tuple[Finding, ...]:
     """The findings of the whole record's contract read, which only reads by path: refused with `MOVED` unless
     the path names the anchored folder before and after it."""
-    moved = (error(MOVED, documents.HW, _MOVED),)
+    moved = (error(MOVED, documents.DESIGN, _MOVED),)
     if not _names_anchor(at):
         return moved
     # STUB(bhn-cisl): the record store's reader opens each document by path and follows a symbolic link at a
@@ -654,21 +682,36 @@ def _record_refusals(at: ProjectAnchor) -> tuple[Finding, ...]:
     return read.findings if read.record is None else ()
 
 
+def _judged_snapshot(at: ProjectAnchor, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
+    """The preview of the record as one committed state (spec 005, FR-081): the whole record's contract read and the
+    bytes the judgment reads, inside one pass of the transaction-state check, read once more when a transaction
+    started or committed during the pass. A journal open at a pass's start refuses with
+    `record.transaction_open`, and a change during the last pass with `record.read_inconsistent`."""
+    for _ in range(READ_PASSES):
+        before = settled_transaction_state(at.path)
+        refusals = _record_refusals(at)
+        files = None if refusals else _read_through(at, _record_paths(at))
+        if transaction_state(at.path) == before:
+            return (
+                _closed(PreviewStatus.refused, refusals) if files is None else _judge(at, files, flow, facts)
+            )
+    return _closed(PreviewStatus.refused, read_inconsistent().findings())
+
+
 def preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     """The read-only preview of the migration of the project at `root` to `flow`, the loaded hybrid profile. It
-    writes nothing and takes no lock. The whole record must meet its contracts, and the judgment reads
-    product.yaml and the decisions through the one anchored folder."""
+    writes nothing and takes no lock. The whole record must meet its contracts, and the judgment reads product.yaml
+    and the decisions through the one anchored folder, as one committed state (`_judged_snapshot`)."""
     try:
         with project_anchor(root) as at:
-            refusals = _record_refusals(at)
-            if refusals:
-                return _closed(PreviewStatus.refused, refusals)
-            judged = _judge(at, _read_through(at, _record_paths(at)), flow, facts)
+            judged = _judged_snapshot(at, flow, facts)
             if not _names_anchor(at):  # replaced during the judgment, a provider read included
-                return _closed(PreviewStatus.refused, (error(MOVED, documents.HW, _MOVED),))
+                return _closed(PreviewStatus.refused, (error(MOVED, documents.DESIGN, _MOVED),))
             return judged
     except (FlowFileError, RecordTooLargeError) as failure:
         return _closed(PreviewStatus.refused, _refusal(failure))
+    except RecordError as failure:  # an open or unreadable record transaction state
+        return _closed(PreviewStatus.refused, tuple(failure.findings()))
 
 
 def _product_text(product: Product, commitments: Sequence[Commitment]) -> str:
@@ -690,8 +733,13 @@ def _decision(today: datetime.date) -> Decision:
 class _Apply:
     flow: Flow
     facts: MigrationFacts
-    previewed: MigrationPreview
+    check: PreviewCheck
     today: datetime.date
+
+
+def _same_as(previewed: MigrationPreview) -> PreviewCheck:
+    """The check of a caller that holds the preview it showed, `previewed`: `_refused_by` against it."""
+    return lambda judged: _refused_by(judged, previewed)
 
 
 def _refused_by(judged: MigrationPreview, previewed: MigrationPreview) -> tuple[Finding, ...]:
@@ -706,69 +754,68 @@ def _refused_by(judged: MigrationPreview, previewed: MigrationPreview) -> tuple[
     return ()
 
 
-def _session_files(at: ProjectAnchor, state: ReadState) -> dict[str, bytes | None]:
-    """The bytes the judgment reads: the session's, and, when its recovery settled a commit cleanly, each decision
-    file that commit installed, listed again under the flock after it. A file the listing lost stays out, so the
-    conflict check refuses it."""
-    files = dict(state.files)
-    recovery = state.recovery
-    listed = _record_paths(at)
-    if recovery is None or recovery.findings or not set(files) <= set(listed):
-        return files
-    return {path: files[path] if path in files else read_confined(at, path) for path in listed}
-
-
 def _apply(
     at: ProjectAnchor, session: WriteSession, files: Mapping[str, bytes | None], call: _Apply
 ) -> MigrationOutcome:
     """The migration's one commit through `session`, judged from `files`, the bytes it read through `at`."""
-    recovery = session.state.recovery
     judged = _judge(at, files, call.flow, call.facts)
-    if recovery is not None and recovery.findings:  # a recovery conflict refuses the call's own commit
-        return MigrationOutcome(judged, None, recovery.findings, recovery)
     if set(_record_paths(at)) != set(files):
-        return MigrationOutcome(
-            judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),), recovery
-        )
-    # A decision the recovery installed was read outside the session's read set, so the boundary's check before
-    # its publish never rechecks its bytes (FR-061): refuse, and let a rerun read it in its session. A record the
-    # recovery already migrated writes nothing, so it needs no rerun.
-    if judged.status is not PreviewStatus.migrated and not set(files) <= set(session.state.files):
-        return MigrationOutcome(
-            judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),), recovery
-        )
-    refused = _refused_by(judged, call.previewed)
+        return MigrationOutcome(judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),))
+    refused = call.check(judged)
     if refused or judged.status is not PreviewStatus.ready:
-        return MigrationOutcome(judged, None, refused, recovery)
+        return MigrationOutcome(judged, None, refused)
     invalid = _record_refusals(at)  # the whole record, as the preview judged it, under this call's anchor
     if invalid:
-        return MigrationOutcome(judged, None, invalid, recovery)
+        return MigrationOutcome(judged, None, invalid)
     product, _ = _parsed(files)
     if isinstance(judged.commitments, Unavailable):  # a ready preview shows every section; fail closed anyway
-        return MigrationOutcome(judged, None, judged.findings, recovery)
+        return MigrationOutcome(judged, None, judged.findings)
     written = session.commit(_decision(call.today), {PRODUCT: _product_text(product, judged.commitments)})
-    return MigrationOutcome(judged, written, written.findings, recovery)
+    return MigrationOutcome(judged, written, written.findings)
 
 
 def migrate(
     boundary: WriteBoundary,
     flow: Flow,
     facts: MigrationFacts,
-    previewed: MigrationPreview,
+    previewed: MigrationPreview | PreviewCheck,
     *,
     today: datetime.date,
 ) -> MigrationOutcome:
     """Move the project to `flow`, the loaded hybrid profile, through `boundary` in one commit, dated `today`.
 
     It opens the project once and does every read through that folder. In one write session, under the flock, it
-    settles any unsettled commit, reads product.yaml and every decision file, and judges the preview again from
-    those bytes. A recovery that finds a conflict stops the call before its commit. It refuses, writing nothing,
-    unless that preview is `previewed`, the one its caller showed of this same project, every section is
-    available, and the whole record still meets its contracts. A record that already runs under the hybrid
-    profile gives no write and no finding. Every outcome carries the recovery the call did (FR-061), and its
-    write is the session's own commit, so it says whether the call wrote."""
-    call = _Apply(flow, facts, previewed, today)
+    settles a record journal, then lists the decision files, reads product.yaml and every
+    decision file, and judges the preview again from those bytes. It refuses, writing nothing, unless that preview is `previewed`, the one its caller
+    showed of this same project, or passes `previewed` when it is a `PreviewCheck`, every section is available, and
+    the whole record still meets its contracts. A record that already runs under the hybrid profile
+    gives no write and no finding. Every outcome carries what the session's settles found (`records`), and its
+    write is the session's own commit, so it says whether the call wrote. A settle that refuses, `storage.busy`,
+    or the journal recovery's own refusal, is the call's one result, with a refused preview, before any decision file is listed, any file is read or the preview is judged
+    (PR #184 review r4, P1). A file the session's read refuses, such as a folder named like a decision file, is a
+    refused outcome that still carries the settles' notices (S13 review r2)."""
+    check = _same_as(previewed) if isinstance(previewed, MigrationPreview) else previewed
+    call = _Apply(flow, facts, check, today)
     with project_anchor(boundary.root) as at:
         bound = dataclasses.replace(boundary, root=at)
-        with bound.write(_record_paths(at)) as session:
-            return _apply(at, session, _session_files(at, session.state), call)
+        try:
+            with bound.write(_record_paths, read=read_confined) as session:
+                outcome = _apply(at, session, session.state.files, call)
+                return dataclasses.replace(outcome, records=session.state.records)
+        except JournalRefusedError as refusal:  # before any listing, read or judgment: the call's one result
+            refused = tuple(refusal.findings())
+            return MigrationOutcome(_closed(PreviewStatus.refused, refused), None, refused)
+        except (
+            SnapshotReadError
+        ) as refusal:  # after the settles: their notices are kept with the read's refusal
+            return _read_refused(refusal)
+
+
+def _read_refused(refusal: SnapshotReadError) -> MigrationOutcome:
+    """The refused outcome of a session read that failed with a file's own refusal, carrying the settles' notices
+    (`refusal.records`); any other failure of the read raises as it is."""
+    failure = refusal.failure
+    if not isinstance(failure, (FlowFileError, RecordTooLargeError)):
+        raise failure
+    refused = _refusal(failure)
+    return MigrationOutcome(_closed(PreviewStatus.refused, refused), None, refused, records=refusal.records)

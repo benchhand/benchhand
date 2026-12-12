@@ -38,12 +38,12 @@ The layers stack from the clients down to storage. The contracts sit beside them
 | Record: store, validate, migrate, evidence | On `main` | `packages/benchhand-core/src/benchhand_core/record/`: `store.py`, `validate.py` with `rules/`, `migrate/`, `evidence/` |
 | Versions | Phase 2 | Not on `main`; the Phase 1 step moves snapshot, seal and verify to Phase 2 |
 | Jobs | On `main` | `packages/benchhand-core/src/benchhand_core/jobs/`: `service.py`, `supervisor.py`, `store.py` |
-| Policy service | Phase 2 | Phase 2 lists policy (`hw/policy.yaml`) with the interpreter. On `main` the record already reads `hw/policy.yaml` (`record/documents.py`), and `rules/decisions.py` checks an approved gate against its mode |
+| Policy service | Phase 2 | Phase 2 lists policy (`design/policy.yaml`) with the interpreter. On `main` the record already reads `design/policy.yaml` (`record/documents.py`), and `rules/decisions.py` checks an approved gate against its mode |
 | Provider protocol | On `main` | `contracts/provider/protocol.tsp`, `contracts/provider/manifest.tsp` and [provider-protocol.md](../contract/provider-protocol.md) |
 | Provider runtime and conformance kit | Phase 4 | `packages/benchhand-provider/src/benchhand_provider/__init__.py` is a one-line stub on `main` |
 | Provider host, the arrow from core | Open | No phase in the Steps ([containers.md](containers.md#legend)) |
 | Kernels, FreeCAD, solvers, render, checks, store | Phase 4 | No `providers/` directory on `main`. Phase 4 lists the freecad provider with its managed install and compatibility probe |
-| Project `hw/` | On `main` | The record service reads and writes it |
+| Project `design/` | On `main` | The record service reads and writes it |
 | Project `.benchhand/` | On `main` | `jobs/store.py` `RecordStore` writes `.benchhand/runs/<jobId>.json` |
 | User cache with managed FreeCAD | Phase 4 | Plan section 8 and D5: the freecad provider installs a supported FreeCAD there |
 | TypeSpec, JSON Schema, Pydantic, TypeScript | On `main` | `contracts/*.tsp`, `benchhand_contracts/schemas/`, `benchhand_contracts/models/`, `ui/shared/contracts/`. `benchhand-core` imports the models and `validate`. The 24 contracts are from the generated domain model |
@@ -57,7 +57,7 @@ The layers stack from the clients down to storage. The contracts sit beside them
 On `main` at `fb9cb2e`, three parts run:
 
 - the capability probe, which a host starts as a stdio MCP server;
-- `benchhand record migrate`, which migrates `hw/` when the `record-migration` feature flag is on. The flag is off, so the first release offers no migration;
+- `benchhand record migrate`, which shows what a prototype `hw/` record needs to reach record version 3 when the `record-migration` feature flag is on. Its apply is deprecated and writes nothing. The flag is off, so the first release offers no migration;
 - the job service, which supervises each job in its own process group and writes its run record under `.benchhand/runs/`.
 
 The rest of the diagram is for later phases. In Phase 3 the host talks MCP to `benchhand mcp` over stdio, or over loopback HTTP with `--http`. From Phase 4 the server talks to each provider process over stdio with the provider protocol, and from Phase 5 the browser reaches the preview listener on loopback. The container option replaces the native process with a launcher that runs the same server in the OCI image, with the whole project root mounted at the same path (ADR-0002).
@@ -73,7 +73,7 @@ The rest of the diagram is for later phases. In Phase 3 the host talks MCP to `b
 | Job service | On `main` | `jobs/supervisor.py` and `jobs/process.py` start each job in its own session and process group |
 | Provider host to provider processes | Phase 4, the provider host open | [provider-protocol.md](../contract/provider-protocol.md#1-transport); no phase names the provider host |
 | freecad provider to the user cache, and to `freecadcmd` | Phase 4 | Plan section 8: the provider looks FreeCAD up (`FREECADCMD`, PATH, the macOS bundle, an AppImage, the managed directory), or installs a supported one, gates its version, and runs `freecadcmd` |
-| `benchhand record migrate` to `hw/` | On `main`, behind the `record-migration` flag, which is off | `cli.py` calls `benchhand_core.record.migrate` when the flag is on |
+| `benchhand record migrate` of a prototype `hw/` (dry run only) | On `main`, behind the `record-migration` flag, which is off | `cli.py` calls `benchhand_core.record.migrate` when the flag is on |
 | `benchhand rules compile` | Phase 3 | [ADR-0020](../adr/0020-cel-rule-pipeline.md): it runs the `benchhand-celcheck` binary on a user's rule lists. Where the bundle lives in a project is open there |
 | Capability probe over stdio | On `main` | `tools/probe/probe.py`, a stdio MCP server (ADR-0016), with runs in `tools/probe/runs/` |
 | Job service to `.benchhand/runs/` | On `main` | `jobs/store.py` |

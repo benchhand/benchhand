@@ -18,11 +18,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "input_schema": "config.get.input.schema.json",
       "output_schema": "config.get.output.schema.json"
@@ -45,11 +45,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitListInput",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "input_schema": "config.list.input.schema.json",
       "output_schema": "config.list.output.schema.json"
@@ -58,7 +58,7 @@
       "descriptor": {
         "name": "config.set",
         "title": "Set a limit",
-        "description": "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that the project may not raise.",
+        "description": "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -72,11 +72,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "input_schema": "config.set.input.schema.json",
       "output_schema": "config.set.output.schema.json"
@@ -126,14 +126,41 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json",
-        "version": "0.1.1"
+        "version": "0.1.3"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json#/$defs/SetupResult",
-        "version": "0.1.1"
+        "version": "0.1.3"
       },
       "input_schema": "env.setup.input.schema.json",
       "output_schema": "env.setup.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "flow.impact",
+        "title": "Assess a change's impact",
+        "description": "Compares the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/flow/impact.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "flow.impact.input.schema.json",
+      "output_schema": "flow.impact.output.schema.json"
     },
     {
       "descriptor": {
@@ -154,41 +181,233 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "input_schema": "flow.migrate.input.schema.json",
       "output_schema": "flow.migrate.output.schema.json"
     },
     {
       "descriptor": {
-        "name": "provider.trust",
-        "title": "Trust a provider manifest",
-        "description": "Reads the provider manifest at one location and reports its name and the SHA-256 of its bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml. A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the user saw. Needs a terminal. Starts, builds, installs and downloads nothing.",
-        "access": "admin",
+        "name": "jobs.cancel",
+        "title": "Cancel a job",
+        "description": "Stops a running job of this server: TERM to its group, the grace period, then KILL. A job that already ended keeps its status.",
+        "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
-        "phase": 4,
+        "phase": 3,
         "annotations": {
           "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
+        "version": "4.0.0"
+      },
+      "input_schema": "jobs.cancel.input.schema.json",
+      "output_schema": "jobs.cancel.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "jobs.result",
+        "title": "Job result",
+        "description": "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
           "destructive": false,
           "idempotent": true,
           "open_world": false
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/trust.schema.json",
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
         "version": "0.1.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/trust.schema.json#/$defs/ProviderTrustResult",
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobResult",
         "version": "0.1.0"
       },
-      "input_schema": "provider.trust.input.schema.json",
-      "output_schema": "provider.trust.output.schema.json"
+      "input_schema": "jobs.result.input.schema.json",
+      "output_schema": "jobs.result.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "jobs.start",
+        "title": "Start a job",
+        "description": "Starts a registered job kind with its arguments and returns its handle. The same idempotency key with the same inputs returns the job that already ran. Seal and release kinds are refused.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "job",
+        "idempotency_key": "idempotency_key",
+        "phase": 4,
+        "flag": "jobs-start",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "jobs.start.input.schema.json",
+      "output_schema": "jobs.start.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "jobs.status",
+        "title": "Job status",
+        "description": "Returns a job's handle by id, including a job that a restart interrupted, with its re-run call.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
+        "version": "4.0.0"
+      },
+      "input_schema": "jobs.status.input.schema.json",
+      "output_schema": "jobs.status.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "provider.cli",
+        "title": "Run a provider's diagnostic subcommand",
+        "description": "Starts the named provider in its environment and runs one of its `read` subcommands through the provider protocol's `cli/run` hook. Changes no record file, sealed output, release or flow state. The provider must be installed, and must declare the subcommand with access `read`.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
+        "version": "0.1.1"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
+        "version": "1.2.1"
+      },
+      "input_schema": "provider.cli.input.schema.json",
+      "output_schema": "provider.cli.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "provider.cli_admin",
+        "title": "Run a provider's environment subcommand",
+        "description": "Starts the named provider in its environment and runs one of its `admin` subcommands through `cli/run`. Changes only that provider's own environment, and no record file, sealed output, release or flow state. Runs only from the command line. The provider must declare the subcommand with access `admin`.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "cli_command": "benchhand <provider> <admin-cmd>",
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": false,
+          "open_world": true
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
+        "version": "0.1.1"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
+        "version": "1.2.1"
+      },
+      "input_schema": "provider.cli_admin.input.schema.json",
+      "output_schema": "provider.cli_admin.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "recheck.stamp",
+        "title": "Stamp the recheck",
+        "description": "Writes the recheck stamp, .benchhand/recheck.json, which binds the evidence packet of the staged record to the gate decision that approved its stage, and replaces any earlier stamp. Refuses, and writes nothing, when the packet has a due unknown check, a partial changed-only check or a blocking result, or belongs to another record or stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/recheck/stamp.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "recheck.stamp.input.schema.json",
+      "output_schema": "recheck.stamp.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "recheck.verify",
+        "title": "Verify the recheck stamp",
+        "description": "Checks the recheck stamp against the staged record, or with committed against the HEAD commit. It reads the decision and the flow profile from that same tree and compares the stamp manifest's blob ids with the tree's. A recheck is required from the flow's recheck threshold on. A missing, stale or out-of-stage stamp fails, and a stale stamp's finding lists the record files changed since it. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "recheck.verify.input.schema.json",
+      "output_schema": "recheck.verify.output.schema.json"
     },
     {
       "descriptor": {
@@ -216,6 +435,88 @@
       },
       "input_schema": "rules.compile.input.schema.json",
       "output_schema": "rules.compile.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "selection.assess",
+        "title": "Assess the selection",
+        "description": "Assesses the record's use case and compares each part's material, process and architecture candidates against its hard constraints and requirements. Gives each candidate's result, the use-case facts still missing with their questions, the recommendation, and whether the assessment recorded in design/manufacturing/selection.yaml is current. Reads the record and changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/selection/assess.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "selection.assess.input.schema.json",
+      "output_schema": "selection.assess.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.parts",
+        "title": "Parts of a sealed version",
+        "description": "Lists the parts of a sealed version: each part's PN, `rev`, model source sha256 and the outputs built for it, then the assembly-wide outputs, with whether each output's bytes are present. Needs a sealed version. Without a `version` it reads the latest one, and it refuses while that label has an unresolved collision.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json",
+        "version": "0.2.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json#/$defs/VersionPartsPayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "version.parts.input.schema.json",
+      "output_schema": "version.parts.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.seal",
+        "title": "Seal a version",
+        "description": "Seals the latest completed staged build and the authored record as the next version `vN` under `.benchhand/sealed/versions/`, with its binaries in the object store, and carries forward that build's staged check results. Needs a completed staged build whose recorded record inputs match the record, the project's main line, and no unresolved version-label collision.",
+        "access": "write",
+        "stage_gate_class": "seal",
+        "execution_mode": "sync-or-job",
+        "idempotency_key": "idempotency_key",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
+        "version": "0.3.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
+        "version": "0.3.0"
+      },
+      "input_schema": "version.seal.input.schema.json",
+      "output_schema": "version.seal.output.schema.json"
     }
   ]
 }

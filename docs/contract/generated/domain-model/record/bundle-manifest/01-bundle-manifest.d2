@@ -9,13 +9,13 @@ direction: right
     label: "bundle-manifest  «document»"
     shape: sql_table
     "files": "sha256 by key" { constraint: "req" }
-    "path": "sealed_bundle_path or project_path"
+    "path": "sealed_bundle_path or legacy_bundle_path"
     "kind": "BundleKind"
     "version": "version"
     "build_digest": "sha256"
     "inputs": "sha256 by key"
     "binaries": "string[]"
-    "version_manifest_sha256": "sha256"
+    "version_manifest_sha256": "sha256 or null"
     "parts": "version_part by key"
     "expected_when_run": "boolean"
     "check": "check_id"

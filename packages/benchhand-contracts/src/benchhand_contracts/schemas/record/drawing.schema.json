@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/drawing.schema.json",
   "title": "Drawing intent definitions shared by the product, part and interface records",
   "description": "A library of definitions, with no document of its own: the drawing intent that the product, part and interface records state, such as sheets, views, tolerances and tolerance policies, dimension requests, fits and threads.",
-  "x-version": "1.0.0",
+  "x-version": "1.0.1",
   "examples": [
     {
       "fit": "5 H7/p6",
@@ -1056,7 +1056,7 @@
               "minLength": 1
             },
             "artifact": {
-              "description": "frozen copy of the specification, relative to hw/",
+              "description": "frozen copy of the specification, relative to design/",
               "type": "string",
               "pattern": "^[^/\\n\\r\\u2028\\u2029][^\\n\\r\\u2028\\u2029]*$",
               "not": {

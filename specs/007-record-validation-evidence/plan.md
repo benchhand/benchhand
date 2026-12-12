@@ -67,10 +67,11 @@ Python.
 **Project Type**: a library module in the uv workspace, with contract changes and one packaged data file.
 
 **Performance Goals**: validate on the lamp-arm record stays under 1 s (estimate, measured in the phase doc). Every
-new rule is linear in the documents it reads. The work bounds of FR-041 cap a record that users open: 4 MiB and
-10,000 rows for the matrix, 4 MiB, 64 levels and 1,000 aliases for each record YAML document, 5,000 part folders,
-and 10,000 files and 1 GiB of hashed bytes per assessment. The values are estimates, set well above the lamp-arm
-record, and live as named constants beside the reader that applies them.
+new rule is linear in the documents it reads. The work bounds of FR-041 cap a record that users open: a 4 MiB text cap on every record file, and 64 levels and 1,000 aliases
+for each record YAML document, which the one bounded loader in `record/formats.py` applies. The row and part-folder
+counts have no bound of their own. An assessment is capped at 10,000 files and 1 GiB of hashed bytes. The values
+are estimates, set well above the lamp-arm record, and live as named constants beside the reader that applies
+them.
 
 **Constraints**:
 

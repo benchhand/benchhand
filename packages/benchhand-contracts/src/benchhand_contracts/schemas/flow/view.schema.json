@@ -4,7 +4,7 @@
   "title": "benchhand per-phase view data, provisional",
   "description": "Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "oneOf": [
     {
       "$ref": "#/$defs/ObligationsView"
@@ -164,11 +164,11 @@
           }
         },
         "requirements": {
-          "description": "hw/requirements.yaml, each requirement with its verification method. Absent until the document exists",
+          "description": "design/requirements.yaml, each requirement with its verification method. Absent until the document exists",
           "$ref": "../record/requirements.schema.json"
         },
         "verification": {
-          "description": "The rows of hw/verification.csv. Empty until the document exists",
+          "description": "The rows of design/verification.csv. Empty until the document exists",
           "type": "array",
           "items": {
             "$ref": "../record/verification-row.schema.json"
@@ -253,7 +253,7 @@
           }
         },
         "requirements": {
-          "description": "hw/requirements.yaml, each requirement with its risk. Absent until the document exists",
+          "description": "design/requirements.yaml, each requirement with its risk. Absent until the document exists",
           "$ref": "../record/requirements.schema.json"
         },
         "selection": {
@@ -556,7 +556,7 @@
           }
         },
         "trials": {
-          "description": "The trials of hw/trials.yaml, as the document holds them. Empty until the document exists",
+          "description": "The trials of design/trials.yaml, as the document holds them. Empty until the document exists",
           "type": "array",
           "items": {
             "$ref": "../record/trial.schema.json#/$defs/trial"

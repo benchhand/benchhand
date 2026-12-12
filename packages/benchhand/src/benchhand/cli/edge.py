@@ -14,12 +14,8 @@ so the edge never holds a body (spec 011, FR-060). A command calls a tool throug
 host; benchhand-core takes the values.
 
 A call that uses the configuration reports each file the loader read with the loader's digest
-(``EdgeInputs.report_config``; FR-058). The loader takes each file's identity on the descriptor it reads through,
-and a file whose contained descriptor still gives it isn't read again; any other file is read again and must hold
-the same bytes, or the call is refused with ``cli.config_changed``. The limit: a rewrite that keeps the inode and
-the size within one tick of the filesystem's timestamps goes unseen, and the stamp then names the bytes the run
-used, not the file's new ones. The lead accepted it under the single-user threat model (bhn-mol-fvtx.6, ruling of
-2026-12-03); an editor's save, which renames a new file over the old or changes its size or times, is caught."""
+(``EdgeInputs.report_config``; FR-058). The configuration is read once: the file isn't read again, and the stamp
+names the bytes the run used."""
 
 from __future__ import annotations
 
@@ -37,31 +33,36 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
     ResolvedLimits,
+    limit_refusals,
     resolve_limits,
 )
-from benchhand_core.config.load import ConfigPaths, ConfigRead, LoadedConfig, load_config
+from benchhand_core.config.load import (
+    CONFIG_FILE,
+    ConfigPaths,
+    ConfigRead,
+    LoadedConfig,
+    load_config,
+)
 from benchhand_core.middleware import (
     CallContext,
     CallState,
     Chain,
     Envelope,
-    InputDigestMismatch,
-    InputIdentityChanged,
     InputModelMissing,
-    InputOutsideRoots,
+    NamedRoot,
     RegistryRefused,
     Surface,
     ToolRegistry,
     build_chain,
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
@@ -76,29 +77,30 @@ if TYPE_CHECKING:
     from typer._click.core import Command, Context
 
 APP_NAME = "benchhand"
-CONFIG_FILE = "benchhand.toml"
-RECORD_FOLDER = "hw"
-"""The record folder that marks a project; it stays ``hw/`` until bhn-aef."""
+RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
+"""The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
 PROJECT_OPTION = "--project"
 PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
-CONFIG_CHANGED = "cli.config_changed"
-"""The refusal of a call that read a configuration file whose bytes are no longer those the edge parsed, so its
-stamp would name bytes the run never used (FR-058)."""
-CONFIG_CHANGED_MESSAGE = "a configuration file changed while the command ran; run it again"
-"""Fixed text: it names no host path and quotes no file content (FR-065)."""
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
-"""The commands that report a configuration finding themselves, as a failed check (FR-063); every other command
-prints it on stderr and goes on with the defaults of what was refused."""
+"""The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076). Every
+other command is refused when a file that exists gave no layer (``require_readable_settings``), sets a limit to a
+value that can't be applied (``require_known_limits``) or has a limit in force at a value other than its default
+(``require_default_limits``, ``STUB(bhn-ut5o)``), and prints any other finding on stderr and goes on. Each check
+tells a reporter by ``reports_config``, the one rule."""
+LIMITLESS_COMMANDS = frozenset({"version"})
+"""The commands that read no limit, so a limit's value in force never reaches them: ``require_default_limits`` lets
+them run with a limit raised. The invalid-value gate (``require_known_limits``) still refuses them (``STUB(bhn-ut5o)``:
+every command not listed here reads every limit until its consumers read their resolved value)."""
 
 ProjectOption = Annotated[
     Path | None,
     typer.Option(
         PROJECT_OPTION,
         metavar="DIR",
-        help="The project folder, which holds hw/; default: the working directory.",
+        help="The project folder, which holds design/; default: the working directory.",
     ),
 ]
 """The ``--project DIR`` option of a command that works on a project. ``main()`` reads the same option before
@@ -157,66 +159,28 @@ class EdgeInputs:
         """A copy of the merged configuration."""
         return self._config.model_copy(deep=True)
 
-    def report_config(self, call: CallState) -> Envelope | None:
-        """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or a named root with the digest of the bytes the loader parsed (FR-058). A body that uses the
-        configuration calls this and returns the refusal it gives, if any.
-
-        A file whose identity the loader took on the descriptor it read through is reported as read before the
-        call, with the loader's digest, from one contained open: when that descriptor still gives the identity,
-        the file is registered under the root and path the same open names, and isn't read again. Any other file
-        is read whole once
-        more, and reported only when its bytes are still those the loader parsed. When they aren't, it is gone,
-        it can't be read or the containment walk refuses it, the call is refused with ``cli.config_changed``,
-        whose stamp names only the files reported before it; a refused walk's finding stays in
-        ``call.report.refusals``. The loader refused a file outside its folder before reading it, so a refused
-        walk means the file changed after the parse. The identity's limit is the one ``benchhand_core.files``
-        states: a rewrite that keeps the inode and the size within one timestamp tick goes unseen."""
+    def report_config(self, call: CallState) -> None:
+        """Report each configuration file the loader read to the call's provenance, under the root and contained
+        path that name the path the loader resolved and read, with the digest of the bytes it parsed (FR-058). The
+        path is never resolved again. A file deleted since the load can't be stamped, so the call keeps running and
+        its result carries no stamp, with ``chain.provenance.not_stamped``. One outside the roots raises
+        ``InputOutsideRoots``."""
         for read in self.config_files:
-            if not _reported(call, read):
-                return _config_changed(call)
-        return None
+            root, path = _place(call.context, read.resolved)
+            try:
+                call.report.pre_read_input(root, path, sha256=read.sha256)
+            except FileNotFoundError:
+                call.report.unstampable = "a configuration file was removed after it was loaded"
 
 
-def _reported(call: CallState, read: ConfigRead) -> bool:
-    """Whether ``read``'s file was reported with the loader's digest: as read before the call when its identity
-    still holds, else through ``read_input_matching``, which registers it only when its bytes still match."""
-    try:
-        if not _pre_read(call, read):
-            call.report.read_input_matching(read.file, read.sha256)
-    except (InputDigestMismatch, InputOutsideRoots, OSError):
-        return False
-    return True
-
-
-def _pre_read(call: CallState, read: ConfigRead) -> bool:
-    """Report ``read``'s file as read before the call, from one contained open whose descriptor still gives the
-    identity the loader took; False, with nothing registered, when the loader took none or it changed, so the
-    bytes need reading. A refused or missing file raises, which refuses the call; a refusal's finding is kept."""
-    if read.identity is None:
-        return False
-    try:
-        call.report.pre_read_unchanged(read.file, read.sha256, read.identity)
-    except InputIdentityChanged:
-        return False
-    return True
-
-
-def _config_changed(call: CallState) -> Envelope:
-    """The ``cli.config_changed`` refusal of ``call``, whose next action is the same call again."""
-    tool = APP_NAME if call.descriptor is None else call.descriptor.name
-    finding = Finding.model_validate(
-        {"code": CONFIG_CHANGED, "severity": "error", "subject": tool, "message": CONFIG_CHANGED_MESSAGE}
-    )
-    again = EnvelopeNextAction(tool=tool, reason="run it again", needs_user=False)
-    return Envelope(
-        status=EnvelopeStatus.refused,
-        warm=True,
-        warm_reason=NO_PROVIDER_RAN,
-        reason=CONFIG_CHANGED_MESSAGE,
-        findings=[finding],
-        next_actions=[again],
-    )
+def _place(context: CallContext, resolved: Path) -> tuple[NamedRoot | None, str]:
+    """The root and contained path that name ``resolved``, a path with links already resolved: under the project when
+    it lies there, else under ``user-config``. A file under neither is given as it is, and ``pre_read_input``
+    refuses it."""
+    for root, folder in ((None, context.project_root), (NamedRoot.user_config, context.user_config_root)):
+        if folder is not None and resolved.is_relative_to(top := _resolved(folder)):
+            return root, resolved.relative_to(top).as_posix()
+    return None, str(resolved)
 
 
 @dataclass(frozen=True)
@@ -228,7 +192,7 @@ class Edge:
     loaded: LoadedConfig[BenchhandConfig]
     limits: ResolvedLimits
     """Each registered limit's value in force from the user's and the project's file, and a finding for each value
-    refused or ignored (FR-072 to FR-074). No ``--limit`` layer yet (bhn-ut5o)."""
+    refused (FR-072, FR-073). No ``--limit`` layer yet (bhn-ut5o)."""
     project_given: Path | None
     """The ``--project`` value of the command line, or None."""
     project_root: Path | None
@@ -444,22 +408,45 @@ def command_word(argv: Sequence[str]) -> str | None:
     return next((word for word in argv if not word.startswith("-")), None)
 
 
+def reports_config(argv: Sequence[str]) -> bool:
+    """Whether the command of ``argv`` is a config reporter (``CONFIG_REPORTERS``), which reports each configuration
+    finding and each limit's value in force itself and goes on, so no settings check of the edge refuses it."""
+    return command_word(argv) in CONFIG_REPORTERS
+
+
 def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
-    value the registry refused or ignored (FR-073, FR-074); the command goes on with the value in force. The line
+    finding of the registry; the command goes on with the value in force. A limit value the loader or
+    the registry refused never gets here: ``require_known_limits`` refuses the command first (FR-073). The line
     is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
-    if command_word(argv) in CONFIG_REPORTERS:
+    if reports_config(argv):
         return
     _print_load_findings(edge.loaded.findings)
     _print_limit_findings(edge.limits.findings)
 
 
+_NOTICES = {
+    SETTINGS_PROVIDER_PIN_IGNORED: (
+        "pins a provider manifest, but the pin is no longer checked, so the entry loads as its path"
+    ),
+}
+"""The fixed text of each info notice of the loader, by its code, which the edge prints in place of the generic
+line: a pinned manifest isn't a setting that takes its default (security cut S20)."""
+
+
 def _print_load_findings(findings: Sequence[Finding]) -> None:
-    settings = [finding for finding in findings if finding.action is None]
+    """Print each finding with a fix, then each info notice the edge knows (``_NOTICES``) in its fixed text, then
+    one line per other setting the loader couldn't use. Every line is fixed text (FR-065)."""
+    notices = [finding for finding in findings if finding.action is None and finding.code in _NOTICES]
+    settings = [finding for finding in findings if finding.action is None and finding not in notices]
     for finding in findings:
         if finding.action is not None:
             _print_with_fix(finding)
+    for finding in notices:
+        typer.echo(
+            f"info {finding.code}: the {_whose(finding)} {CONFIG_FILE} {_NOTICES[finding.code]}", err=True
+        )
     for finding in settings:
         typer.echo(
             f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} has a setting benchhand "
@@ -471,9 +458,9 @@ def _print_load_findings(findings: Sequence[Finding]) -> None:
 
 
 def _print_limit_findings(findings: Sequence[Finding]) -> None:
-    """Print each limit finding with the resolver's own message: the file's label and line, the limit's name, its
-    allowed range (FR-073) or the value in force and its source (FR-074). It never quotes the refused value, and
-    names a file only by its label, ``~/…``, ``<user-config>/…`` or ``benchhand.toml`` (FR-065)."""
+    """Print each limit finding with the resolver's own message: the file's label and line, the limit's name and
+    its allowed range (FR-073). It never quotes the refused value, and names a file only by its
+    label, ``~/…``, ``<user-config>/…`` or ``benchhand.toml`` (FR-065)."""
     for finding in findings:
         typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
 
@@ -485,12 +472,61 @@ def _whose(finding: Finding) -> str:
 LIMIT_NOT_APPLIED_MESSAGE = "a limit is set to a value benchhand can't apply yet"
 """Fixed text of the refusal of a run whose limits aren't all at their defaults."""
 
+UNREADABLE_SETTINGS_MESSAGE = (
+    "a benchhand.toml that exists can't be read, parsed or checked, so the settings in it can't be known"
+)
+"""Fixed text of the refusal of a run whose user or project file exists and gave the loader no layer."""
 
-def require_default_limits(edge: Edge) -> None:
+
+def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
+    """Raise ``EdgeFailed`` with the loader's own finding when the user's or the project's ``benchhand.toml`` exists
+    and gave no layer (``LoadedConfig.unusable``): it can't be read (``settings.unreadable``), it is a link out of
+    its folder, which the loader refuses before it reads (``settings.outside_roots``), it isn't UTF-8 text or valid
+    TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
+    every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
+    the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). The finding names the file alone, never its
+    text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
+    if reports_config(argv):
+        return
+    unusable = edge.loaded.unusable
+    if unusable:
+        raise EdgeFailed(unusable[:1], UNREADABLE_SETTINGS_MESSAGE)
+
+
+LIMIT_SETTINGS_MESSAGE = (
+    "a benchhand.toml sets a limit to a value benchhand refuses, so the limits in force can't be known"
+)
+"""Fixed text of the refusal of a run whose settings set a limit it reads to a value that can't be applied."""
+
+
+def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
+    """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
+    applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
+    ruling REFUSE of 2026-12-05): a value of the wrong type, one the contract check pruned, or one
+    out of its range. Today every command reads every limit, through ``require_default_limits``, so any such value
+    refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
+    limits they read to ``limit_refusals`` (FR-075). The findings are the loader's or the resolver's own,
+    each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
+    The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
+    gave the loader no layer is refused earlier, by ``require_readable_settings``."""
+    if reports_config(argv):
+        return
+    refusals = limit_refusals(edge.loaded.layers, edge.limits, edge.limits.values)
+    if refusals:
+        raise EdgeFailed(refusals, LIMIT_SETTINGS_MESSAGE)
+
+
+def require_default_limits(edge: Edge, argv: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when a limit's value in force isn't its entry's default, with one
-    ``settings.limit_not_applied`` finding per such limit, naming only the limit."""
+    ``settings.limit_not_applied`` finding per such limit, naming only the limit. The config reporter, ``doctor``,
+    is exempt, by the same rule as every other settings check (``reports_config``): it shows each limit's value in
+    force and each layer's finding and goes on (spec 009, FR-073, FR-076; PR #210 review r1, P1). A command in
+    ``LIMITLESS_COMMANDS``, such as ``version``, reads no limit and is exempt too."""
     # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
     # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
+    # The reporter runs no consumer today. Doctor's probes use the fixed bounds of benchhand_core.env.limits.
+    if reports_config(argv) or command_word(argv) in LIMITLESS_COMMANDS:
+        return
     defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
     changed = sorted(name for name, value in edge.limits.values.items() if value.value != defaults[name])
     if changed:
@@ -509,8 +545,8 @@ def _not_applied(name: str) -> Finding:
 
 
 def _print_with_fix(finding: Finding) -> None:
-    """Print a finding about a whole file, such as ``settings.outside_roots``, with its own fix, which needs no
-    other command (``doctor`` is bhn-wh1k). Its message and fix are the loader's fixed text, which names the
+    """Print a finding that carries its own fix, such as ``settings.outside_roots`` about a whole file or
+    ``settings.retired_key`` about one key, which needs no other command (``doctor`` is bhn-wh1k). Its message and fix are the loader's fixed text, which names the
     file and its folder as ``~/…``, ``<user-config>`` or the project folder, never a host path (FR-065)."""
     typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
     typer.echo(f"  fix: {finding.action}", err=True)

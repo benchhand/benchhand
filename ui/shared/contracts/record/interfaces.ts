@@ -48,7 +48,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -84,7 +84,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -102,7 +102,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -137,7 +137,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -155,7 +155,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -190,7 +190,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -208,7 +208,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -243,7 +243,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -261,7 +261,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -409,9 +409,9 @@ export type Quantity = {
 export type SemanticIds1 = [string, ...string[]];
 
 /**
- * The interfaces record, hw/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.
+ * The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.
  */
-export interface BenchhandInterfacesRecordHwInterfacesYaml {
+export interface BenchhandInterfacesRecordDesignInterfacesYaml {
   interfaces: {
     id: string;
     from: string;
@@ -472,7 +472,7 @@ export interface AxialRetainer {
    */
   parts?: [string | string, ...(string | string)[]];
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }
@@ -705,7 +705,7 @@ export interface Functional {
    */
   variation?: {
     /**
-     * an hw/analysis/cases/<ID> case id
+     * a design/analysis/cases/<ID> case id
      */
     stack_case: string;
     /**
@@ -727,7 +727,7 @@ export interface Functional {
     ];
     method: "worst_case" | "justified_rss";
     /**
-     * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+     * A decision record id; design/decisions/DR-###-<slug>.md holds it
      */
     decision?: string;
   };
@@ -840,7 +840,7 @@ export interface Functional {
         | FactNotApplicable;
     };
     /**
-     * hw/motion/cases/<ID> case ids
+     * design/motion/cases/<ID> case ids
      *
      * @minItems 1
      */
@@ -897,7 +897,7 @@ export interface Functional {
   /**
    * @minItems 1
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decisions?: [string, ...string[]];
 }
@@ -919,7 +919,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }

@@ -10,7 +10,7 @@ The [capabilities contract](/reference/contracts/record/manufacturing-capabiliti
 ## What a capability is
 
 A capability profile states what one of your actual machines, operators or suppliers can do.
-The profiles live in `hw/manufacturing/capabilities.yaml`, apart from the design's requirements.
+The profiles live in `design/manufacturing/capabilities.yaml`, apart from the design's requirements.
 
 A profile has:
 
@@ -40,7 +40,7 @@ A process that benchhand has no check contract for is still accepted, and its co
 
 ## Materials
 
-The material profiles live in [`hw/manufacturing/materials.yaml`](/reference/contracts/record/manufacturing-materials/).
+The material profiles live in [`design/manufacturing/materials.yaml`](/reference/contracts/record/manufacturing-materials/).
 A part names the material profile it is made from, and a capability profile names the materials it is approved for.
 
 A material profile states the material's identity and its properties, each with its conditions:

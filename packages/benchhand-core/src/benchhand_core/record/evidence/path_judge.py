@@ -5,6 +5,9 @@
 """Judge each path a ledger cites against the project's filesystem and git: the observation half of the path
 rules (prototype evidence_paths.py `ProjectPaths`, lines 112-163, at release.toml reference_commit 412b5d9).
 
+`git` runs from `PATH` as argv, with a fixed timeout and `--` before every path. A git that does not answer in
+time counts as unavailable, which refuses every unmanaged citation.
+
 Only the reader calls this; the assessment reads the verdicts it returns
 (benchhand_core.record.evidence.paths).
 """
@@ -18,34 +21,48 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import (
     BUNDLE_KINDS,
     HOME,
+    SEALED_ROOT,
     PathQuery,
     Verdict,
     project_location,
 )
 
-_MANAGED_VERSION = re.compile(r"^hw/versions/v[1-9][0-9]*/.+")
+GIT_TIMEOUT_S = 30
+_UNAVAILABLE_ERRORS = (OSError, subprocess.TimeoutExpired)
+
+# STUB(bhn-9rr9): a record-managed result location is a sealed bundle below hw/ until that bead lands.
+_MANAGED_VERSION = re.compile(rf"^{SEALED_ROOT}/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
+# A relative citation names a file below the authored record, else a sealed bundle below SEALED_ROOT: the
+# legacy root is a fallback for recognised sealed history only, so a stale authored copy left under hw/ never
+# stands in for a file missing from design/ (FR-005).
+_RECORD_ROOTS = (f"{documents.DESIGN}/", f"{SEALED_ROOT}/")
 
 
 @dataclass(frozen=True)
 class GitView:
-    """What git says about the project root. `tracked` lists the files a work tree tracks (empty for a work
-    tree with no tracked files, which then refuses every unmanaged citation, as the prototype does);
-    `not_worktree` is set when git confirmed the root is no work tree and no .git exists at it or above it,
+    """What git says about the project root. `not_worktree` is set when git confirmed the root is no work tree and no .git exists at it or above it,
     so only the layout and scratch rules apply; `unavailable` says why git could not be read (no git, an
-    unreadable index, a broken .git), which refuses every unmanaged citation instead of letting it through."""
+    broken .git, a timeout), which refuses every unmanaged citation instead of letting it through."""
 
-    tracked: frozenset[str] = frozenset()
     not_worktree: bool = False
     unavailable: str | None = None
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    env = {**os.environ, "LC_ALL": "C"}  # the not-a-repository message is matched in English
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False, env=env)
+class GitUnavailableError(Exception):
+    """git could not answer: it did not run, timed out or failed."""
+
+
+def _git(root: Path, *args: str, paths: Iterable[str] = ()) -> subprocess.CompletedProcess[bytes]:
+    """`git -C root args -- paths`, with `--` only when there are paths. subprocess.run kills the child at the timeout and raises TimeoutExpired."""
+    env = {**os.environ, "LC_ALL": "C", "GIT_LITERAL_PATHSPECS": "1"}  # English messages; a path is no glob
+    cited = list(paths)
+    argv = ["git", "-C", str(root), *args, *(["--", *cited] if cited else [])]
+    return subprocess.run(argv, capture_output=True, check=False, env=env, timeout=GIT_TIMEOUT_S)
 
 
 def _git_marker(root: Path) -> str | None:
@@ -65,13 +82,13 @@ def _git_marker(root: Path) -> str | None:
 
 
 def git_view(root: Path) -> GitView:
-    """Observe git at `root` (evidence_paths.py:119-128). The prototype reads any `git ls-files` failure as
-    "no work tree"; here only a rev-parse that says so, with no .git at the root or above it, is. git says the
-    same of a .git that does not resolve (a gitfile naming a missing directory: setup.c
-    READ_GITFILE_ERR_NOT_A_REPO), which leaves git unavailable, as does any other failure."""
+    """Observe git at `root` (evidence_paths.py:119-128). The prototype reads any git failure as "no work tree";
+    here only a rev-parse that says so, with no .git at the root or above it, is. git says the same of a .git that
+    does not resolve (a gitfile naming a missing directory: setup.c READ_GITFILE_ERR_NOT_A_REPO), which leaves git
+    unavailable, as does any other failure, or a git that does not answer within `GIT_TIMEOUT_S`."""
     try:
         inside = _git(root, "rev-parse", "--is-inside-work-tree")
-    except OSError as error:
+    except _UNAVAILABLE_ERRORS as error:
         return GitView(unavailable=f"git cannot run: {error}")
     stderr = inside.stderr.decode("utf-8", "replace").strip()
     if inside.returncode != 0 and "not a git repository" in stderr:
@@ -81,10 +98,7 @@ def git_view(root: Path) -> GitView:
         return GitView(unavailable=f"git rev-parse failed: {stderr}, but {marker}")
     if inside.returncode != 0 or inside.stdout.strip() != b"true":
         return GitView(unavailable=f"git rev-parse failed: {stderr or inside.stdout.decode().strip()}")
-    listed = _git(root, "ls-files", "-z")
-    if listed.returncode != 0:
-        return GitView(unavailable=f"git ls-files failed: {listed.stderr.decode('utf-8', 'replace').strip()}")
-    return GitView(frozenset(name for name in listed.stdout.decode("utf-8", "replace").split("\0") if name))
+    return GitView()
 
 
 def managed(rel: str) -> bool:
@@ -94,7 +108,7 @@ def managed(rel: str) -> bool:
         return False
     if _MANAGED_VERSION.match(rel):
         return True
-    if len(parts) < 4 or parts[0] != "hw" or parts[1] not in BUNDLE_KINDS:
+    if len(parts) < 4 or parts[0] != SEALED_ROOT or parts[1] not in BUNDLE_KINDS:
         return False
     return _VERSION.fullmatch(parts[2]) is not None
 
@@ -107,8 +121,16 @@ class PathJudge:
         self.git = git
 
     def _is_tracked(self, rel: str) -> bool:
-        tracked = self.git.tracked
-        return rel in tracked or any(name.startswith(f"{rel}/") for name in tracked)
+        """Whether git tracks `rel`, or a file below it. subprocess errors (a timeout, no git) and a failed
+        `ls-files` propagate as GitUnavailableError."""
+        try:
+            listed = _git(self.root, "ls-files", "-z", paths=[rel])
+        except _UNAVAILABLE_ERRORS as error:
+            raise GitUnavailableError(f"git cannot run: {error}") from error
+        if listed.returncode != 0:
+            stderr = listed.stderr.decode("utf-8", "replace").strip()
+            raise GitUnavailableError(f"git ls-files failed: {stderr}")
+        return bool(listed.stdout.strip(b"\0"))
 
     def judge(self, query: PathQuery) -> Verdict:
         """evidence_paths.py:135 `judge`. A structured path that does not exist is not refused here: the
@@ -116,11 +138,10 @@ class PathJudge:
         cited = query.cited
         if cited.startswith("~"):
             return Verdict(None, HOME)
-        candidates = [cited]
-        if not query.structured and not cited.startswith(("/", "..", ".cad-work", "hw/")):
-            candidates.append(f"hw/{cited}")
-        resolved = [(self.root / c).resolve() for c in candidates]
-        full = next((found for found in resolved if found.exists()), (self.root / cited).resolve())
+        try:
+            full = _cited_target(self.root, query)
+        except (RuntimeError, OSError):  # Python 3.12 raises RuntimeError resolving a link loop
+            return Verdict(cited, "cannot be resolved")
         location = project_location(self.root, cited, full)
         if location.problem is not None or location.rel is None:
             return Verdict(location.rel, location.problem)
@@ -134,9 +155,33 @@ class PathJudge:
             return Verdict(
                 rel, f"cannot be checked against git ({self.git.unavailable}) and is not a record result"
             )
-        if not self._is_tracked(rel):
+        try:
+            tracked = self._is_tracked(rel)
+        except GitUnavailableError as error:
+            self.git = GitView(unavailable=str(error))  # no further git call in this observation
+            return Verdict(rel, f"cannot be checked against git ({error}) and is not a record result")
+        if not tracked:
             return Verdict(rel, "is not tracked by git and not a record result")
         return Verdict(rel, None, is_managed)
+
+
+def cited_candidates(query: PathQuery) -> list[str]:
+    """The project paths `query` may name, in the order they are tried: the cited path itself, then for a path
+    token of prose the same path below design/ and, when it is a managed result, below the sealed root."""
+    cited = query.cited
+    candidates = [cited]
+    if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
+        candidates.append(f"{documents.DESIGN}/{cited}")
+        if managed(f"{SEALED_ROOT}/{cited}"):
+            candidates.append(f"{SEALED_ROOT}/{cited}")
+    return candidates
+
+
+def _cited_target(root: Path, query: PathQuery) -> Path:
+    """The path `query` names below `root`, resolved: the first of its spellings that exists, or the cited path
+    itself. RuntimeError or OSError when a spelling can't be resolved."""
+    resolved = [(root / c).resolve() for c in cited_candidates(query)]
+    return next((found for found in resolved if found.exists()), (root / query.cited).resolve())
 
 
 def judge_all(root: Path, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:

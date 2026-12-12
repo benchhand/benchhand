@@ -28,7 +28,10 @@ only as defaults in its script, with no unit, no range and no statement of which
 part has no field for its infill, walls and layers, and the record can't say which faces are seen in use.
 
 This spec gives each of the ten a contract change, the record rules that read it, and the tests that prove it.
-Every change is additive, with the one exception FR-060 names. None of them builds a provider, a release step or a
+No record that validates now stops validating, apart from the exceptions FR-046 names. Two record contracts,
+`record/manufacturing-capabilities` and `record/decision`, take a major `x-version` (2.0.0), because the
+breaking-change check can't prove that their changes widen the schema. The major announces a reviewed change. No
+migration step follows, and `record_version` stays 3. None of the changes builds a provider, a release step or a
 document template.
 
 Actors:
@@ -420,7 +423,9 @@ chose for them (analyze.md):
   refuse an existing or malformed decision id. A second recording MUST replace the profile under its new decision.
   (Source: the oracle `Record` cases; `docs/contract/record-migration.md:47`.)
 - **FR-006**: Recording MUST be atomic: a failure in writing the product, the decision or its index MUST leave the
-  product and the decisions as they were. (Source: the oracle `Record` cases.)
+  product and the decisions as they were. A recording that writes a flow-effect target or allocates a decision id
+  MUST run under the project lock of FR-081 (`bhn-6rao`, for 012 FR-005; ADR-0026). (Source: the
+  oracle `Record` cases.)
 - **FR-007**: The profile MUST be written through the typed record store. A product file with flow-style mappings MUST
   be read, comments and key order MUST be kept, and two updates of one quoted key MUST leave one key. Strings MUST be
   written quoted. (Source: IR-174; `packages/benchhand-core/src/benchhand_core/record/store.py:5`.)
@@ -490,10 +495,14 @@ basis is cleared and it has no finding of severity error. A consumer reads that 
 | absent | present | none, or doesn't count | not cleared | `part.envelope_missing` (error), and the STEP's error if any | no |
 | absent | absent | none, or doesn't count | not cleared | both errors, and the STEP's error if any | no |
 
-A `model.py` or a STEP artifact that is a symlink, or not a regular file, gives `record.path_refused` (error, FR-080)
-and isn't read. The envelope then counts as absent, or the STEP doesn't count. The check settles the STEP first.
-When the STEP counts, the basis needs no envelope, so `model.py` isn't opened and can give no finding: the first
-row's "none" holds whatever `model.py` is.
+A STEP artifact that resolves outside the record root gives `record.path_refused` (error, FR-080), and one that is
+missing or is not a regular file gives `part.step_missing`; the STEP doesn't count. A `model.py` that is not a regular
+file is no envelope: it counts as absent, with no finding of its own and without blocking. The check settles the
+STEP first. When the STEP counts, the basis needs no envelope, so `model.py` isn't looked at and can give no finding:
+the first row's "none" holds whatever `model.py` is.
+
+History: a `model.py` or a STEP artifact that resolved outside the record root, or was not a regular file, gave
+`record.path_refused` and wasn't read.
 
 **Supplier calibration (User Story 3)**
 
@@ -539,7 +548,7 @@ row's "none" holds whatever `model.py` is.
 - **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
   finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
 - **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching. A
-  sealed manifest whose verification fails MUST give its own integrity finding, not the unverified one (FR-079).
+  sealed manifest whose verification fails MUST give its own integrity finding (FR-079) in place of the unverified one.
   (Source: RULE-05; Assumption A-7; security review S1.)
 
 **FreeCAD environment pins (User Story 6)**
@@ -585,13 +594,20 @@ row's "none" holds whatever `model.py` is.
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
   constitution II.)
 - **FR-044**: Each changed contract MUST raise its minor version, and the breaking-change check MUST report nothing.
-  A contract that gains `x-dimension` takes a minor bump, and its versioning entry MUST state the one exception of
-  FR-060. (Source: `docs/contract/versioning.md`; critique C1.)
+  The exceptions are `record/manufacturing-capabilities` and `record/decision`, which take 2.0.0. Each major announces
+  a reviewed change the check can't prove widening, and every committed and known record still validates.
+  `record_version` stays 3, so no migrate step is involved. A contract that gains `x-dimension` takes a minor bump,
+  and its versioning entry MUST state the one exception of FR-060. (Source: `docs/contract/versioning.md`; critique
+  C1.)
 - **FR-045**: Each new or changed shape MUST carry examples that validate, and its conformance fixtures MUST be
   generated. (Source: `docs/contract/versioning.md`.)
 - **FR-046**: Every record that validates now MUST validate unchanged after these changes, with no migration step and
-  no change to the record version. The one exception is a quantity whose listed unit has the wrong dimension for its
-  field, which gives the finding of FR-053 (FR-060). (Source: `docs/contract/record-migration.md`; critique C1.)
+  no change to the record version. Two exceptions apply. A quantity whose listed unit has the wrong dimension for
+  its field gives the finding of FR-053 (FR-060). A decision `title` or a `people` item that holds a line break (the
+  `str.splitlines` set), which 1.2.1 accepted and 2.0.0 refuses. A scan of the real test project and the
+  repository found no such title. A major `x-version` that announces such a reviewed change is not a migration step
+  and doesn't change the record version. (Source: `docs/contract/record-migration.md`; critique C1; lead ruling
+  2026-12-05.)
 - **FR-047**: Every new check MUST report through the shared finding contract, with the location of the offending
   value, and a malformed input MUST give a named finding, never a crash. (Source: RULE-08;
   `contracts/common/finding.tsp`.)
@@ -648,9 +664,10 @@ values to findings and depends on the type defined here.
   and when a listed unit lacks a dimension or a factor. (Source: owner decision, 2026-11-28; the oracle's
   `test_units_enum_and_module_units_are_one_list`.)
 - **FR-060**: The units rules MUST NOT reject a quantity that validates now, unless its unit has the wrong dimension
-  for its field. Such a quantity MUST give the finding of FR-053. This is the one exception to FR-046. It is a minor
-  change because such a value was already wrong in meaning, and no release tag yet exists to hold a reader to it
-  (research R7). (Source: FR-046; RULE-08; critique C1.)
+  for its field. Such a quantity MUST give the finding of FR-053. This is one of FR-046's two exceptions; the other is
+  a line break in a decision `title` or `people` item (FR-044). The units exception is a minor change because such a
+  value was already wrong in meaning, and no release tag yet exists to hold a reader to it (research R7). (Source:
+  FR-046; RULE-08; critique C1.)
 - **FR-061**: The quantity and its unit list MUST be defined once, in a new shared `common/quantity` contract. The
   `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it. The move itself (block
   B1) MUST change no record's validity, and every reference to the aliases MUST still resolve. The dimension rule
@@ -776,35 +793,66 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified
   approval evidence. A decision without a hash stays valid and has no manifest evidence. Specs 16 and 36 hold the
   acceptance cases of that use (plan M18). (Source: security review S1; constitution V.)
-- **FR-080**: The record store and the artifact reader MUST resolve every target under the record root before they
-  open, replace or restore it, and MUST hold that containment while they use the file. Each file is opened once,
-  following no link at any component, and is checked and read or written through that one handle, so a component
-  swapped after the check can't redirect the use. A path with a symlink component MUST be refused with a located
-  finding. So MUST a target that is not a regular file, such as a folder, a FIFO or a device, without blocking. No
-  file outside the root MUST be read or changed. (Source: security review S3.)
-- **FR-081**: The store MUST write a record transaction under one writer lock. A second writer MUST be refused with
-  a named finding and MUST NOT interleave. A new decision id MUST be allocated under that lock. Before its first write,
-  the transaction MUST record each target's earlier bytes in a journal under `.benchhand/`, which is recovery state
-  and never a cache. Each file is replaced whole. The next store open after an interruption MUST restore the earlier
-  bytes and report it, or MUST refuse writes with a named finding when it cannot. A read of several files through the
-  store MUST see one committed state from its first file to its last. A reader that finds an open transaction when it
-  starts MUST report it and MUST NOT report the record valid. When a transaction starts or commits during the read,
-  the reader MUST read once more. When the state changes again, it MUST report a named finding and MUST NOT report
-  the record valid. It MUST never return a mix of two states. (Source: security review S2.)
-- **FR-082**: Findings and refusal text MUST name fields by location, codes and safe labels such as a part number or
-  a decision id. They MUST NOT quote a rejected value, a free-text answer, a raw URL or a host path. A URL field this
-  spec adds MUST refuse userinfo. An existing URL that carries userinfo MUST give a warning that names its location
-  only. A refused recording MUST persist nothing of its input (FR-006). Every answer of the profile input is typed
-  by its field, as an enum, a boolean or a number, and the decision id has its pattern, so the input holds no free
-  text. A string where a field takes none, such as a submitted credential, MUST refuse the recording at that
-  answer's location, quoting nothing and persisting nothing. (Source: security review S5; spec 007's safe
-  diagnostic text; spec 011, FR-066.)
-- **FR-083**: The profile check and the annotation rules MUST bound their work: the bytes, depth and aliases of each
-  file read, the number of references resolved and the number of part files read. Exhausting a bound MUST give one
-  named refusal finding, of severity error. It names the document and the bound, and the check gives no partial
-  pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at
-  one location, and each location is a resolved reference, a question, or a part file read. (Source: security review S6; specs 003
-  and 007, work bounds.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R18 lists the entries.
+- **FR-080**: The record store and the artifact reader MUST refuse a target that resolves outside the record
+  root, with a located finding. They MUST read only regular files, up to the fixed text cap (4 MiB): a folder,
+  a FIFO or a device is refused without blocking. No file outside the root MUST be read or changed. A record
+  transaction MUST resolve each record path once, when it stages it, and back up, write, journal and restore
+  that resolved file. A record path that resolves into `.benchhand/`, the project lock included, or to the
+  same file as another staged record path, MUST be refused with `record.path_refused` before anything is
+  journalled. (Source: security review S3; ADR-0026; PR #242 review r1.)
+- **FR-081**: The store MUST write a record transaction under the project lock (003 FR-069). A second writer
+  MUST wait up to the bound of 003 FR-069, then be refused with `record.busy`, the record store's name for that
+  wait timeout (003's `storage.busy`), and MUST NOT interleave. A new decision id MUST be allocated under that
+  lock.
+  - The journal MUST be written atomically before the first target, in format
+    `benchhand.record-txn.journal/2`. It is recovery state under `.benchhand/`, never a cache. For each target
+    it holds the earlier bytes and their length, and the sha256 of the after-state. Either side of a target MAY
+    be absent: a created file has no earlier bytes, and a deleted file has no after-state. Each file is
+    replaced whole, or unlinked.
+  - The transaction commits by renaming the journal away and syncing its folder, and reports success only
+    after that. A failure before the rename MUST roll back and refuse with the cause. An fsync failure after
+    it MUST give `record.commit_unconfirmed`, which is not a rollback.
+  - The transaction generation is a counter in `.benchhand/record-txn/generation`. A writer MUST bump it on
+    every journal retirement, after the last write or restore and before the rename that retires the journal.
+    A commit, a rollback and a recovery that retires a journal each count.
+  - Recovery, at the next transaction or store open, MUST check every target first. If one holds neither its
+    earlier bytes nor its after-state, recovery MUST leave the journal and every file untouched, and MUST
+    refuse writes with `record.recovery_conflict`, naming the paths. An absent file counts as a state. Otherwise
+    it MUST give each target in its after-state its earlier bytes back (unlinking a created file), retire the
+    journal and report it. A journal that doesn't parse, or an
+    earlier copy whose length differs, gives `record.transaction_unrecoverable`. A journal of the previous
+    release, in format `benchhand.record-txn.journal/1`, has no after-state: it is restored as before, without
+    the conflict check, for that one upgrade only (ADR-0026 cut 15).
+  - A read of several files through the store MUST see one committed state from its first file to its last. It
+    takes no lock. Before the first file and after the last, it checks for an open journal and then samples the
+    generation, in that order. A reader that finds an open transaction when it starts MUST report it as
+    `record.transaction_open` and MUST NOT report the record valid. At the close, an open journal, or a
+    generation that differs from the one sampled at the start, MUST count as a change. This covers a writer
+    that paused with one target replaced, which leaves its journal open, and a transaction that committed or
+    rolled back entirely during the read, which has bumped the generation before its journal went. The journal
+    check MUST come first at the close: a retirement bumps before it removes the journal, so a reader that finds
+    no journal samples a generation that already shows it. On a change the reader MUST read once more. When the
+    closing check of that second read finds a change again, the reader MUST report `record.read_inconsistent`
+    and MUST NOT report the record valid. It MUST never return a mix of two states.
+
+  (Source: security review S2; ADR-0026.)
+- **FR-082**: A finding MUST name a field by its location. It MAY quote a rejected scalar value, cut to the
+  quote bound. It MUST NOT quote a whole object or array, or a value in a URL field, whose refusal names the
+  field by its pointer and the rule by its location. There is no credential-name exception and no `record.url_credentials` warning (owner, item 62:
+  gitleaks covers secrets in git). A refused recording MUST persist nothing of its input (FR-006). Every answer
+  of the profile input is typed by its field, as an enum, a boolean or a number, and the decision id has its
+  pattern, so the input holds no free text. A string where a field takes none MUST refuse the recording at
+  that answer's location and persist nothing. (Source: security review S5; spec 007's safe diagnostic text;
+  spec 011, FR-066; ADR-0026 cut 10.)
+- **FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not
+  settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML
+  loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The number of references
+  resolved (`ANNOTATION_REFERENCE_LIMIT`, 10,000) and of part files read (`PROFILE_PART_FILE_LIMIT`, 2,000) are
+  constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the
+  document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST
+  follow from them. No check gives two findings of one code at one location, and each location is a resolved
+  reference, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of
+  `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)
 
 **Annotation edits, envelope evidence, validators and storage**
 
@@ -859,8 +907,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **Modifier region**: a feature-tied part of an FDM part that overrides one or more of the operation's settings.
 - **Cosmetic face**: a critical surface visible in use, marked by the user or derived by a tool.
 - **Appearance trade-off**: the recorded reason an approved pose keeps supports on a cosmetic face.
-- **Record transaction**: several file writes under one writer lock, with a journal of earlier bytes that recovers an
-  interrupted write.
+- **Record transaction**: several file writes under the project lock, with a journal of earlier bytes and
+  after-state hashes that recovers an interrupted write without overwriting a later edit.
 
 ## Success Criteria *(mandatory)*
 
@@ -887,8 +935,9 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0
   migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
   `record.unit_dimension_mismatch` (FR-060).
-- **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, and each changed contract
-  shows one minor version bump.
+- **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that
+  the 2.0.0 majors of `record/manufacturing-capabilities` and `record/decision` announce (FR-044). Every other changed
+  contract shows one minor version bump.
 - **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
   table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value,
   converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.
@@ -908,7 +957,11 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   120 percent gives exactly 1 error finding.
 - **SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every
   file byte-identical to before once the store next opens. A multi-file read during which a recording commits
-  returns one committed state, or a named finding and no validity, never a mix.
+  returns one committed state, or a named finding and no validity, never a mix. This includes a read during
+  which a writer has replaced one target and paused: the open journal at the closing check makes the read retry
+  or report a named finding. It also includes a read during which a recording replaces one target and rolls
+  back entirely, with no journal at either check: the generation bump of the rollback makes the read retry or
+  report a named finding. Neither returns the one new target beside an old one.
 
 ## Assumptions
 
@@ -1071,7 +1124,7 @@ Dependencies:
 - The approvals work (spec 16) supplies the approval scope (AP-5) that the manifest hash sits beside, and the
   decision writer (AP-1) that the profile recorder swaps to. Its gate packet reads the approval evidence of FR-079.
 - Version snapshots (spec 003) supply the sealed manifest that the manifest hash is checked against, the three-value
-  storage choice of FR-087, and the no-follow file helper that FR-080 shares.
+  storage choice of FR-087, and the shared containment and bounded regular-file read helpers that FR-080 uses (003 FR-063).
 - Spec 002 generates the rule scopes from these contracts, so a changed contract reaches the rule lists with no
   extra step.
 - Spec 007 hosts the record validation these checks join, and its work bounds and safe diagnostic text, which

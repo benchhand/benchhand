@@ -61,7 +61,7 @@ The server is the provider host:
 - **It starts providers when they are needed.** A resident provider, such as a renderer that keeps Chromium warm, stays up for the session. Any other provider may run for one job and stop.
 - **It owns every timeout.** A hook has a deadline from its manifest, or a default: 300 s for a hook, and 3600 s for a solve, a sweep or a FreeCAD job. On expiry it cancels the request, and kills the provider's process group after a 5 s grace period.
 - **It contains crashes.** A provider that crashes fails its requests in flight. A resident provider is restarted once per session; after a second crash it is unavailable, and its hooks report UNKNOWN coverage.
-- **It is the only writer of `hw/`.** A provider writes only into the output directory of its request, and the server moves the accepted artifacts into the record.
+- **It is the only writer of `design/`.** A provider writes only into the output directory of its request, and the server moves the accepted artifacts into the record.
 - **It turns long work into jobs.** A tool whose provider work can run past about 30 s returns a job handle to the agent, which follows it with `jobs.status` and `jobs.result`.
 
 No provider outlives the server.

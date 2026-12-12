@@ -7,7 +7,7 @@ sidebar:
 
 ## Version snapshots
 
-`model.build` builds the design as a new version, such as `v4`, under `hw/versions/<V>/`.
+`model.build` builds the design as a new version, such as `v4`, under `.benchhand/sealed/versions/<V>/`.
 The version holds a snapshot of the record documents it was built from, under `record/`.
 The snapshot honours the project's ignore rules, so ignored files stay out of it.
 
@@ -20,19 +20,19 @@ Evidence compares that state with the current record to tell which check outcome
 ## Seal and verify
 
 Each version is sealed by its [`manifest.json`](/reference/contracts/record/bundle-manifest/), which lists the SHA-256 of every other file in the version.
-Check bundles are sealed the same way: each bundle under `hw/checks/<V>/<S>/` has its own manifest, and it is bound to the manifest SHA-256 of the version it checked.
+Check bundles are sealed the same way: each bundle under `.benchhand/sealed/checks/<V>/<S>/` has its own manifest, and it is bound to the manifest SHA-256 of the version it checked.
 
 Before benchhand reads the evidence of a version, it verifies it:
 
 1. It refuses a path reached through a link.
 2. It checks that the version has a manifest.
-3. It verifies the seal of `hw/versions/<V>/` against the bytes on disk.
+3. It verifies the seal of `.benchhand/sealed/versions/<V>/` against the bytes on disk.
 4. It verifies the seal of each check bundle of the version the same way.
 
 A version that isn't built, or fails its seal, is refused before any check bundle or snapshot is read.
 
 Sealed history is never rewritten.
-`hw/versions/`, `hw/checks/` and `hw/releases/` keep their exact bytes, through every later change and every record migration.
+A prototype project's `hw/versions/`, `hw/checks/` and `hw/releases/` keep their exact bytes where they lie, through every later change.
 
 ## The freeze
 
@@ -43,7 +43,7 @@ It is a single human gate, and it opens only when:
 - every made part has its manufacturing outputs;
 - the version's [evidence assessment](/concepts/record/evidence/) has formed its acceptance, with an `evidence_sha256`.
 
-When you approve the freeze, the flow engine records the frozen configuration in `flow.frozen` in `hw/product.yaml`:
+When you approve the freeze, the flow engine records the frozen configuration in `flow.frozen` in `design/product.yaml`:
 
 | Field | What it holds |
 |---|---|
@@ -60,7 +60,7 @@ A change after the freeze is an engineering change, which [Approvals and scoped 
 The RELEASE gate is a single human gate.
 Its packet shows the frozen version, the revision to issue, the contents of the release and its verification.
 
-After you approve it, the release tool packages the frozen version into `hw/releases/<REV>/`: the product's STEP AP242 file, its GLB and the documentation set.
+After you approve it, the release tool packages the frozen version into `releases/<REV>/`: the product's STEP AP242 file, its GLB and the documentation set.
 STEP AP242 is the primary deliverable.
 
 The release refuses to package, and reports findings instead, unless:

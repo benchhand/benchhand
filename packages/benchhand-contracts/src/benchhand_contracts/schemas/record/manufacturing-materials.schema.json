@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-materials.schema.json",
-  "title": "benchhand material profiles (hw/manufacturing/materials.yaml)",
+  "title": "benchhand material profiles (design/manufacturing/materials.yaml)",
   "description": "Material identity and properties with their conditions. A family profile (PLA+, nylon, PETG, aluminium) is guidance, never a grade specification; a grade profile names the manufacturer's grade. Printed, moulded, bulk, cast and wrought properties are different profiles; every property states its test standard, temperature, conditioning and, for printed forms, orientation. A typical_not_allowable profile holds only typical or estimated values, never design allowables. Density is never strength. Property names and their dimensions are manufacturing_intent.MATERIAL_PROPERTIES",
-  "x-version": "1.0.0",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -698,6 +698,7 @@
           "$ref": "common.schema.json#/$defs/semantic_id"
         },
         "value": {
+          "x-dimension": "any",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "conditions": {
@@ -713,6 +714,7 @@
               "$ref": "common.schema.json#/$defs/text_fact"
             },
             "temperature": {
+              "x-dimension": "temperature",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "conditioning": {

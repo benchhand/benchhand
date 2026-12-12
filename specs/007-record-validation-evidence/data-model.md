@@ -167,7 +167,7 @@ assessment's `_verification` accepts it as stated and keeps `evidence.csv_unsupp
 | validate can't open a folder on the path, so it can't tell whether the file exists | `verification.evidence_unreadable` | FR-011 |
 | a `pass` row's cell is empty | `verification.evidence_empty` | FR-012 |
 | the path is outside the project, or in scratch, a temp folder or the home folder | `verification.evidence_location` | FR-013 |
-| the path or one of its parts is a link, or the file isn't regular | `verification.evidence_not_regular` | FR-039 |
+| the path resolves outside its allowed root, or the file isn't regular (superseded by ADR-0026: a link inside the root is no longer refused) | `verification.evidence_not_regular` | FR-039 |
 
 A cell with a form finding gets no existence or location finding (FR-026). Location and the link check come before the
 existence test. A finding names a path outside the project as outside and doesn't echo it (FR-040).
@@ -247,11 +247,11 @@ visibility binding's minimum visible fraction defaults to 0.5.
 | --- | --- | --- |
 | a manifest hash or a payload hash doesn't match the bytes read | `evidence.hash_mismatch` | FR-039 |
 | a packet's sealed version or build binding differs from the cited version | `evidence.version_mismatch` | FR-039 |
-| a cited path is a link, or its file isn't regular | `evidence.not_regular` | FR-039 |
-| the open file's size, modification time or inode differ between the `fstat` before and after its one read, or the bytes read differ in number from that size | `evidence.read_changed` | FR-039 |
+| a cited path resolves outside its allowed root, or its file isn't regular (superseded by ADR-0026: a link inside the root is no longer refused) | `evidence.not_regular` | FR-039 |
+| Superseded by ADR-0026; see FR-039: the file is read once and its bytes are credited and digested as read, so no size, mtime or inode comparison exists and this finding is not raised | `evidence.read_changed` | FR-039 |
 | the job would open a file that wasn't reported before the start | `evidence.input_unreported` | FR-044 |
-| an assessment bound of FR-041 is exhausted | `evidence.too_large` | FR-041 |
-| git is missing, isn't the session's fixed executable, times out, overruns its output or answers for another top level | `evidence.git_unavailable` | FR-042 |
+| a manifest or packet is past the text cap (FR-041) | the digest or packet refusal that names it | FR-041 |
+| git is missing, times out or fails | the citation is refused as unmanaged, with its reason | FR-042 |
 
 Each is an error and credits nothing. The assessment forms no digest after any of them.
 
@@ -259,7 +259,7 @@ Each is an error and credits nothing. The assessment forms no digest after any o
 
 | Rule | Finding code | FR |
 | --- | --- | --- |
-| a freeze's `evidence_sha256` isn't the frozen version's acceptance digest now, its inventory can't form, or the version isn't built or fails its seal | `record.evidence_anchor`, an error | FR-046 |
+| a freeze's `evidence_sha256` isn't the frozen version's acceptance digest now, its inventory can't form (the finding names each missing cited file), or the version isn't built | `record.evidence_anchor`, an error | FR-046 |
 | a frozen, anchored record has a document that didn't read or that a bound refuses | `record.evidence_anchor_unassessed`, `info` | FR-046 |
 
 Both findings point at `/flow/frozen/evidence_sha256` in `product.yaml`. The rule lives in

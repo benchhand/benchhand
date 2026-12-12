@@ -11,9 +11,9 @@ using TypeSpec.JsonSchema;
 namespace Records.Decision;
 
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
-@summary("benchhand decision record front matter (hw/decisions/DR-###-<slug>.md)")
+@summary("benchhand decision record front matter (design/decisions/DR-###-<slug>.md)")
 @id("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "2.1.0")
 @extension(
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
@@ -24,8 +24,12 @@ model Decision {
   ...Record<unknown>;
 }
 
-/** One line of text */
-@pattern("^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$")
+/** The characters str.splitlines breaks a line at: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. The title pattern's padding classes and its not name this one set */
+const lineBreaks = "\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029";
+
+/** One line of text: at least one character that isn't whitespace, and no line break of any kind */
+@pattern("^[^${lineBreaks}]*[^${lineBreaks}\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^${lineBreaks}]*$")
+@extension("not", #{ pattern: "[${lineBreaks}]" })
 scalar title extends string;
 
 @minItems(1)
@@ -35,7 +39,7 @@ model decisions is Common.decision[];
 @minItems(1)
 model people is title[];
 
-/** Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words */
+/** Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030) */
 @extension("if", #{ properties: #{ channel: #{ `const`: "auto" } } })
 @extension("then", #{ not: #{ required: #["quote"] } })
 @extension("else", #{ required: #["by", "quote"] })
@@ -43,6 +47,9 @@ model approval {
   channel: approval_channel;
   by?: Common.text;
   quote?: Common.text;
+
+  /** The sha256 of the sealed version manifest the approver saw */
+  manifest_sha256?: Common.sha256;
 }
 
 @extension("x-inline", true)
@@ -53,9 +60,7 @@ union approval_channel {
   "auto",
 }
 
-/** A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule */
-@extension("if", #{ properties: #{ status: #{ `const`: "void" } } })
-@extension("then", #{ not: #{ required: #["approval"] } })
+/** A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void the user names carries their approval, and the engine's own VOIDs carry none; that a void's approval isn't channel auto is a validation rule (spec 012, FR-047). A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule. The writer fills transition, scope and evidence_sha256 (spec 012, FR-015, FR-024 and FR-032); a gate decision in the 2.0.0 shape has none of them and authorises no transition (FR-063) */
 @extension(
   "allOf",
   #[
@@ -81,6 +86,14 @@ union approval_channel {
       then: #{
         properties: #{
           approval: #{ properties: #{ channel: #{ `const`: "auto" } } },
+        },
+      },
+    },
+    #{
+      `if`: #{ not: #{ required: #["version"] } },
+      then: #{
+        properties: #{
+          approval: #{ not: #{ required: #["manifest_sha256"] } },
         },
       },
     }
@@ -110,6 +123,37 @@ model gate_decision {
 
   /** The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment */
   commits?: commitment_scope;
+
+  /** The declared edge the decision approves. The edgeless release gate has none (spec 012, FR-015, FR-054) */
+  transition?: Flow.Flow.GateTransition;
+
+  /** The items a human-gate approval covers, each with its fingerprint at approval. An empty scope covers no items; a decision without scope is unscoped (spec 012, FR-024, FR-057) */
+  scope?: Flow.Flow.ApprovalScope;
+
+  /** The evidence assessment's canonical digest at the decision (spec 012, FR-032) */
+  evidence_sha256?: Common.sha256;
+
+  /** The migrated decisions the owner confirms by this approval, as design_decision.confirms (spec 012, FR-046) */
+  confirms?: decisions;
+
+  /** The decision that set this gate's policy mode other than ask (spec 012, FR-051) */
+  relaxation?: Common.decision;
+
+  /** The decision on the same version that accepts the unproved between-sample intervals of the full check (spec 012, FR-051) */
+  accepts_intervals?: Common.decision;
+
+  /** The removed items this approval confirms, each by its kind and id (spec 012, FR-059) */
+  @minItems(1)
+  @uniqueItems
+  removes?: removed_item[];
+}
+
+/** A removed approved item, by its kind and its id in the record */
+model removed_item {
+  kind: Flow.Flow.ApprovedItemKind;
+
+  @minLength(1)
+  id: string;
 }
 
 /** The four commitments of the hybrid flow profile, each an owner act on its gate (spec 001, FR-068): brief, the human step on the edge out of specify; approach, the layout_freeze human step; freeze, the design_freeze human step; issue, the release step */
@@ -159,6 +203,32 @@ model design_decision {
 
   /** The prototype gate this decision recorded, kept by record migrate when it turns a prototype gate decision into a design decision (docs/contract/record-migration.md). Provenance only: it grants no consent, and the commitment a migration to the hybrid profile takes from it is unconfirmed (spec 001, FR-075). Only record migrate writes it; the engine only reads it, and its write boundary refuses it on any other write */
   migrated_gate?: migrated_gate;
+
+  /** The options the decision chose, each a non-blank name, at least one and each once (spec 012, FR-018) */
+  @minItems(1)
+  @uniqueItems
+  chosen_options?: Common.nonblank_text[];
+
+  /** The carry-forward disposition: the evidence the decision carries onto a version. Evidence it doesn't list isn't carried (spec 012, FR-018) */
+  carry_forward?: carry_forward;
+
+  /** The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052) */
+  policy?: policy_scope;
+}
+
+/** The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once */
+model carry_forward {
+  version: Common.version;
+
+  @minItems(1)
+  @uniqueItems
+  evidence: Common.evidence_id[];
+}
+
+/** A policy change, by the sha256 of design/policy.yaml before and after it */
+model policy_scope {
+  before: Common.sha256;
+  after: Common.sha256;
 }
 
 /** A prototype gate, by the flow edge it approved: the stage it moved from and the stage it moved to */
@@ -227,6 +297,75 @@ model migrated_gate {
 @@example(
   Decision,
   #{
+    id: "DR-015",
+    kind: "gate",
+    title: "Design freeze of v3, on the manifest the owner saw",
+    date: "2026-11-27",
+    status: "approved",
+    gate: "design_freeze",
+    stage: "design_freeze",
+    version: "v3",
+    approval: #{
+      channel: "app",
+      by: "A. Owner",
+      quote: "Freeze v3.",
+      manifest_sha256: "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c",
+    },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-016",
+    kind: "gate",
+    title: "Layout freeze of v4, the changed interface confirmed",
+    date: "2026-11-28",
+    status: "approved",
+    gate: "layout_freeze",
+    stage: "layout",
+    version: "v4",
+    supersedes: #["DR-015"],
+    approval: #{ channel: "app", by: "A. Owner", quote: "Yes, freeze v4." },
+    transition: #{ from: Common.stage.layout, to: Common.stage.parts },
+    scope: #{
+      items: #[
+        #{
+          kind: "interface",
+          id: "IF-001",
+          fingerprint: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+          reapproves: "DR-013",
+        }
+      ],
+    },
+    evidence_sha256: "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+    confirms: #["DR-002"],
+    accepts_intervals: "DR-022",
+    removes: #[#{ kind: "part", id: "LMP-0007" }],
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-017",
+    kind: "gate",
+    title: "The provisional layout freeze of v3 withdrawn",
+    date: "2026-11-28",
+    status: "void",
+    gate: "layout_freeze",
+    stage: "layout",
+    version: "v3",
+    supersedes: #["DR-012"],
+    approval: #{
+      channel: "chat",
+      by: "the user",
+      quote: "The arm needs 20 mm more reach; don't freeze this.",
+    },
+    transition: #{ from: Common.stage.layout, to: Common.stage.parts },
+  }
+);
+@@example(
+  Decision,
+  #{
     id: "DR-020",
     kind: "design",
     title: "Access of op-1 accepted, not verified",
@@ -264,6 +403,34 @@ model migrated_gate {
     status: "accepted",
     decision_makers: #["the user"],
     migrated_gate: #{ from: Common.stage.layout, to: Common.stage.parts },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-025",
+    kind: "design",
+    title: "Two clamp variants, the v3 FEA carried onto v4",
+    date: "2026-11-29",
+    status: "accepted",
+    decision_makers: #["A. Owner"],
+    chosen_options: #["Screw clamp", "Spring clamp"],
+    carry_forward: #{ version: "v4", evidence: #["EV-002", "EV-004"] },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-026",
+    kind: "design",
+    title: "The concept gate asks again",
+    date: "2026-11-30",
+    status: "accepted",
+    decision_makers: #["A. Owner"],
+    policy: #{
+      before: "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+      after: "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730",
+    },
   }
 );
 @@example(

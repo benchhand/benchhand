@@ -8,12 +8,15 @@ fixtures, TypeScript and docs generated from those, and drift."""
 from __future__ import annotations
 
 import copy
+import fcntl
 import importlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +27,14 @@ from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import drift, generate
+from contracts_gen.generate import drift, generate, publish
 from contracts_gen.python_models import write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
     DOCS_OUT,
     EXAMPLES_OUT,
     MODELS_OUT,
+    OUTPUT_DIRS,
     REPO_ROOT,
     SCHEMAS_OUT,
     TYPESCRIPT_OUT,
@@ -440,8 +444,8 @@ def test_docs_keep_every_placeholder_in_a_path_visible(tmp_path: Path) -> None:
         for line in _unescaped_tags(page.read_text())
     ] == []
     part = (tmp_path / "record" / "part.md").read_text()
-    assert part.startswith(r"# benchhand part record (hw/parts/\<PN>/part.yaml)")
-    assert r"hw/parts/\<PN>/part.yaml" in (tmp_path / "domain-model" / "record" / "part.md").read_text()
+    assert part.startswith(r"# benchhand part record (design/parts/\<PN>/part.yaml)")
+    assert r"design/parts/\<PN>/part.yaml" in (tmp_path / "domain-model" / "record" / "part.md").read_text()
 
 
 def test_docs_say_which_branch_requires_a_property(tmp_path: Path) -> None:
@@ -553,8 +557,7 @@ def _job_examples(name: str) -> list[Any]:
 
 
 _JOB_ENTRY = next(entry for entry in _job_examples("JobJournalEntry") if entry["recoveryAction"] is None)
-# A handle without the two new fields, which stay optional until 3.0.0 (bhn-5qa).
-_JOB_HANDLE = next(job for job in _job_examples("Job") if "argv" not in job and "idempotencyKey" not in job)
+_JOB_HANDLE = next(job for job in _job_examples("Job") if "progress" in job and job["idempotencyKey"] is None)
 _SHA256 = "e5dcba957637c82e896d977f8942b2ba5bf8bb79884eea97ae9400b3239af5f0"
 _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     # jobs/job 1.1.0 (spec 004 FR-026): an idempotency key is at most 128 characters and starts alphanumeric.
@@ -604,6 +607,9 @@ _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "JobHandle", {**_JOB_HANDLE, "idempotencyKey": None, "inputsDigest": _SHA256}, True),
     ("jobs/job", "JobHandle", {**_JOB_HANDLE, "inputsDigest": "sha256:" + _SHA256}, False),
     ("jobs/job", "JobHandle", {**_JOB_HANDLE, "idempotencyKey": ".seal"}, False),
+    # jobs/job 4.0.0 (bhn-5qa): the handle's key and digest are required.
+    ("jobs/job", "JobHandle", {k: v for k, v in _JOB_HANDLE.items() if k != "idempotencyKey"}, False),
+    ("jobs/job", "JobHandle", {k: v for k, v in _JOB_HANDLE.items() if k != "inputsDigest"}, False),
 ]
 EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("provider/protocol", "HookId", "kernel", True),
@@ -685,7 +691,7 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
 
 
 @needs_node
-def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: Path) -> None:
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_place(tmp_path: Path) -> None:
     cases = []
     for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
         name = "validate" + fragment.removeprefix("#/$defs/")
@@ -702,9 +708,14 @@ def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: P
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    # Python ends the pointer at the object that holds a key with a lone surrogate, so the pointer is text a
+    # finding can carry and names no member the instance lacks.
     for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
         found = violations(f"{CONTRACTS_BASE}{stem}.schema.json{fragment}", instance)
-        assert [(violation.pointer, violation.message) for violation in found] == [(pointer, "i-json")]
+        written = (
+            pointer[: pointer.rindex("/", 0, pointer.index("\ud800"))] if "\ud800" in pointer else pointer
+        )
+        assert [(violation.pointer, violation.message) for violation in found] == [(written, "i-json")]
 
 
 def test_a_lone_surrogate_in_a_patterned_field_is_a_violation_not_a_crash() -> None:
@@ -786,13 +797,16 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
     }
 
 
-def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
-    """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it.
-    2.0.0 bounds the fields (FR-058) and keeps both."""
+def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> None:
+    """jobs/job 1.1.0 (spec 004 B1) added the journal entry, 2.0.0 bounds the fields (FR-058) and 3.0.0 drops the
+    two retired settings. 4.0.0 removes JobRecord, puts the entry in the root union and requires the handle's key
+    and digest (bhn-5qa)."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "2.0.0"
-    assert schema["oneOf"] == [{"$ref": "#/$defs/JobRecord"}, {"$ref": "#/$defs/JobHandle"}]
+    assert schema["x-version"] == "4.0.0"
+    assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
+    assert "JobRecord" not in defs
+    assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])
     assert "interrupted" in defs["JobStatus"]["enum"]
     tool_name = "../tool/descriptor.schema.json#/$defs/ToolName"
     assert defs["JobJournalEntry"]["properties"]["tool"]["$ref"] == tool_name
@@ -804,21 +818,50 @@ def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> Non
     assert all(handle["finishedAt"] is not None for handle in interrupted)
     entries = _job_examples("JobJournalEntry")
     assert {entry["recoveryAction"] is None for entry in entries} == {True, False}
-    assert len(JobSettings.model_fields) == 8
+    assert len(JobSettings.model_fields) == 6
 
 
 def test_jobs_job_settings_have_the_data_model_defaults() -> None:
-    """The eight JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
+    """The six JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
     assert JobSettings().model_dump() == {
         "journal_retention_days": 30,
         "journal_max_rows": 20_000,
         "max_running_jobs": 8,
-        "max_arguments_bytes": 65_536,
         "log_max_bytes": 16 * 1024 * 1024,
-        "result_max_bytes": 8 * 1024 * 1024,
         "writer_wait_ms": 5_000,
         "writer_hold_ms": 2_000,
     }
+
+
+def test_publish_reports_an_output_folder_it_cannot_delete(tmp_path: Path) -> None:
+    fresh, tree = tmp_path / "fresh", tmp_path / "tree"
+    (tree / OUTPUT_DIRS[0]).parent.mkdir(parents=True)
+    (tree / OUTPUT_DIRS[0]).write_text("old")  # a file where the folder goes: rmtree refuses it, as any user
+    (fresh / OUTPUT_DIRS[0]).mkdir(parents=True)
+    (fresh / OUTPUT_DIRS[0] / "new.txt").write_text("new")
+    with pytest.raises(NotADirectoryError):
+        publish(fresh, tree)
+    assert (tree / OUTPUT_DIRS[0]).read_text() == "old"
+
+
+def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) -> None:
+    fresh, tree = tmp_path / "fresh", tmp_path / "tree"
+    (fresh / OUTPUT_DIRS[0]).mkdir(parents=True)
+    (fresh / OUTPUT_DIRS[0] / "new.txt").write_text("new")
+    tree.mkdir()
+    other = os.open(tree, os.O_RDONLY)
+    fcntl.flock(other, fcntl.LOCK_EX)
+    second = threading.Thread(target=publish, args=(fresh, tree))
+    try:
+        second.start()
+        second.join(timeout=0.5)
+        assert second.is_alive()
+        assert not (tree / OUTPUT_DIRS[0]).exists()
+    finally:
+        os.close(other)
+    second.join(timeout=10)
+    assert not second.is_alive()
+    assert (tree / OUTPUT_DIRS[0] / "new.txt").read_text() == "new"
 
 
 @needs_node

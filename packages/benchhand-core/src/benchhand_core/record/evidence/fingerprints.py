@@ -16,19 +16,23 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
+from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
+from benchhand_core.record.finding import pointer
 from benchhand_core.record.rules.assembly import (
     AssemblyTooLargeError,
     Inventory,
     Occurrence,
     refuse_too_large,
 )
+from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
 
 DOMAINS = (
     "use_case",
@@ -138,8 +142,12 @@ def subject_key(subject: Mapping[str, Any]) -> str:
 
 
 def digest(value: Any) -> str:
-    """sha256 of `value` as canonical JSON: sorted keys, no whitespace (impact.py:172)."""
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    """sha256 of `value` as canonical JSON: sorted keys, no whitespace, UTF-8 (impact.py:172). The one canonical
+    JSON of record evidence: the acceptance digest and every fingerprint go through it. NaN and Infinity raise
+    ValueError (layout.py:767); any other value JSON can't hold is written as its `str`."""
+    text = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -190,7 +198,7 @@ def artifacts_named(value: Any) -> dict[str, Any]:
 
 
 def record_artifacts(record: RecordView) -> dict[str, Any]:
-    """Every source artifact (relative to hw/) the record names, with the first sha256 named: the record
+    """Every source artifact (relative to design/) the record names, with the first sha256 named: the record
     documents, the project's guideline sets (their limits' citations), the selection and the ledger entries'
     source and criterion source (manufacturing_intent.py:1340 `source`, 2230, 2253-2264)."""
     ledger = [
@@ -213,17 +221,44 @@ def record_artifacts(record: RecordView) -> dict[str, Any]:
     )
 
 
-def _existing_values(values: dict[str, Any], part: JsonMap) -> None:
-    """An existing part's `existing.dimensions` joins its geometry values, without its cited sources, and those
-    sources join `source` (FR-006). A part without `existing` is left as it was, so its digests don't move.
+# The `source` value of a cited file that is missing or does not read: no sha256 is this string, so a fingerprint
+# formed over it never matches one formed while the file read.
+ABSENT = "absent"
 
-    Source freshness tracks the sha256 the record names. A cited file that goes missing or changes without a
-    record edit is refused by the acceptance inventory, not by row staleness (bead bhn-mol-592.1)."""
-    dimensions = mapping(part.get("existing")).get("dimensions")
-    if dimensions is None:
-        return
-    values["geometry"]["existing"] = _without(dimensions, "sources")
-    values["source"]["existing.dimensions"] = items(mapping(dimensions).get("sources"))
+
+def cited_file_state(files: Mapping[str, FileState], rel: str) -> str:
+    """The sha256 the reader read for the cited file design/`rel` (no-follow, as a regular file under its root),
+    or ABSENT. The one read behind every `source` value of the current record."""
+    state = files.get(f"{documents.DESIGN}/{rel}")
+    return state.sha256 if state is not None and state.sha256 is not None else ABSENT
+
+
+def with_cited_files(record: RecordView, files: Mapping[str, FileState]) -> RecordView:
+    """`record` with the state of every source artifact it names, from `files`: a cited file removed or changed
+    with no record edit then changes the `source` fingerprint of every subject that relies on it."""
+    return replace(
+        record, cited_files={rel: cited_file_state(files, rel) for rel in record_artifacts(record)}
+    )
+
+
+def as_read(declared: Any, read: str) -> Any:
+    """The fingerprint input of a citation naming `declared` for a file read as `read` (a sha256 or ABSENT):
+    `declared` itself when they match, so a stored fingerprint over a matching file is unchanged, and both
+    otherwise. Neither the file alone nor the citation alone can then change back to the sealed value."""
+    return declared if declared == read else f"{declared} read as {read}"
+
+
+def citations_as_read(value: Any, cited_files: Mapping[str, str]) -> Any:
+    """`value` with the sha256 beside each `artifact` it cites taken through `as_read` against the state in
+    `cited_files` (`with_cited_files`): a file that matches its citation leaves `value` as it was."""
+    if isinstance(value, Mapping):
+        found = {key: citations_as_read(child, cited_files) for key, child in value.items()}
+        if isinstance(value.get("artifact"), str) and "sha256" in value:
+            found["sha256"] = as_read(value["sha256"], cited_files.get(value["artifact"], ABSENT))
+        return found
+    if isinstance(value, list):
+        return [citations_as_read(child, cited_files) for child in value]
+    return value
 
 
 class _Values:
@@ -267,13 +302,36 @@ class _Values:
         sources = artifacts_named(
             [values["material"], values["capability"], part.get("procurement"), values["criterion"]]
         )
-        values["source"] = {path: self.artifacts.get(path, sha) for path, sha in sorted(sources.items())}
+        values["source"] = {path: self._source(path, sha) for path, sha in sorted(sources.items())}
         values["source"].update(self._guideline_sources(pn))
-        _existing_values(values, part)
+        self._existing_values(values, part)
         mounting = self.mounting_inputs(pn)
         if mounting is not None:
             values["occurrences"] = mounting
         return values
+
+    def _existing_values(self, values: dict[str, Any], part: JsonMap) -> None:
+        """An existing part's `existing.dimensions` joins its geometry values, without its cited sources, and those
+        sources join `source` (FR-006), each cited sha256 through `citations_as_read`: a cited file removed or
+        changed with no record edit then changes the part's `source` digest. A part without `existing` is left as
+        it was, so its digests don't move."""
+        dimensions = mapping(part.get("existing")).get("dimensions")
+        if dimensions is None:
+            return
+        values["geometry"]["existing"] = _without(dimensions, "sources")
+        sources = items(mapping(dimensions).get("sources"))
+        cited = self.record.cited_files
+        values["source"]["existing.dimensions"] = (
+            sources if cited is None else citations_as_read(sources, cited)
+        )
+
+    def _source(self, path: str, named: Any) -> Any:
+        """The `source` value of a cited file: the sha256 the record names, through `as_read` against the file
+        read now; a sealed snapshot's view reads no file, so its value is the first sha256 the record names."""
+        declared = self.artifacts.get(path, named)
+        if self.record.cited_files is None:
+            return declared
+        return as_read(declared, self.record.cited_files.get(path, ABSENT))
 
     def _guideline_sources(self, pn: str) -> dict[str, str]:
         """`guideline:<id@revision>` -> sha256 of every guideline set a capability profile of the part's
@@ -430,10 +488,29 @@ class _Values:
             "geometry": {pn: self.part_values(pn).get("geometry") for pn in sorted(self.record.parts)},
         }
 
+    def _end_part(self, end: object) -> str | None:
+        """The part an interface end or an operation's `part` or `into` names: a PN as it is, and an `@occurrence`
+        through the occurrence resolver that selection and impact share (spec 013 FR-025, IR-068). None for any
+        other end, such as a descriptive word, and for an occurrence that resolves to no part or through a refused
+        inventory. The resolver's findings are dropped here; impact reports each unresolved reference."""
+        if not isinstance(end, str):
+            return None
+        if end in self.record.parts:
+            return end
+        if not end.startswith("@") or self.inventory is None or self.inventory.refused:
+            return None
+        found = occurrence_of(Placement(self.inventory, ()), end, pointer("interfaces"), path=INTERFACES)
+        return found.pn if isinstance(found, Occurrence) and found.pn in self.record.parts else None
+
+    def _interface_ends(self, interface: JsonMap) -> set[str]:
+        """The parts an interface's from, to and pair ends name."""
+        ends = (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
+        return {pn for pn in map(self._end_part, ends) if pn is not None}
+
     def interfaces_of(self, pn: str) -> set[str]:
         found = set()
         for if_id, interface in self.record.interfaces.items():
-            members = {interface.get("from"), interface.get("to"), *items(interface.get("pair"))}
+            members = self._interface_ends(interface)
             members |= {mapping(s).get("PN") for s in items(_get(interface, "functional", "surfaces"))}
             if pn in members:
                 found.add(if_id)
@@ -451,26 +528,16 @@ class _Values:
                 ids.add(req_id)
         return [self.record.requirements[i] for i in sorted(ids) if i in self.record.requirements]
 
-    def part_of(self, ref: Any) -> Any:
-        """The PN an interface end names: an `@id` resolved through the inventory, else `ref` itself (#333 impact.py
-        `part_of`, 2ef059f8). An end that resolves to nothing stays as it is and so is no member."""
-        if not (isinstance(ref, str) and ref.startswith("@")) or self.inventory is None:
-            return ref
-        found = self.inventory.resolve(ref)
-        return found.pn if isinstance(found, Occurrence) else ref
-
     def members(self, key: str) -> list[str]:
         """impact.py:413."""
         parts = self.record.parts
         if key in self.record.interfaces:
-            interface = self.record.interfaces[key]
-            ends = map(
-                self.part_of, (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
-            )
-            return sorted({p for p in ends if isinstance(p, str) and p in parts})
+            return sorted(self._interface_ends(self.record.interfaces[key]))
         if key.startswith("op:"):
             op = next((o for o in self.operations if o.get("id") == key[3:]), {})
-            return sorted({p for p in (op.get("part"), op.get("into")) if isinstance(p, str) and p in parts})
+            return sorted(
+                {pn for pn in map(self._end_part, (op.get("part"), op.get("into"))) if pn is not None}
+            )
         if key in self.record.requirements:
             linked = sorted(pn for pn in parts if any(r.get("id") == key for r in self.requirements_for(pn)))
             return linked or sorted(parts)
@@ -483,7 +550,10 @@ class _Values:
         members = {pn: self.part_values(pn) for pn in self.members(key)}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
         combined["use_case"] = _without(self.use_case, "status", "decision")
-        combined.update(self._subject_view(key, combined))
+        own = self._subject_view(key, combined)
+        # the subject's own criterion and operation cite files directly, not only through its member parts
+        cited = self.record.cited_files
+        combined.update(own if cited is None else citations_as_read(own, cited))
         combined.pop("lot", None)
         for domain in OPT_IN:
             combined.pop(domain, None)

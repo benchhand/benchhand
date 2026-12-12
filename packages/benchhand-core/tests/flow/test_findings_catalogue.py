@@ -79,16 +79,14 @@ BUILT = re.compile(r"flow\.[a-z0-9_.{}%]*")
 NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
     "flow.guide": "the name of a tool",
+    "flow.impact": "the name of a tool",
+    "flow.transition": "the name of a tool",
     "flow.migrate": "the name of a tool",
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
         for name in (
-            "flow.max_file_bytes",
-            "flow.max_depth",
             "flow.max_issues",
-            "flow.max_activation_entries",
             "flow.excerpt_max_chars",
-            "flow.settled_retention_days",
             "flow.escalate_after_attempts",
             "flow.max_view_packets",
         )
@@ -110,9 +108,22 @@ _LIST = "a message helper of this module, whose every return this test checks at
 _KIND = "a commitment kind of COMMITMENT_GATES or COMMITMENT_BINDINGS, or a rule-list kind"
 _RULE_LIST_KIND = "a RuleListKind member"
 SITE_ALLOWED: dict[str, dict[str, str]] = {
-    "flow/limits.py:_depth_issue": {"max_depth": "a count, the depth bound"},
+    "flow/decision_request.py:_declared": {
+        "step.gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
+        "edge": "the `from` and `to` Stage members of the recorded transition",
+    },
+    "flow/decision_request.py:_voided": {
+        "void.id": "a decision id, which the decision contract's pattern `^DR-[0-9]{3}$` bounds",
+        "provisional.id": "a decision id, which the decision contract's pattern `^DR-[0-9]{3}$` bounds",
+    },
+    "flow/decision_writer.py:_edge_undeclared": {
+        "gate": "a gate id, which the decision contract's pattern `^[a-z][a-z0-9_]*$` bounds",
+        "start": "the `from` Stage member of the decision's transition",
+        "end": "the `to` Stage member of the decision's transition",
+    },
+    "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
-    "flow/limits.py:over_byte_bound": {"limits.max_file_bytes": "a count, the byte bound"},
+    "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
     "flow/loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
     "flow/loader.py:_commitment_gates": {
         "kind": _KIND,
@@ -167,6 +178,63 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
 
 # Codes at a site that are no catalogue constant, per `module:function`, each with why.
 SITE_CODES: dict[str, dict[str, str]] = {
+    "flow/decision_writer.py:_digest_missing": {
+        "'decision.evidence_digest_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_transition_missing": {
+        "'decision.transition_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_edge_undeclared": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_check_gate_fields": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_approval_missing": {
+        "'decision.approval_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_request_channel": {
+        "'decision.request_channel'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_request_blank": {
+        "'decision.request_blank'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_void_unmatched": {
+        "'decision.void_unmatched'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_undeclared": {
+        "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_ambiguous": {
+        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_edges_ambiguous": {
+        "'decision.target_ambiguous'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_approval_given": {
+        "'approval.provisional_approval_given'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_version_missing": {
+        "'approval.provisional_version_missing'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_checks_unknown": {
+        "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_evidence_unknown": {
+        "'approval.provisional_checks_unknown'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_check_to_run": {
+        "'approval.provisional_check'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_voided": {
+        "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decisions.py:_fixed_findings": {
+        "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
+    },
+    "flow/decisions.py:_own_field_refusal": {
+        "'record.schema'": "a record-layer code: a rewrite's field the decision contract's update rule refuses; no flow code"
+    },
     "flow/files.py:FlowFileError.finding": {
         "self.code": "the code its constructor was given, OUTSIDE_ROOT or NOT_REGULAR, the keys of `_MESSAGES`"
     },
@@ -378,6 +446,43 @@ def test_the_catalogue_holds_every_flow_code_and_nothing_defines_one_elsewhere()
     catalogue = _parse(CATALOGUE)
     assert len(_catalogue_constants(catalogue)) > 60
     assert missing_codes(_trees(), catalogue) == []
+
+
+RECORD_RULES = "benchhand-core/src/benchhand_core/record/rules/"
+SPEC_012 = PACKAGES.parent / "specs" / "012-decisions-approvals" / "spec.md"
+CITATION_CODES = {
+    "decision.reference": "record/rules/decisions.py",
+    "decision.not_approving": "record/rules/decisions.py",
+    "decision.intervals_version": "record/rules/decisions.py",
+    "decision.policy_scope": "record/rules/policy_scope.py",
+}
+
+
+def _literal_sites(code: str) -> set[str]:
+    """The source files that hold `code` as a whole string literal."""
+    return {
+        name
+        for name, tree in _trees().items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value == code
+    }
+
+
+@pytest.mark.parametrize("code", sorted(CITATION_CODES))
+def test_the_decision_citation_codes_are_record_rule_codes_the_spec_catalogues(code: str) -> None:
+    """Spec 012 FR-072 lists the codes; they are `decision.*` codes, no flow code, so the flow catalogue holds none
+    and the record rules emit them."""
+    sites = _literal_sites(code)
+
+    assert CODE.fullmatch(code) and not is_flow_code(code)
+    assert f"benchhand-core/src/benchhand_core/{CITATION_CODES[code]}" in sites
+    assert f"`{code}`" in SPEC_012.read_text(encoding="utf-8")
+    assert code not in _catalogue_constants(_parse(CATALOGUE)).values()
+
+
+@pytest.mark.parametrize("code", ["decision.intervals_version", "decision.policy_scope"])
+def test_the_new_decision_citation_codes_are_emitted_from_the_record_rules_only(code: str) -> None:
+    assert {name for name in _literal_sites(code) if not name.startswith(RECORD_RULES)} == set()
 
 
 def test_no_flow_code_is_assembled_at_run_time() -> None:

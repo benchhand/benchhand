@@ -54,10 +54,13 @@ def surface_admits(descriptor: ToolDescriptor, surface: Surface) -> bool:
     return surface is Surface.cli or descriptor.access is not Access.admin
 
 
-def admin_command(tool_name: str) -> str:
-    """The command line that runs the admin tool ``tool_name``, such as ``benchhand policy set`` for
-    ``policy.set`` (spec 009, FR-008)."""
-    return "benchhand " + tool_name.replace(".", " ")
+def admin_command(descriptor: ToolDescriptor) -> str:
+    """The command line that runs the admin tool ``descriptor``: its ``cli_command`` when it declares one, such as
+    ``benchhand <provider> <admin-cmd>`` for ``provider.cli_admin`` (spec 010, FR-051), and otherwise the words of
+    its name, such as ``benchhand policy set`` for ``policy.set`` (spec 009, FR-008)."""
+    if descriptor.cli_command is not None:
+        return descriptor.cli_command
+    return "benchhand " + descriptor.name.replace(".", " ")
 
 
 def dispatch(
@@ -84,14 +87,12 @@ def dispatch(
 
 def _admin_refused(descriptor: ToolDescriptor, surface: Surface) -> Envelope:
     name = descriptor.name
-    command = admin_command(name)
     message = f"The admin command {name} runs only from the command line, not on surface {surface}."
     finding = codes.chain_finding(codes.DISPATCH_ADMIN_REFUSED, Severity.error, name, message)
-    action = EnvelopeNextAction(
-        tool=name,
-        reason=f"Ask the user to run `{command}` from the command line; it is an admin command.",
-        needs_user=True,
+    reason = (
+        f"Ask the user to run `{admin_command(descriptor)}` from the command line; it is an admin command."
     )
+    action = EnvelopeNextAction(tool=name, reason=reason, needs_user=True)
     return _error(finding, action)
 
 

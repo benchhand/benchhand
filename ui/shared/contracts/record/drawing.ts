@@ -381,7 +381,7 @@ export interface Procurement {
     reference: string;
     revision: string;
     /**
-     * frozen copy of the specification, relative to hw/
+     * frozen copy of the specification, relative to design/
      */
     artifact?: string;
     /**
@@ -459,7 +459,7 @@ export interface AxialRetainer {
    */
   parts?: [string | string, ...(string | string)[]];
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }

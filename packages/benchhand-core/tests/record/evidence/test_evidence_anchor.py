@@ -21,11 +21,18 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
+from benchhand_core.record.evidence.built import NotComputed
+from benchhand_core.record.evidence.digest import acceptance_digest, inventory_paths
+from benchhand_core.record.evidence.path_judge import GitView, PathJudge
+from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
+from benchhand_core.storage.legacy import LegacyTree
 
 from .conftest import seal, sha256, write_yaml
 from .digest_case import write_case
@@ -47,41 +54,45 @@ def _edit_yaml(path: Path, change: Callable[[Any], object]) -> None:
     write_yaml(path, data)
 
 
+def _acceptance(root: Path) -> dict[str, Any]:
+    """The acceptance the evidence assessment forms, or refuses, for v1."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    return assess(record, built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
+
+
 def _assessed_anchor(root: Path) -> str:
     """The evidence_sha256 the evidence assessment forms for v1: the digest a freeze anchors."""
-    record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
-    acceptance = assess(record, built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
+    acceptance = _acceptance(root)
     assert acceptance["status"] == "formed", acceptance
     return acceptance["evidence_sha256"]
 
 
 def _freeze(root: Path, anchor: str, version: str = "v1") -> None:
-    hw = root / "hw"
     frozen = {
         "version": version,
-        "manifest_sha256": sha256(hw / "versions" / "v1" / "manifest.json"),
+        "manifest_sha256": sha256(root / "hw" / "versions" / "v1" / "manifest.json"),
         "decision": "DR-001",
         "evidence_sha256": anchor,
     }
-    _edit_yaml(hw / "product.yaml", lambda product: product["flow"].update(frozen=frozen))
+    _edit_yaml(root / "design" / "product.yaml", lambda product: product["flow"].update(frozen=frozen))
 
 
 def _frozen(lamp_arm: Path) -> Path:
     """The lamp-arm project with a ledger, sources, a sealed v1 and a packet bound to it, frozen at v1 with the
     assessment's anchor."""
-    write_case(lamp_arm / "hw", built_as=3)
+    write_case(lamp_arm, built_as=3)
     _freeze(lamp_arm, _assessed_anchor(lamp_arm))
     return lamp_arm
 
 
 def _anchor_findings(root: Path) -> list[Finding]:
-    return [finding for finding in validate(root) if finding.code in ANCHOR_CODES]
+    return [finding for finding in validate(root, legacy_record=True) if finding.code in ANCHOR_CODES]
 
 
 def _append_late_plan(root: Path) -> None:
     _edit_yaml(
-        root / "hw" / "manufacturing" / "evidence.yaml", lambda data: data["entries"].append(LATE_PLAN)
+        root / "design" / "manufacturing" / "evidence.yaml", lambda data: data["entries"].append(LATE_PLAN)
     )
 
 
@@ -91,14 +102,16 @@ def test_an_unchanged_freeze_gives_no_anchor_finding(lamp_arm: Path) -> None:
 
 def test_evidence_accepted_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> None:
     root = _frozen(lamp_arm)
-    anchor = yaml.safe_load((root / "hw" / "product.yaml").read_text())["flow"]["frozen"]["evidence_sha256"]
+    anchor = yaml.safe_load((root / "design" / "product.yaml").read_text())["flow"]["frozen"][
+        "evidence_sha256"
+    ]
     _append_late_plan(root)
     load_record(root)  # the ledger still reads: the finding is the changed digest, not an unread document
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value, finding.path, finding.pointer) == (
         EVIDENCE_ANCHOR,
         "error",
-        "hw/product.yaml",
+        "design/product.yaml",
         "/flow/frozen/evidence_sha256",
     )
     assert "changed after the freeze" in finding.message
@@ -110,23 +123,32 @@ def test_evidence_accepted_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -
 
 def test_a_source_added_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> None:
     root = _frozen(lamp_arm)
-    (root / "hw" / "manufacturing" / "sources" / "late.txt").write_text("late\n", encoding="utf-8")
+    (root / "design" / "manufacturing" / "sources" / "late.txt").write_text("late\n", encoding="utf-8")
     assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
 
 
-def test_an_inventory_that_cannot_form_is_an_anchor_finding_and_no_exception(lamp_arm: Path) -> None:
+def test_a_missing_cited_file_on_a_frozen_record_is_named(lamp_arm: Path) -> None:
+    """FR-046: the inventory cannot form without a cited file; the finding gives that file's project path."""
     root = _frozen(lamp_arm)
-    os.remove(root / "hw" / "docs" / "readback.txt")  # an artifact the ledger entry cites
+    os.remove(root / "design" / "docs" / "readback.txt")  # an artifact the ledger entry cites
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
-    assert "cannot be formed" in finding.message and "readback" not in finding.message
+    assert "cannot be formed" in finding.message
+    assert finding.message.endswith("missing: design/docs/readback.txt")
+
+
+def test_an_unfrozen_record_is_skipped_with_no_anchor_finding(lamp_arm: Path) -> None:
+    """FR-046: no `flow.frozen.evidence_sha256`, no anchor check: nothing is read, whatever the evidence holds."""
+    write_case(lamp_arm, built_as=3)
+    os.remove(lamp_arm / "design" / "docs" / "readback.txt")  # the freeze it would anchor does not exist
+    assert _anchor_findings(lamp_arm) == []
 
 
 def test_a_linked_source_is_an_anchor_finding_that_names_no_path(lamp_arm: Path, tmp_path: Path) -> None:
     root = _frozen(lamp_arm)
     outside = tmp_path / "outside.txt"
     outside.write_text("outside\n", encoding="utf-8")
-    (root / "hw" / "manufacturing" / "sources" / "linked.txt").symlink_to(outside)
+    (root / "design" / "manufacturing" / "sources" / "linked.txt").symlink_to(outside)
     [finding] = _anchor_findings(root)
     assert finding.code == EVIDENCE_ANCHOR
     assert str(tmp_path) not in finding.message and "linked" not in finding.message
@@ -140,30 +162,10 @@ def test_a_frozen_version_that_is_not_built_is_an_anchor_finding(lamp_arm: Path)
     assert "not built" in finding.message
 
 
-def test_a_frozen_version_that_fails_its_seal_is_an_anchor_finding(lamp_arm: Path) -> None:
-    root = _frozen(lamp_arm)
-    with (root / "hw" / "versions" / "v1" / "record" / "product.yaml").open("a", encoding="utf-8") as stream:
-        stream.write("# changed after the seal\n")
-    assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
-
-
-def test_a_cited_bundle_payload_changed_under_its_manifest_is_an_anchor_finding(lamp_arm: Path) -> None:
-    """The inventory holds a cited bundle's manifest, not its payload: only the bundle's seal shows the payload
-    the ledger relied on changed, and the assessment refuses that entry's credit."""
-    root = _frozen(lamp_arm)
-    bundle = root / "hw" / "captures" / "v1" / "bench"
-    manifest = (bundle / "manifest.json").read_bytes()
-    (bundle / "photo.txt").write_text("another photo\n", encoding="utf-8")
-    assert (bundle / "manifest.json").read_bytes() == manifest
-    [finding] = _anchor_findings(root)
-    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
-    assert "fails its seal" in finding.message and "bench" not in finding.message
-
-
 @pytest.mark.parametrize(
     "manifest",
-    ["versions/v1/manifest.json", "checks/v1/cad/manifest.json", "captures/v1/bench/manifest.json"],
-    ids=["version", "packet", "cited-bundle"],
+    ["versions/v1/manifest.json", "checks/v1/cad/manifest.json"],
+    ids=["version", "packet"],
 )
 def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
     lamp_arm: Path, manifest: str
@@ -180,7 +182,7 @@ def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
 
 
 BROKEN_PACKET = json.dumps({"expected": [], "outcomes": []})  # a packet's keys, but not its contract
-UNSEALED = "fails its seal"
+UNSEALED = "check bundle of the frozen version"
 MALFORMED = "does not parse"
 
 
@@ -212,6 +214,33 @@ def test_a_check_bundle_that_collection_refuses_is_an_anchor_finding(
     assert shown in finding.message and "late" not in finding.message
 
 
+def _inventory_digest(root: Path) -> str:
+    """The digest over the files of v1's acceptance inventory as read, with no citation compared: the anchor a
+    frozen-anchor check that skipped the citation rule would accept."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    paths = inventory_paths(view(record), built.bound_bundles, built.files)
+    return acceptance_digest({path: str(built.files[path].sha256) for path in paths})
+
+
+def test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anchor(lamp_arm: Path) -> None:
+    """FR-039, FR-046: assess and the frozen-anchor check apply one citation rule. A ledger entry citing its
+    bundle manifest by another sha256 is a hash mismatch to assess, and the anchor refuses a freeze anchored on
+    the digest of that inventory rather than accepting it as unchanged."""
+    write_case(lamp_arm, built_as=3)
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    _edit_yaml(ledger, lambda data: data["entries"][0]["bundle"].update(manifest_sha256="0" * 64))
+    _freeze(lamp_arm, _inventory_digest(lamp_arm))
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assessed = assess(record, built, date(2026, 6, 1))
+    assert "evidence.hash_mismatch" in {finding.code for finding in assessed.findings}
+    assert _acceptance(lamp_arm)["status"] == "refused"
+    [finding] = _anchor_findings(lamp_arm)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "does not read as" in finding.message and "bench" not in finding.message
+
+
 def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
     root = _frozen(lamp_arm)
     checks = root / "hw" / "checks" / "v1"
@@ -219,13 +248,38 @@ def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
     checks.write_text("not a folder\n", encoding="utf-8")
     [finding] = _anchor_findings(root)
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    [packet] = built.packet_findings
+    assert packet.message == "hw/checks/v1: is not a folder; no packet is read from it"
+    assert _acceptance(root)["status"] == "refused"
+
+
+def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent rename between opening the checks folder and listing it: a refusal, never an exception."""
+    root = _frozen(lamp_arm)
+    listing = LegacyTree.names
+
+    def gone(self: LegacyTree, rel: str) -> list[str]:
+        if rel == "hw/checks/v1":
+            raise PermissionError(13, "listing failed")
+        return listing(self, rel)
+
+    monkeypatch.setattr(LegacyTree, "names", gone)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    [packet] = built.packet_findings
+    assert packet.path == "hw/checks/v1" and "cannot be listed" in packet.message
+    assert _acceptance(root)["status"] == "refused"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
 def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path) -> None:
     """The assessment's walk skips a folder that does not read; the anchor's fails closed instead."""
     root = _frozen(lamp_arm)
-    curves = root / "hw" / "manufacturing" / "sources" / "curves"
+    curves = root / "design" / "manufacturing" / "sources" / "curves"
     curves.chmod(0)
     try:
         [finding] = _anchor_findings(root)
@@ -234,59 +288,88 @@ def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path
     assert finding.code == EVIDENCE_ANCHOR and "cannot be formed" in finding.message
 
 
-def test_a_disposition_producer_payload_changed_under_its_manifest_is_an_anchor_finding(
-    lamp_arm: Path,
-) -> None:
-    """A finding disposition's producer bundle outside the frozen version's checks: the inventory holds its
-    manifest, so only its seal shows a payload changed under an unchanged manifest."""
+def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
+    """A freeze with no packets: hw/checks as a file would read as holding none."""
     hw = lamp_arm / "hw"
-    write_case(hw, built_as=3)
-    producer = hw / "checks" / "v0" / "old"
-    producer.mkdir(parents=True)
-    (producer / "report.txt").write_text("old report\n", encoding="utf-8")
-    bundle = {"bundle": "hw/checks/v0/old", "manifest_sha256": seal(producer)}
-    disposition = {"finding": "late_finding", "producer": bundle, "status": "open", "reason": "Kept open."}
-    write_yaml(hw / "manufacturing" / "findings.yaml", {"dispositions": [disposition]})
-    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
-    assert _anchor_findings(lamp_arm) == []
-    manifest = (producer / "manifest.json").read_bytes()
-    (producer / "report.txt").write_text("another report\n", encoding="utf-8")
-    assert (producer / "manifest.json").read_bytes() == manifest
-    [finding] = _anchor_findings(lamp_arm)
-    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
-def test_a_cited_bundle_folder_that_does_not_read_fails_its_seal(lamp_arm: Path) -> None:
-    """A folder of a sealed bundle that the walk cannot list could hold any unlisted file: the seal fails."""
-    root = _frozen(lamp_arm)
-    hidden = root / "hw" / "captures" / "v1" / "bench" / "hidden"
-    hidden.mkdir()
-    (hidden / "extra.txt").write_text("unlisted\n", encoding="utf-8")
-    hidden.chmod(0)
-    try:
-        [finding] = _anchor_findings(root)
-    finally:
-        hidden.chmod(0o755)
-    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
-
-
-@pytest.mark.parametrize("form", ["file", "dangling-link"])
-def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(
-    lamp_arm: Path, tmp_path: Path, form: str
-) -> None:
-    """A freeze with no packets: hw/checks as a file or a dangling link would read as holding none."""
-    hw = lamp_arm / "hw"
-    write_case(hw, built_as=3)
+    write_case(lamp_arm, built_as=3)
     shutil.rmtree(hw / "checks")
     _freeze(lamp_arm, _assessed_anchor(lamp_arm))
     assert _anchor_findings(lamp_arm) == []
-    if form == "file":
-        (hw / "checks").write_text("not a folder\n", encoding="utf-8")
-    else:
-        (hw / "checks").symlink_to(tmp_path / "absent")
+    (hw / "checks").write_text("not a folder\n", encoding="utf-8")
     [finding] = _anchor_findings(lamp_arm)
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+
+
+def test_a_refused_check_file_and_a_missing_cited_file_are_both_named(lamp_arm: Path) -> None:
+    """FR-046: a check file the ledger cites that is gone refuses its bundle, and the other citations are still
+    read: the finding names each missing cited file."""
+    write_case(lamp_arm, built_as=3)
+    result = "hw/checks/v1/cad/result.json"
+    cited = {"path": result, "sha256": sha256(lamp_arm / result)}
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    _edit_yaml(ledger, lambda data: data["entries"][0]["artifacts"].append(cited))
+    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
+    assert _anchor_findings(lamp_arm) == []
+    os.remove(lamp_arm / result)
+    os.remove(lamp_arm / "design" / "docs" / "readback.txt")
+    [finding] = _anchor_findings(lamp_arm)
+    assert UNSEALED in finding.message
+    assert finding.message.endswith("missing: design/docs/readback.txt, hw/checks/v1/cad/result.json")
+
+
+@pytest.mark.parametrize(
+    "file",
+    ["checks/v1/cad/result.json", "checks/v1/cad/manifest.json", "captures/v1/bench/manifest.json"],
+    ids=["packet-result", "packet-manifest", "cited-manifest"],
+)
+def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_digest(
+    lamp_arm: Path, file: str
+) -> None:
+    """Every manifest and result.json is read through the one text cap, a ledger-cited one included: past it, the
+    assessment forms no acceptance digest and the anchor finding is the refusal."""
+    root = _frozen(lamp_arm)
+    path = root / "hw" / file
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text + " " * (MAX_TEXT_BYTES + 1 - len(text.encode())), encoding="utf-8")
+    acceptance = _acceptance(root)
+    assert acceptance["status"] == "refused" and "evidence_sha256" not in acceptance, acceptance
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "cannot be checked" in finding.message
+
+
+def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tmp_path: Path) -> None:
+    """A version's record/ is a link out of the project: the walk refuses it (storage.path_refused), its
+    staleness is not computed, with the refusal as the reason, and nothing below it is read."""
+    write_case(lamp_arm, built_as=3)
+    snapshot = lamp_arm / "hw" / "versions" / "v1" / "record"
+    outside = tmp_path / "outside-record"
+    shutil.move(snapshot, outside)
+    snapshot.symlink_to(outside, target_is_directory=True)
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert built.staleness == NotComputed(
+        "the record snapshot hw/versions/v1/record is refused: storage.path_refused"
+    )
+    codes = [f.code for f in assess(record, built, date(2026, 6, 1)).findings]
+    assert "evidence.staleness_not_computed" in codes
+
+
+def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    root = _frozen(lamp_arm)
+    checks = root / "hw" / "checks" / "v1"
+    outside = tmp_path / "outside-checks"
+    shutil.move(checks, outside)
+    checks.symlink_to(outside, target_is_directory=True)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    [finding] = built.packet_findings
+    assert (finding.code, finding.path) == ("storage.path_refused", "hw/checks/v1")
+    assert _acceptance(root)["status"] == "refused"
+    [anchor] = _anchor_findings(root)
+    assert anchor.code == EVIDENCE_ANCHOR and UNSEALED in anchor.message
 
 
 @pytest.mark.parametrize(
@@ -312,7 +395,7 @@ def test_a_freeze_whose_record_does_not_read_in_full_is_unassessed_not_stale(lam
     incomplete record's anchor is unassessed. The evidence changed too, yet no stale finding is given."""
     root = _frozen(lamp_arm)
     _append_late_plan(root)
-    (root / "hw" / "requirements.yaml").write_text("requirements: [unclosed\n", encoding="utf-8")
+    (root / "design" / "requirements.yaml").write_text("requirements: [unclosed\n", encoding="utf-8")
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value, finding.pointer) == (
         EVIDENCE_ANCHOR_UNASSESSED,
@@ -326,8 +409,8 @@ def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_sta
     requires the key, so product.yaml does not read and the anchor rule, whose input did not read, is silent."""
     root = _frozen(lamp_arm)
     _append_late_plan(root)
-    _edit_yaml(root / "hw" / "product.yaml", lambda product: product.pop("use_case"))
-    codes = [finding.code for finding in validate(root)]
+    _edit_yaml(root / "design" / "product.yaml", lambda product: product.pop("use_case"))
+    codes = [finding.code for finding in validate(root, legacy_record=True)]
     assert "record.schema" in codes
     assert not set(ANCHOR_CODES) & set(codes)
 
@@ -335,6 +418,25 @@ def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_sta
 def test_a_freeze_without_an_anchor_gives_no_anchor_finding(lamp_arm: Path) -> None:
     """The release refuses a freeze with no evidence_sha256; validate reads it (test_release.py:1363)."""
     root = _frozen(lamp_arm)
-    _edit_yaml(root / "hw" / "product.yaml", lambda product: product["flow"]["frozen"].pop("evidence_sha256"))
+    _edit_yaml(
+        root / "design" / "product.yaml", lambda product: product["flow"]["frozen"].pop("evidence_sha256")
+    )
     _append_late_plan(root)
     assert _anchor_findings(root) == []
+
+
+def test_a_link_loop_the_ledger_cites_cannot_be_resolved_and_assess_does_not_crash(lamp_arm: Path) -> None:
+    """Python 3.12 raises RuntimeError resolving a link loop: the path judge refuses the citation as one that
+    cannot be resolved, and the assessment forms no digest over it."""
+    write_case(lamp_arm, built_as=3)
+    docs = lamp_arm / "design" / "docs"
+    (docs / "loop-a.txt").symlink_to("loop-b.txt")
+    (docs / "loop-b.txt").symlink_to("loop-a.txt")
+    cited = "design/docs/loop-a.txt"
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    _edit_yaml(
+        ledger, lambda data: data["entries"][0]["artifacts"].append({"path": cited, "sha256": "0" * 64})
+    )
+    judge = PathJudge(lamp_arm, GitView(not_worktree=True))
+    assert judge.judge(PathQuery(cited, True)) == Verdict(cited, "cannot be resolved")
+    assert _acceptance(lamp_arm)["status"] == "refused"

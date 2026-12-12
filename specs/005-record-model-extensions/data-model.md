@@ -62,6 +62,7 @@ fixture with a thickness in `N` records both verdicts: one `record.unit_dimensio
 | --- | --- |
 | `to_canonical(q)` | `value \* factor + offset`, or both ends of an interval, in order; the stored quantity is unchanged |
 | conversion is not finite (overflow) | UNKNOWN with `record.unit_overflow`; no exception |
+| a reversed interval (lower > upper) | UNKNOWN with `intent.schema`, naming the field; no exception |
 | two values | `less`, `equal` or `greater`; equal when they differ by at most `1e-12 + 1e-12 \* max(abs(a), abs(b))` in the canonical unit |
 | an interval and a quantity that share no value | `less` or `greater` |
 | touching or overlapping intervals, or a value inside an interval | `overlap`, which no check reads as a pass alone |
@@ -131,13 +132,16 @@ to, when its named artifact:
 
 - is missing: `part.step_missing`;
 - differs from `step.sha256`: `part.step_changed`;
-- is a symlink or not a regular file: `record.path_refused` (FR-080), and the file isn't read.
+- resolves outside the record: `record.path_refused` (FR-080);
+- is not a regular file: `part.step_missing`, as it is not there to read.
+
+History: until bhn-uoc5 a symlink or a file that isn't regular gave `record.path_refused` and the file wasn't read.
 
 So a part with an envelope, a source and a changed STEP artifact reads as `F3-envelope`, with the envelope warning
 and `part.step_changed`, and doesn't count as a pass. A part counts as a pass only when its basis is cleared and it
 has no error finding. A consumer reads the findings with the basis. `fidelity.check` settles the STEP first, and opens
-`model.py` only when no STEP counts. So a counting STEP gives no finding, even beside a `model.py` that is a symlink
-or not a regular file. The basis qualifies an F3 reading. It isn't a new value of the stage
+`model.py` only when no STEP counts. So a counting STEP gives no finding, even beside a `model.py` that is not a
+regular file. The basis qualifies an F3 reading. It isn't a new value of the stage
 fidelity domain `F0` to `F3` (FR-017).
 
 ### Supplier calibration
@@ -340,34 +344,44 @@ The check's findings are listed in research R12.
 
 ### Record transaction
 
-A store-level unit of several file writes (FR-006, FR-080, FR-081). It is a function of the store, not a wire shape.
+A store-level unit of several file writes (FR-006, FR-080, FR-081). It is a function of the store, not a wire
+shape. Spec 001's `flow/.lock` and the separate writer lock `.benchhand/record-txn/lock` of the earlier design are
+superseded by ADR-0026 and 005 FR-081: the whole transaction runs under the project lock (003 FR-069).
 
 | Step | Rule |
 | --- | --- |
-| lock | take the writer lock `.benchhand/record-txn/lock`; a held lock refuses with `record.busy` |
+| lock | take the project lock; a second writer waits up to its bound, then is refused with `record.busy` (003's `storage.busy`) |
 | allocate | a new decision id is chosen under the lock, the next free `DR-###` |
-| resolve | each target resolves under the record root with no symlink component and is a regular file or absent, else `record.path_refused` and nothing is written |
-| journal | write each target's earlier bytes, or its absence, to `.benchhand/record-txn/journal/` and flush it; then bump the generation |
-| write | replace each target whole, through a temporary file and a rename in its folder |
-| commit | bump the generation, delete the journal, then release the lock |
-| fail | restore every earlier byte, remove every created file, delete the journal |
+| resolve | each target resolves under the record root, once, when it is staged, and is a regular file or absent, else `record.path_refused` and nothing is written. A target that resolves into `.benchhand/`, the lock included, or to the same file as another target, is refused the same way. The resolved file is the one journalled, written and restored. Transaction state under `.benchhand/` is read as found; a link placed there is not guarded against (accepted) |
+| journal | write the journal, format `benchhand.record-txn.journal/2`, atomically to `.benchhand/record-txn/journal`: for each target its earlier bytes (or absent) and length, and the sha256 of its after-state (or absent) |
+| write | replace each target whole, through a temporary file and a rename in its folder, or unlink it |
+| commit | bump the generation, rename the journal away and sync its folder, then release the lock. Success is reported only after the sync |
+| fail | before the commit rename: restore every earlier byte, remove every created file, bump the generation, then retire the journal the same way |
 
-The next store open that finds a journal restores the earlier bytes and reports `record.transaction_recovered`
-(info). When it can't, it refuses writes with `record.transaction_unrecoverable`, naming the journal. A read through
-the store that finds a journal while the lock is held reports `record.transaction_open` and reports no validity.
-`.benchhand/record-txn/` is recovery state, never a cache (plan M17).
+The generation is bumped on every journal retirement, after the last write or restore and before the rename. A
+transaction syncs only `.benchhand/record-txn/`, each target's own folder and the parent of each folder it creates.
+A crash and a power loss together, after a killed writer created a folder and before it synced that folder's
+parent, can lose the folder; nothing else is deleted then, so that is an accepted gap (ADR-0026). The next
+transaction or store open that finds a `/2` journal checks every target first: each must hold its earlier bytes or its
+after-state, absent counting as a state. When one holds neither, it leaves everything untouched and refuses writes with
+`record.recovery_conflict`, naming the paths. It checks each target again just before it restores it. An edit saved in the instant between that check and the replace can still be overwritten; recovery runs once at open, in milliseconds, so that is an accepted gap. Otherwise it restores the earlier bytes, bumps the generation and retires
+the journal, and reports `record.transaction_recovered` (info). A journal of the previous release, in format
+`benchhand.record-txn.journal/1`, records no after-state: it is restored as before, without the conflict check and
+without refusing it, for that one upgrade only (FR-081, ADR-0026 cut 15). A journal that doesn't parse, or an earlier copy whose
+length differs, gives `record.transaction_unrecoverable`, naming the journal. A read through the store that finds a
+journal reports `record.transaction_open` and reports no validity. `.benchhand/record-txn/` is recovery state, never a
+cache (plan M17).
 
 **Consistent reads** (FR-081). The generation is a counter in `.benchhand/record-txn/generation`, which only a writer
-under the lock changes, once when its journal is written and once at commit. A multi-file read notes the generation
-and whether a journal exists before its first file, and compares them after its last. A change means a
-transaction started or committed during the read: the reader reads once more, and a second change gives
-`record.read_inconsistent` (error) and no validity. A reader needs no write access and takes no lock.
+under the lock changes, on every journal retirement. A multi-file read checks for an open journal and then samples the
+generation before its first file, and does the same in that order after its last. An open journal at the close, or a
+changed generation, means a transaction was open or retired during the read: the reader reads once more, and a second
+change gives `record.read_inconsistent` (error) and no validity. A reader needs no write access and takes no lock.
 
-**One handle per file** (FR-080). The store and the artifact reader open each target once, walking from the record
-root one component at a time with no link followed, and with a non-blocking open. They check that it is a regular
-file through that handle and read, hash or write through it. A folder, FIFO or device is refused with
-`record.path_refused` before any read. A component swapped for a link after the walk doesn't redirect the open
-handle.
+**Regular files only** (FR-080). The store and the artifact reader refuse a target that resolves outside the record
+root, and read only regular files up to the fixed text cap (4 MiB), through the shared containment and bounded
+regular-file read helpers (003 FR-063). A folder, FIFO or device is refused with `record.path_refused` before any
+read, without blocking. The one-component-at-a-time no-follow walk of the earlier design is superseded by ADR-0026.
 
 `save_document_text(root, spec, text)` validates the text against its contract, resolves the target as above, and
 writes it through a temporary file and a rename.
@@ -376,19 +390,28 @@ writes it through a temporary file and a rename.
 
 - **Work bounds** (FR-083): the bytes, depth and alias limits of each file read are the shared reader's, from
   spec 003 (`bhn-fn9s`) or spec 007 (`bhn-zbq2`). Whichever of them and this spec lands first adds them as named
-  constants: 4 MiB per file, nesting depth 64, 100 aliases. `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
+  constants: 4 MiB per file, nesting depth 64, 1,000 alias expansions (FR-083, ADR-0024 amendment). `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
   (2 000) part files. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
 - **Finding count** (FR-083): bounded by the work bounds, with no limit of its own. No check gives two findings of
   one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
   `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
-- **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
-  rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
-  `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.
+- **Journal size** (FR-081): a transaction's journal has one fixed cap, `MAX_JOURNAL_BYTES` (64 MiB), the size a
+  recovery reads. A save whose serialized journal would pass it is refused with `record.transaction_too_large`
+  before the journal is written or any target touched, and a staged file past the 4 MiB text cap with
+  `record.too_large`, so a recovery can always read the journal and recognise each after-state.
+  `record.max_journal_entries` and `record.max_journal_bytes` stay retired (ADR-0024 amendment): no `settings.*`
+  finding applies. Recovery refuses only as FR-081 says: `record.recovery_conflict`, or
+  `record.transaction_unrecoverable` for a journal past the cap, one that doesn't parse, or an earlier copy whose
+  length differs.
+- **Safe text** (FR-082): a finding names a field by its location (a JSON Pointer), with a code and safe labels (a PN, an
+  id). It may quote a rejected scalar value, cut to the quote bound, and never quotes a whole object or array or the value of a URL field. There is
+  no credential-name exception and no `record.url_credentials` warning (FR-082, ADR-0026). The URL fields this spec
+  adds refuse userinfo by pattern (`Common.public_url`, `HttpsUrl`).
 - **No free text in the profile input** (FR-082): each answer takes its field's enum, boolean or number
   (`contracts/record/product.tsp:225` to `:300`), and the decision id its `DR-###` pattern. A string where a field
   takes none, such as a pasted credential, is refused as `record.schema` at the answer's pointer. The refusal
-  quotes nothing, and the recording writes nothing.
+  may quote the rejected string, cut to the quote bound, and the recording writes nothing.
 
 ### Calibration selection result
 

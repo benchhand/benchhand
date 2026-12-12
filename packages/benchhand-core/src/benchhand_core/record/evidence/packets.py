@@ -169,7 +169,7 @@ def _outcome(
     if obligation.level.value == PHYSICAL and result == "pass":
         message = (
             f"{bundle}: a producer cannot physically validate {ident}; record the test in "
-            "hw/manufacturing/evidence.yaml"
+            "design/manufacturing/evidence.yaml"
         )
         finding = packet_finding("evidence.physical_claim", "error", bundle, message, obligation.id)
         reading.findings.append(finding)

@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-guideline.schema.json",
-  "title": "benchhand manufacturing guideline set (hw/manufacturing/guidelines/*.yaml)",
+  "title": "benchhand manufacturing guideline set (design/manufacturing/guidelines/*.yaml)",
   "description": "One file of published design-for-manufacturing guidance for a process. A guideline is never a calibration: the grade of a resolved limit is the kind of the source it cites, and a resolved criterion cites a source of kind guideline (id, revision and sha256 of this file), never the inner citations. Scope is declarative selectors, never expressions; which layer a limit sits at follows from how specific its scope is. A machine is reached only through the capability profile's guidelines pin. A guideline may only tighten the limit of a less specific one; a limit that relaxes needs `relaxes` with a reason and a citation. A value a source does not publish is left out, never defaulted. Layer height, shrinkage and Z strength are not guideline limits: they are a capability parameter and material-profile properties",
-  "x-version": "1.0.0",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -239,6 +239,7 @@
           "$ref": "#/$defs/names"
         },
         "nozzle_diameter": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/quantity"
@@ -291,6 +292,7 @@
           "exclusiveMinimum": 0
         },
         "floor": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/quantity"
@@ -358,6 +360,10 @@
         },
         "quantity": {
           "description": "the limit as a value (>=, <=) or an interval (between), in one unit",
+          "x-dimension": [
+            "length",
+            "plane_angle"
+          ],
           "$ref": "common.schema.json#/$defs/quantity"
         },
         "relative": {
@@ -368,6 +374,7 @@
           "type": "array",
           "minItems": 1,
           "items": {
+            "x-dimension": "length",
             "allOf": [
               {
                 "$ref": "common.schema.json#/$defs/quantity"

@@ -22,12 +22,12 @@ from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.rules.retention import CHECK
 from benchhand_core.record.validate import validate
 
-INTERFACES = "hw/interfaces.yaml"
+INTERFACES = "design/interfaces.yaml"
 AXIAL = "interfaces.axial_retainer"
 
 
 def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:
-    file = root / "hw" / path
+    file = root / "design" / path
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(document)
     file.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -149,11 +149,11 @@ def test_torque_and_retainer_decisions_exist(lamp_arm: Path) -> None:
         for item in blocking(validate(lamp_arm))
         if item.code == "decision.reference"
     }
-    torque = ("hw/assembly.yaml", "/joints/3/torque_path/decision", "DR-099")
+    torque = ("design/assembly.yaml", "/joints/3/torque_path/decision", "DR-099")
     retainer = (INTERFACES, "/interfaces/0/limits/press_fit/axial_retainer/decision", "DR-098")
     assert found == {
-        torque: "DR-099 has no readable record hw/decisions/DR-099-<slug>.md",
-        retainer: "DR-098 has no readable record hw/decisions/DR-098-<slug>.md",
+        torque: "DR-099 has no readable record design/decisions/DR-099-<slug>.md",
+        retainer: "DR-098 has no readable record design/decisions/DR-098-<slug>.md",
     }
 
 
@@ -180,11 +180,11 @@ def test_a_malformed_fit_is_the_readers_schema_finding_and_the_rule_stays_silent
 
 def test_an_unreadable_product_names_the_retainer_check_as_skipped(lamp_arm: Path) -> None:
     fit(lamp_arm, 1, "locating_fit", axial_retainer=None)
-    (lamp_arm / "hw/product.yaml").write_text("flow: [\n", encoding="utf-8")
+    (lamp_arm / "design/product.yaml").write_text("flow: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert [item for item in findings if item.code.startswith(AXIAL)] == []
     skipped = [item for item in findings if item.code == "record.check_skipped"]
-    assert [(item.path, item.severity) for item in skipped] == [("hw/product.yaml", Severity.info)]
+    assert [(item.path, item.severity) for item in skipped] == [("design/product.yaml", Severity.info)]
     assert "axial-retainer check" in skipped[0].message
 
 
@@ -193,21 +193,21 @@ def test_an_unreadable_assembly_still_checks_retainers_and_names_the_part_check_
 ) -> None:
     stage(lamp_arm, "parts")
     fit(lamp_arm, 2, "locating_fit", axial_retainer=None)
-    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    (lamp_arm / "design/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     retainers = [(item.code, item.pointer) for item in findings if item.code.startswith(AXIAL)]
     assert retainers == [(f"{AXIAL}_missing", "/interfaces/2/limits/locating_fit")]
     skipped = [
         item for item in findings if item.code == "record.check_skipped" and item.message.startswith(CHECK)
     ]
-    assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
+    assert [(item.path, item.severity) for item in skipped] == [("design/assembly.yaml", Severity.info)]
 
 
 def test_an_unreadable_assembly_with_only_a_self_retaining_fit_names_no_skip(lamp_arm: Path) -> None:
     stage(lamp_arm, "parts")
     fit(lamp_arm, 1, "locating_fit", axial_retainer={"type": "shoulder"})
     fit(lamp_arm, 2, "locating_fit", axial_retainer={"type": "press_fit", "parts": ["LMP-0011"]})
-    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    (lamp_arm / "design/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     retainers = [(item.code, item.pointer) for item in findings if item.code.startswith(AXIAL)]
     assert retainers == [(f"{AXIAL}_self", "/interfaces/2/limits/locating_fit/axial_retainer")]

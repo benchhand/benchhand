@@ -57,7 +57,7 @@ Each product variant or size class is its own project. Assembly configurations e
    - the confidence in the evidence.
 5. Run the selection assessment on the recorded alternatives. It only reports. Record its input digest as the selection assessment digest. Assess again when the inputs of the digest change.
 6. Recommend a primary route, and a prototype, an end-use and a fallback route where they are useful. State the limits of the evidence, the conditional alternatives and what would change the recommendation. A prototype route may differ from the end-use route. Say what the prototype can establish and what it cannot.
-7. Present the comparison to the user. If the gate asks you to check with the user, ask for approval, wait at the intent gate, and record the confirmation and the approval decision only after the user explicitly approves. If the gate does not ask, record the confirmation and the selection decision yourself, and give your reason in chat. If the inputs of the digest change after that, assess and confirm again.
+7. Present the comparison to the user. If the gate asks you to check with the user, ask the user to choose a route and approve it, and wait at the intent gate. Only after the user explicitly approves, record the selection decision for the route the user chose. Then call `flow.transition` with the approval; it records the gate decision itself. If the gate does not ask, record the selection decision, then make the transition yourself, which records your own gate decision, and give your reason in chat. If the inputs of the digest change after that, assess and confirm again.
 
 A candidate joins an architecture, the material of each part, ordered operations, capability, finishing, inspection and maintenance. Judge each physical part and each pair of contacting parts. A product may mix purchased hardware with polymer, metal, sheet or additive routes. Consider credible local and outsourced options. Do not choose the material and the process on their own, apart from the design and the interfaces.
 
@@ -75,7 +75,7 @@ Equipment profiles describe the supplied equipment, stock, operators, tools and 
 
 The intent gate is a single human gate. Present the comparison, the recommendation, the evidence gaps and the open questions.
 
-If the gate asks you to check with the user, ask the user. Only the user's explicit approval passes the gate. Record the approval as a decision with the user's own words, and then move on. If the gate does not ask, record the selection decision yourself and give your reason in chat. Then move on.
+If the gate asks you to check with the user, ask the user. Only the user's explicit approval passes the gate. Pass it to `flow.transition` in the user's own words; the transition records the gate decision. If the gate does not ask, make the transition yourself, which records your own gate decision, and give your reason in chat. Then move on.
 
 When the gate asks and you cannot ask, or the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval. Never infer approval from silence, a preview, an agent verdict or a release artifact.
 
@@ -92,3 +92,12 @@ approval:
   by: the user
   quote: Yes, go with the aluminium links and the printed base.
 ```
+
+## Tools
+
+- `record.read`
+- `record.add_requirement`
+- `selection.assess`
+- `record.write_decision`
+- `flow.gate_packet`
+- `flow.transition`

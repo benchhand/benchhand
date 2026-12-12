@@ -16,6 +16,11 @@ direction: right
   label: "bundle-manifest"
   link: "./record/bundle-manifest/01-bundle-manifest.svg"
 }
+"record/change-impact": {
+  class: overview_document
+  label: "change-impact"
+  link: "./record/change-impact/01-change-impact.svg"
+}
 "record/decision": {
   class: overview_document
   label: "decision"
@@ -86,6 +91,11 @@ direction: right
   label: "product"
   link: "./record/product/01-product.svg"
 }
+"record/recheck-stamp": {
+  class: overview_document
+  label: "recheck-stamp"
+  link: "./record/recheck-stamp/01-recheck-stamp.svg"
+}
 "record/requirements": {
   class: overview_document
   label: "requirements"
@@ -95,6 +105,11 @@ direction: right
   class: overview_document
   label: "seal-intent"
   link: "./record/seal-intent/01-seal-intent.svg"
+}
+"record/selection-assessment": {
+  class: overview_document
+  label: "selection-assessment"
+  link: "./record/selection-assessment/01-selection-assessment.svg"
 }
 "record/service-scope": {
   class: overview_document
@@ -129,9 +144,11 @@ direction: right
 
 "record/assembly" -> "record/common": "42 refs" { class: reference }
 "record/bom-row" -> "record/common": "2 refs" { class: reference }
-"record/bundle-manifest" -> "record/common": "8 refs" { class: reference }
+"record/bundle-manifest" -> "record/common": "7 refs" { class: reference }
+"record/change-impact" -> "record/common": "10 refs" { class: reference }
+"record/change-impact" -> "record/manufacturing-evidence": "3 refs" { class: reference }
 "record/decision" -> "record/bundle-manifest": "1 ref" { class: reference }
-"record/decision" -> "record/common": "22 refs" { class: reference }
+"record/decision" -> "record/common": "31 refs" { class: reference }
 "record/drawing" -> "record/assembly": "3 refs" { class: reference }
 "record/drawing" -> "record/common": "20 refs" { class: reference }
 "record/evidence-assessment" -> "record/common": "13 refs" { class: reference }
@@ -147,19 +164,21 @@ direction: right
 "record/manufacturing-guideline" -> "record/common": "13 refs" { class: reference }
 "record/manufacturing-guideline" -> "record/manufacturing-capabilities": "18 refs" { class: reference }
 "record/manufacturing-materials" -> "record/common": "26 refs" { class: reference }
-"record/manufacturing-selection" -> "record/common": "56 refs" { class: reference }
+"record/manufacturing-selection" -> "record/common": "58 refs" { class: reference }
 "record/manufacturing-selection" -> "record/part": "2 refs" { class: reference }
-"record/part" -> "record/common": "133 refs" { class: reference }
+"record/part" -> "record/common": "134 refs" { class: reference }
 "record/part" -> "record/drawing": "2 refs" { class: reference }
 "record/policy" -> "record/common": "3 refs" { class: reference }
 "record/product" -> "record/bundle-manifest": "1 ref" { class: reference }
-"record/product" -> "record/common": "71 refs" { class: reference }
+"record/product" -> "record/common": "75 refs" { class: reference }
 "record/product" -> "record/decision": "1 ref" { class: reference }
 "record/product" -> "record/drawing": "1 ref" { class: reference }
+"record/recheck-stamp" -> "record/common": "11 refs" { class: reference }
 "record/requirements" -> "record/assembly": "2 refs" { class: reference }
 "record/requirements" -> "record/common": "29 refs" { class: reference }
 "record/seal-intent" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/seal-intent" -> "record/common": "4 refs" { class: reference }
+"record/selection-assessment" -> "record/common": "22 refs" { class: reference }
 "record/service-scope" -> "record/common": "2 refs" { class: reference }
 "record/staged-build" -> "record/bundle-manifest": "2 refs" { class: reference }
 "record/staged-build" -> "record/common": "2 refs" { class: reference }

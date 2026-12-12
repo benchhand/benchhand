@@ -16,9 +16,9 @@
           "findings": [],
           "next_actions": [
             {
-              "tool": "flow.record_provisional",
+              "tool": "flow.transition",
               "arguments": {
-                "gate": "layout_freeze",
+                "to": "parts",
                 "version": "v3"
               },
               "reason": "v3 passed every fast check",
@@ -27,7 +27,7 @@
           ],
           "artifacts": [
             {
-              "path": "/home/user/lamp/hw/checks/v3/static/result.json",
+              "path": "/home/user/lamp/.benchhand/sealed/checks/v3/static/result.json",
               "mediaType": "application/json",
               "role": "check-result",
               "bytes": 2048,
@@ -71,13 +71,15 @@
           "job": {
             "jobId": "3f9c1a7b02de",
             "kind": "collision/sweep",
+            "idempotencyKey": null,
+            "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
             "status": "running",
             "progress": {
               "fraction": 0.4,
               "message": "pair 12 of 30"
             },
             "resultPath": null,
-            "logPath": "/home/user/lamp/.benchhand/runs/3f9c1a7b02de.log",
+            "logPath": "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
             "exitCode": null,
             "error": null,
             "createdAt": "2026-11-25T05:08:13Z",
@@ -93,7 +95,7 @@
             {
               "code": "record.version_unsupported",
               "severity": "error",
-              "path": "hw/product.yaml",
+              "path": "design/product.yaml",
               "pointer": "/record_version",
               "message": "record_version 2 is not supported; this release reads record_version 3",
               "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -124,9 +126,9 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.record_provisional",
+                "tool": "flow.transition",
                 "arguments": {
-                  "gate": "layout_freeze",
+                  "to": "parts",
                   "version": "v3"
                 },
                 "reason": "v3 passed every fast check",
@@ -135,7 +137,7 @@
             ],
             "artifacts": [
               {
-                "path": "/home/user/lamp/hw/checks/v3/static/result.json",
+                "path": "/home/user/lamp/.benchhand/sealed/checks/v3/static/result.json",
                 "mediaType": "application/json",
                 "role": "check-result",
                 "bytes": 2048,
@@ -160,9 +162,9 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.record_provisional",
+                "tool": "flow.transition",
                 "arguments": {
-                  "gate": "layout_freeze",
+                  "to": "parts",
                   "version": "v3"
                 },
                 "reason": "v3 passed every fast check",
@@ -171,7 +173,7 @@
             ],
             "artifacts": [
               {
-                "path": "/home/user/lamp/hw/checks/v3/static/result.json",
+                "path": "/home/user/lamp/.benchhand/sealed/checks/v3/static/result.json",
                 "mediaType": "application/json",
                 "role": "check-result",
                 "bytes": 2048,
@@ -197,9 +199,9 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.record_provisional",
+                "tool": "flow.transition",
                 "arguments": {
-                  "gate": "layout_freeze",
+                  "to": "parts",
                   "version": "v3"
                 },
                 "reason": "v3 passed every fast check",
@@ -208,7 +210,7 @@
             ],
             "artifacts": [
               {
-                "path": "/home/user/lamp/hw/checks/v3/static/result.json",
+                "path": "/home/user/lamp/.benchhand/sealed/checks/v3/static/result.json",
                 "mediaType": "application/json",
                 "role": "check-result",
                 "bytes": 2048,
@@ -307,13 +309,15 @@
             "job": {
               "jobId": "3f9c1a7b02de",
               "kind": "collision/sweep",
+              "idempotencyKey": null,
+              "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
               "status": "running",
               "progress": {
                 "fraction": 0.4,
                 "message": "pair 12 of 30"
               },
               "resultPath": null,
-              "logPath": "/home/user/lamp/.benchhand/runs/3f9c1a7b02de.log",
+              "logPath": "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
               "exitCode": null,
               "error": null,
               "createdAt": "2026-11-25T05:08:13Z",
@@ -344,13 +348,15 @@
             "job": {
               "jobId": "3f9c1a7b02de",
               "kind": "collision/sweep",
+              "idempotencyKey": null,
+              "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
               "status": "running",
               "progress": {
                 "fraction": 0.4,
                 "message": "pair 12 of 30"
               },
               "resultPath": null,
-              "logPath": "/home/user/lamp/.benchhand/runs/3f9c1a7b02de.log",
+              "logPath": "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
               "exitCode": null,
               "error": null,
               "createdAt": "2026-11-25T05:08:13Z",
@@ -382,13 +388,15 @@
             "job": {
               "jobId": "3f9c1a7b02de",
               "kind": "collision/sweep",
+              "idempotencyKey": null,
+              "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
               "status": "running",
               "progress": {
                 "fraction": 0.4,
                 "message": "pair 12 of 30"
               },
               "resultPath": null,
-              "logPath": "/home/user/lamp/.benchhand/runs/3f9c1a7b02de.log",
+              "logPath": "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
               "exitCode": null,
               "error": null,
               "createdAt": "2026-11-25T05:08:13Z",
@@ -408,7 +416,7 @@
               {
                 "code": "record.version_unsupported",
                 "severity": "error",
-                "path": "hw/product.yaml",
+                "path": "design/product.yaml",
                 "pointer": "/record_version",
                 "message": "record_version 2 is not supported; this release reads record_version 3",
                 "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -435,7 +443,7 @@
               {
                 "code": "record.version_unsupported",
                 "severity": "error",
-                "path": "hw/product.yaml",
+                "path": "design/product.yaml",
                 "pointer": "/record_version",
                 "message": "record_version 2 is not supported; this release reads record_version 3",
                 "action": "Use the benchhand release that wrote this record; nothing was changed."
@@ -463,7 +471,7 @@
               {
                 "code": "record.version_unsupported",
                 "severity": "error",
-                "path": "hw/product.yaml",
+                "path": "design/product.yaml",
                 "pointer": "/record_version",
                 "message": "record_version 2 is not supported; this release reads record_version 3",
                 "action": "Use the benchhand release that wrote this record; nothing was changed."

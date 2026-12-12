@@ -1,0 +1,1618 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 010
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S010-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A tool call reaches a provider and gets an honest result
+  bound_sha256: 73f4bf5da87d1998d4e88207b318e1b8d250fa73fc7344df497e296986168729
+
+- id: S010-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider whose manifest declares `kernel/build`
+    when: the host is asked to run that hook
+    then: the host starts the provider, completes `initialize` and
+      `initialized`, sends the request and returns the provider's
+      result.
+  bound_sha256: e26435f929b179481ec337b2a125ed0ad6112ca7212e990459a2f0fd77a344cf
+
+- id: S010-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a reply that lists an artifact
+    when: the file exists under the request's `outDir` with the
+      stated size and digest
+    then: the artifact is accepted. **When** the path, size or digest
+      differs, **Then** the call fails with `provider-output-invalid`.
+  bound_sha256: e1edb9814553c82f00e64a28cd98a6f939c7a14cf19b1c8302c58a2c6052a545
+
+- id: S010-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: no provider that declares a hook
+    when: the hook is asked for
+    then: the result is UNKNOWN coverage with a reason that names
+      the missing hook.
+  bound_sha256: 830fdadac5eb342f5d3017e56f953fe8dfa5f2c7bbe7f807aa84bdf92cc24645
+
+- id: S010-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider's `initialize` reply that declares a hook
+      its manifest doesn't list
+    when: it loads
+    then: the provider isn't used and the diagnostic is `provider-declaration-mismatch`.
+  bound_sha256: 8cf4b91dba89bb60de27f42aafe7d60b9a8c85b732331f425f18c02291189dc5
+
+- id: S010-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a reply that doesn't match the contract
+    when: the host reads it
+    then: the call fails with a typed error that carries the schema
+      path, and no value is coerced.
+  bound_sha256: 776eec5800f96b502b827519333a6440fed22e9ad16a413d5634db45f188e3eb
+
+- id: S010-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A provider that misbehaves can't hang or corrupt the
+      server
+  bound_sha256: 716df5db35d0ddab5174a91bec9f5ed3d8e4b746d1f2d56d408d8dd5ffc160b1
+
+- id: S010-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider that writes bytes outside a frame to standard
+      output
+    when: the host reads them
+    then: the host kills the provider's process group and fails
+      every pending request with `provider-protocol-violation`.
+  bound_sha256: 4d97e0bb9f65e1be6e3b666022616c67cfc342509ca24c0598087881de56fc43
+
+- id: S010-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a hook that runs past its deadline
+    when: the deadline passes
+    then: the host sends `$/cancelRequest`, waits the cancel grace
+      period, kills the process group and fails the request with
+      `provider-timeout`.
+  bound_sha256: 4b5368198dc7c9970c9ea69ec617dfe44782329ae759ecc8eca41abcf44b738a
+
+- id: S010-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider that exits during a request
+    when: the host sees it exit
+    then: the request fails with `provider-exited`, and the diagnostic
+      shows the last 4 KiB of the provider's standard error.
+  bound_sha256: 22c601d88e06c53be0717ae0b4f898ba86a19b4f1fd7920e20682b2d3a3bd3ae
+
+- id: S010-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider that never answers `initialize`
+    when: 60 s pass
+    then: the host kills it and reports `provider-timeout`.
+  bound_sha256: 4996ff548498c67a5e247bae7d23f14cd3cad0469c4c484a0c94c5e4f08117c6
+
+- id: S010-US2-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider that hangs, doesn't read its input and has
+      started a child process
+    when: the server process is killed outright
+    then: the provider and its child have both ended 10 s later.
+  bound_sha256: d20f29e666cf6f1b90cf3c26b7f7b72b0c5f72c63386c301617c0e189d2fd29b
+
+- id: S010-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A provider author proves a provider with the conformance
+      kit
+  bound_sha256: 080faf6b11ef5200153757d1260ad03573a3cd894e1e873930044b4433ac8abf
+
+- id: S010-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the reference provider
+    when: the kit runs
+    then: every case passes or doesn't apply, and the exit status
+      is 0.
+  bound_sha256: 0e8f40a01a8dca69c7e6a598a85003ee401a095cb5c03a5a3865d7a0e2ffbf25
+
+- id: S010-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider that answers a request before `initialize`
+      with anything but `not-initialized`
+    when: the kit runs
+    then: that case fails and the exit status is 1.
+  bound_sha256: 8a068957621baafea5fd9aafe1caab7a796c65dd5b5aa2df7c6da7cf99eecd12
+
+- id: S010-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a kit run with no manifest or no hook inputs
+    when: a case needs them
+    then: the case is reported incomplete and the exit status is
+      2.
+  bound_sha256: df7fcc84cbb04d6127e112e161001bcd1b75902e4dc006e6f69520f2001eb6d0
+
+- id: S010-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider written without the runtime package
+    when: the kit runs against its command
+    then: it is judged by the same cases.
+  bound_sha256: dad8c8be27b8df04818cc6e7ffca96cde50d3cc6bd74b874fa28b971115639b5
+
+- id: S010-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a change to the schema's examples
+    when: the kit is rebuilt
+    then: its valid and invalid messages follow the change, and
+      nobody edits them by hand.
+  bound_sha256: 300298b2d269039419cdc9bd755fc47d4e8b730bfcbb1e50c736d9ccbe0afb33
+
+- id: S010-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Each provider runs in its own environment, built once
+      and shared
+  bound_sha256: a9071f4c17d600b5d9566087f80266a4166dffc58202e8231126b559634a27d1
+
+- id: S010-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: two providers whose dependency sets differ
+    when: both run in one session
+    then: each runs in its own environment and process, and each
+      reports the versions it pinned.
+  bound_sha256: 69085993771ce9a352b3292e3cd3896aaebec1e227c169ca0de6a6c6b435a8e1
+
+- id: S010-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: two providers whose resolved dependency sets are equal
+    when: their environments are prepared
+    then: one environment is built and both use it.
+  bound_sha256: 1fc187927937c0cdc1d24efdc5cb3fab204cbff689cea1122e604c8496300298
+
+- id: S010-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a cold start with several missing environments
+    when: the host warms them
+    then: the builds run in parallel, the server's own start doesn't
+      wait for them, and each build's progress can be read.
+  bound_sha256: 41e4fa5dd62af5c4447797a2e53f28149d5283cca4ad25b529a522cceac5a44f
+
+- id: S010-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an environment whose build fails
+    when: one of its hooks is asked for
+    then: the result is UNKNOWN coverage, the diagnostic is `provider-environment-failed`
+      with the build output, and the other providers still work.
+  bound_sha256: 94ce3ea760eaf6989f9be045a2cebc85d34f89f72fbbc8c390588da1c6138d8b
+
+- id: S010-US4-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a deleted environment
+    when: its provider is next needed
+    then: the environment is rebuilt, and the results are the same
+      as before.
+  bound_sha256: 8f415eef9fc374bb388dbbd8635ecdd5776ecfc6aef628aa44e319541d883808
+
+- id: S010-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A resident provider stays warm for the session
+  bound_sha256: cee59da4285b91d70b1a26c60cc124660dfccffeb00e48ea9c864c384df552da
+
+- id: S010-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a resident provider
+    when: five requests run in a session
+    then: the provider process starts once.
+  bound_sha256: c99b07ba1e784ca9cc1d6ff3c63a1d013a630b205c653986a0c229d3fc73ed3e
+
+- id: S010-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a resident provider that crashes once
+    when: its next request arrives
+    then: the host restarts it and the request runs.
+  bound_sha256: db41e9cd5f99e71179c4f15255aef99d17dfb77223d379446ee4d2af77a3aaa0
+
+- id: S010-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a resident provider that crashes a second time in the
+      session
+    when: its hooks are asked for
+    then: they report UNKNOWN coverage with a reason that says the
+      provider is unavailable.
+  bound_sha256: a3d6d089309146953d7955b9fa869764b64d21557c98991e5c9cbca08f833a13
+
+- id: S010-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider process
+    when: it serves several requests
+    then: its code digest is computed once and appears in its `initialize`
+      reply.
+  bound_sha256: c4bf78ef684203f62083b62ff2e6c573f0a7f198096ad9389083a0dd1fce0036
+
+- id: S010-US5-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a non-resident provider
+    when: its work ends
+    then: the host shuts it down through `shutdown` and `exit`.
+  bound_sha256: ee97d975f5a509feaf200444521bb5ec7e2cc4382168e19ba4ef8e1e4c505dff
+
+- id: S010-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A long provider call runs as a job
+  bound_sha256: 76c995356189e6a1f963a5736457f5147e77b77e96f661c1b14c505495b17010
+
+- id: S010-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a tool whose descriptor allows a job (spec 011)
+    when: it runs a hook whose work can run past about 30 s
+    then: it returns a job handle. The request keeps running on
+      the host's connection to the provider.
+  bound_sha256: 11849dc4131061cae3511036c0e054f63d40e21e044d3f711ce32f91b8201005
+
+- id: S010-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a running provider-backed job
+    when: the provider sends `$/progress` with a fraction
+    then: the job's status shows that fraction and message.
+  bound_sha256: 2822c3ec9802b32c6f52e52082cb709dceff09320450d5d1a81dde9daaf55466
+
+- id: S010-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a running provider-backed job
+    when: the job is cancelled
+    then: the host sends `$/cancelRequest`, and the job ends `cancelled`
+      once the provider stops or the grace period ends.
+  bound_sha256: 36fced9ed95b01465af17881d3c5c030d6cfc5115f03a0c3791156398cb6074c
+
+- id: S010-US6-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: the client that started the job disconnects
+    when: the server still runs
+    then: the provider request keeps running.
+  bound_sha256: eba3f2de74a5dac36bd2ff63bc3219610524d62b949722f34ab9f15822f318cd
+
+- id: S010-US6-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a resident provider that serves a provider-backed job
+    when: the job ends
+    then: the provider stays up for the session, and no process
+      was started for the job.
+  bound_sha256: a1b715455daeb0855e14328bd10dda09cd2c2cde42fa9f71630d17083fdae063
+
+- id: S010-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A third-party provider is found and checked without
+      starting it
+  bound_sha256: 9bea7d8839b3a961e7b1bb6ac60325333668f051bb567991c629d22331ff9b21
+
+- id: S010-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider listed in `benchhand.toml`
+    when: the host loads its providers
+    then: that provider is available beside the built-in ones.
+  bound_sha256: 3a4dd6ae428fdaee2f83dd0d3efa830ed30efb4aa10f89e229c9b53052c067f4
+
+- id: S010-US7-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an invalid manifest
+    when: it is read
+    then: the provider isn't used, and the finding names the manifest
+      and the schema path that failed.
+  bound_sha256: 4d5baabcbacc1fcdb6e8799fa33ddb0fdbb57e9889ade7ddd4f11ad8633f2db5
+
+- id: S010-US7-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: any set of providers
+    when: the manifests are inspected
+    then: no provider process is started.
+  bound_sha256: f8ee380430ca97d38882f39d385bdc89df4a8240b3f446c883c868cce712a3b1
+
+- id: S010-US7-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: two providers with the same name
+    when: they are loaded
+    then: only one is used, and a finding names both sources.
+  bound_sha256: 60e7dd04ab6bd55e18b749fd4bb5dafbe1bf4d21d2e34928ce57c3fa4fb08072
+
+- id: S010-US8
+  kind: journey
+  surface: cli
+  expected:
+    outcome: A provider adds a CLI subcommand
+  bound_sha256: 38eda6c7024873e233493b1dfbd64c4ab5824b2078d0cb66774da2973916d59e
+
+- id: S010-US8-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a manifest that declares a `cli` entry
+    when: the CLI's help is shown
+    then: the entry is listed under the provider's name with its
+      summary.
+  bound_sha256: 49753575df58bf138497bf5e369140a42bacb3638a2802f124eab528a76bd0f8
+
+- id: S010-US8-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: that subcommand
+    when: it runs
+    then: the provider is started in its environment and its `cli/run`
+      hook is called through the protocol.
+  bound_sha256: 666d8974e165d0c7498d24b9f90c44bf553356236054c097a319eabe98b0dacc
+
+- id: S010-US8-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a provider that can't start
+    when: its subcommand runs
+    then: the command exits 2 and prints an `infra.provider.*` finding
+      first, with the end of the provider's log.
+  bound_sha256: a98d166ff7227f65c4d067c685cdd63c5d485ee3e161c07ef8b34f8a8553c5b9
+
+- id: S010-US8-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: any provider subcommand
+    when: it runs
+    then: the design record, the sealed output, the releases and
+      the flow state are byte for byte unchanged.
+  bound_sha256: 03e4a1b565dd31b816f0dacb499f9df1724b049f7e69d27fd57e48942cdd525d
+
+- id: S010-EDGE-1-39d9fe
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider prints a banner to standard output during
+      its imports, before its first frame. That is a framing error.
+      The runtime package offers a way to claim standard output
+      before the imports run.
+  bound_sha256: 39d9fe1d1efc6e52577db55020298cb2ad4353fbebbeafec79bb66d60af04c43
+
+- id: S010-EDGE-2-394e18
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider sends `$/progress` for an id that isn't
+      in flight, or with a fraction lower than the last one. The
+      host drops it and logs it, and the request goes on.
+  bound_sha256: 394e18868d5fffb71b996d67ad7541b5363ca1a8b3f90629e6d3b602cdc3a276
+
+- id: S010-EDGE-3-814321
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider answers a request id that was never sent.
+      The host ignores the answer and logs it.
+  bound_sha256: 814321a530e6a7c7330945479a03a38961d220a08edd5441751b55c31b9eac3a
+
+- id: S010-EDGE-4-9244e7
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider declares `maxInFlight` above 16. The host
+      caps it at 16.
+  bound_sha256: 9244e79a7d629779ae53a0cba25f727906eb1e11474267d773f054e91ed79fb0
+
+- id: S010-EDGE-5-e23624
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The host and the provider share no protocol version.
+      The provider answers `protocol-version-unsupported` with its
+      own range, and the host reports the provider as incompatible
+      and names both ranges.
+  bound_sha256: e236249a5c89961223db578c7a610afb7069993286b2cb19ad815916beaef234
+
+- id: S010-EDGE-6-9e2322
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider requires a feature that the host doesn't
+      offer. The load stops with `required-feature-missing`.
+  bound_sha256: 9e23228939748230797fe8e9e85e123c9e4cc0963fa610d3f5b56c0d5446c0df
+
+- id: S010-EDGE-7-8f71ed
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider writes a file outside its `outDir`, or a
+      file in `outDir` that its reply doesn't list. The host doesn't
+      accept it.
+  bound_sha256: 8f71eddbb6dde8bd757d1cf4bad0293f7bc108a016f8032d27f154fe3397592c
+
+- id: S010-EDGE-8-83fe42
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A resident provider is busy at its `maxInFlight` when
+      a new request arrives. The request waits for a slot, and the
+      wait counts against its deadline. When the provider's queue
+      is full, the request fails at once with `provider-busy` (FR-075).
+  bound_sha256: 83fe422467aad21153834d86fc084ae216c249684f9b506125beefb4ae99b761
+
+- id: S010-EDGE-9-b409f4
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An environment build is still running when a request
+      for that provider arrives. The request waits for the build,
+      within the build's own bound (FR-075).
+  bound_sha256: b409f401b0680f77f03972ed9d6ac6f27c252912a7257cdafed40b94ca3ca946
+
+- id: S010-EDGE-10-2f5db2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Two servers on the same machine need the same environment
+      at the same time. It is built once, and the second server
+      waits for that build.
+  bound_sha256: 2f5db22c70239bfdbd3c55ba8dac328982209006322075f166637a2f8871ab2b
+
+- id: S010-EDGE-11-8b2322
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The server is killed while an environment build runs.
+      The next start finds the partial environment and builds it
+      again.
+  bound_sha256: 8b2322dd94fd1a0d14b77d2ba7737007ace441fd309a0895255a4272e797d792
+
+- id: S010-EDGE-12-0a853d
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A FreeCAD provider runs where no supported FreeCAD
+      is installed. Its hooks answer `external-missing` with the
+      fix that the FreeCAD runtime gives (item 28).
+  bound_sha256: 0a853db75cfa020384a4c8d1db3a4ff97a7b114583934a4b1b35b28429d9d099
+
+- id: S010-EDGE-13-8edc5a
+  kind: simple
+  surface: cli
+  expected:
+    outcome: A `system` provider's command isn't on the path. The
+      start fails with `provider-spawn-failed`, and the diagnostic
+      names the command.
+  bound_sha256: 8edc5aa69af595e03df63d2fbce4ef2e263734e65aedc3e65ea70201ff191f98
+
+- id: S010-EDGE-14-fcaaae
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider-declared subcommand repeats another entry's
+      name in the same manifest. Every entry with that name is refused,
+      and the provider's other entries stay. A provider named like
+      a core `benchhand` command is spec 009's rule.
+  bound_sha256: fcaaae89c93e230bfaf4e0d8692d67f36252cdd0943aa7d68b9615402b7ec562
+
+- id: S010-EDGE-15-f77fc1
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A provider's stderr fills faster than the host reads
+      it. The host keeps the last 64 KiB, and the provider never
+      blocks on a full pipe.
+  bound_sha256: f77fc189e132014dbfc64dd1b682823cc21f06a956f201017bf0d994ac39eb6f
+
+- id: S010-EDGE-16-d72f05
+  kind: simple
+  surface: internal
+  expected:
+    outcome: benchhand runs natively on Windows instead of through
+      the container. The host refuses to start providers, and every
+      hook reports UNKNOWN with a finding whose fix names the container.
+  bound_sha256: d72f052550b349c974efd77f128f3cd3ce3e3dfb9262fcb68a21d9378a6693db
+
+- id: S010-EDGE-17-be236c
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: A pinned GPL tool file's download doesn't match its
+      sha256. The environment build fails with `provider-environment-failed`,
+      and the file isn't used.
+  bound_sha256: be236c802435616a383368806070199cdceff2707a6b63edb434ce1e49a5cae7
+
+- id: S010-FR-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST read and validate a provider's manifest
+      against the published manifest schema before it starts anything.
+      A manifest that fails validation MUST keep the provider out
+      of use, with a finding that names the manifest and the schema
+      path (protocol §7, ADR-0017, Constitution V).
+  bound_sha256: c7d2fdebe6a5f330348df69fa019bb98b5e9ec51c013b860ca22de6f097a0682
+
+- id: S010-FR-002
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The host MUST start each provider as a separate
+      process in a new process group, with the project root as its
+      working directory (protocol §2 step 1). Its environment MUST
+      hold, from the host''s own environment, only these inherited
+      variables: the fixed default set `PATH`, `HOME`, `USER`, `LANG`,
+      `LC_*`, `TZ`, `TMPDIR`, `TERM`, `DISPLAY`, `WAYLAND_DISPLAY`,
+      `XDG_*`, `SSL_CERT_FILE` and `SSL_CERT_DIR`, the names the
+      user lists in `providers.env_passthrough`, and the `BENCHHAND_*`
+      variables. It MUST also hold the runtime variables the host
+      sets itself, which don''t depend on any passthrough entry:
+      `BENCHHAND_ENV_KEY`, `BENCHHAND_PROVIDER_FILES` when the environment
+      has pinned files, `FREECADCMD` (the interpreter of the supported
+      FreeCAD) for a `freecad` environment (FR-032), and `QT_QPA_PLATFORM=offscreen`
+      inside the container (design plan §8). A value the host computes
+      overrides an inherited variable of the same name, so the `BENCHHAND_*`
+      wildcard never replaces `BENCHHAND_ENV_KEY` or `BENCHHAND_PROVIDER_FILES`.
+      Other inherited names aren''t passed, and none is refused.
+      No value is replaced or masked (ADR-0026, cut 9).'
+  bound_sha256: a3a9b5d58447f7878da1ab5fe850aaff02f89936051e67ac2c6c3bf69e0e74cb
+
+- id: S010-FR-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The host MUST read frames as protocol §1 defines
+      them, including the limits on headers, message size, nesting
+      depth, duplicate keys and integers, and the 1 MiB limit before
+      `initialize`. Any framing error, and any byte outside a frame
+      on standard output, MUST be fatal: the host kills the provider''s
+      process group and fails its pending requests with `provider-protocol-violation`
+      (protocol §1).'
+  bound_sha256: 10fbe772340b996a32d68b8fd5b8acbe48c5b5acda669b75c2d354fad10479b7
+
+- id: S010-FR-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST read the provider's standard error
+      continuously and keep the last part of it, default 64 KiB
+      (registry entry `providers.stderr_ring_bytes`; ceiling 1 MiB).
+      It MUST show its tail when the provider fails, default 4 KiB
+      (registry entry `providers.stderr_tail_bytes`; ceiling 64
+      KiB), bounded as FR-073 says, and MUST NOT parse standard
+      error as data (protocol §1).
+  bound_sha256: 1db7c6421be5c530975daa9bc1c89b77c64991bbab9e0c2394978aa856561195
+
+- id: S010-FR-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST send `initialize` first, with its
+      version range, its hook kinds, its features and its limits.
+      It MUST then send `initialized`, and MUST NOT send a hook
+      request before both have completed (protocol §2, §3).
+  bound_sha256: 4bac6f891323f7151485da9a46129971566b9ff3ced47244081929ce7d932002
+
+- id: S010-FR-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST stop a load on `protocol-version-unsupported`
+      or `required-feature-missing`, and MUST report the reason,
+      with both version ranges where they apply. It MUST skip a
+      missing optional feature silently (protocol §3).
+  bound_sha256: af1576aac7f5c6b14fee0a3c75cfdb03e38aba615a10e4084291c3e4cbae3af6
+
+- id: S010-FR-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The host MUST check the `initialize` reply against
+      the manifest: the same kinds, no hook that the manifest doesn''t
+      list, and the same external needs. A mismatch MUST keep the
+      provider out of use, with `provider-declaration-mismatch`
+      (protocol §3).'
+  bound_sha256: 6e9cebb5b92cff1c501d55d1cbf652fd11efb706897ba152f2b2dbc79277ebcf
+
+- id: S010-FR-008
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The host MUST call only the hooks that a provider
+      declared, and MUST name them in diagnostics as `<provider>:<kind>/<id>`
+      (protocol §3).
+  bound_sha256: 71d57a2f9ae9b22da58dfabbf0984bb2b919b8e03bfdd403c90f785cd0f281a7
+
+- id: S010-FR-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST validate every message that it sends
+      and receives against the published protocol schema. A receiver
+      MUST drop properties that the schema doesn't define before
+      it validates the rest. A violation MUST give a typed error
+      with the schema path, and MUST NOT be coerced (protocol §9,
+      design plan §6a, ADR-0017; the section 9 wording of the prior
+      work).
+  bound_sha256: 085b3e81f511e59a37e34f1b5a826b69b977b23e9ce99ccd52449faeef1647bc
+
+- id: S010-FR-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Request ids MUST be integers that count up from
+      1 and are never reused on a connection. The host MUST ignore
+      and log a response to an unknown id. It MUST keep at most
+      the provider's `maxInFlight` requests pending, capped at 16
+      (protocol §8).
+  bound_sha256: ac30f3a30ec80ba120425b6b4b57f5ab6e5b7b1d5f9ea62bfee300dc43ea31d0
+
+- id: S010-FR-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST pass `$/progress` about an in-flight
+      request to that request's caller. It MUST drop and log a progress
+      notification for an id that isn't in flight, or one whose
+      fraction decreases, and the request MUST go on. Progress MUST
+      NOT extend a deadline (protocol §5, assumption A-5).
+  bound_sha256: 3ae2d096645e48fec501742a8aa07654cda945a2fad11f6e999236265f92eba2
+
+- id: S010-FR-012
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The host MUST write `$/log` notifications to its
+      own log, and MUST NOT send them on the MCP stream unless the
+      client asked for logging. Both sinks MUST apply FR-073. It
+      MUST drop any other notification method from a provider and
+      log it once. It MUST answer a request from a provider with
+      `invalid-request` (protocol §5).
+  bound_sha256: 101eb12d32ee8d96013fd359eddfc7e895ad0865e8154565ececde610afc6aba
+
+- id: S010-FR-013
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every path in a request MUST be absolute. Each
+      request MUST name its own `outDir` (protocol §4, §6).
+  bound_sha256: 9cdfb7011859a95ce2e1f249125a9785e71ad65f45a5667443137664cd8b86f9
+
+- id: S010-FR-014
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The host MUST resolve each listed artifact under
+      the request's host-owned `outDir` and require a regular file.
+      It MUST check the size and sha256 when listed, hashing the
+      bytes once as it copies them into storage that the host controls.
+      A path outside `outDir`, a file that isn't regular, or a size
+      or digest that differs MUST fail the call with `provider-output-invalid`.
+      The host MUST NOT accept a file outside `outDir`, or a file
+      that the result doesn't list (protocol §6; ADR-0026).
+  bound_sha256: 658c67547b3f2d1065cf07a0bff5b30a624dd7bfba791f265e2e076c18371dab
+
+- id: S010-FR-015
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The provider host MUST hand its caller inside the
+      server the verified copy of each artifact, never the provider's
+      path. A provider that rewrites a file after its reply then
+      can't change what the caller gets. The server stays the only
+      writer of the record (protocol §6). Which of its components
+      places the artifacts is decided outside this spec. That owner
+      MUST take the verified copy (catalogue open question `artifact-placement`;
+      ADR-0023 "Two open items"; assumption A-9; security review
+      S2).
+  bound_sha256: 0c2fd8ca4f4dda1a59f07f95c302eee1c4af6cd2e16f8e52b63bced448a3b1a3
+
+- id: S010-FR-016
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A result with `status: "unknown"`, or the error
+      `input-unsupported`, MUST become UNKNOWN coverage with its
+      reason. A hook that no available provider declares MUST give
+      UNKNOWN coverage, which the host reports itself. These results
+      MUST NOT count as pass (protocol §4, design plan §6, RULE-05,
+      Constitution V).'
+  bound_sha256: 96fb36a775870a4fa48bb854a5299922643d437b216b72b55cf315a54982463f
+
+- id: S010-FR-017
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The error `external-missing` MUST reach the caller
+      as a finding that carries the provider's `data.fix` (protocol
+      §10).
+  bound_sha256: 8719e3fc0961d95251a7baf3be35b2b960dfdbacb2ad21d6896aa96f398887de
+
+- id: S010-FR-018
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The host MUST raise its own diagnostics with the
+      codes that protocol §10 names: `provider-timeout`, `provider-exited`,
+      `provider-protocol-violation`, `provider-output-invalid`,
+      `provider-spawn-failed`, `provider-declaration-mismatch` and
+      `provider-environment-failed`. The host MUST NOT put them
+      in a protocol message (protocol §10).'
+  bound_sha256: 5e53aca9b5cd8c8e38b33f6dd653d8041c4ee768355d64dd78f75e7066b798e0
+
+- id: S010-FR-019
+  kind: cited
+  test: tests/test_provider_contracts.py
+  bound_sha256: 5e0633d2f914fb2fb313f0c8292cf008e4794d3b5bb88026e2952a5e770eee58
+
+- id: S010-FR-020
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When a hook passes its deadline after the request
+      was sent, the host MUST send `$/cancelRequest` and wait the
+      cancel grace period of 5 s, which protocol §8 fixes and no
+      setting changes. A reply that arrives during the grace, a
+      result or an error, MUST end the request with that reply.
+      When no reply arrives within the grace, the host MUST kill
+      the provider's process group and fail the request with `provider-timeout`
+      (protocol §8; critique C2).
+  bound_sha256: b152503383b15f31ae5bf3ae68ab5d75a3552473c35b7a68d5827fd8f5446224
+
+- id: S010-FR-021
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A provider MUST send `request-cancelled` only once
+      its work has ended, and MUST send nothing more about that
+      request. A provider that can't stop MUST leave the request
+      pending, and the host kills the process group when the grace
+      period ends (protocol §8; the section 8 wording of the prior
+      work).
+  bound_sha256: 79a2140c25269da1ee2c4bccb79d206cefa848920618bc267d38f8c5615447e0
+
+- id: S010-FR-022
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Shutdown MUST follow protocol §2: `shutdown` with
+      a reply timer, default 5 s (registry entry `providers.shutdown_timeout_s`;
+      ceiling 80), then `exit`. The host then kills the process
+      group if the provider hasn''t exited 2 s after `exit`, a wait
+      that protocol §2 fixes and no setting changes. A provider
+      MUST exit as soon as its standard input closes (protocol §2,
+      §8).'
+  bound_sha256: 8d4c4a38638c23854af90e7f0284cbfc4223c4d1621a7168cf5129808d9d6878
+
+- id: S010-FR-023
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When a provider exits, the host MUST fail its pending
+      requests with `provider-exited`, and the diagnostic MUST carry
+      the end of its standard error under FR-073. When the host
+      kills a provider's group because of one request's timeout
+      or cancel, that request MUST end with its own outcome, and
+      every other request in flight on the provider MUST fail with
+      `provider-exited` (protocol §1, §2; critique C2).
+  bound_sha256: 4bb610a45e88c75ad5a914b5efb8aef10be2a013f7c865d1835408c28997c987
+
+- id: S010-FR-024
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The supervisor MUST clean up a provider's process
+      group when the server exits or crashes. It sends TERM, waits
+      a grace period, then sends KILL, and reaps. It MUST signal
+      only the children it still owns. A descendant that leaves
+      the group isn't tracked. This MUST hold for a provider that
+      hangs and doesn't read its input. Shutdown MUST NOT wait for
+      pipe EOF (protocol §2, ADR-0004, design plan §8 "Inside the
+      container"; ADR-0026).
+  bound_sha256: b4083fdcb85a816a2fb3ece732512c411866a2b0e23d0f2ba2ea5d9603614e4c
+
+- id: S010-FR-025
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST signal only process groups that it
+      started and still holds. It MUST NOT signal a process by a
+      recorded process id (the job service's identity rules; spec
+      004 FR-015).
+  bound_sha256: 6edd07a60e1cb092f0ca3d72478eb498486b8966fc918ef1d89fa00ed0f96643
+
+- id: S010-FR-026
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A provider declared `resident = true` MUST stay
+      up for the host's whole session. A provider that isn't resident
+      MUST be shut down once it has no request in flight and the
+      work that needed it has ended (protocol §2, assumption A-6).
+  bound_sha256: 4ba56ea6725bb2003717719dcfa4131d0faef0777bcb78d1f17f712fbce992df
+
+- id: S010-FR-027
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST restart a resident provider at most
+      once per session. A second crash MUST mark it unavailable,
+      and its hooks MUST then report UNKNOWN coverage with a reason
+      (protocol §2).
+  bound_sha256: a28f36b4dfb39e7e794aaf94ac8304f72e733a84d31b8c4e3eea9b011d30a23b
+
+- id: S010-FR-028
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The restart rule MUST count crashes of the provider
+      process only. Child processes that a resident provider starts
+      for its own work are the provider's concern, and the process-group
+      kill of FR-024 MUST reach them (edit-loop note, gain 2; bead
+      bhn-s57).
+  bound_sha256: 6209d3406d46ae6ae777fbf6e56682ef134d0b2ae851014d1905a9becfb04424
+
+- id: S010-FR-029
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_restarted_provider_is_stamped_with_its_new_process_digest
+  bound_sha256: 069fc6dd39c0cfb13c4e555a544f585e46bddda6906ab930a4db0f53a3d78228
+
+- id: S010-FR-030
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'For `environment.kind = "uv"`, the host MUST build
+      the provider''s environment from `requires-python` and `dependencies`,
+      or from the manifest''s lock when it names one. The environment
+      key MUST cover every build input: the interpreter''s exact
+      version, the platform tag, the resolved dependency set, and
+      the name and sha256 of each pinned file (FR-071). The resolved
+      set MUST name each distribution by its name, its version and
+      the sha256 of the wheel that the install checks. It MUST also
+      name the distribution''s source: the configured index or a
+      manifest source. Two sets with equal versions and a different
+      wheel hash have different keys. Providers whose keys are equal
+      MUST share one environment, and providers whose pinned files
+      or wheel hashes differ MUST NOT (protocol §7, design plan
+      §6; security review S4).'
+  bound_sha256: 07b4141cef185c5264ba617c1d49b26df4c3292d23804e23925baf2befc64abd
+
+- id: S010-FR-031
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Providers whose dependency sets conflict MUST run
+      in separate environments and separate processes, and MUST
+      never share an interpreter (ADR-0013, protocol §7).
+  bound_sha256: 98f7f6b0eb066781cbbd1fa0676b9ce7f0955cb03214d5ca72bb5970fccce35e
+
+- id: S010-FR-032
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'For `environment.kind = "freecad"`, the host MUST
+      run the provider under the Python of a supported FreeCAD.
+      Finding FreeCAD, gating its version and the managed install
+      belong to the FreeCAD runtime (item 28). So does installing
+      the provider''s addons and locked packages: spec 015''s `freecad`
+      environment build does it, into a disposable folder for each
+      environment key, under this spec''s builder policy (FR-076),
+      with no `setup` step. The manifest''s addon shape belongs
+      to spec 005 (protocol §7, ADR-0005, spec 005 FR-031).'
+  bound_sha256: da99c3cc70af1fe47f69653953c9d36439345bf9399b4e36e4bc6ca2cacb3f22
+
+- id: S010-FR-033
+  kind: simple
+  surface: cli
+  expected:
+    requirement: For `environment.kind = "system"`, the host MUST
+      run the manifest's command as found, and MUST build no environment.
+      A command that can't be started MUST give `provider-spawn-failed`,
+      and the diagnostic MUST name the command (protocol §7, §10).
+  bound_sha256: db195b0512452462b7e5e8b7ef725c5ea7d49d8dd46d3a81f20164ea09aaefb8
+
+- id: S010-FR-034
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Environments MUST be disposable caches outside
+      the design record. Deleting the environment of a provider
+      that ships a lock MUST cost a rebuild from the same inputs.
+      That rebuild MUST NOT change any result. A provider without
+      a lock MAY resolve a different set on a rebuild. Its environment
+      key then changes, and the host MUST report the new key. The
+      stamp then shows the change, and the old result isn't claimed
+      reproducible. Every built-in `uv` provider MUST ship a lock.
+      A check in CI MUST refuse a built-in `uv` manifest without
+      one. A lock stays optional for third-party providers (Constitution
+      VI, lead decision 010-Q2, critique C6, and the catalogue's
+      `provider-environments`, which retires the prototype's `clean_envs.py`).
+  bound_sha256: ffc157ff26e57b310c3e143a0c04ade9ca9f26e258db15663e9eccb0efdb717e
+
+- id: S010-FR-035
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A failed build MUST give `provider-environment-failed`
+      with the end of the build tool's output, bounded as FR-073
+      says. That provider's hooks MUST report UNKNOWN coverage,
+      and the other providers MUST keep working (protocol §10, RULE-05).
+  bound_sha256: c8637dd2f025d684ad4810516cc83ec17f5b1cf73c4fe8aff57860c3c2065b3e
+
+- id: S010-FR-036
+  kind: simple
+  surface: internal
+  expected:
+    requirement: On the first start, the host MUST warm the missing
+      environments of the authorized providers (FR-074) in the background
+      and in parallel, within the bounds of FR-075. The server MUST
+      answer its client before the warm-up ends. The doctor report
+      MUST be able to read, for each environment, its warm-up state,
+      one of `missing`, `running`, `stopped` or `finished`, with
+      its progress, and apart from that state its availability and
+      its failure when it has one. Starting a warm-up while one
+      runs MUST reuse the running one and report that it did (design
+      plan §8 "First start", IR-209, edit-loop note gain 6, bead
+      bhn-wav; spec 009 FR-024; ledger 009-M6; critique C5).
+  bound_sha256: ee5a9819f882ec8f6c4d45dfd5234a46b99384b6d66251a3bcc91d9f23590212
+
+- id: S010-FR-037
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A request for a provider whose environment build
+      hasn't finished MUST wait for that build. The wait MUST NOT
+      be charged to the hook's deadline, and is bounded by FR-075
+      instead (assumption A-8).
+  bound_sha256: 7fadaeb4655ee2ca9d590f12e916fcdbe3e3b38984f87f997c844398cfb5094d
+
+- id: S010-FR-038
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Only one build of an environment key MUST run at
+      a time, across the servers on one machine. A second caller
+      MUST wait for that build, within FR-075's lock-wait bound,
+      and then use it (FR-030; edge case).
+  bound_sha256: e76a2d341eb56aded95d70329d7fdb5deda61ca0fe0cf1f7cb21c2a60ab58d75
+
+- id: S010-FR-039
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The host MUST reuse a ready or prebuilt environment,
+      such as one in the container image, only when its marker records
+      the same complete key. A shared or prebuilt environment MUST
+      NOT be changed after its build: the host refuses an `admin`
+      subcommand of a provider whose environment is shared with
+      another provider or prebuilt, with `provider.cli_admin_shared_env`
+      (design plan D2 and §8; ADR-0026).'
+  bound_sha256: 532123785459e3c60a4ec34107b2dc9e489b25a56d7fe5efafb5340e3177121d
+
+- id: S010-FR-040
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host and the core MUST NOT import a provider's
+      code or any package of a provider's environment. A test MUST
+      fail when the core's imports reach a CAD kernel, FreeCAD or
+      a provider environment (Constitution III).
+  bound_sha256: c697b7fe5c551538166285661ac369e20f3323d8ea9f8be863ea270ddc105130
+
+- id: S010-FR-041
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: GPL and AGPL tools MUST run only inside a provider's
+      process or a container, never in the host's process. The runtime
+      MUST offer no way to load a provider in process (RULE-44,
+      CAD-libraries D-17).
+  bound_sha256: 82f6751d679992e8f03c93b0fab16a2b39fd02f5c169d3e322ed1e864b6f34df
+
+- id: S010-FR-071
+  kind: cited
+  test: tests/test_provider_contracts.py
+  bound_sha256: 073500b7bd5210820ebe5b144bef2c07b3aa0c38eb9c2ac4b67a4721b6863efb
+
+- id: S010-FR-042
+  kind: cited
+  test: tests/test_provider_contracts.py
+  bound_sha256: baa02c19e9d4b893886be02778cc5eb4082b4f168f93b3ad62072ed89b09e341
+
+- id: S010-FR-043
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Before it applies any name precedence, the host
+      MUST drop a repeat of one manifest: two listings that resolve
+      to the same manifest file, by their resolved path, count as
+      one provider. When two providers have the same name, the host
+      MUST use one of them by a stated precedence, and MUST give
+      a finding that names both sources. When the tie is inside
+      the winning source class, such as two listed manifests or
+      two registered packages with one name, the host MUST refuse
+      every tied provider, and the finding MUST name every conflicting
+      source (assumption A-7; critique C7).'
+  bound_sha256: 19e8496dbef9b5043e688d1a05b1c00cdab5a5081102e31a6f45c8550e39d030
+
+- id: S010-FR-044
+  kind: cited
+  test: tests/test_provider_contracts.py
+  bound_sha256: 7fb38b999815b88aa669713c4aea057e4f19bbf7fbbb416a0da29f2d6354f9be
+
+- id: S010-FR-045
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST offer an inspection that reads and
+      validates every discovered manifest. It reports each provider's
+      kinds, hooks, environment state (FR-036) and external needs,
+      and each location that a project's file names and that isn't
+      runnable, with its reason and the fix of FR-074. It starts
+      no provider process, installs nothing, downloads nothing and
+      builds no environment. The doctor report (item 25) presents
+      it. (Protocol §7, design plan §8; ADR-0026.)
+  bound_sha256: e991a0e5d4f6986dbac988066ea3ef8f001e8e92485c3d4c3eb1e168e90bbe88
+
+- id: S010-FR-046
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST NOT verify a provider's content hash
+      before it runs the provider. The protocol has no trust step
+      (ADR-0013, ADR-0003, ADR-0026). A `PinnedManifest` entry's
+      sha256 is ignored (009 FR-078).
+  bound_sha256: 38e4cfc94466fe381e84e1789de18e96dbfde0508c6b48c652b387dd3f3935a2
+
+- id: S010-FR-072
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A policy provider's manifest MUST be able to name
+      its contribution file, by a path inside the provider's package.
+      The host MUST read that file without starting the provider.
+      The manifest contract gains the field as a minor change when
+      the first policy provider is planned, and Phase 2 doesn't
+      need it (spec 001's plan, M13). The read MUST start no provider.
+      The path MUST resolve inside the provider's package and name
+      a regular file. The spec that adds the field MUST test each
+      of those refusals, and that the read starts no process.
+  bound_sha256: 2cd7c804732c91572597440014b04a3eae21f67774c03d200d9647cbe749673f
+
+- id: S010-FR-047
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A tool whose provider call can run past about 30
+      s MUST return a job handle. Its execution mode is in its descriptor
+      (spec 011). The job MUST be a spec 004 job whose work is one
+      request on a connection that the host keeps open, and not
+      a command that starts a provider of its own. The request MUST
+      be that job's work through spec 004's `JobWork` seam, so a
+      provider-backed job has the same lifecycle, cancel path and
+      identity rules as every other job, and this spec depends on
+      that seam. The work MUST name its provider through the seam's
+      provider id, the provider's manifest name, which the job kind's
+      registration approves, and MUST report exit status 0 for success
+      and 1 for failure (spec 004 FR-054 and FR-058). The job's
+      start MUST pass the spec 011 chain with the descriptor of
+      the tool that runs it, and its idempotency key MUST follow
+      spec 004. The job's result MUST pass the chain's finaliser
+      that the starting call built (spec 011 FR-062) (ADR-0018,
+      spec 011 FR-023, protocol §8, owner decision clarify 2026-11-28,
+      lead decision 004-Q2).
+  bound_sha256: ca736f1816cccfbd3e2352fb23d254004a6b5a7c9f32ec8dbfcfd552d7bc296f
+
+- id: S010-FR-048
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A provider-backed job's progress MUST come from
+      the request's `$/progress` notifications (protocol §5, `docs/architecture/data-flow.md`
+      sequence b).
+  bound_sha256: e143bde33e62778882ffb1675fcf29d9e7a4654ff2234101541b45707048f086
+
+- id: S010-FR-049
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Cancelling a provider-backed job MUST send `$/cancelRequest`
+      for its request, then apply FR-020's grace period and kill.
+      The job MUST end `cancelled`. When the kill ends a resident
+      provider, its other pending requests MUST fail with `provider-exited`
+      (FR-023; protocol §8, spec 004 FR-047).
+  bound_sha256: cba7cf9c2292e270609b3dff20e80ecd7b9c5d5df99bab088cb9f221afaef362
+
+- id: S010-FR-050
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A provider request MUST keep running under the
+      protocol's timers when the starting call is dropped or the
+      client disconnects, and MUST end when the server ends. A resident
+      provider MUST keep serving other requests while a job's request
+      runs, within its `maxInFlight` (protocol §2 and §8, spec 004
+      FR-029 and FR-031).
+  bound_sha256: b39d896aba88a3274eb595e0ee2b4500c75bce1aa938dacb94200eadfb56e336
+
+- id: S010-FR-051
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_dispatch.py::test_the_provider_admin_refusal_names_the_mount_command
+  bound_sha256: a782ad336ac285f108df33430dfb26ef14b985b9767b77918785895de7e9e6da
+
+- id: S010-FR-052
+  kind: cited
+  test: tests/test_provider_contracts.py
+  bound_sha256: e001bab928e90b67d0221d908a19c0c88c5a6e9a68f1d208912e976dc202c3d8
+
+- id: S010-FR-053
+  kind: cited
+  test: tests/test_provider_contracts.py::test_a_cli_input_that_names_a_host_owned_path_is_refused
+  bound_sha256: e37fd473683c52e0240c46f1ae77401a5ab628e5a36828226c3cf39b40df7223
+
+- id: S010-FR-054
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'A subcommand''s result MUST be the envelope, printed
+      by the CLI, and its exit status MUST come from spec 009''s
+      shared table (spec 009 FR-006), with no list of its own. A
+      provider that can''t start, a timeout and a protocol error
+      MUST give status `error` with an `infra.` finding first (FR-065),
+      so the command exits 2. A failing result, and an UNKNOWN result
+      that isn''t an infrastructure failure, give exit 1. The hook''s
+      coverage and the mount''s envelope status are separate: the
+      mount turns an infrastructure failure into `error`, where
+      a check tool reports the same failure as UNKNOWN coverage
+      (RULE-08, RULE-05, spec 011 FR-010 and FR-031, lead decisions
+      009-Q1 and 009-Q2; critique C3).'
+  bound_sha256: 5d90fe544429d0c4f108a47ef80dafd18d47ae335a0a0ba9c0382cc2c5c01770
+
+- id: S010-FR-055
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The runtime package MUST give a provider author
+      these parts (catalogue `provider-runtime`; the prior work):
+      - framing and `initialize` negotiation; - typed hook registration
+      and dispatch, validated in both directions; - a cancellation
+      signal, progress and logs; - artifacts with their digests;
+      - the protocol errors; - a guard for standard output.'
+  bound_sha256: 290cfad2281aa342e6c792b6ae5cab4c15d6190eac4ba58355a72144aecaec7c
+
+- id: S010-FR-056
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The runtime package MUST enforce the provider''s
+      side of the protocol: - no notification before `initialized`;
+      - progress only for an in-flight request, with a fraction
+      that doesn''t decrease; - exactly one answer per request;
+      - `request-cancelled` only after the work has stopped; - writes
+      only under the request''s `outDir`. (Protocol §2, §4, §5,
+      §8.)'
+  bound_sha256: 37d1d7348c522dd23e19c10425800e1de5b3b2435749edbff1f5c614c5d7abb1
+
+- id: S010-FR-057
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The kit's provider half MUST drive any provider
+      command as a fake host. It MUST send the requests that protocol
+      §11 lists and check every reply against the schema and the
+      manifest. It MUST report each case as pass, fail, incomplete
+      or not applicable, and exit 0, 1 or 2 (protocol §11; the prior
+      work).
+  bound_sha256: 49025cf2aec2f90edabade084b4e5d2c1704437036c75512a77eab324e4047f8
+
+- id: S010-FR-058
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The kit''s host half MUST be a fake provider that
+      commits each fault that protocol §11 lists: - each malformed
+      frame; - stray bytes on standard output; - a hang on `initialize`
+      and a hang on a hook; - an ignored cancel; - an exit in the
+      middle of a request; - progress for an unknown id. A test
+      MUST check that the host reacts as protocol §1, §2 and §8
+      say (protocol §11).'
+  bound_sha256: 95958e13366a89f813ab828606e3815440e6a807b95160be57c1d3b455495ad6
+
+- id: S010-FR-059
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The kit's valid and invalid messages MUST be generated
+      from the `examples` in the published schema (protocol §11,
+      design plan §6a).
+  bound_sha256: 88cc1fc9728fbd1a2db2544bdb76639d09ea7221b616dc1282254a7764e250f9
+
+- id: S010-FR-060
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every built-in provider MUST pass the kit in CI.
+      A provider's own conformance test MAY run outside the end-to-end
+      tests (design plan, Verification; Constitution IX).
+  bound_sha256: dc3a81bf945a2d75ce9c81eceff8a5369103ed5855c815423acd393bd81a729b
+
+- id: S010-FR-061
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A reference provider that passes the kit MUST ship
+      as the example for provider authors (the "Writing a provider"
+      guide; the prior work).
+  bound_sha256: 1a056ef4ead0eac4967cd8253860c6774b0dd6d85f717632b303d1035395ec69
+
+- id: S010-FR-062
+  kind: cited
+  test: tests/test_provider_contracts.py
+  bound_sha256: 45338740fcea1b209b46cc7b19791b3d3a21d7552a05b071ea5e8110a48cd507
+
+- id: S010-FR-063
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The host MUST carry each kind's hook params and
+      results as the contract defines them, and this spec MUST NOT
+      define the params or results of any kind except `cli`, whose
+      params and result FR-051 to FR-054 own. The kernel interface
+      (item 29), the FreeCAD runtime (item 28) and the other kinds'
+      specs define them (the owner's boundary for this spec; plan
+      fix S2).
+  bound_sha256: b5931886bc62c147a3b0c37fdeb621e013dd389ef3686bb1b36c4f3ac7280234
+
+- id: S010-FR-064
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The runtime MUST give a resident kernel what the
+      fast edit loop (item 30) needs, and nothing kernel-specific:
+      - session residency; - the process-group kill that reaches
+      the provider''s children; - the `initialize` timer, default
+      60 s (registry entry `providers.initialize_timeout_s`), for
+      slow first imports; - the code digest. A per-job worker, the
+      `warm` field and the protocol amendments of bead bhn-s57 belong
+      to item 30 (edit-loop note, gain 2 and Q1).'
+  bound_sha256: 82b958757d5cf694e7c687c3b037efc550c8a6700f86c402a9c3f8f2e1c0ed8d
+
+- id: S010-FR-065
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Each host diagnostic, and each provider error,
+      MUST reach the calling tool as a typed failure that the tool
+      turns into envelope findings. The host MUST NOT raise it to
+      the transport. The finding's code MUST match spec 008's pattern,
+      so it can't be the protocol §10 name itself. A start or transport
+      failure, which is each §10 host diagnostic and each refusal
+      at load (manifest, declaration, version, feature, platform
+      and authorization), MUST have the code `infra.provider.<name>`,
+      such as `infra.provider.spawn_failed`. A provider's own error
+      and the host's other UNKNOWN reasons MUST have the code `provider.<name>`,
+      such as `provider.external_missing` or `provider.hook_missing`.
+      The §10 names stay as they are (spec 011 FR-026 and FR-031,
+      spec 009 FR-006, Constitution V; plan fix S1; critique C3).
+  bound_sha256: 2b2f6ab40c8ecda7ff975612f6ca5be03494c266d6dcb9292580c70c1ea2396b
+
+- id: S010-FR-066
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_restarted_provider_is_stamped_with_its_new_process_digest
+  bound_sha256: 38f4e181d3ca7ed0906b827c020a53a6d4356d7819bf5785178f865b655f03a8
+
+- id: S010-FR-067
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The catalogue MUST give the `provider-host` capability
+      phase 4, MUST remove the provider host from the open question
+      `no-phase`, and MUST settle the open question `provider-job`
+      by FR-047 (owner decision clarify 2026-11-28; lead decision
+      004-Q2; plan fix S5).
+  bound_sha256: f4ad4c0ad434c76c8002acf388d4b18b6aa1c6cf2358412f20d3dd4afc41ba89
+
+- id: S010-FR-068
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The catalogue''s `benchhand <provider> <cmd>`
+      entry MUST use the descriptor vocabularies of spec 011: access
+      `read` or `admin`, and stage-gate class `none`, not `write`
+      (owner decision clarify 2026-11-28, spec 011 FR-016).'
+  bound_sha256: 9b851d262ddc1d6077e5a29f3cbb852cd41791c24e51d12450b7c60068d27801
+
+- id: S010-FR-069
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The host and the runtime MUST run natively on macOS
+      and Linux. On Windows, benchhand runs through the container.
+      A host that runs natively on Windows MUST start no provider,
+      and every hook MUST report UNKNOWN coverage with a finding
+      whose fix names the container (owner decision clarify 2026-11-28,
+      design plan D2, RULE-05).
+  bound_sha256: b0c559defee322cc748b05f884770d1e697517cbd3acff304c7c9974ee82c2e4
+
+- id: S010-FR-070
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The host MUST NOT validate tool arguments, check
+      the stage, write audit entries, build the provenance stamp,
+      cache results or emit telemetry. Spec 011 owns those steps,
+      and a call reaches the host only after the chain's inbound
+      steps. FR-009's message validation covers the provider protocol
+      only (owner rule, spec 011 FR-020 and FR-057).
+  bound_sha256: 932ec0ea9b44abc76c9b4e994da39424fc1db074d5fb4bdc6ef9e5c502066004
+
+- id: S010-FR-073
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Text that a provider or a build tool supplies
+      MUST be capped at the sink''s stated byte limit before it
+      reaches a sink: the stderr tail of a failure, `$/log` lines,
+      `$/progress` messages, provider error messages, build output
+      and the build progress line. The stderr tail shown on failure
+      MUST be at most 4 KiB, as the provider wrote it. The host
+      log MUST hold a structured record of the text and its byte
+      count. No text is scanned, masked or replaced: the generic
+      credential filter and the value replacement are gone (ADR-0026,
+      cut 9). A test MUST show that each sink holds the text as
+      written, cut at its limit, on success, on failure and on cancellation.'
+  bound_sha256: 1107ba351ef8b762f5c84c11bce303a2098cf06f164b44247e889e83641e1b2e
+
+- id: S010-FR-074
+  kind: cited
+  test: packages/benchhand-core/tests/config/test_config_providers.py
+  bound_sha256: 02b1079bc8a3313fbf52c45482a85e5133b7107f4f8ef69712e46f11f05eaaa0
+
+- id: S010-FR-075
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Every wait outside a hook''s deadline MUST be
+      bounded and cancellable: one environment build, the wait for
+      another server''s build lock, each pinned-file download in
+      time and in bytes, and the number of builds that run at once.
+      The queues in front of those caps MUST be bounded too. The
+      builds that wait for the pool hold one entry per environment
+      key, so a second caller for a key joins the waiting entry.
+      That build queue holds at most its key bound across all providers,
+      default 16 distinct keys (registry entry `providers.build_queue_keys`;
+      ceiling 256). The requests that wait for a provider, for a
+      free `maxInFlight` slot or for its environment''s build, number
+      at most its queue bound for that provider, default 64 (registry
+      entry `providers.request_queue_length`; ceiling 1,024). A
+      request past either bound, a full build queue or a full provider
+      queue, MUST fail at once with the host diagnostic `provider-busy`,
+      and the host sends it nothing. A waiting request that its
+      caller cancels MUST leave the queue at once, with nothing
+      sent to the provider. Cancelling one waiter MUST NOT cancel
+      a build that other callers still wait on. A bound that passes
+      MUST fail the build with `provider-environment-failed`, end
+      the build''s processes, remove its partial files and leave
+      its warm-up state `stopped`. Process termination MUST NOT
+      wait on a protocol write, a progress callback or a build tool''s
+      output (security review S6, CWE-400). Each bound and each
+      host timer, apart from the protocol''s fixed cancel grace
+      and post-`exit` wait (FR-020, FR-022), is a named entry in
+      spec 009''s limit registry (ADR-0024). Each number in this
+      FR is a default. The entry''s ceiling is the non-tunable maximum:
+      the user''s file and `--limit` can raise a value up to it
+      (spec 009 FR-072), and a project''s file follows plain precedence
+      within it (spec 009 FR-074). Research R9 lists the defaults
+      and ceilings.'
+  bound_sha256: b08a696059d18b4b948c0af19cf69898ac0ac554a24a293b3ee0e4638ca908ef
+
+- id: S010-FR-076
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The environment builder MUST find `uv` once, at
+      the server's start, and install from the manifest's lock when
+      it names one, where `uv` checks the hashes, and otherwise
+      follow FR-030's dependency resolution. Every built-in provider
+      MUST ship a lock (FR-034). It MUST run its tools as argument
+      lists, never through a shell. A failure MUST fail the build
+      with `provider-environment-failed` and a finding that names
+      the manifest (spec 005's plan, M19). (ADR-0026.)
+  bound_sha256: a91f8c77b8310296c0720b56e695b9bae540386832c722df171ff872ac769d01
+
+- id: S010-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every built-in provider and the reference provider
+      pass every case of the kit's provider half, or the case doesn't
+      apply, in 100% of CI runs.
+  bound_sha256: 1c81e9d8713f93149e17bab1734b52a0775dc0a859d66f9c96a810b53714f8b2
+
+- id: S010-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: For each fault in the kit's host half, the host
+      reaches the reaction that the protocol states within the fault's
+      timer plus 1 s, and the server stays up.
+  bound_sha256: 816b0556705e4dab54081cd1a72080caad5b15c23ac7835c0a9cd4b06b044a3c
+
+- id: S010-SC-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When the server is killed outright with a hung
+      provider that has a child process, zero processes of that
+      provider's group are still running 10 s later, over 20 runs.
+  bound_sha256: 760e149db994195bb9ab2c77b13b60946ac253465518ae6ce8a2166bd8f3818b
+
+- id: S010-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Two providers whose pinned dependencies conflict
+      both answer in one session, and each reports its own pinned
+      version.
+  bound_sha256: 4790187da28ca6bdb957587da013cbfd8467a252d4d7e9b75a69dd3e2d2b8a36
+
+- id: S010-SC-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Two providers with equal resolved dependency sets
+      cause exactly one environment build.
+  bound_sha256: b471821d60cfcec0453afb20e25ea81448ef678f2b74a51d783765a797af8438
+
+- id: S010-SC-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A cold start that builds several environments takes
+      at most the time of the slowest single build plus 20%.
+  bound_sha256: cca489864c701658cc9bba6d9b6716dd6c8add65213f0c3df72c982794d2ce73
+
+- id: S010-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Over five or more requests, a provider process
+      computes its code digest exactly once, and a resident provider
+      process starts exactly once.
+  bound_sha256: 5ecacbb8d8e96f405f627795f6c54ee531e1f94d59687bf89d57ad094136c288
+
+- id: S010-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A hook with no provider, with a provider that is
+      unavailable or with an environment that failed gives UNKNOWN
+      coverage in 100% of cases, and never a pass.
+  bound_sha256: 83dad4df053a940bc0626b0fa889a248f65ac2eac06a97047a0411d2a8df0e1f
+
+- id: S010-SC-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Inspecting the manifests of every installed provider
+      starts zero provider processes.
+  bound_sha256: 6de638016f018b34911d1ac4053050f7c67b693e5a3f8a292503538331cd63b4
+
+- id: S010-SC-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Cancelling a provider-backed job ends it `cancelled`
+      within the cancel grace period plus 1 s, both when the provider
+      honours the cancel and when it ignores it.
+  bound_sha256: b3b3118c32e2d04c6f3db366e837e6b5e0920b419933cdb79e49384ec723bbcb
+
+- id: S010-SC-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A provider that is written without the runtime
+      package passes the same kit cases as the reference provider.
+  bound_sha256: b6c6cf31f1a456902b5f3a9b8f2e421456b5e8a7a16f12d63f671a9cddede5da
+
+- id: S010-SC-012
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A message that breaks the schema, in either direction,
+      is refused with its schema path in 100% of the kit's invalid
+      examples.
+  bound_sha256: 188177192800319ae62973aacfbbbd363827a315803de5f928a29da4095ed2c3
+
+- id: S010-SC-013
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every provider subcommand of the built-in providers
+      leaves the design record, the sealed output, the releases
+      and the flow state byte for byte unchanged.
+  bound_sha256: 150e9463e2dcd303ded021aa930bf83c5bc26c40c3fab8fb5942f88e95203a8c
+
+- id: S010-SC-014
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A pinned upstream file whose bytes differ from
+      its manifest sha256 is refused in 100% of builds, and its
+      provider's hooks report UNKNOWN.
+  bound_sha256: 1e9a45254c343a4487dece8531d8d6186c7a943b6834fed725c685153d81d6bf

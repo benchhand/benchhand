@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/jobs.start.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "arguments"
+  ],
+  "properties": {
+    "kind": {
+      "$ref": "#/$defs/jobs.job.JobKind"
+    },
+    "arguments": {
+      "description": "The job kind's arguments",
+      "type": "object"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/jobs.job.IdempotencyKey"
+    }
+  },
+  "examples": [
+    {
+      "kind": "collision/sweep",
+      "arguments": {
+        "step_mm": 0.5
+      },
+      "idempotency_key": "sweep-2026-01"
+    },
+    {
+      "kind": "collision/sweep",
+      "arguments": {}
+    }
+  ],
+  "$defs": {
+    "jobs.job.IdempotencyKey": {
+      "description": "The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "jobs.job.JobKind": {
+      "description": "What the job does, named by whoever starts it, for example collision/sweep.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9./-]{0,63}$"
+    }
+  }
+}

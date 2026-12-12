@@ -4,7 +4,7 @@
   "title": "benchhand tool descriptor, provisional",
   "description": "Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -55,6 +55,11 @@
       "description": "The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.yaml, whose keys are lowercase words joined by hyphens, such as record-migration",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "cli_command": {
+      "description": "The command line of an admin tool whose form is not `benchhand` and the words of its name, such as `benchhand <provider> <admin-cmd>` for provider.cli_admin. A word in angle brackets is one the user fills in. The refusal of the admin tool on another surface names it",
+      "type": "string",
+      "pattern": "^benchhand [^ \\t\\n\\v\\f\\r]+( [^ \\t\\n\\v\\f\\r]+)*$"
     },
     "annotations": {
       "$ref": "#/$defs/ToolAnnotations"

@@ -38,7 +38,7 @@ Expected:
 
 - after the run, the test project's `.benchhand/` has no `runs/` folder, and the `jobs` table has one row per job (SC-001);
 - a job started after the database file was deleted still starts, answers and cancels from memory (SC-007);
-- a `status` call with 10,000 rows answers in under 200 ms, with the measured time printed (SC-009);
+- the p95 of 1,000 `status` calls over 10,000 rows, asked of a fresh service, is under 200 ms, with the value printed (SC-009);
 - every test that passed on `main` before the change passes, or is replaced by a test of the same behaviour (SC-010).
 
 ## 3. Keys and restarts (B3)
@@ -64,7 +64,8 @@ Expected, after a staging build is killed and the service starts again (SC-006):
 
 - the killed build's folder is gone;
 - the folder of a running job stays;
-- a folder with `.complete` stays, although its job ended;
+- a folder with `build.json` stays, although its job ended;
+- the removal runs under spec 003's project lock, and a lock wait that times out keeps the folder and names it in the start report with `storage.busy` (FR-052);
 - a folder the service can't judge stays, and the start report names it;
 - every file under `.benchhand/sealed/` has the same sha256 as before.
 

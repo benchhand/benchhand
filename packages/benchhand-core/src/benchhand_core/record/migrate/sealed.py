@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from benchhand_core.record.documents import LEGACY
 from benchhand_core.record.errors import RECORD_VERSION, SOURCE_VERSIONS
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import FormatError, parse_yaml
@@ -49,7 +50,7 @@ def upgrade_snapshot_document(relative: str, text: str) -> str:
     """The text of the snapshot document at `relative` (a path inside the snapshot, such as `product.yaml`),
     upgraded by every migrate rule that names `hw/<relative>`. UpgradeError when a rule cannot read it or
     refuses it."""
-    path = f"hw/{relative}"
+    path = f"{LEGACY}/{relative}"
     rewritten = rewrite(path, text)
     if rewritten.unreadable is not None:
         raise UpgradeError(f"cannot upgrade {relative}: {rewritten.unreadable}")

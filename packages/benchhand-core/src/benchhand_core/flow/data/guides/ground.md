@@ -102,3 +102,10 @@ If the user says only "prototype", ask whether it is for fit and assembly, for a
 - Treat every request for transparency or see-through parts as a hard requirement. Do not claim see-through FDM.
 - Distinguish geometry, process planning, simulation and physical evidence. A preview, a heuristic, an envelope fit or a solver result does not prove physical performance.
 - Treat a change to the service, the material or its condition, the route, the orientation, the geometry, the interfaces, the criteria or a source as a possible change to the evidence. Recheck from the earliest stage it affects.
+
+## Tools
+
+- `env.doctor`
+- `record.read`
+- `record.add_requirement`
+- `record.write_decision`

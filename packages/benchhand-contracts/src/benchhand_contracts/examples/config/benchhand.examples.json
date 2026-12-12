@@ -18,22 +18,12 @@
               "solver/solve": 1800
             }
           },
-          "doctor": {
-            "probe_timeout_s": 10
-          },
-          "setup": {
-            "download_timeout_s": 3600,
-            "extract_max_entries": 100000
-          },
-          "rules": {
-            "max_walk_depth": 16
-          },
           "flow": {
             "max_issues": 50,
             "excerpt_max_chars": 400
           },
           "record": {
-            "max_bom_rows": 2000
+            "quote_max_chars": 200
           },
           "audit": {
             "retention_days": 60
@@ -74,22 +64,12 @@
                 "solver/solve": 1800
               }
             },
-            "doctor": {
-              "probe_timeout_s": 10
-            },
-            "setup": {
-              "download_timeout_s": 3600,
-              "extract_max_entries": 100000
-            },
-            "rules": {
-              "max_walk_depth": 16
-            },
             "flow": {
               "max_issues": 50,
               "excerpt_max_chars": 400
             },
             "record": {
-              "max_bom_rows": 2000
+              "quote_max_chars": 200
             },
             "audit": {
               "retention_days": 60
@@ -105,22 +85,12 @@
             "providers": [
               "not-an-object"
             ],
-            "doctor": {
-              "probe_timeout_s": 10
-            },
-            "setup": {
-              "download_timeout_s": 3600,
-              "extract_max_entries": 100000
-            },
-            "rules": {
-              "max_walk_depth": 16
-            },
             "flow": {
               "max_issues": 50,
               "excerpt_max_chars": 400
             },
             "record": {
-              "max_bom_rows": 2000
+              "quote_max_chars": 200
             },
             "audit": {
               "retention_days": 60

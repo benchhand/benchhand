@@ -1,0 +1,967 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 013
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S013-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The flow refreshes the selection digest itself
+  bound_sha256: 49cc46c2ea97c2b2e8880ed507c7201df1a138836d31972eb7053a9008e87e53
+
+- id: S013-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a new project with no assessment recorded
+    when: the flow advances
+    then: the refresh records an assessment whose digest matches
+      the current inputs, and no placeholder is written or read.
+      The project's `selection.yaml` holds the candidates the agent
+      authored; with no `selection.yaml` the refresh writes nothing
+      (FR-055).
+  bound_sha256: c950ef7660c2e88bb1086e35a647b7ddc621e3ecd8d83de2b9cbc17ce932ebea
+
+- id: S013-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a recorded assessment
+    when: only a part's colour changes and the flow advances
+    then: the recorded digest is unchanged, because colour is not
+      a selection input.
+  bound_sha256: 748ab8cc66cc40327c52ea0a63be6895e16ca5763b37b84aa0b5c1ed5e96289b
+
+- id: S013-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a confirmed choice whose inputs changed
+    when: the flow advances
+    then: the refresh does not record the confirmation as current.
+      The choice is reported reopened, and the next human gate confirms
+      it after a fresh assessment that the user reviews (FR-069).
+  bound_sha256: 4e717e077a922a8e97537b0a953c00a01f67f22bf5544a704978bb57dd78ad08
+
+- id: S013-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record that fails its schema
+    when: the refresh runs
+    then: it gives a named finding, writes nothing, and the advance
+      gets the finding. The advance stays committed (FR-055). The
+      currency fact is absent, because the digest can't be computed,
+      and `layout_freeze` fails closed (FR-069).
+  bound_sha256: fe3d98b4e4921069cd2d864f0b96ac7e3d091531ae65d1cdc566a50d1c1a7196
+
+- id: S013-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a recorded assessment whose digest differs from the current
+      one
+    when: the flow reaches `layout_freeze`
+    then: the selection-currency fact is false and the gate does
+      not pass.
+  bound_sha256: 3079a2cef08b44cdd33af8c29ea466e956983cd768e01200eb63dcbe29edd58a
+
+- id: S013-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The agent gets an honest selection report
+  bound_sha256: ce671f787692bcd4fb31844dbdd89b79051c04ee898760b533b230d6e9777938
+
+- id: S013-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: an unassessed use case
+    when: the selection is assessed
+    then: the recommendation is conditional, and each missing fact
+      that could change the choice or safety names its question.
+  bound_sha256: d5aeb8298b7c244785337a5189dc900cb91555a5a5cde8b4d2404d862a55a318
+
+- id: S013-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: two shops with the same operation and alloy
+    when: one shop's approval is offered for the other
+    then: it is refused (IR-065).
+  bound_sha256: be181b7169de97ddb14c2378c0a80f0b5ab1e4f873e58be3139736e6494bca38
+
+- id: S013-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a requirement covered only by a rejected alternative
+    when: coverage is assessed
+    then: the requirement is open (IR-070).
+  bound_sha256: 81d74396708de39ab04b8aa1305b8f6b196eed00cfbd7ed1efd1a00077baeea5
+
+- id: S013-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a proposed candidate with no part record yet
+    when: it is assessed
+    then: it is judged on its own declared evidence and not reported
+      missing (IR-066).
+  bound_sha256: 110b0cd9cc6d78c695ff75b0f61f97b084654f9a28f0f68b310bd3887a80a52c
+
+- id: S013-US2-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a printed translucent diffuser and a printed see-through
+      window
+    when: they are assessed
+    then: the diffuser stays a candidate and the window does not
+      (IR-067).
+  bound_sha256: 2e60ca2dc85623b0a3838f0f3cc648e68029b061aaf5953a46d58c198928551f
+
+- id: S013-US2-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a list-valued primary role
+    when: the selection is assessed
+    then: it gives a schema finding and no crash (IR-080).
+  bound_sha256: d083a29a5e0ac612dc9f0bcea6ac9c634f55cd981bfa553aafffc217e64a234e
+
+- id: S013-US2-AS7
+  kind: simple
+  surface: mcp
+  expected:
+    given: any input
+    when: the selection is assessed
+    then: the record on disk is byte-identical afterwards.
+  bound_sha256: 21711c45d673b980b1910a4d961015a7c3bea9cdf8b43337488804a9225135ca
+
+- id: S013-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The agent gets what a change affects
+  bound_sha256: 2528264512b7a8d002ce2a82037cfd129b4bd479f2e193bfc4fc5fd62aeb32c6
+
+- id: S013-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a grade change
+    when: impact is computed
+    then: the engineering, fit, support and test obligations of
+      that part are stale and its geometry read-back is not.
+  bound_sha256: 3d2df0f8d1842c9a1f1cb654949eb67e5a107ce1556148d136018ea3fcf21f15
+
+- id: S013-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a colour change
+    when: impact is computed
+    then: only a check family that declares `appearance` goes stale.
+  bound_sha256: bc9bd4dbd211c1d3bbe901596e72037eb27e1862e483cc50a1b3e99292fc7a05
+
+- id: S013-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: evidence whose inputs did not change
+    when: impact is computed
+    then: it is listed as a carry-forward candidate, with a note
+      that it is a candidate only. Evidence with no dependency metadata
+      is stale as `unrecorded`.
+  bound_sha256: c2974ae38b426324751ce776e6c97df4aa59d12e2d6afe2374c77e2c81688ee4
+
+- id: S013-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: no change
+    when: impact is computed
+    then: the result's status is `unchanged` (FR-057).
+  bound_sha256: 1c20b780be3cd875fc309c490e22c1d80b711469cee3d2c6f3d2885d2c984401
+
+- id: S013-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a materials change since a built version
+    when: impact is computed against that version
+    then: it reports the material domain, the stale creep obligation
+      and a changed selection. It writes nothing to the record.
+  bound_sha256: d4c6103e2c0f49c601405020f47b7718f74fd30d83a843abf29ce7ed830b3426
+
+- id: S013-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A change reopens the right checks and approvals, not
+      the stage
+  bound_sha256: 290baa5fdfc61a0faab23b73cbb0e73a2fe280334795b46c616b97ed2ac0da9e
+
+- id: S013-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: 'a record at `analysis` with `recheck_from: layout`'
+    when: an orientation changes
+    then: the proposed recheck threshold stays `layout` and `flow.stage`
+      is not proposed to move.
+  bound_sha256: c33b4f89007cc8336526ceae6625c75dc27250aa55adf4873c4732a1ed8e3969
+
+- id: S013-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a use-case purpose change
+    when: impact is computed
+    then: the proposed recheck threshold is `intent`, and `flow.stage`
+      is not proposed to move.
+  bound_sha256: d9a74284ad954519942b872ed79abac50d8491c4f1a0c910b4a681385afbb161
+
+- id: S013-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a frozen design
+    when: a part changes
+    then: impact names that part and every part that depends on
+      it as the engineering change's affected parts.
+  bound_sha256: f8ee87dd3eb1e4a4a7a1735f2cd6eef5678afcf8dfd9ab4dd226890f5a4e29cd
+
+- id: S013-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a new part
+    when: impact is computed
+    then: it is an addition and no earlier stage's approval is reported
+      reopened.
+  bound_sha256: 19ae0747e6eee8b25f2b266689b0406421c166cbe4aabcd9ce452397a813f751
+
+- id: S013-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A changed guideline set stales only the parts it applies
+      to
+  bound_sha256: 42d23379c1445482119550bb526df6c45116b9e0ef9bf231445be4abee1f1285
+
+- id: S013-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a set scoped to material A
+    when: it is edited
+    then: a part of A goes stale and a part of B stays fresh.
+  bound_sha256: 3c5159d04ec96dde240138abebce39866230491ecbc7893f0256d57617ff0e57
+
+- id: S013-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a part with no material, or a material missing from the
+      record
+    when: any set of its profile changes
+    then: it goes stale.
+  bound_sha256: 2ac0c0e9821579ba0a9830544956e6c929a91395fc586dbb9605aace6aacad26
+
+- id: S013-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a set that cannot apply
+    when: it is edited
+    then: no fingerprint changes.
+  bound_sha256: 8918de0fa0a18d2950704e10ab5dae70b4a90e7e77adcd7f744e5b30b5c9046e
+
+- id: S013-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A commit of design changes carries a current recheck
+      stamp
+  bound_sha256: 0c34678e723804b6541993648607d3bf91f0f987aebf0665dfd9e83e6c1dfb40
+
+- id: S013-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the approving gate decision and the stage advance are
+      staged at 23:59, and a stamp is made then
+    when: the stamp is verified at 00:01 against the unchanged staged
+      tree
+    then: it passes, because it binds to the transition and not
+      to a date (RULE-35, IR-087, FR-047).
+  bound_sha256: 289c0d846445c1699d43ea70bc86e236897688c2d3c7aa79596333c04c8af232
+
+- id: S013-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a malformed stamp or gate input
+    when: verify runs
+    then: it gives one named finding in an `error` envelope (FR-037,
+      FR-064).
+  bound_sha256: d8a6446c86f9ccb1e16dde0dab717b6137a3f8e30b49ef210b0faf3859e9609a
+
+- id: S013-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an edit of a staged record input after the stamp
+    when: verify runs
+    then: the stamp is stale.
+  bound_sha256: b94c765311eaabad7cfdd87696c29dfb3bae4b2326170246ff9ce2b28e04f25c
+
+- id: S013-US6-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a packet with a due unknown check or a partial changed-only
+      check
+    when: a stamp is requested
+    then: it is refused.
+  bound_sha256: 5a62261a36b69286a8956079e0ba860c3d0e7a164d99e71c1bffbf63cc585ffc
+
+- id: S013-US6-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a stamp below `recheck_from`, or two stages behind `flow.stage`
+    when: verify runs
+    then: it is refused.
+  bound_sha256: 0379f7f4a5011f37e9f40a7ff40fbad1b732183192c07d4d5ea1c1e6215749ef
+
+- id: S013-EDGE-1-2ef2e5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The record fails its schema or has an unsupported
+      record version: each service gives a named finding, writes
+      nothing, and never crashes (RULE-08).'
+  bound_sha256: 2ef2e5654aab7f95a49096a8e5b343aecc0c522cef7334173440267a537f15f7
+
+- id: S013-EDGE-2-7b4ba9
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'An occurrence reference names a part by occurrence:
+      selection and impact resolve it to its part through one resolver
+      and keep its requirement and fingerprint (IR-068).'
+  bound_sha256: 7b4ba91cc7bd2555f7750321441868ef90451aad4fbc2babc1cc033c466bd85f
+
+- id: S013-EDGE-3-be4f98
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A part loses its last explicit occurrence, or an occurrence
+      moves without a new operation: the purchase-mounting evidence
+      of that part goes stale, and an unrelated part keeps its fingerprint.'
+  bound_sha256: be4f986964c01623743bd320fa36020d53e1a0225cd2b271460a1c442b7ea458
+
+- id: S013-EDGE-4-6c9b82
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The evidence ledger changes: it is never a dependency
+      of any fingerprint.'
+  bound_sha256: 6c9b82984abd7cbcc79f88b636b571105a713b9dfbee2b538dcd181bd55fd646
+
+- id: S013-EDGE-5-1d1336
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Neither side of an impact comparison has a selection
+      record: the selection is reported not compared, never unchanged
+      (FR-022).'
+  bound_sha256: 1d1336f828d0ee427fa5cfccae03b39b093dce3589633d10a9cb98008134e88b
+
+- id: S013-EDGE-6-9e0b0c
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A project guideline file is refused: the loaded record
+      carries it as a problem, and the set list stays as loaded.
+      Impact reports the comparison `incomplete` (FR-070).'
+  bound_sha256: 9e0b0cd52a4b770b01792dda58a12f19879856730280db71922f83a79cb564ff
+
+- id: S013-EDGE-7-1225e8
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A recheck folder below the repository root: stamp
+      and verify find the project''s record folder and refuse a
+      raised threshold there.'
+  bound_sha256: 1225e82cd6fbdc1485f01ac87be2d8d3f3cea9884ece2e4cf7c5519fbc36d008
+
+- id: S013-FR-001
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_digest.py
+  bound_sha256: 9275f513a3177bd63ad5293826fcafe9bb1d9abbd49be015635efab78e495def
+
+- id: S013-FR-002
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A refresh service MUST re-run the selection assessment
+      on the current record. It MUST record the result with the
+      digest of the inputs it read, so that no placeholder digest
+      or record is ever needed. It MUST NOT write the current digest
+      without re-running the assessment.
+  bound_sha256: 9982672b49369824ab5be3d286a55b363235600dd70a4bdabc6832093c7c13ee
+
+- id: S013-FR-003
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The refresh MUST NOT record a confirmed choice
+      as current when its inputs changed since the confirmation,
+      and MUST NOT restamp it. It MUST report the choice reopened,
+      for the next human gate to confirm.
+  bound_sha256: 059637f059db07b4f710171dfce21ecf12c7d859c5e6a5cbbf57b33fbeff6e1a
+
+- id: S013-FR-004
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The refresh MUST be callable by the flow engine
+      at each stage advance through a service interface that spec
+      001's end-to-end test calls in place of its stub (bead `bhn-58gb`).
+      It MUST write through the record store and nothing else.
+  bound_sha256: 3317fc8060e634fd1a7235616fb9de4d6c98296e47205c7bca2e3bcfd89fcc0f
+
+- id: S013-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_digest.py
+  bound_sha256: 2b396fd4b8a5d4014b5c5f2264074086e80e241f2d853e124fad8822de4f76fb
+
+- id: S013-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_an_unassessed_use_case_allows_only_a_conditional_report
+  bound_sha256: f9be0af8e9c25dee753d499ebcc168e76e0a3c0e153021aab2624e73007f80ae
+
+- id: S013-FR-007
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_constraints.py
+  bound_sha256: 8aaf8ebf2554e7ab53c45bd2cf42610502990e95602c31c7a8a55de63794d40f
+
+- id: S013-FR-008
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_an_unassessed_use_case_allows_only_a_conditional_report
+  bound_sha256: 3df5c0945bece5b15bb321c68a22b6c24386044766bace051a208949322ce512
+
+- id: S013-FR-009
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_eligibility.py
+  bound_sha256: c1e8994cc11b30dcb9916f756aab1465f4fb3949517dfd85241a420fa8b88e45
+
+- id: S013-FR-010
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_identity.py
+  bound_sha256: 27a0bb413d30b13a478419d80ff30c4c21ba13ff3505edc6e93ac41434e908ff
+
+- id: S013-FR-011
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_proposed.py
+  bound_sha256: 67752e45804339256e699d0a76f570cf9c94f716318826e47d877acc6cd173b5
+
+- id: S013-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_digest.py::test_a_transparency_change_reopens_the_assessment
+  bound_sha256: f9289fe820e2449251c9b3069077cdb0944731fda8ed783f4f4edd9bfa021b83
+
+- id: S013-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_coverage.py
+  bound_sha256: 26414a588a095761a610c71390a102be5ee031e41c68e555be5a2808c077ad14
+
+- id: S013-FR-014
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_occurrences.py
+  bound_sha256: f8c9bcd3a510dd01d577babdcc5bef08342aa75471f557bfd04473109a825b18
+
+- id: S013-FR-015
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_quality.py
+  bound_sha256: 7dc081e819c7a57da18e38f23a2fc5b127efa90648d32ae0abb3e2266f5b55a5
+
+- id: S013-FR-016
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_bounds.py
+  bound_sha256: 32fa94b95dfe27100efe9bc6af858b4a979faa4ad1a6bbabced2a1c344ebeaac
+
+- id: S013-FR-017
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_families.py
+  bound_sha256: 04e60a179d81ae43d2b5cfe5272796587dc2d4f3bf52bd25c7197bb2b4856060
+
+- id: S013-FR-018
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_the_report_is_deterministic_and_sorted
+  bound_sha256: bc1eeb64684de85e5a938e7db8f15432044a1142cc6e168b725e6e6d0152d4c7
+
+- id: S013-FR-019
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: 35f686534a89c442d4ce73eceb24a417b69589abed7308306baac0305913a676
+
+- id: S013-FR-020
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: 1d3c89807c7f6cc329983a76368446f25e2e2ebcaaef774629f9f5999564c476
+
+- id: S013-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: 3912eac5b42b169afbb03408262eedbf4181462ec6e94b85ffc6cb1462c75619
+
+- id: S013-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: 53482e802dc78beb9dabd74d3b0532620bc07d4bedf083e2a3de7caead2d4bab
+
+- id: S013-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: 824dbd2b10aaf8fba32295bd4b2ab1c3dc1bb0eb9d15aeceaac803affd1057cb
+
+- id: S013-FR-024
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: c3e79631f2a228deace5daa61bea20f16cc9fd95ac97070d5b79368f35a75777
+
+- id: S013-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_occurrences.py::test_a_repeated_requirement_id_still_reports_the_rows_own_unresolved_occurrence
+  bound_sha256: 4c1384fc04ae05c2f638f58cb8a66e3cfd90cfd0df5c55ffcf86c73fb6d2cba6
+
+- id: S013-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_an_orientation_change_proposes_detail_and_writes_nothing
+  bound_sha256: 1c339c1bc7c688bf894c079b6897d4d015634d7384a1c5c8c64185f3ea434d10
+
+- id: S013-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_the_change_set_lists_changed_subjects_with_domains_an_addition_and_a_removal
+  bound_sha256: 62c0df090528683f7d21916d573984981ae5324031d75c55e331b65d86afc903
+
+- id: S013-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_after_freeze_a_part_change_names_it_and_its_transitive_dependents_and_no_unrelated_part
+  bound_sha256: e157311d6593960d8571fe435f7dcca1d3491274a5c618e3f2f83c072c4f7e69
+
+- id: S013-FR-029
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A guideline set's edit MUST change the `source`
+      fingerprint of only the parts whose capability profile and
+      material the set applies to. A part with no material, a missing
+      material or an unknown component material MUST take every
+      set of its profile. A set without a material scope MUST apply
+      to every part on its profile.
+  bound_sha256: 0c79d34a604fab3a97e28d9697ebd32a6aded714ed8b1fe0bd3b8a0a51930e47
+
+- id: S013-FR-030
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_sides.py::test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written
+  bound_sha256: b5680c00ff4428c89ac12a4128e8761adf120dbe1a876bd6e88c73c97f6d3663
+
+- id: S013-FR-031
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: 9e7594ff10346b31dba0d996f833cff622ff241eaad4b93e5584a4657f682e5d
+
+- id: S013-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps_and_verifies
+  bound_sha256: 3c1696edf4b2a34824da4820a9e12aad6c9bedbc39b0d3b92f8c82ab32f9b355
+
+- id: S013-FR-033
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps_and_verifies
+  bound_sha256: da75c4fcf9c17820f5fcd43ee086940e07511f2116a7f875f3368b074d169552
+
+- id: S013-FR-034
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps_and_verifies
+  bound_sha256: f6e1af025c78dd02fd1a1aa793366fa110f56732554faf6cc509c3b3522618f9
+
+- id: S013-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps_and_verifies
+  bound_sha256: 6cf06e71dcb8d41fcfd05af45900d2058f737133e627052095e0aa87495b210a
+
+- id: S013-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_the_recheck_threshold_may_move_earlier_but_never_later
+  bound_sha256: 32476269427b6697a0cc5f3e6bc6fbc8cb31c538c9e1a3419bd8cb882fdcecaf
+
+- id: S013-FR-037
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_a_malformed_decision_in_the_judged_tree_gives_one_malformed_finding_in_each_mode
+  bound_sha256: b473d4e4a96066a00feb556b3412a1a641b365bdbc88c1c8f77e92cef320c1f2
+
+- id: S013-FR-038
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_an_added_an_edited_and_a_deleted_record_file_are_each_listed_by_path
+  bound_sha256: 5771c0486757cb34251f15c56bceece18653315d9c5fa7f6e581e79840ceb2ef
+
+- id: S013-FR-039
+  kind: cited
+  test: tests/test_spec013_tool_contracts.py::test_each_tool_is_sync_with_no_stage_gate_in_phase_3
+  bound_sha256: 1d3f66c99349267097a37b4e3fb228119c28d41f489669ae31039435f699f8a6
+
+- id: S013-FR-040
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A service whose work exceeds the synchronous budget
+      MUST return a job through spec 004.
+  bound_sha256: ad8c8aeef159638a6d3f75fd8142d4bb23ec63d1d3526fa4595461ce800c033e
+
+- id: S013-FR-041
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every bound this spec needs MUST be a fixed, named
+      constant with one definition, listed in FR-061. None is a
+      setting or a limit-registry entry, and no `impact` table is
+      added to `contracts/config/benchhand.tsp`. No key of this
+      spec ever shipped, so none is retired. Superseded by the ADR-0024
+      amendment of 2026-12-06 and ADR-0026 decision 3 (analyze;
+      bead bhn-h0b4.speckit.analyze).
+  bound_sha256: 09e5d54645c8513bcac42b3674210081641573b5256e3ed1659146a7198c06a1
+
+- id: S013-FR-042
+  kind: cited
+  test: tests/test_spec013_tool_contracts.py
+  bound_sha256: c056b8a31d9baea811d1962cc84d2dd5b623349dd68825b9828081fc684cc607
+
+- id: S013-FR-043
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_an_orientation_change_proposes_detail_and_writes_nothing
+  bound_sha256: 451abf091a5cace6bb86474e0fe019937c252a536f97e0e261c55fdbb6de49c6
+
+- id: S013-FR-044
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_digest.py
+  bound_sha256: e82b27dabe034222157b4f00e75583088d150d74fef39c200f2a13e5ec1f2634
+
+- id: S013-FR-045
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_second_stamp_replaces_the_first_whole
+  bound_sha256: 07cc398537bbfa7b675018e2bdb385c430a0102a7d9533e03bd5ff46b22d2143
+
+- id: S013-FR-046
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A reopened selection MUST be confirmed again by
+      a design decision the user makes in chat before the gate.
+      The user first reviews a fresh assessment report (FR-069).
+      The design-decision tool records it by calling this spec's
+      confirmation (FR-049). Once it is recorded, the currency fact
+      is true and `layout_freeze` is not blocked by the selection.
+  bound_sha256: 57a9922beca283cc6bbe4c013fed16fd58ca678ab51c40983ab3a22cde1c65fd
+
+- id: S013-FR-047
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_stamp_holds_no_date_and_is_the_same_on_either_side_of_midnight
+  bound_sha256: 6b80f931e073f91773d9820b98a0db5cd07e77b20292fa6a2557d8fb63aa4573
+
+- id: S013-FR-048
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256
+  bound_sha256: 17e04ae27bf0426b494561b90661c6a7db26f33f7b3c9b7c50f9ee1f2e76fb46
+
+- id: S013-FR-049
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The confirmation MUST take the digest of the selection
+      assessment report the user reviewed. Holding the project lock
+      (spec 003 FR-069), it MUST re-run the assessment on the current
+      record. It MUST refuse, writing nothing, with `selection.confirm_stale`
+      when the new report''s digest differs from the reviewed one,
+      and with `selection.confirm_ineligible` when the chosen candidate
+      is ineligible in the new report. Otherwise it MUST give the
+      write of that assessment with its input digest, `status: confirmed`
+      and the decision, published as FR-051 says.'
+  bound_sha256: 4796bceba579167f00feea7d3c0a34579aae8c25802e0982b8f98997e205cdf8
+
+- id: S013-FR-050
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_the_report_is_deterministic_and_sorted
+  bound_sha256: a8012fb3859cd23f92e0d9b5edc1048526f95cc8982af1a5b79c897c7bcbbc12
+
+- id: S013-FR-051
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The confirmation MUST validate the reviewed digest
+      and the candidate under the project lock (spec 003 FR-069)
+      before either write is published. The design decision and
+      the selection write MUST be written together as one record
+      transaction through spec 001's write boundary (its FR-061),
+      or not at all. A refusal MUST leave neither the decision nor
+      the selection write behind.
+  bound_sha256: 0b5c70ee5b60838b046357dda1ba5be6f6a3c3610c71cdbdbf70778a05782602
+
+- id: S013-FR-052
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_an_added_an_edited_and_a_deleted_record_file_are_each_listed_by_path
+  bound_sha256: d333b64fa1eeeccefbf6d3e7387e4063819cca77df1efeb55fbb105358d1dac4
+
+- id: S013-FR-053
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_digest.py::test_changing_only_an_occurrence_binding_makes_the_old_assessment_not_current
+  bound_sha256: f06d7c53e40dc7220c73139e833d81584935374697c55987a1654f36ee51e61f
+
+- id: S013-FR-054
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_eligibility.py
+  bound_sha256: cd9ed108e100f310d5aed90d338063d25a704a19934990a0a232656ccfb4e22c
+
+- id: S013-FR-055
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The refresh MUST hold the project lock from its
+      read of `selection.yaml` through its write (spec 003 FR-069).
+      It runs after the advance's record transaction is done, so
+      the advance MUST stay committed whatever the refresh's outcome.
+      It returns its plan (`unchanged`, `assessed`, `reopened` or
+      `absent`) with its findings, and spec 001's engine adds them
+      to the result of the committed advance. A refused refresh
+      writes nothing and leaves the record as it was, and the currency
+      fact follows FR-069. Superseded by FR-069 (bead bhn-h0b4.speckit.analyze).
+      The next advance runs the refresh again, and a confirmation
+      (FR-049) re-runs the assessment. With no `manufacturing/selection.yaml`
+      the refresh MUST give `absent`, write nothing and never write
+      a placeholder, and the currency fact stays absent.
+  bound_sha256: ee3d44111428394c435013cccb8ffc2d2ae47252ee97d73d447b8470f4c1c272
+
+- id: S013-FR-056
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_the_threshold_and_the_affected_parts_come_from_the_whole_change_set_when_the_payload_is_cut
+  bound_sha256: cbd6f1e8bcff020138d7e782c944d05037bc83a0a0230eaafd090e4c6ba7dc4a
+
+- id: S013-FR-057
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_the_change_set_lists_changed_subjects_with_domains_an_addition_and_a_removal
+  bound_sha256: 1c25d613665400f7a85f5d63cb6f57842c7bf22d755c6d7d6db6e4532bf2b9e5
+
+- id: S013-FR-058
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_an_orientation_change_proposes_detail_and_writes_nothing
+  bound_sha256: f15c17caed20aa9aef83667e35e77399007ed8b022cd5860cb4027415b2f7ac3
+
+- id: S013-FR-059
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When a project guideline file is refused on either
+      side, impact MUST carry the loader's finding and report the
+      comparison as FR-070 says. Superseded by FR-070 (bead bhn-h0b4.speckit.analyze).
+  bound_sha256: 039bdac58ca71e2431e45a84da2696a20b09fb467dfbe4f98d1a7e92dbf7fcdc
+
+- id: S013-FR-060
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_stamp_waits_for_both_the_decision_and_the_advance_to_be_staged
+  bound_sha256: 94f6cd0c92a7ba4b13a96a5db4c4e6c048ee8120d1f88a35c2ad02803e7c203a
+
+- id: S013-FR-061
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_the_assessment_reads_the_pinned_blobs_not_the_working_tree
+  bound_sha256: eecf3160690f12182ddbbbc2a90087a3b480c27a140835e3399edb0bb4022cbe
+
+- id: S013-FR-062
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_packet_that_fr_033_forbids_refuses_and_writes_no_stamp
+  bound_sha256: ed2cebd7b10f6cc19d95299eb83e41fb5ab2dd76447750f46fbe23d80ee9ebb4
+
+- id: S013-FR-063
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_a_product_with_its_threshold_but_not_its_contract_is_malformed_below_the_threshold_too
+  bound_sha256: 2e311dda813eeb6b5b8ab25da3f89b6c5b4fc3e7ff73facd09e8f332e8f428b0
+
+- id: S013-FR-064
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256
+  bound_sha256: 7eef72fbbb881a50da647833081d5350d0d2c36d725f81cc99e0b730431a7c1b
+
+- id: S013-FR-065
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_a_stamp_that_matches_the_staged_record_passes
+  bound_sha256: f8abdc701ba44a569aae8467c34f1f9ca6e9fe07012eaf5c42588bb98fe76ad0
+
+- id: S013-FR-066
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_an_open_question_material_to_the_choice_or_safety_keeps_the_recommendation_conditional
+  bound_sha256: bfcce39e9d61e7a8dd6261d6d06625c6dca51ce32bfd58f8218e02854a878385
+
+- id: S013-FR-067
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_a_field_outside_the_selection_inputs_changes_no_rule_output
+  bound_sha256: 48a4b650cf6cbe4c05d77b0714336734af0eeca33c7a9ef6f91d6948593c34d7
+
+- id: S013-FR-068
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The confirmation MUST write only when the chosen
+      candidate is `final` in the recomputed report (FR-054) and
+      the recommendation of its decision isn't conditional. A decision-level
+      condition, such as an unassessed or incomplete use case (FR-008)
+      or an open question with `material_to_choice` or `safety_relevant`
+      set (FR-066), MUST give `selection.confirm_ineligible` with
+      neither write published, even when the reviewed digest matches.
+      A confirmation test MUST port the oracle case `an_unassessed_use_case_allows_only_a_conditional_report`
+      (`test_selection.py` lines 126 to 139). Its feasible candidate
+      under an unassessed use case gets no write when the reviewed
+      digest matches.
+  bound_sha256: 919f0b23d6b8c7ea3125efd87497dd97fa69c62612715ad8cd1fd7cd3387fbf1
+
+- id: S013-FR-069
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A refused refresh MUST write nothing and leave
+      the record as it was. The currency fact is then computed as
+      usual (FR-044): true when the recorded assessment''s digest
+      still equals the digest of the current inputs, and false when
+      it doesn''t. Apart from FR-044''s case of no recorded assessment,
+      the fact MUST be absent only when the failure means the current
+      digest can''t be computed, such as a record that fails its
+      schema. An absent fact fails `layout_freeze` closed. A reopened
+      selection MUST be confirmed only after a fresh `selection.assess`
+      and the user''s review of that report. A confirmation that
+      cites a digest reviewed before the inputs changed gets `selection.confirm_stale`
+      (FR-049, FR-050).'
+  bound_sha256: a257d6ca4917996871eff64e604c2384e54f0f484bd8f4dcb1555af422a1e3a9
+
+- id: S013-FR-070
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_an_unreadable_earlier_selection_side_puts_the_selection_stages_in_the_window
+  bound_sha256: 64666d815f48d208a0bd653c74c6f4fb2019039987ed2bcb175cab4399ddc606
+
+- id: S013-FR-071
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_the_assessment_reads_the_pinned_blobs_not_the_working_tree
+  bound_sha256: ebbc2e53c5563bc750911a74c89155c0bdc27a555de81fd8fd19dfbb6ba38d76
+
+- id: S013-FR-072
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_the_assessment_reads_the_pinned_blobs_not_the_working_tree
+  bound_sha256: 17b58b9b04d052aa047076028084e9e2adc30e703b23dfa0b028718d3fc73a87
+
+- id: S013-FR-073
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_the_assessment_reads_the_pinned_blobs_not_the_working_tree
+  bound_sha256: 40abfbe1ce5766b2de43d67e94088641492ab345809ad3e5b78d700c6efec77c
+
+- id: S013-FR-074
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The handoff to spec 001 MUST be as follows: -
+      `SelectionFacts.current` is an optional boolean, not `Presence`.
+      An absent fact is unavailable, and `layout_freeze` fails closed
+      (FR-044, FR-069); - the `layout_freeze` guard ships in a new
+      profile revision, and the pinned legacy profile doesn''t change
+      (spec 001 FR-002, FR-075); - `FlowStage.recheck_domains` (bead
+      `bhn-mol-g7o.14`) is a prerequisite, and the engine''s side
+      is bead `bhn-mol-g7o.15`. Each stage''s `recheck_domains`
+      data ships in the new profile revision too (FR-078).'
+  bound_sha256: 17209b07e34c7486ba7390e4bc2227f8a8e22d1f122cac0b836083d1ff13d9f2
+
+- id: S013-FR-075
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_recorded_metadata_changes_only_the_displayed_fields
+  bound_sha256: 20ee030d70ed617bd3d8f6ffae074059b71bc05a7cbfc8a436cd8b476dc8a161
+
+- id: S013-FR-076
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_reopen.py::test_an_unreadable_earlier_selection_side_puts_the_selection_stages_in_the_window
+  bound_sha256: 54c5ece3c478bfb6ad0115af7f3a9fa3479f8ee2496957221e688008a13d1abf
+
+- id: S013-FR-077
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_a_first_commit_in_committed_mode_judges_its_tree_with_no_raise_check
+  bound_sha256: 727538c02cec86e1e454710bdec4026addf2e5cc4f6545f7c40dcf1f44639853
+
+- id: S013-FR-078
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each stage's `recheck_domains` data, and B5's swap
+      from the test flow to it, MUST go in the new profile revision
+      of FR-074. The shipped legacy `flow.yaml` stays pinned and
+      unchanged (spec 001 FR-002, FR-075), because domains added
+      to it would change which edits reopen checks in existing projects.
+  bound_sha256: 8689e50f5120e74a6085514e4531def74369a36e6389241723ace7a6eda37fcf
+
+- id: S013-FR-079
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_stamp.py::test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256
+  bound_sha256: 537390d18c872b7b9277e512f04e5f6c1e9583d91209c0b17d9775046c50c8f0
+
+- id: S013-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Spec 001's end-to-end test runs with this spec's
+      refresh in place of its stub, and `git grep 'STUB(bhn-58gb)'`
+      returns nothing.
+  bound_sha256: f948d789768dd57cced2e85bd39e3b2eb63b689f0e3f60a1d7313980a8b853cb
+
+- id: S013-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: An empty synthetic project goes from `intent` to
+      `layout` with 0 placeholder records or digests (IR-077).
+  bound_sha256: 61a36beeed174488693a87579d94241bd0e34e2049279cf282c05beaa4157fd1
+
+- id: S013-SC-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Every ported case passes: 37 selection, 61 impact,
+      28 guideline staleness and 61 recheck cases, or each one not
+      ported is listed with its reason.'
+  bound_sha256: f5531d06c0a8f4578ff2703ff6042c1244eaad430d4681ccfe6abaee190aedf5
+
+- id: S013-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The acceptance test of each register entry this
+      spec closes (IR-065, IR-066, IR-067, IR-068, IR-070, IR-077,
+      IR-080, IR-083, IR-087) passes. IR-083's runs in spec 001's
+      end-to-end test through the swap `bhn-58gb`.
+  bound_sha256: 8b5f36090f3da255bd1e8847a345fc261ba27729b4a5f6e0a6a0adadf69ca4e4
+
+- id: S013-SC-005
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_an_unassessed_use_case_allows_only_a_conditional_report
+  bound_sha256: 133ac6b5011b430f1fa8ce7026896103fa37423f919ccc1d3a1994ca59826339
+
+- id: S013-SC-006
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_an_unreadable_product_gives_one_malformed_finding_in_each_mode
+  bound_sha256: a349e7534a5d359010951167b92bfb134ce1f66ff7934261ed50b136cb978729

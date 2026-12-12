@@ -6,14 +6,21 @@
 
 It reports what reading met (presence, readability, record_version, contracts, part directory names,
 decision file names) and the core cross-references between documents that each contract alone cannot state.
+
+With `legacy_record`, the record-migration flag the edge decided, a project with no design/ but a prototype
+record under hw/ is read where it lies, read only (spec 003, FR-002): the findings are those of the same record
+under design/, each naming the file under hw/ where it lies. With the flag off such a project is record.missing.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
+from benchhand_core.flow.decision_writer import DeclaredEdges
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordMissingError
+from benchhand_core.record.errors import RecordMissingError, RecordTransactionError
 from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
@@ -27,19 +34,15 @@ from benchhand_core.record.rules import (
     evidence_cells,
     interfaces,
     nesting,
-    retention,
+    policy_scope,
     role_checks,
     stage_documents,
     trials,
-    urls,
     verification,
-    visibility,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.completeness import (
     BOM_REFUSED_REASON,
-    BOM_ROW_CHECK,
-    UNUSED_CHECK,
     resolution,
     unread_parts,
 )
@@ -49,19 +52,18 @@ from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
 from benchhand_core.record.rules.visibility import check as visibility_check
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
+from benchhand_core.storage.layout import ProjectLayout
 
 CHECK_SKIPPED = "record.check_skipped"
-PLACEMENT_CHECK = "assembly placement check"  # the inventory, nesting, joints and assembly steps
 BOM_CHECK = "BOM check"
-PART_DRAWING_CHECK = "part drawing check"
-PART_DECISION_CHECK = "part decision-reference check"  # the decisions each part.yaml cites
 
 
 def _build_facts(read: RecordRead, placed: Inventory) -> assembly_steps.BuildFacts | None:
-    """The roles and subassemblies the bench rules read; none from a refused inventory, which gives no build state."""
+    """The roles, subassemblies and interface ends the build and place rules read; none from a refused inventory,
+    which gives no build state."""
     if read.assembly is None or placed.refused:
         return None
-    return assembly_steps.build_facts(read.assembly, read.parts, placed)
+    return assembly_steps.build_facts(read.assembly, read.parts, placed, read.interfaces)
 
 
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
@@ -73,16 +75,19 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed, _build_facts(read, placed))
     nested = nesting.check(read.assembly, placed)
     steps += assembly_steps.direction_frame_findings(as_json(read.assembly), placed, nested)
+    steps += assembly_steps.envelope_findings(as_json(read.assembly), placed)
     return placed, findings + nested + joints(read.assembly, placed) + steps
 
 
-def _verification(root: Path, matrix: VerificationMatrix, requirements: Requirements | None) -> list[Finding]:
+def _verification(
+    root: Path, matrix: VerificationMatrix, requirements: Requirements | None, legacy_record: bool
+) -> list[Finding]:
     """The matrix's skips, then, when requirements.yaml read, the matrix against it, then its evidence cells."""
     findings = verification.contract_skips(matrix)
     if requirements is not None:
         findings.extend(verification.check(matrix, requirements))
         findings.extend(criteria_drift.check(matrix, requirements))
-    findings.extend(evidence_cells.check(root, matrix))
+    findings.extend(evidence_cells.check(root, matrix, legacy_record=legacy_record))
     return findings
 
 
@@ -108,55 +113,84 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     return findings
 
 
-# The checks whose input holds the part records, each named as skipped when hw/parts is past MAX_PART_FOLDERS.
-PART_CHECKS = (
-    PLACEMENT_CHECK,
-    interfaces.CHECK,
-    retention.CHECK,
-    visibility.CHECK,
-    UNUSED_CHECK,
-    BOM_ROW_CHECK,
-    BOM_CHECK,
-    PART_DRAWING_CHECK,
-    PART_DECISION_CHECK,
-)
+def _at_legacy(finding: Finding) -> Finding:
+    """`finding` naming the place under hw/ of its path under design/, where the prototype record lies."""
+    if finding.path is None or not finding.path.startswith(f"{documents.DESIGN}/"):
+        return finding
+    return finding.model_copy(update={"path": documents.legacy(finding.path)})
 
 
-def _part_skips() -> list[Finding]:
-    """One skip per check of PART_CHECKS: past the part-folder limit no part record was read, so each would judge
-    a partial record. Its one fault is the reader's `record.too_large` (FR-026, FR-027)."""
-    why = f"{documents.PARTS_DIR} is past its part-folder limit, so no part record was read"
-    return [info(CHECK_SKIPPED, documents.PARTS_DIR, f"{check} skipped: {why}") for check in PART_CHECKS]
+@dataclass(frozen=True)
+class _FlowInputs:
+    """What the record rules read from the loaded flow: each document's stage, each gate's `asks_user` and its declared edges."""
+
+    stage_outputs: StageOutputs | None
+    asks_user: Mapping[str, bool] | None
+    edges: DeclaredEdges | None
 
 
-def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
+def validate(
+    root: Path,
+    *,
+    stage_outputs: StageOutputs | None = None,
+    asks_user: Mapping[str, bool] | None = None,
+    edges: DeclaredEdges | None = None,
+    legacy_record: bool = False,
+) -> list[Finding]:
     """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
 
     `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
     missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
     skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
-    layout stage on. With hw/parts past its part-folder limit, the rules on the part records don't run and are
-    named as skipped."""
-    if not (root / documents.HW).is_dir():
-        return RecordMissingError(documents.HW, "the project has no hw/ directory").findings()
-    read = read_record(root)
-    findings = stage_documents.check(read, stage_outputs)
-    findings.extend(decisions.check(read))
-    findings.extend(urls.check(read))
-    if read.parts_too_large:
-        findings.extend([*_part_skips(), *margins_check(read)])
-    else:
-        findings.extend(_part_rules(read))
+    layout stage on.
+
+    `asks_user` maps each gate to whether the loaded flow's human step asks the user (`flow.policy.asks_user_by_gate`):
+    an approval through channel auto passes only where the gate's resolved approval requirement says none (FR-009).
+    A gate the map doesn't name asks.
+
+    `edges` are the edges the loaded flow declares through a gate (`flow.decision_writer.declared_edges`): a gate
+    decision whose gate and transition match none is an error (FR-016, FR-017). With none given no edge is declared.
+
+    `legacy_record` is the record-migration flag, decided at the edge: with it on, the sealed history under hw/ is
+    read, and a project with no design/ has its prototype record under hw/ read where it lies."""
+    flow = _FlowInputs(stage_outputs, asks_user, edges)
+    if (root / documents.DESIGN).is_dir():
+        return _validated(root, read_record(root), flow, legacy_record)
+    legacy = ProjectLayout(root, legacy_record=legacy_record).legacy_root
+    if legacy is None or not legacy.is_dir():
+        return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
+    read = read_record(root, from_legacy=True)
+    validated = _validated(root, read, flow, legacy_record, from_legacy=True)
+    return [_at_legacy(finding) for finding in validated]
+
+
+def _validated(
+    root: Path,
+    read: RecordRead,
+    flow: _FlowInputs,
+    legacy_record: bool,
+    *,
+    from_legacy: bool = False,
+) -> list[Finding]:
+    unsettled = [found for found in read.errors if isinstance(found, RecordTransactionError)]
+    if unsettled:  # an open, interrupted or changing transaction: the record is not judged, and never valid
+        return [finding for found in unsettled for finding in found.findings()]
+    findings = stage_documents.check(read, flow.stage_outputs)
+    findings.extend(decisions.check(read, flow.asks_user, flow.edges))
+    if not from_legacy:
+        findings.extend(policy_scope.check(root, read))
+    findings.extend(_part_rules(read))
     if read.matrix is not None:
-        findings.extend(_verification(root, read.matrix, read.requirements))
+        findings.extend(_verification(root, read.matrix, read.requirements, legacy_record))
         findings.extend(
             verification.decision_references(read.matrix, read.decisions, read.unreadable_decisions)
         )
     if read.product is not None:
         findings.extend(commitments.check(read.product))
-        # Past the part-folder limit no part record was read, so only product.yaml's own drawing check runs.
         findings.extend(drawing.check(read.product, read.parts))
-        findings.extend(evidence_anchor.check(root, read))
+        findings.extend(
+            evidence_anchor.check(root, read, legacy_record=legacy_record, from_legacy=from_legacy)
+        )
     if read.trials is not None:
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions

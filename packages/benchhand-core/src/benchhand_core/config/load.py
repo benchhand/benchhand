@@ -7,7 +7,8 @@ of each finding (spec 009, FR-061 and FR-063; research R6).
 
 Each file is validated by itself as a partial config before the merge, so a valid project value can't hide a
 broken user value (critique C9). A value that fails the contract is dropped from its file, so the layer below
-gives the setting. A finding names the file, the line, the key and what the contract expects, and never copies
+gives the setting; ``providers.select`` is the exception, which a refusal never lets the layer below widen
+(``providers.py``). A finding names the file, the line, the key and what the contract expects, and never copies
 the value, the source text or a full host path (security S3, FR-065)."""
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -26,14 +28,36 @@ from typing import Any, overload
 from benchhand_contracts import ContractViolation, Finding, UnknownSchemaError, schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.validation import root_schema_id
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.config.oserror import errno_name
-from benchhand_core.config.providers import ProviderLocations, provider_locations, without_project_manifests
-from benchhand_core.files import FileIdentity, file_identity
+from benchhand_core.config.providers import (
+    SELECT,
+    SETTINGS_SELECT,
+    ProviderLocations,
+    closed_selection,
+    provider_locations,
+    with_closed_selection,
+    without_project_manifests,
+)
 from benchhand_core.record.finding import Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
+
+_SELECT_AT: dict[str, tuple[type[ContractModel], KeyPath]] = {
+    BENCHHAND_CONFIG_SCHEMA_ID: (BenchhandConfig, SELECT),
+    PROVIDER_SETTINGS_SCHEMA_ID: (BenchhandProviderSettingsProvisional, SETTINGS_SELECT),
+}
+"""Each root contract the loader loads, by its ``$id``: the model its document loads as and where it holds the
+provider selection. The loader loads no other contract, since it can't prove that one holds no selection that a
+refusal would widen (PR #213 review r1, P2; r2, P1)."""
+
+CONFIG_FILE = "benchhand.toml"
+"""The name of the user's configuration file in its folder, and of the project's in the project folder (FR-061)."""
 
 SETTINGS_PARSE_ERROR = "settings.parse_error"
 """A file that isn't valid TOML, or that the parser can't hold, such as one nested too deep."""
@@ -41,12 +65,65 @@ SETTINGS_UNREADABLE = "settings.unreadable"
 """A file that exists but can't be read, or isn't UTF-8 text."""
 SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
 """A table or key the closed contract doesn't have, such as a typo."""
+SETTINGS_RETIRED_KEY = "settings.retired_key"
+"""A key of ``RETIRED_KEYS``: a warning, and its value is ignored (ADR-0024 amendment; ADR-0026)."""
 SETTINGS_INVALID_VALUE = "settings.invalid_value"
 """A value that breaks its key's contract, such as a string where an integer belongs."""
 SETTINGS_OUTSIDE_ROOTS = "settings.outside_roots"
 """A file whose path, links followed, lies outside the folder that holds it: the project folder or the
 ``user-config`` root. The loader refuses it before reading it, as it refuses an unreadable file (provisional,
 spec 009 data-model.md)."""
+
+RETIRED_KEYS: dict[KeyPath, str] = {
+    ("jobs", "max_arguments_bytes"): "the chain's argument bound applies (spec 011, FR-069)",
+    ("jobs", "result_max_bytes"): "a job's result is capped at a fixed 8 MiB",
+    ("record", "max_matrix_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_matrix_rows"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_bom_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_bom_rows"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_document_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_document_depth"): "a record YAML file may nest to a fixed 64 levels",
+    ("record", "max_part_folders"): "the number of part folders is not bounded",
+    ("record", "max_journal_entries"): "a record transaction's journal has a fixed bound",
+    ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
+    ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
+    ("storage", "max_git_file_bytes"): "git reads the repository itself; no file bound applies",
+    ("storage", "max_path_bytes"): "a state subfolder's project marker is read up to a fixed 4,097 bytes",
+    (
+        "flow",
+        "max_file_bytes",
+    ): "a flow, policy or contribution file is read up to the fixed 4 MiB text-read cap",
+    ("flow", "max_depth"): "a flow, policy or contribution file may nest to a fixed 64 levels",
+    ("flow", "max_activation_entries"): "a list in an evaluation's activation has no entry bound",
+    ("flow", "settled_retention_days"): "the flow engine keeps no settled commits to prune",
+    ("assembly", "max_occurrences"): "an assembly holds at most a fixed 5,000 occurrences",
+    ("assembly", "max_subassemblies"): "an assembly holds at most a fixed 1,000 subassemblies",
+    ("assembly", "max_steps"): "an assembly holds at most a fixed 2,000 steps",
+    ("assembly", "max_retained_by_ids"): "an assembly holds at most a fixed 10,000 retained-by ids",
+    ("cel", "max_source_bytes"): "a rule-list source is read up to the fixed 4 MiB text-read cap",
+    ("cel", "max_artifact_bytes"): "a bundle, manifest or descriptor set is bounded at a fixed 4 MiB",
+    ("cel", "max_json_depth"): "CEL JSON nesting is bounded at a fixed 64 levels",
+    ("cel", "max_expression_depth"): "CEL expression nesting is bounded at the CEL parser's fixed 32 levels",
+    ("cel", "compile_timeout_seconds"): "a compile may run for a fixed 10 seconds",
+    ("cel", "max_output_bytes"): "a compile's output is bounded at a fixed 1 MiB",
+    ("cel", "max_error_bytes"): "a compile's error stream is bounded at a fixed 64 KiB",
+    ("cel", "max_authored_text_bytes"): "authored text in a finding is bounded at a fixed 1 KiB",
+    ("doctor", "probe_timeout_s"): "a doctor probe may run for a fixed 5 seconds",
+    ("doctor", "probe_max_output_bytes"): "a doctor probe's output is bounded at a fixed 64 KiB",
+    ("setup", "download_timeout_s"): "the managed download may run for a fixed 30 minutes",
+    ("setup", "download_max_bytes"): "the managed download is bounded at a fixed 2 GiB",
+    ("setup", "extract_max_bytes"): "the extraction of a download is bounded at a fixed 8 GiB",
+    ("setup", "extract_max_entries"): "the extraction of a download is bounded at a fixed 200,000 entries",
+    ("rules", "max_walk_entries"): "the walk of rules compile has no entry bound",
+    ("rules", "max_walk_depth"): "the walk of rules compile has no depth bound",
+    ("rules", "max_lists"): "rules compile has no bound on the number of rule lists",
+    ("audit", "budget_bytes"): "the audit folder is held by its retention in days and its rotation size only",
+    ("audit", "lock_wait_ms"): "the audit never waits for a file's lock",
+}
+"""The keys of ``benchhand.toml`` that were settings once and are no longer, each with what replaced it. The
+loader removes each from its file before the contract check and warns with ``settings.retired_key``, so an older
+file keeps loading. A retired key is never an unknown key, and never a setting that does nothing (ADR-0024
+amendment; ADR-0026). It is taken out of the contract in the same change that adds it here."""
 
 USER_CONFIG_LABEL = "<user-config>"
 """How a finding names the user configuration directory when the file isn't below the home folder, since a
@@ -102,23 +179,30 @@ class LoadedConfig[ModelT: ContractModel]:
     layers: tuple[ConfigLayer, ...] = ()
     providers: ProviderLocations = ProviderLocations()
     """The handoff to spec 010's discovery: the manifest locations the user's file authorized, each resolved
-    under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
-    Discovery reads this, never ``config.providers.manifests``."""
+    under its root, the read-only list of those the loader didn't authorize, and the selection of
+    ``providers.select`` (FR-061; spec 010, FR-074). Discovery reads this, never ``config.providers.manifests``
+    or ``config.providers.select``."""
     reads: tuple[ConfigRead, ...] = ()
+    unusable: tuple[Finding, ...] = ()
+    """The loader's finding for each file that exists and gave no layer: it couldn't be read, was refused before
+    its read, isn't UTF-8 text, isn't valid TOML or can't be checked. Every setting
+    such a file may set is unknown, so no consumer runs on the defaults in its place: only a file whose entry
+    ``lstat`` proves missing gives them (spec 009, FR-061, FR-063; PR #184 review r5, P1; r6, F1). A value refused
+    inside a file that gave a layer isn't here."""
 
 
 @dataclass(frozen=True)
 class ConfigRead:
-    """One file the loader read: where it is, and the sha256 of the exact bytes it parsed, or tried to. The edge
-    reports each to provenance, and checks the bytes reported are these (spec 009, FR-058)."""
+    """One file the loader read: where it is, the path it resolved to before the read, and the sha256 of the exact
+    bytes it parsed, or tried to. The edge reports each to provenance under ``resolved``, never the name that may
+    point elsewhere by then, so the stamp pairs the digest with the file those bytes came from (spec 009,
+    FR-058)."""
 
     file: Path
     in_project: bool
     sha256: str
-    identity: FileIdentity | None = field(default=None, compare=False)
-    """What ``fstat`` of the descriptor the loader read through gave of the file: the same before and after the
-    read, and of the size read. None when they differed, so no identity is tied to the bytes. It describes the
-    file, not what was read, so it takes no part in comparing two reads."""
+    resolved: Path
+    """``file`` with links resolved, once, before the read; the read opened this path."""
 
 
 @dataclass(frozen=True)
@@ -139,6 +223,10 @@ class ConfigLayer:
     kept: dict[KeyPath, tuple[int, ...]] = field(default_factory=dict)
     """For each array the contract check removed an item from, by its path as written: the original index of
     each item left in ``values``, so a finding about an item points at its own line."""
+    refusals: tuple[tuple[KeyPath, Finding], ...] = ()
+    """Each value or key of this file the loader refused, by its key path as written, with the loader's own
+    finding about it, so a consumer can tell which settings a refusal leaves unknown by key path, never by a
+    finding's text: the user's file has no pointer in its findings (FR-065)."""
 
     def written_path(self, parts: KeyPath) -> KeyPath:
         """``parts`` into ``values`` as the path the file wrote, each array index mapped back through ``kept``."""
@@ -209,9 +297,17 @@ def load_config(
 ) -> LoadedConfig[Any]:
     """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
     nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
-    file or value that is refused gives a finding and adds nothing. A file whose path, links followed, leaves
-    the folder that holds it is refused that way before it is read, so its settings take their defaults with a
-    finding, never silently.
+    file or value that is refused gives a finding and adds nothing. A file that exists and gives no layer, one
+    that can't be read, parsed or checked, or whose path, links followed, leaves the folder that holds it (refused
+    before it is read), also has its finding in ``unusable``, which a consumer refuses on rather than run on the
+    defaults (FR-063). Such a file may have set the selection, so the merged config selects none, as the handoff
+    does: a refusal never widens the selection in either output (PR #213 review r1, P1).
+
+    ``schema_id`` is the contract's ``$id`` in any spelling the validator takes for that contract's root, and
+    ``model`` its generated model: the loader knows the config and the standalone provider settings contract only.
+    Any other reference, a part of a contract included, raises :class:`ValueError` naming it, and one that
+    resolves to nothing :class:`UnknownSchemaError`, since the loader couldn't find the selection to close (PR
+    #213 review r2, P1).
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
@@ -219,19 +315,29 @@ def load_config(
     findings: list[Finding] = []
     layers: list[ConfigLayer] = []
     reads: list[ConfigRead] = []
+    unusable: list[Finding] = []
+    schema_id, select_at = _known_root(schema_id, model)
     for source in _sources(paths):
-        raw, identity, unread = _read_source(source)
+        raw, resolved, unread = _read_source(source)
         findings.extend(unread)
-        if raw is None:
+        unusable.extend(unread)
+        if raw is None or resolved is None:
             continue
-        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), identity)
+        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), resolved)
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
-        merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
+        own = with_closed_selection(
+            without_project_manifests(data, in_project=source.in_project), layer, at=select_at
+        )
+        merged = _merge(merged, own)
         if layer is not None:
             layers.append(layer)
-    handoff, refused = provider_locations(layers)
+        else:
+            unusable.extend(found)
+    if unusable:
+        merged = closed_selection(merged, select_at)
+    handoff, refused = provider_locations(layers, unusable=bool(unusable), select_at=select_at)
     findings.extend(refused)
     return LoadedConfig(
         config=model.model_validate(merged),
@@ -239,7 +345,23 @@ def load_config(
         layers=tuple(layers),
         providers=handoff,
         reads=tuple(reads),
+        unusable=tuple(unusable),
     )
+
+
+def _known_root(schema_id: str, model: type[ContractModel]) -> tuple[str, KeyPath]:
+    """The ``$id`` of the root contract ``schema_id`` names, by the validator's own resolution, and where it holds
+    the selection. Raise :class:`ValueError` naming the reference unless it is the root of a contract the loader
+    knows and ``model`` is that contract's model: a reference spelled another way must never lose the selection
+    path (PR #213 review r2, P1)."""
+    root = root_schema_id(schema_id)
+    known = _SELECT_AT.get(root) if root is not None else None
+    if root is None or known is None or not issubclass(model, known[0]):
+        raise ValueError(
+            f"load_config loads the root of {BENCHHAND_CONFIG_SCHEMA_ID} or {PROVIDER_SETTINGS_SCHEMA_ID} with its "
+            f"model only, not {schema_id!r} with {model.__name__}"
+        )
+    return root, known[1]
 
 
 def _sources(paths: ConfigPaths) -> list[_Source]:
@@ -260,10 +382,20 @@ def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
     return USER_CONFIG_LABEL if folder else f"{USER_CONFIG_LABEL}/{file.name}"
 
 
-def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, list[Finding]]:
-    """The bytes of one file, read once, and its identity as ``_read_whole`` gives it; None for a missing file, or
-    with a finding for one that can't be read or that resolves outside the folder that holds it."""
-    if not _inside_its_folder(source.file):
+def _read_source(source: _Source) -> tuple[bytes | None, Path | None, list[Finding]]:
+    """The bytes of one file and the path they were read from, read once; None for a file whose entry ``lstat``
+    proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link, a FIFO, a
+    file over the text cap and a file that isn't regular included, or that resolves outside the folder that holds
+    it. The path is resolved once, before the read, and that path is the one read."""
+    # Imported here, not at the top: ``storage`` imports ``config.limits``, which imports this module.
+    from benchhand_core.storage.inside import (  # noqa: PLC0415
+        FileOverCapError,
+        NotRegularFileError,
+        read_regular,
+    )
+
+    resolved = _resolved_inside_its_folder(source.file)
+    if resolved is None:
         # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
         # names the file and its folder by their display labels and quotes no path, link target or OS text.
         refused = _finding(source, SETTINGS_OUTSIDE_ROOTS, f"leads outside {source.root}, so it isn't read")
@@ -271,34 +403,55 @@ def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, li
         with_fix = Finding.model_validate({**refused.model_dump(exclude_none=True), "action": action})
         return None, None, [with_fix]
     try:
-        return *_read_whole(source.file), []
-    except FileNotFoundError:
-        return None, None, []
+        raw = read_regular(resolved, MAX_TEXT_BYTES)
+    except FileNotFoundError as error:
+        if _entry_absent(source.file):
+            return None, None, []
+        # A present entry whose target is missing, such as a dangling link, isn't absent (PR #184 review r4, P1).
+        what = f"can't be read ({errno_name(error)})"
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+    except FileOverCapError:
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, f"is larger than {MAX_TEXT_BYTES} bytes")]
+    except NotRegularFileError:
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, "isn't a regular file")]
     except OSError as error:
         # The OS's message can quote the path, so only the errno name is kept (FR-065).
         what = f"can't be read ({errno_name(error)})"
         return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+    return raw, resolved, []
 
 
-def _read_whole(file: Path) -> tuple[bytes, FileIdentity | None]:
-    """All of ``file``'s bytes, read through one descriptor, and the identity an ``fstat`` of that descriptor gave
-    before the read. The identity is None when the ``fstat`` after the read differs, or the size isn't the
-    number of bytes read, since a writer was then at work and the bytes may not be those of either state."""
-    with file.open("rb") as handle:
-        before = file_identity(os.fstat(handle.fileno()))
-        raw = handle.read()
-        after = file_identity(os.fstat(handle.fileno()))
-    steady = before == after and before[2] == len(raw)
-    return raw, before if steady else None
-
-
-def _inside_its_folder(file: Path) -> bool:
-    """Whether ``file``, links followed, lies under the folder that holds it, links followed, as the
-    containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
+def _entry_absent(file: Path) -> bool:
+    """Whether ``file`` has no directory entry at all, which ``lstat`` proves: the file's own entry is missing, and
+    the folder that would hold it is a folder, or is itself absent by the same proof. A present entry whose target
+    is missing, a dangling link at the file or at a folder above it, is not absent, and nor is an entry the system
+    refuses to show; only a proven absence gives the defaults (spec 009, FR-061, FR-063)."""
     try:
-        return Path(os.path.realpath(file)).is_relative_to(os.path.realpath(file.parent))
-    except (OSError, ValueError):
+        os.lstat(file)
+    except FileNotFoundError:
+        pass
+    except OSError:
         return False
+    else:
+        return False
+    if file.parent == file:
+        return True
+    try:
+        return stat.S_ISDIR(os.stat(file.parent).st_mode)
+    except FileNotFoundError:
+        return _entry_absent(file.parent)
+    except OSError:
+        return False
+
+
+def _resolved_inside_its_folder(file: Path) -> Path | None:
+    """``file`` with links resolved, or None when that lies outside the folder that holds it, links followed, as
+    the containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
+    try:
+        resolved = Path(os.path.realpath(file))
+        return resolved if resolved.is_relative_to(os.path.realpath(file.parent)) else None
+    except (OSError, ValueError):
+        return None
 
 
 def _load_source(
@@ -321,10 +474,11 @@ def _load_source(
         line, column = _error_position(error, text)
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))], None
     try:
+        positions = key_positions(text)
+        retired = _without_retired(source, data, positions) if schema_id == BENCHHAND_CONFIG_SCHEMA_ID else []
         parsed = copy.deepcopy(data)
         pruner = _Pruner(data, schema_id)
         problems = pruner.run()
-        positions = key_positions(text)
     except (ValueError, RecursionError):
         # Input tomllib holds but the checks can't, such as a 5000-digit integer or a table nested near the
         # parser's depth. The error's text can quote the value, so it is never kept.
@@ -334,7 +488,7 @@ def _load_source(
             None,
         )
     values, reported = _layer_values(data, parsed, problems, limit_paths)
-    found = [_problem_finding(source, problem, positions) for problem in reported]
+    refusals = tuple((problem.parts, _problem_finding(source, problem, positions)) for problem in reported)
     layer = ConfigLayer(
         source.file,
         source.in_project,
@@ -343,8 +497,37 @@ def _load_source(
         positions,
         sha256,
         {parts: tuple(indices) for parts, indices in pruner.kept.items()},
+        refusals,
     )
+    found = [*retired, *(finding for _, finding in refusals)]
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
+
+
+def _without_retired(
+    source: _Source, data: dict[str, Any], positions: dict[KeyPath, Position]
+) -> list[Finding]:
+    """Remove each key of ``RETIRED_KEYS`` that ``data`` holds in its table, and give a warning for each, at its
+    line. The value is never read, and a key whose table isn't a table is left to the contract check. A table
+    that holds no key after that, one that a file already had empty included, is removed too."""
+    found = []
+    for parts, replaced in RETIRED_KEYS.items():
+        table = _value_at(data, parts[:-1])
+        if not isinstance(table, dict) or parts[-1] not in table:
+            continue
+        del table[parts[-1]]
+        at = locate(positions, parts)
+        place = _Place(
+            line=at.line if at else None, column=at.column if at else None, pointer=_pointer(parts)
+        )
+        what = f"{dotted_key(parts)} is retired, so its value is ignored: {replaced}"
+        retired = _finding(source, SETTINGS_RETIRED_KEY, what, place, Severity.warning)
+        found.append(
+            Finding.model_validate({**retired.model_dump(exclude_none=True), "action": "remove the key"})
+        )
+    for name in {str(parts[0]) for parts in RETIRED_KEYS if len(parts) == 2}:
+        if data.get(name) == {}:
+            del data[name]  # an empty table says what a missing one does, and the contract may lack it
+    return found
 
 
 def _layer_values(
@@ -488,10 +671,9 @@ def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Probl
     parts = _key_path(violation.pointer, data)
     location, _, keyword = violation.schema_path.rpartition("/")
     owner = _value_at(data, parts)
-    if location.endswith("/propertyNames") and isinstance(owner, dict):
-        bad = [key for key in owner if violations(location, key)]
+    if location.endswith("/propertyNames"):  # The pointer is the key's own, not the table's.
         expected = "is not a valid key here: a key " + _expected(keyword, _schema_node(location))
-        return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), expected) for key in bad]
+        return [_Problem(SETTINGS_UNKNOWN_KEY, parts, expected)]
     if keyword == "additionalProperties" and isinstance(owner, dict):
         unknown = [key for key in owner if _is_additional(location, key, owner[key])]
         if unknown:
@@ -563,12 +745,12 @@ def _finding(
         "subject": source.file.name,
     }
     if source.in_project:
-        fields |= {"path": source.display, "line": place.line, "pointer": place.pointer}
-        fields["column"] = place.column if place.line is not None else None
+        fields |= {"path": source.display, "pointer": place.pointer}
     else:
-        # STUB(bhn-bpvi): common/finding takes line and column only with path, so the user's file has its line
-        # in the message alone until the contract allows them beside host_path.
+        # A pointer needs a project path; a line and its column may sit beside host_path (common/finding 1.3.0).
         fields["host_path"] = source.display
+    fields["line"] = place.line
+    fields["column"] = place.column if place.line is not None else None
     return Finding.model_validate({name: value for name, value in fields.items() if value is not None})
 
 

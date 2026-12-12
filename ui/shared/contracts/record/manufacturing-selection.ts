@@ -4,10 +4,10 @@
 /**
  * Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records
  */
-export type BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml =
-  BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml1;
+export type BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml =
+  BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml1;
 /**
- * One part of a candidate: a declared part (hw/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
+ * One part of a candidate: a declared part (design/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
  */
 export type CandidatePart = {
   /**
@@ -150,7 +150,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -186,7 +186,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -204,7 +204,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -357,7 +357,7 @@ export type Texts1 = [string, ...string[]];
  */
 export type Texts2 = [string, ...string[]];
 
-export interface BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml1 {
+export interface BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml1 {
   status: "not_assessed" | "assessed" | "confirmed";
   assessment?: {
     /**
@@ -367,7 +367,7 @@ export interface BenchhandMaterialProcessAndArchitectureSelectionHwManufacturing
     method: string;
     date: string;
     /**
-     * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+     * A decision record id; design/decisions/DR-###-<slug>.md holds it
      */
     decision?: string;
   };
@@ -477,7 +477,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }
@@ -492,6 +492,25 @@ export interface Step {
   capability: string | (FactUnknown | FactNotApplicable);
   provider?: "local" | "outsourced";
   purchase?: Purchase;
+  /**
+   * The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock)
+   */
+  stock?: {
+    thickness?:
+      | (FactKnown & {
+          value?: Quantity;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
+    coating?:
+      | (FactKnown & {
+          value?: string;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
+  };
 }
 export interface Uncertainty {
   lower?: number;
@@ -500,7 +519,7 @@ export interface Uncertainty {
   note: string;
 }
 /**
- * Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under hw/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
+ * Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under design/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
  */
 export interface ProposedPart {
   title: string;

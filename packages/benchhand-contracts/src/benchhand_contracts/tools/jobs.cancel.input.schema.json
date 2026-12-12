@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/jobs.cancel.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of jobs.cancel, whose payload is the job's handle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "job_id"
+  ],
+  "properties": {
+    "job_id": {
+      "$ref": "#/$defs/jobs.job.JobId"
+    }
+  },
+  "examples": [
+    {
+      "job_id": "job-01"
+    }
+  ],
+  "$defs": {
+    "jobs.job.JobId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    }
+  }
+}

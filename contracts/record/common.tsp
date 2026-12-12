@@ -14,7 +14,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.4.0")
+@extension("x-version", "1.6.0")
 union Common {
   unknown,
 }
@@ -30,7 +30,7 @@ scalar semantic_id extends string;
 @pattern("^[A-Z]{2,5}-[0-9]{4}$")
 scalar pn extends string;
 
-/** A decision record id; hw/decisions/DR-###-<slug>.md holds it */
+/** A decision record id; design/decisions/DR-###-<slug>.md holds it */
 @pattern("^DR-[0-9]{3}$")
 scalar decision extends string;
 
@@ -107,6 +107,14 @@ scalar text extends string;
 @pattern("[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]")
 scalar nonblank_text extends text;
 
+/** Every line break, as str.splitlines reads one: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. Common.line's pattern and its prohibition both read this one set */
+const line_breaks = "\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029";
+
+/** One line of text with at least one character that isn't whitespace: no line break of any kind (LF, VT, FF, CR, U+001C to U+001E, NEL, LS or PS: the set str.splitlines splits on), and not blank. The pattern and a not-pattern both refuse the set. Records.Decision.title (contracts/record/decision.tsp) shares this break set (spec 005, FR-025) */
+@pattern("^[^${line_breaks}]*[^\\t ${line_breaks}\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^${line_breaks}]*$")
+@extension("not", #{ pattern: "[${line_breaks}]" })
+scalar line extends string;
+
 @minItems(1)
 model texts is text[];
 
@@ -122,7 +130,7 @@ union public_url {
   global.Common.Url.https_url,
 }
 
-/** A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/ */
+/** A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/ */
 @pattern("^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")
 @extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
 scalar artifact_path extends string;
@@ -665,6 +673,7 @@ model load {
   kind: "static" | "sustained" | "cyclic" | "impact" | "vibration";
 
   /** a force (N, kN) or torque (N_mm, N_m) */
+  @extension("x-dimension", #["force", "torque"])
   magnitude: quantity_fact;
 
   /** The unit vector [x, y, z] along which the load acts (the force direction, or a torque's axis by the right-hand rule), in the model frame of the part that `application` names, or the assembly frame when `application` names the product, an interface or no part. Its norm must be 1 within 1e-6: validation reports load.direction_not_unit otherwise */
@@ -674,9 +683,16 @@ model load {
   direction: float64[];
 
   application?: subject;
+
+  @extension("x-dimension", "time")
   duration?: quantity_fact;
+
+  @extension("x-dimension", "frequency")
   frequency?: quantity_fact;
+
+  @extension("x-dimension", "cycle_count")
   cycles?: quantity_fact;
+
   requirements?: requirement_ids;
   note?: text;
 }
@@ -711,7 +727,7 @@ model obligation {
 }
 
 model file_hash {
-  /** project-relative, under hw/ */
+  /** project-relative, under design/ */
   path: project_path;
 
   sha256: sha256;
@@ -738,6 +754,7 @@ model finding {
   reason?: not_assessed_reason;
 
   @oneOf
+  @extension("x-dimension", "any")
   measured:
     | quantity_alias
     | {
@@ -832,8 +849,8 @@ scalar version extends string;
 @pattern("^(X[1-9][0-9]*|[A-HJ-NPRTUVWY])$")
 scalar revision extends string;
 
-/** A file path relative to the project root, under hw/, with no . or .. segment */
-@pattern("^hw/[^\\\\]+$")
+/** A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005) */
+@pattern("^(design|hw)/[^\\\\]+$")
 @extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
 scalar project_path extends string;
 

@@ -1,0 +1,941 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 007
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S007-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The verification matrix is read as written and kept
+      in step with its requirements
+  bound_sha256: a0894cd4f9d72d8e42ac972e644cbaf2ab8548a0dca875ace4a0c06af357a7e4
+
+- id: S007-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a matrix with shuffled columns and a byte-order mark
+    when: validate runs
+    then: every row is read and there is no finding.
+  bound_sha256: 7e0eee8f9ff28801063258c88c79d3a2271b9432c2ae6fbf14838ab9f20e7c64
+
+- id: S007-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a matrix with one required column missing
+    when: validate runs
+    then: one finding names that column.
+  bound_sha256: e4ce44a035079714b31bbe2a4e55f38b1eea247ae2c84139a14b92e8673390e0
+
+- id: S007-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a requirement whose criteria changed and a row that still
+      holds the old text
+    when: validate runs
+    then: one finding names both texts. After the row is re-based
+      on the new text, validate gives no finding.
+  bound_sha256: aa98a5a2316eb01813ac85a57da0d078efa324b855443cf28657eba34c096517
+
+- id: S007-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: An inapplicable requirement can be closed with a stated
+      reason
+  bound_sha256: e11c46a77744b68f88b519bb5866e62b35179f8d387f6aa46bb75420ce0cdd73
+
+- id: S007-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `not_applicable` row with a reason
+    when: validate runs
+    then: the requirement counts as covered and there is no finding.
+  bound_sha256: 1a374d10a1ac144c0df5f1f9277d44ba8302584487f014b7d2f3cb303d47a424
+
+- id: S007-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: the same row
+    when: the evidence assessment runs its verification check
+    then: it raises no `evidence.csv_unsupported` finding for it.
+  bound_sha256: 1d8a458b9921df6dd3d5688453ba6f08125b0caed153c650b447fdc3150a1c1b
+
+- id: S007-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `not_applicable` row with neither a reason nor a decision
+      id
+    when: the record is read
+    then: the row fails its contract with a finding.
+  bound_sha256: 73da51b6d8d481b3567fa4288411a3b296e394595e29d4d531e54b3b5ba699c7
+
+- id: S007-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `not_applicable` row that cites a decision id that
+      names no decision in the record
+    when: the check runs
+    then: one finding names the id.
+  bound_sha256: 5c6bc6a25e6a7f81a3c7f871d63ecdb02c677ae2cb6968e0ac7a6b8af0632604
+
+- id: S007-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A verification row's evidence names a current file
+  bound_sha256: 5328d6e92e34e86caded7f3f4b0206b8528d280e3b07be20146256ddf79b7e7d
+
+- id: S007-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `pass` row whose evidence ends in a colon
+    when: validate runs
+    then: one finding names the row and the path.
+  bound_sha256: bdc5a99f040560278d499883b786bdf7791a976a9aceb7b01a1af64c93c78e14
+
+- id: S007-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `pass` row naming a file that doesn't exist
+    when: validate runs
+    then: one finding says the file is missing.
+  bound_sha256: be0e0ae0ebe34f476e17cb85c8b983ab4c657bcd191426a4b6b89e7c72f65084
+
+- id: S007-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `pass` row with an empty evidence cell
+    when: validate runs
+    then: one finding says the row names no evidence.
+  bound_sha256: 28a511af258533402b615bb284e322d7768756c10c5bb3e2e8084a2b62094c78
+
+- id: S007-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Validate and the build agree on whether the record
+      is complete
+  bound_sha256: dfe8fc28028de076265b882dc84e7a6fe6a8896f4331ea086f05bb617a41f92f
+
+- id: S007-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a part folder that no occurrence uses
+    when: validate runs
+    then: one finding names the folder.
+  bound_sha256: fbad9b5e0765de5cfbb8e24ff0f079ff02c127b8d6563b886fd71e5ac1f6265e
+
+- id: S007-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a placed part number with no BOM row
+    when: validate runs
+    then: one finding names the part number. It is not reported
+      twice when the BOM quantity rule also sees it.
+  bound_sha256: 7b312051efdc12945e009f6e3d51d1c2f0357055e6ba3f1eda5d81541d18a1f2
+
+- id: S007-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the record with both problems fixed
+    when: validate runs
+    then: there are no findings.
+  bound_sha256: 0a136f530150e59c5d5885b19f313d8e5b1b465ba9d782dabde49cb386ee7b3e
+
+- id: S007-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an INTENT-stage record without the document a later stage
+      produces
+    when: validate runs
+    then: there is no finding for it. At the producing stage there
+      is one.
+  bound_sha256: aa0143ff582800938d519c6b17ae4dcdd8ab848b72be2e7e5bddab3ae2a4290f
+
+- id: S007-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Drive trains and axial retention are checked
+  bound_sha256: f261a910eabcb379c34c9f96916fdfa0a859153810f4db04b5993550d9f798c9
+
+- id: S007-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record at the parts stage with an undeclared revolute
+    when: validate runs
+    then: the revolute and each undeclared fixed joint on its child
+      are reported in the same run.
+  bound_sha256: 98f0127aeebdc70f6033133af6dd8dcc9f6bfbd30ab29f482454dad897c91405
+
+- id: S007-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: the same record at an earlier stage
+    when: validate runs
+    then: none of these findings appear.
+  bound_sha256: 3402b15692d5884a46e40391e94c8ed41d6e41f5c39cce62da2a5b9414cd73e1
+
+- id: S007-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a welded torque path with its joining operation
+    when: validate runs
+    then: there is no finding. Without the joining operation there
+      is one.
+  bound_sha256: a516b914cda9df3145c5847f3bec42526770e36f6fcc20bf9175a74aba4101a7
+
+- id: S007-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a locating fit with no axial retainer
+    when: validate runs at the parts stage
+    then: one finding names the interface and the fit.
+  bound_sha256: 94b78fc57369d8a699a7a100990554d62cac3a67bd185d9619331e4af98a2510
+
+- id: S007-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Clearance margins and visibility bindings are checked
+  bound_sha256: 1225ccc0aa5d3c672f1eb9bd5e135056abac1919191341de0193a91fc82a5589
+
+- id: S007-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: no margin on an interface
+    when: the margin is resolved
+    then: the product margin applies, and if the product states
+      none, 0.1 mm applies.
+  bound_sha256: 04e75a64085cdf2eaa7b1fd43aa815c3caa791572b597d1943685f3aec27d52b
+
+- id: S007-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an interface margin and a product margin
+    when: the margin is resolved
+    then: the interface margin wins.
+  bound_sha256: 0e35c3df99cf00808ab992221926d0ec1810d96c8a46070f6adc063a5f517a34
+
+- id: S007-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a malformed margin
+    when: validate runs
+    then: one named finding results. The rule neither defaults silently
+      nor crashes.
+  bound_sha256: 40893ab759ba08bee94f3107c5e87e2010cbe0fb1544be9336a6a1aaa0ea29b5
+
+- id: S007-US6-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a visibility binding with an unknown target, an ambiguous
+      part number or a part that is both window and target
+    when: validate runs at any stage
+    then: one error finding names the binding.
+  bound_sha256: 64553862959c4fed36c7da6989b4d9cba83468a4d2edbbeb61493ab6803df7d3
+
+- id: S007-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Clearance margins can be read from a sealed version
+  bound_sha256: 731a13f594da070cbdc35fb2b15cd2aa340c68f1d2ff4641dba07c27137902c6
+
+- id: S007-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sealed version whose record states a different margin
+      from the working record
+    when: the margin rule reads that version
+    then: it applies the sealed version's margin.
+  bound_sha256: 051ad39a9e915e8f7591803926892a06edc292c09d1134650d58b26dc5d7417b
+
+- id: S007-US8
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: New rules never break a record that migration produced
+  bound_sha256: 5acbdc289ae55825fc19983b270e1100e14528421a0722752d7b81bc937c3c3e
+
+- id: S007-US8-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: each new rule in this spec
+    when: the migrate reference test runs
+    then: both reference records still migrate and validate with
+      no findings.
+  bound_sha256: ec1eebf6c018694d127b4a16c4514e6f4dea9078a3c295769a20deaeeede97fc
+
+- id: S007-EDGE-1-792757
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A verification CSV with a header only and no rows.
+  bound_sha256: 7927577ebfb76bd809860c2757b4ead737317749945d150aaa713cb36bc6f3e9
+
+- id: S007-EDGE-2-6af940
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A byte-order mark on a file that also has a missing
+      column: one finding for the column, none for the mark.'
+  bound_sha256: 6af94086829005700b1119d162df06aabd679decdd4e22efd228d796322f1249
+
+- id: S007-EDGE-3-2b6cf5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Two columns with the same name in the header.
+  bound_sha256: 2b6cf5d2a05f83d6d4f60630a282e17bfc85f88b4549067c82800ecd4101c109
+
+- id: S007-EDGE-4-b3e66b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A requirement with empty criteria, or a row whose criteria
+      equal the requirement's exactly, or extend them.
+  bound_sha256: b3e66babcea13b4a3fa0206f3d9e7d5415546a3d7cd2cb50d91b4d85810faa92
+
+- id: S007-EDGE-5-f082a2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A `not_applicable` row for a requirement that has a
+      second row (duplicate-row rule still applies).
+  bound_sha256: f082a2e7a0d5fd014586d1ed580e7f57b9f0264ec14516faec19e129a6763794
+
+- id: S007-EDGE-6-420858
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A `not_applicable` row that cites both a reason and
+      a decision id.
+  bound_sha256: 420858963f63111499957804a8327109a84f610fce304f4ddf6a1ed06f811d28
+
+- id: S007-EDGE-7-e44d45
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An evidence path that is absolute, uses `..`, or points
+      into scratch or a temp directory.
+  bound_sha256: e44d4542e5c587a3cfae484738d3deb6c74e3612e25ea70bfd5bbd7439e9044b
+
+- id: S007-EDGE-8-550dff
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A placed part number that has a BOM row and an unused
+      part folder with the same number elsewhere.
+  bound_sha256: 550dff784d74fe47e41e44c59ff262c5073fd3dc93490a96bb9cb41a65bb5ed5
+
+- id: S007-EDGE-9-35aade
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A subassembly's occurrences, which count as use of
+      their parts.
+  bound_sha256: 35aade011716d26f9dae8bcfd2a3b2e1f66457098c25c5673f82b94783232313
+
+- id: S007-EDGE-10-bbcdb7
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A joint whose parent or child doesn''t resolve: the
+      torque rules don''t report a second finding for the same cause.'
+  bound_sha256: bbcdb75b5783d956cfc08419e214c864c7ef839efe3d61de0aa1f18ea24532e8
+
+- id: S007-EDGE-11-967d10
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A drive train that contains a loop of fixed joints.
+  bound_sha256: 967d10fa927782a5da9aede7ed1d87a65ddd84facc21483e2fb8eb99c00fc5c4
+
+- id: S007-EDGE-12-ae8437
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A part referenced by a retainer through an occurrence
+      reference (`@name`) and through a bare part number.
+  bound_sha256: ae843759d8495d095e4de15dbe90d8decfaf2020f9eb68a03ad53d4cbdb481b5
+
+- id: S007-EDGE-13-7997ae
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A malformed margin: a string, a negative number, NaN.'
+  bound_sha256: 7997ae07e016a154d4ae1890808fcf0d0a099008f5840be2286c88b5c0afbf7a
+
+- id: S007-EDGE-14-f623ff
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A document that fails to read: rules that need it
+      stay silent instead of adding a second finding.'
+  bound_sha256: f623fff34238db98c14cbfef95c60f173924de449d7c1f4f84dd704702cf17a5
+
+- id: S007-FR-001
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_column_is_one_named_finding
+  bound_sha256: 22f827601546ccd9721bff3cb165ceaa230a16b166108a5cbb2145c4e8fd8ee0
+
+- id: S007-FR-002
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_column_is_one_named_finding
+  bound_sha256: c940f2b1044c1c8a134501d00584a8d61b0dc66f38599464d3b5fdd4f46c02f1
+
+- id: S007-FR-003
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_column_is_one_named_finding
+  bound_sha256: 4e5fee1e0f891b31ce4687920bb508068ee1aadcc3fbce4d86e581a1da042465
+
+- id: S007-FR-004
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_criteria_drifted_from_an_edited_requirement_is_one_finding_and_the_re_based_row_is_clean
+  bound_sha256: 513bdd8e2ff8c02b58bc9f6fd1a39b72737719d923f0506f4dec63fa99267133
+
+- id: S007-FR-005
+  kind: cited
+  test: tests/test_verification_row_contract.py
+  bound_sha256: f797ffd09eb09c2e961bb18b2d120a977aab83edb8f19b6e0b4e52257e6a50f1
+
+- id: S007-FR-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A justified `not_applicable` row MUST count as
+      the row of its requirement in validate''s coverage check.
+      Source: IR-055, REQ-2.'
+  bound_sha256: e1e9af2cfe9fd3f1cb01e61e5cd387a1370e3c1b0046bbe70570006075c706ff
+
+- id: S007-FR-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The evidence assessment''s verification check
+      MUST accept a justified `not_applicable` row as stated, and
+      MUST keep raising `evidence.csv_unsupported` for an unsupported
+      `pass`, `waived` or `not_assessed`. Source: IR-055, RULE-05.'
+  bound_sha256: 9f5512c986b2b3034d499711f29874dc21b025e3e2d4fbd2c9075bf18fb65393
+
+- id: S007-FR-008
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A `not_applicable` row or a `waived` row that
+      cites a decision id naming no decision in the record MUST
+      give one finding naming the id. Both validate and the evidence
+      assessment''s verification check report it, through one shared
+      rule (owner, 2026-11-28). Source: REQ-2, RULE-05.'
+  bound_sha256: 4a8c528f757092ae52bf607c2209389711c612e681033c3df1ab8111495c7c57
+
+- id: S007-FR-009
+  kind: cited
+  test: tests/test_verification_row_contract.py
+  bound_sha256: 2353349dde26a015a0595a463888e74d087d4cb8af2c52637676aeaaa8d875cb
+
+- id: S007-FR-010
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Validate MUST check the form of every filled-in
+      evidence cell, whatever the row''s result. A trailing colon
+      and placeholder text each give a finding that names the row
+      and the path. Placeholder text is a cell that is only a template
+      marker, such as `TBD`, `TODO`, `N/A`, `none`, `-` or text
+      in angle brackets (owner, 2026-11-28). Source: IR-063, REQ-3.'
+  bound_sha256: c9f870f1d3b0dee5016783fa5246b37c6be321b4438237731532d5e1797f0ad2
+
+- id: S007-FR-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST give a finding when the named file
+      doesn''t exist. Source: IR-063.'
+  bound_sha256: 30809205a13a9828a9d27003646b8db1b3b6c43b6ae752cb60aa9c3c54616259
+
+- id: S007-FR-012
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A row that states `pass` with an empty evidence
+      cell MUST give one finding. Source: IR-063 ("a row needs a
+      current artifact to be pass").'
+  bound_sha256: 3c7adca358e7c16e7bb77c3ddd1cd3c1b44a8792f90305f1ddfd4df2a19c6d2a
+
+- id: S007-FR-013
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Validate MUST apply the evidence service''s rules
+      for where a cited file may lie: inside the project and never
+      in scratch, a temp directory or the home directory. Validate
+      and the assessment share that one definition. Whether git
+      tracks the file stays a judgement of the assessment alone,
+      since validate doesn''t call git (owner, 2026-11-28). Source:
+      RV-3 scope ("with the evidence service''s path rules"), `record/evidence/paths.py`.'
+  bound_sha256: b6a0a5a6a9cd2678ccc40168a0cb575e83884905bd266c87e5faee48b42344d6
+
+- id: S007-FR-014
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Validate MUST report a missing record document
+      only from the stage that produces it, and MUST NOT report
+      it before that stage. Validate reads the stage that produces
+      a document from the stage outputs in `flow.yaml`, `FlowStage.outputs`,
+      which spec 001 owns (001 FR-058), and keeps no second table
+      (owner, 2026-11-28; lead, 2026-11-28, 001-Q5). Validate takes
+      that map as a named input, `stage_outputs`, built from the
+      loaded flow definition by the one function that the flow engine
+      and `record.validate` both call ([data-model](data-model.md#stage-outputs)).
+      Source: IR-077 (the validate half), REQ-6, ADR-0014. Validate
+      takes the stage outputs as a named input, a map from record
+      document to its producing stage. Its caller builds the map
+      from the loaded flow definition, never from an engine evaluation,
+      so the record validation the flow engine runs before activation
+      (001 FR-007) never needs its own result. The flow engine and
+      the `record.validate` tool build the map through the same
+      function. Until the shipped flow lists its outputs, a caller
+      has no map, and validate reports every missing document at
+      every stage: it over-reports and never under-reports. That
+      fallback is not accepted as shipped behaviour (critique C1).'
+  bound_sha256: 5311edcd0fc7a68199a224538a573e07868550fb54487c8f92d3a7e584b81c2a
+
+- id: S007-FR-015
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The existing rule for part records (reported from
+      the layout stage on) MUST keep its behaviour. Source: `record/validate.py:28`.'
+  bound_sha256: 2ddb042cb25e3117a195c37025eeef393ad1afd264f481dc2ad94609f0d74cd0
+
+- id: S007-FR-016
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST report each part folder that no
+      occurrence uses as one finding, worded as the build words
+      it. Source: IR-218, REQ-8, prototype bead `benchhand-3lhy`.'
+  bound_sha256: b33b93ae6b97284c3157c445889902f23e93044aa56c7716b15962a09ee02207
+
+- id: S007-FR-017
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST report each placed part number with
+      no BOM row as one finding, whether its occurrences are explicit
+      or not. A part number counts as placed only through an occurrence
+      whose role resolves to `product` or `kit`, by spec 006''s
+      role resolver; a context or tooling occurrence needs no BOM
+      row (spec 006 plan, M1, through the cross-spec ledger). When
+      the BOM quantity rule also sees the part number, validate
+      reports it once. Source: IR-218, spec 006 FR-002 (the role
+      resolution order).'
+  bound_sha256: cab5451fb643a2d6ec240983cbf6417c06e46d1301c5882e055e40fef52422fb
+
+- id: S007-FR-018
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The completeness rule of FR-016 and FR-017 MUST
+      be one definition that the build can call, so that validate
+      and the build give the same verdict. The build''s use of it
+      belongs to `model-build`. Source: bead `bhn-b8i`, RULE-08.'
+  bound_sha256: d3e36a337cadb3a2ae72e0fc6dc46f92a8855de266d4c718b2a51683fb8c2a2c
+
+- id: S007-FR-019
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST port the prototype''s torque-path
+      rules. From the parts stage: - every revolute declares its
+      torque; - a fixed joint in a drive train declares its torque;
+      - a fixed joint that transmits names its `torque_path`; -
+      a hardware torque path names parts that resolve; - a decision
+      cited by a torque path exists. A joint declared `none` is
+      not the start of a drive train. One run reports every undeclared
+      joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`,
+      `docs/architecture/reference-map.yaml:756-761`.'
+  bound_sha256: d2f6bac7fa1f613a25a0405357eab46f12ebee9369f440a841dc2f05a699e783
+
+- id: S007-FR-020
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The torque-path type MUST gain `weld`, `braze`
+      and `solder`, each needing a joining operation on the route,
+      and the contract change is an additive minor bump. The joining
+      operation is an operation on the route of either joined part
+      whose kind matches the joint type: `weld`, `braze` or `solder`
+      (owner, 2026-11-28). Source: IR-094, REQ-5.'
+  bound_sha256: b82421fe8bac567b8fbc1d13de92e509497ae341a538250624343a2d81f54d6e
+
+- id: S007-FR-021
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST port the axial-retainer rules. From
+      the parts stage: - a locating fit has an `axial_retainer`,
+      and a running fit needs none; - a clearance fit is not held
+      by its own press-fit retainer; - a hardware retainer names
+      parts that resolve; - a decision it cites exists. Source:
+      REQ-4, `test_design_rules.py:87-125`, `:189-196`.'
+  bound_sha256: a4715948ead951c052fb9bd7ac6bb73222294d8274860f0dfbd77a35c392838d
+
+- id: S007-FR-022
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST port the clearance-margin rule.
+      An interface''s margin overrides the product''s, and a product
+      with none gets 0.1 mm. A malformed margin MUST give a named
+      finding. Validate neither applies a default to it nor raises
+      an exception. Source: REQ-4, RULE-08, `test_design_rules.py:271-296`,
+      `:369`.'
+  bound_sha256: b1f105d8bd89a828d2779a83d9e4b582c66c86b2dc915d5d83b6187bdc58cd97
+
+- id: S007-FR-023
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST port the visibility-binding rule.
+      A binding''s window and target parts resolve and don''t overlap,
+      and its minimum visible fraction defaults to 0.5. An unresolved,
+      ambiguous or overlapping part is an error at every stage.
+      Source: REQ-4, `test_design_rules.py:329-362`.'
+  bound_sha256: 78d8119e9c2ccc2e93a642ac68ca797eb2df4a47ae33538ad5589bdef30a6b31
+
+- id: S007-FR-024
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The clearance-margin rule MUST read its margins
+      from a sealed version''s record as well as from the working
+      record, once version snapshots exist. Source: RV-10, `test_design_rules.py:297`,
+      ADR-0023. It waits on the `version-snapshots` capability.'
+  bound_sha256: 19a8b6ce8abdd946bbd2298d45080c7279a1817c6440ff041a071b2f34db6289
+
+- id: S007-FR-025
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Each new finding MUST use the `common/finding`
+      contract. It carries a stable code, a severity, the document
+      path, a pointer to the field and a subject where one applies.
+      Validate returns findings in the order its rules produce them
+      and does not sort them. Spec 008''s builder puts the first
+      actionable finding first (008 FR-008) (lead, 2026-11-28, 007-M1).
+      Source: constitution principle V, ADR-0017.'
+  bound_sha256: d7fb6551a5357818e18643884a8904383aa1884a1b2c61b5f9c63f4fb2d03b45
+
+- id: S007-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception
+  bound_sha256: 1c8699cf711041425d1b99578cf9ee7fa63e754451e7345107b1fe07ca360145
+
+- id: S007-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_a_steps_instructions_give_no_finding_and_a_blank_one_is_refused
+  bound_sha256: 8d571f34cdab7960b2bce8a18d58f9c15094d40251a3a380d29486dc65f1e5c0
+
+- id: S007-FR-028
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Validate MUST stay a read-only library call. This
+      spec adds no validate command. In Phase 3 it declares the
+      descriptors of its tools, `record.validate`, `evidence.assess`
+      and `evidence.digest`, each as a spec 011 descriptor with
+      its input and payload contracts (lead, 2026-11-28, 005-M1).
+      Spec 011 owns the descriptor contract and the chain: input
+      validation, policy, audit, provenance, cache and telemetry.
+      The three tool names are the catalogue''s (lead, 2026-11-28,
+      007-Q4). This spec holds the cross-document record rules and
+      the library functions the descriptors wrap. Source: owner
+      rule 2026-11-28, `docs/specs/record-validation.md` Non-goals,
+      open question `validate-surface`, spec 011 FR-002.'
+  bound_sha256: faf6a18191d3aeb509bef8e679e4881de0bbc2d1dc01cf9126710f9e83e47a70
+
+- id: S007-FR-029
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Each rule added here MUST keep the migrated reference
+      records valid: they still migrate and validate with no findings.
+      A contract change that renames or restructures a prototype
+      field needs a migrate row and fixture in the same change;
+      the two additive changes here need none. Source: REQ-7, `docs/design-plan.md:548`,
+      `docs/design-plan.md:610`.'
+  bound_sha256: 72119fa7c6592dff94156de5e2a24150fb43a0ed224ae0543b1fdf58a6d0fb5a
+
+- id: S007-FR-030
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The tests for each rule MUST use synthetic records
+      or the public lamp-arm fixture, never test-project geometry,
+      and MUST port the cases of the prototype''s oracle tests instead
+      of editing them. Source: RULE-22, `AGENTS.md`.'
+  bound_sha256: e0d4f19c9d9b52f7660660ef37c2201339236f15041691f48e7dbdcf797648aa
+
+- id: S007-FR-031
+  kind: cited
+  test: tests/test_verification_row_contract.py
+  bound_sha256: 7623732cebd78f2f28e39d06e202b9d3ca2dcc087998fdc3d8f3365367d17284
+
+- id: S007-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_scope.py::test_each_class_policy_equals_the_prototype
+  bound_sha256: 6c2d360443c55dfb6bcaf4ca3c018c0a0edf88d714d75353bb0bd39a0f9c039b
+
+- id: S007-FR-033
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_scope.py::test_the_assessment_takes_its_class_list_from_the_table
+  bound_sha256: 3f2e027a39b08da43e19e12a0b0401585ed058f244d07bdcc7966e9a9d68abd1
+
+- id: S007-FR-034
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence.py::test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited
+  bound_sha256: 13c625214f25e0c0f1e498aa47f55ea890e7af39f3d5a58e8afdcb2df7c313d5
+
+- id: S007-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence.py::test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited
+  bound_sha256: 369200c7f1cc6aacf2cc691a098f729186e53a126149f6d31943b071515c9117
+
+- id: S007-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence.py::test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited
+  bound_sha256: 6bc9da9f1717721a8e468ecf398520015569815e38ec302a30fddf0dbbbfccc3
+
+- id: S007-FR-037
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Validate MUST report spec 003''s `version.label_collision`
+      finding, which names both seals, from spec 003''s collision
+      check, and MUST hold no collision rule of its own. Source:
+      spec 003 FR-024 and SC-009.'
+  bound_sha256: 1fa3b2a097cbe67347fe7aaf936e5b35ed3047bc4ead9f9230d7fd511cf4e360
+
+- id: S007-FR-038
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The record reader MUST report a YAML error in
+      a record document through spec 008''s finding, with the document
+      path and `line`, and `column` where the parser reports one.
+      Source: lead 2026-11-28, 007-Q5; spec 008 plan M4; 008 B1
+      (`common/finding` 1.1.0).'
+  bound_sha256: c0cb7361456e4f548802185dc5116a9acdc666123fe67df7696698fdaedca964
+
+- id: S007-FR-039
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anchor
+  bound_sha256: 85e7cf2493016fb7ff8735a5b46caceef634e4537db2dc4f76bb3920ff735ab2
+
+- id: S007-FR-040
+  kind: cited
+  test: packages/benchhand-core/tests/config/test_limits.py::test_a_project_may_lower_or_raise_a_record_limit_within_its_range
+  bound_sha256: cc18947ff2c8a2516fb18dc89b9099c74d4422162ab66f50ce2285c347b2b689
+
+- id: S007-FR-041
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_read_caps.py
+  bound_sha256: 626c03ca064ee2a7f06c89bff4e804a15937c84ae0c393ea3a0aa4dc258bfc3e
+
+- id: S007-FR-042
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The git observation (`path_judge.py`) MUST run
+      `git` from `PATH` with argv and no shell, with a timeout of
+      30 s, and with `--` before every path, against the project
+      folder. A missing executable, a timeout or a failed command
+      counts as git unavailable, and a citation outside the managed
+      record locations keeps its existing refusal as unmanaged.
+      A timeout kills the child. Validate still calls no git (FR-013).
+      Source: ADR-0026.'
+  bound_sha256: b8156b32adcf41ff4113987c4adcf469bb4eb7c291d1359034fa7488de6745d6
+
+- id: S007-FR-043
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A completeness or stage-document check MUST run
+      only on inputs that read. When `assembly.yaml` is missing,
+      doesn''t read, or the role resolver refuses it (spec 006 FR-055),
+      validate runs neither completeness check of FR-016 and FR-017
+      and names both as skipped (FR-027). When `bom.csv` is missing
+      or doesn''t read, validate doesn''t run the BOM-row check
+      and names it as skipped. The missing or unreadable document
+      keeps its own finding, `record.missing` from its producing
+      stage (FR-014) or the reader''s finding. A missing input never
+      counts as empty, so it never marks every part unused or every
+      placed part as missing. Source: critique C1, RULE-08.'
+  bound_sha256: d02e91dbb0a2ce74514d0937ae06c32cc8ad7718addc83a569c827c72abc2999
+
+- id: S007-FR-044
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_the_design_freeze_guide_seals_binds_the_evidence_and_digests_before_it_asks
+  bound_sha256: 2b0e0587d238820f838bcf872c1603d97a9d0722a67e066d22f8c5dcd8a113e5
+
+- id: S007-FR-045
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Each tool MUST report to the chain every input
+      it read (011 FR-051): - the record documents and the loaded
+      flow definition; - the shipped service-class table, under
+      the `package` root (011 FR-065); - for the evidence tools,
+      the ledger, each packet manifest and payload, and each evidence
+      file hashed into the digest inventory. A tool that returns
+      `pending` reports all of their paths before the job starts,
+      since the chain stamps only the inputs reported then (011
+      FR-062). Their digests are those of the bytes the job reads
+      (FR-044). The chain writes the audit and provenance (FR-028).
+      Source: security review S1; spec 011 FR-051 and FR-065.'
+  bound_sha256: 590a2da6c68cc1945e1868ff1605e63cec752e810e654c0b7c94b9754e688792
+
+- id: S007-FR-046
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_missing_cited_file_on_a_frozen_record_is_named
+  bound_sha256: ad605f948e01cc42a342ef8d58d7cb62699aa7ffb78885ebe33e2af4e0703344
+
+- id: S007-FR-047
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The evidence reader MUST read every input of the
+      assessment (the authored files below `design/`, the sealed
+      history below `hw/`, the sources folder, the model sources,
+      the guideline sets of the project and where a cited path lies)
+      through a `FileSource` (`record/evidence/source.py`, bead
+      `bhn-mol-opew.5`). `read_built_version` and `version_digest`
+      read the working tree at the project root through `WorkingTree`,
+      with the results they gave before the seam and no change to
+      any stored digest. One result is stricter: a folder that exists
+      and can''t be listed (the sources folder, a folder of guideline
+      sets) refuses the acceptance and is never read as empty. `read_built_version_from`
+      and `version_digest_from` read one `FileSource` only: an edit
+      made to the working tree before or during the assessment can''t
+      change the result. A source reports a read failure as the
+      working tree does, so an input that does not read fails closed
+      with the same finding and never passes. The shipped guideline
+      sets aren''t part of the project. `read_built_version` reads
+      their directory from disk (`load_shipped`). `read_built_version_from`
+      takes them already read and opens no directory.'
+  bound_sha256: dcf9e56230842e3a9dd8ff582f3fd45c61de9c17f3f3589a4769ee345f14e684
+
+- id: S007-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each of the seven register entries this spec closes
+      (IR-049, IR-055, IR-056, IR-063, IR-094, IR-218, IR-226) has
+      its named test, and that test passes.
+  bound_sha256: 6d0026e71177054376fe46421f58c351ae3217c615dc6bfa9de2154acadb0a56
+
+- id: S007-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'All of the oracle cases listed for FR-019 to FR-023
+      are ported: 11 retention and torque cases (`:87-125` and `:127-202`),
+      3 clearance-margin cases, 2 visibility cases, and the two
+      default cases at `:362` and `:369`. Each passes against a
+      synthetic record.'
+  bound_sha256: 22e01903403208a74096044ace12c0faabbf7f8f4d236694b76dd5442bc22474
+
+- id: S007-SC-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Both migrate reference records migrate and validate
+      with zero findings after each rule lands (the migrate reference
+      test, two parameters, passes).
+  bound_sha256: 1aa0b0a3fd34d7a1c742cbdb0454f0d581c8f922de1224cffe9dc41c205c157e
+
+- id: S007-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: For every new rule, feeding a malformed input produces
+      a named finding and zero exceptions.
+  bound_sha256: ab7c4d9228d3853bffdd03252a40ea3ae8e3df36bbc03dba8f210299b9a83a84
+
+- id: S007-SC-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '`just contracts-check` records one major bump,
+      `record/verification-row` to 2.0.0 (the `not_applicable` result,
+      the `reason` and `decision` columns and the `waived` requirement),
+      one minor bump of `record/assembly`, and one new contract
+      for the service-class table. A migration note covers the `waived`
+      change.'
+  bound_sha256: 9c8ce93a6de03cff088d456627bcb5e682fce847446b44c887ef7a7261fa3d4a
+
+- id: S007-SC-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A record with a part folder that no occurrence
+      uses, or a placed part with no BOM row, gives the same verdict
+      from validate as from the shared completeness rule. The build's
+      side is tested under `model-build`.
+  bound_sha256: e6bc252ec514e9f3256664d476beeca9f404300acd20bfb7f8eb95fa11506095
+
+- id: S007-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: No new finding appears on the public lamp-arm record
+      at any stage.
+  bound_sha256: c0b58dd6ff1e4f91aa1beb65133d1c3c065bd5db677054dfa1ef7d707a47301f
+
+- id: S007-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '`just check` passes, with the ruff complexity
+      limits unchanged.'
+  bound_sha256: cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d
+
+- id: S007-SC-009
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_scope.py::test_the_scope_judgement_equals_the_prototype_for_every_family_level_and_class
+  bound_sha256: db51dabc5d4748fe4cb46bf20cea0b6e8d686d40987e4fb6e63bb4ff71d66222

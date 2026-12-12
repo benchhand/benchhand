@@ -25,7 +25,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.2.1")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
@@ -669,7 +669,7 @@ union ErrorCodes {
   #{
     pn: "LMP-0003",
     name: "arm link",
-    `model`: "/work/lamp/hw/parts/LMP-0003/model.py",
+    `model`: "/work/lamp/design/parts/LMP-0003/model.py",
     step: "/work/lamp/out/LMP-0003.step",
   }
 );

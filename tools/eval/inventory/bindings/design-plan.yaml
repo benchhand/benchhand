@@ -1,0 +1,249 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of the design plan's Verification section
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: D-VER-01
+  expected:
+    outcome: '**Behavioural parity.** The test cases from every
+      `cad-agent` per-skill suite are ported as acceptance fixtures
+      against the new APIs, and they pass.'
+  kind: simple
+  surface: internal
+  bound_sha256: bb4ec1bcccabd66f7749ac5803455eb7c3a5cd962938da94d073a8419b7e62ee
+
+- id: D-VER-02
+  expected:
+    outcome: '**Contracts.** The codegen drift check is clean. A
+      schema diff against the last release flags a breaking change
+      without its version bump (a minor bump on a 0.x contract while
+      benchhand is pre-release, ADR-0026 cut 13). The runtime validators
+      reject a malformed message at every boundary (provider, MCP,
+      record, preview host), and the generated conformance examples
+      round-trip through every built-in provider.'
+  kind: simple
+  surface: internal
+  bound_sha256: a68c1cf686b5045e0a884187c33f4a3e31844c7e16beb5f09802b1de50e1d0b8
+
+- id: D-VER-03
+  expected:
+    outcome: '**Golden end-to-end.** `examples/lamp-arm` goes from
+      GROUND to RELEASE through MCP tools only, driven by a scripted
+      MCP client.'
+  kind: journey
+  surface: mcp
+  bound_sha256: 1af1cf297ee21171fb22476209ebfd08362dd4116093014591b723686ca2dc7d
+
+- id: D-VER-04
+  expected:
+    outcome: 'It is run once per capability profile: chat only (the
+      release gate, ADR-0018), Apps, tasks.'
+  kind: journey
+  surface: mcp
+  bound_sha256: 7300460dc20085ce3f32486d8e0e0e2cb6f7d441f1c620797515009e5a3b7493
+
+- id: D-VER-05
+  expected:
+    outcome: The STEP, drawings, EBOM and verification must match
+      the `cad-agent` baseline.
+  kind: journey
+  surface: mcp
+  bound_sha256: 54e146f88679e31fc9affc519d6ad9476ac9fe4c8ae45e6f9a300d6eddde5c89
+
+- id: D-VER-06
+  duplicate_of: D-VER-07
+  bound_sha256: 07d5ce88af296d03173ddfb74c7f08b5be3ed97bd6d761361cc449075889bce2
+
+- id: D-VER-07
+  duplicate_of: S001-SC-001
+  bound_sha256: 915656bb5594fc2e8aa3a8e3695abc88ae7bc15337af404218cef561daebecce
+
+- id: D-VER-08
+  expected:
+    outcome: An empty or declined answer leaves the gate open.
+  kind: simple
+  surface: mcp
+  bound_sha256: 32e5228ae23d20b7203ceb4be304d7829cfc1f35f3ab60a785b932b714a5dac8
+
+- id: D-VER-09
+  expected:
+    outcome: Approval DRs record the channel and the user's words.
+  kind: simple
+  surface: mcp
+  bound_sha256: d4fb8db6c8e3aa0291a7e236250b296643baa59e4da727ea11767ebef3858897
+
+- id: D-VER-10
+  expected:
+    outcome: A VOID cascades to later stages.
+  kind: simple
+  surface: mcp
+  bound_sha256: 9eb2beee90c5e799c3e52cd9a302ef07b1f45725643ba49671fdb98723eeb55b
+
+- id: D-VER-11
+  expected:
+    outcome: A change to an approved item reopens only that item's
+      approval, and the next gate shows its diff (ADR-0019).
+  kind: simple
+  surface: mcp
+  bound_sha256: f9e83cdb98cfd253839842b7e89e2e3eeb38fbef46d8796eb05cf7c46e3c2aa2
+
+- id: D-VER-12
+  expected:
+    outcome: A PROVISIONAL without passing fast checks is refused.
+  kind: simple
+  surface: mcp
+  bound_sha256: 236fe68a82af2d3429b31b85bd4ea93783872dc77399c2b5c21e99eb77f2f6a6
+
+- id: D-VER-13
+  expected:
+    outcome: A policy change produces a DR.
+  kind: simple
+  surface: mcp
+  bound_sha256: b6614abc51a546a0394af3aadd07e26f0b023f581faacb24dadacb8f63fccf02
+
+- id: D-VER-14
+  expected:
+    outcome: '`flow.yaml`, the policies and the rule lists validate
+      against their schemas. Every standalone CEL expression compiles
+      and type-checks at load, and a rule list whose bundle entry
+      is missing or stale is refused at load.'
+  kind: simple
+  surface: internal
+  bound_sha256: 0b5ffb5dd5bce48aeeb5f60175afe3ec8e722dc4b9eae77c6ec010a4a49ce052
+
+- id: D-VER-15
+  expected:
+    outcome: '`flow.guide` covers every stage and role.'
+  kind: simple
+  surface: mcp
+  bound_sha256: a7e2471397108ac6eb61fcefda35fcacb6d18c2c7e95fddb8120d8520c7ec6ca
+
+- id: D-VER-16
+  duplicate_of: D-VER-17
+  bound_sha256: 868adfc399619140661313927dac3ac21ec6538a66dfab7246f29b2c5140023a
+
+- id: D-VER-17
+  expected:
+    outcome: The slopvac-style host and plugin conformance suites
+      pass for every built-in provider.
+  kind: simple
+  surface: internal
+  bound_sha256: 434e33c5e8ce112d2a06f037f54571e52ccf05d71250050d5d3877830c055aae
+
+- id: D-VER-18
+  expected:
+    outcome: A fake provider in a third environment is discovered,
+      negotiated, timed out, cancelled and killed correctly.
+  kind: simple
+  surface: internal
+  bound_sha256: bf4fbf08cac497f429c3e4f3a0a6c8941a1ef3fe4dfdacfbdfd61cbdb85ebea5
+
+- id: D-VER-19
+  expected:
+    outcome: A missing provider gives UNKNOWN.
+  kind: simple
+  surface: internal
+  bound_sha256: 7e5ee626c693443db74df08dba9717f203f747214030380f39c831cba850c4d7
+
+- id: D-VER-20
+  expected:
+    outcome: CadQuery and build123d build in one run without conflict.
+  kind: simple
+  surface: internal
+  bound_sha256: 3eb5055dadcb49cb1f27f3a892e3e4141a665d8ad37517aa4682adf0f798a30b
+
+- id: D-VER-21
+  duplicate_of: D-VER-22
+  bound_sha256: ea098fdb56f77d7811afbc62a183dfc66f5ff0da0423073f05b80341b40e9857
+
+- id: D-VER-22
+  expected:
+    outcome: The compatibility suite passes on every `supported`
+      version in `freecad-versions.toml`, starting with 1.1.4. A
+      newer FreeCAD release runs as an informational qualification
+      job.
+  kind: simple
+  surface: internal
+  bound_sha256: c2c6ace942e7d80a6037ce946ab57c7aa8698b9640e1c82f772602ef2d82b686
+
+- id: D-VER-23
+  expected:
+    outcome: The managed download verifies the sha256 for each listed
+      platform.
+  kind: simple
+  surface: internal
+  bound_sha256: da951d00c67542b0237a7b57a678ab1d2636b640690a1c39310d1af1deb77e98
+
+- id: D-VER-24
+  expected:
+    outcome: An unlisted host FreeCAD is refused with a fix.
+  kind: simple
+  surface: internal
+  bound_sha256: 7e42a1584c575c70037bbf0ecfdb24357bb8a0f5f36249c1c7b6bb316aa2f1a2
+
+- id: D-VER-25
+  expected:
+    outcome: '`CAD_REQUIRE_FREECAD=1` still fails CI hard.'
+  kind: simple
+  surface: internal
+  bound_sha256: 0fe55fbde67243b571908e9b954e101d26dc08d7100b4f9713d65339d2fbee55
+
+- id: D-VER-26
+  expected:
+    outcome: '**Install smoke**, on macOS arm64 and Linux x86_64
+      in CI, using each host''s config format and a scripted MCP
+      client:'
+  kind: journey
+  surface: cli
+  bound_sha256: 836116cdd6f39c29cf47f9141715f5106d4df2d57f60b055d74d8e8daf8bd017
+
+- id: D-VER-27
+  expected:
+    outcome: generate the config with `benchhand install`;
+  kind: journey
+  surface: cli
+  bound_sha256: 7bedd607a9dbc44fa55195d565cb0d9192962677d58f2b669891b7d7ed369864
+
+- id: D-VER-28
+  expected:
+    outcome: start it cold with `uvx`, which must stay within the
+      configured startup timeout;
+  kind: journey
+  surface: cli
+  bound_sha256: 1f29c6a9d808f6ffd9d415e546d3e9aa8564b96e18c136af442b3a19d53b8fb8
+
+- id: D-VER-29
+  expected:
+    outcome: '`env.doctor` reports green;'
+  kind: journey
+  surface: mcp
+  bound_sha256: e44f5a5ab628081cf09c6f156f524e8a2e851ff9676cf571824622132401df1a
+
+- id: D-VER-30
+  expected:
+    outcome: one `model.build`, one `preview.serve` and one gate;
+  kind: journey
+  surface: mcp
+  bound_sha256: 7226f7cd208e922a86df398269aed27492a7af18719f6e54d0c85968c4e2d996
+
+- id: D-VER-31
+  expected:
+    outcome: 'one `benchhand rules compile` from the installed `benchhand-celcheck`
+      wheel, whose bundle the host then loads. The container launcher
+      gets the same check: no runtime gives the error server, and
+      with a runtime the image is pulled and the paths round-trip
+      through the mount. A manual pass in the real hosts happens
+      before each release.'
+  kind: journey
+  surface: cli
+  bound_sha256: 07ec8cb4f72cf15a50c2cbe545816d713b0c960c00fb34378c809aeb52452e2d
+
+- id: D-VER-32
+  not_built: preview-host
+  bound_sha256: 3ca7f255f47a47802e54ddc7d1f191da7b48f0290fef673be852b53aafc93c3d

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import AwareDatetime, ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from . import descriptor_schema, provenance_schema
@@ -12,7 +12,7 @@ from ..envelope import envelope_schema
 
 class AuditSettings(ContractModel):
     """
-    Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. rotate_bytes is at most budget_bytes; the registry checks that order on the merged layers. A project's benchhand.toml may lower each one, and may raise only retention_days
+    Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. A project's benchhand.toml may lower each one
     """
 
     model_config = ConfigDict(
@@ -23,23 +23,15 @@ class AuditSettings(ContractModel):
     """
     Days an audit file is kept. Older files are removed at chain start and at each rotation
     """
-    budget_bytes: Annotated[int, Field(ge=1)] = 67108864
-    """
-    Bytes all audit files may hold together. The oldest files are removed to meet it; when it can't be met, the audit stops writing and adds chain.audit.not_written
-    """
     rotate_bytes: Annotated[int, Field(ge=1)] = 8388608
     """
     Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
-    """
-    lock_wait_ms: Annotated[int, Field(ge=1)] = 1000
-    """
-    Milliseconds an append waits for the file's lock. Past it the entry isn't written, and the audit adds chain.audit.not_written
     """
 
 
 class BenchhandAuditEntryProvisional1(ContractModel):
     """
-    Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also names the tool only by tool_sha256 and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
+    Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """
 
     model_config = ConfigDict(
@@ -58,9 +50,9 @@ class BenchhandAuditEntryProvisional1(ContractModel):
     """
     The tool's name; absent for an unknown tool name
     """
-    tool_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    unknown_tool: Literal[True] | None = None
     """
-    The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+    True for an unknown tool name, in place of the name. The entry holds neither the name nor a hash of it
     """
     access: descriptor_schema.Access | None = None
     """
@@ -116,11 +108,11 @@ class BenchhandAuditEntryProvisional1(ContractModel):
                     "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
                     "inputs": [
                         {
-                            "path": "hw/parts/LMP-0001/part.yaml",
+                            "path": "design/parts/LMP-0001/part.yaml",
                             "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
                         },
                         {
-                            "path": "hw/product.yaml",
+                            "path": "design/product.yaml",
                             "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
                         },
                         {
@@ -139,7 +131,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
                     "cached": False,
                 },
                 {
-                    "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                    "unknown_tool": True,
                     "benchhand_version": "0.3.0",
                     "inputs": [],
                     "providers": [],
@@ -156,7 +148,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
 
 class BenchhandAuditEntryProvisional2(ContractModel):
     """
-    Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also names the tool only by tool_sha256 and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
+    Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """
 
     model_config = ConfigDict(
@@ -175,9 +167,9 @@ class BenchhandAuditEntryProvisional2(ContractModel):
     """
     The tool's name; absent for an unknown tool name
     """
-    tool_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    unknown_tool: Literal[True]
     """
-    The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+    True for an unknown tool name, in place of the name. The entry holds neither the name nor a hash of it
     """
     access: descriptor_schema.Access | None = None
     """
@@ -233,11 +225,11 @@ class BenchhandAuditEntryProvisional2(ContractModel):
                     "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
                     "inputs": [
                         {
-                            "path": "hw/parts/LMP-0001/part.yaml",
+                            "path": "design/parts/LMP-0001/part.yaml",
                             "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
                         },
                         {
-                            "path": "hw/product.yaml",
+                            "path": "design/product.yaml",
                             "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
                         },
                         {
@@ -256,7 +248,7 @@ class BenchhandAuditEntryProvisional2(ContractModel):
                     "cached": False,
                 },
                 {
-                    "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                    "unknown_tool": True,
                     "benchhand_version": "0.3.0",
                     "inputs": [],
                     "providers": [],
@@ -304,7 +296,7 @@ class BenchhandAuditEntryProvisional(
                         "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
                         "inputs": [
                             {
-                                "path": "hw/product.yaml",
+                                "path": "design/product.yaml",
                                 "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
                             }
                         ],
@@ -338,12 +330,12 @@ class BenchhandAuditEntryProvisional(
                 {
                     "time": "2026-03-02T09:16:40Z",
                     "call_id": "c-9a0d3b61",
-                    "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                    "unknown_tool": True,
                     "status": "error",
                     "finding_codes": ["chain.dispatch.unknown_tool"],
                     "duration_ms": 0,
                     "provenance": {
-                        "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                        "unknown_tool": True,
                         "benchhand_version": "0.3.0",
                         "inputs": [],
                         "providers": [],
@@ -379,5 +371,5 @@ class BenchhandAuditEntryProvisional(
         ),
     ]
     """
-    Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also names the tool only by tool_sha256 and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
+    Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """

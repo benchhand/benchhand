@@ -11,7 +11,7 @@ export type SemanticId = string;
  */
 export type Pn = string;
 /**
- * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+ * A decision record id; design/decisions/DR-###-<slug>.md holds it
  */
 export type Decision = string;
 export type Sha256 = string;
@@ -72,6 +72,10 @@ export type Text = string;
  */
 export type NonblankText = string;
 /**
+ * One line of text with at least one character that isn't whitespace: no line break of any kind (LF, VT, FF, CR, U+001C to U+001E, NEL, LS or PS: the set str.splitlines splits on), and not blank. The pattern and a not-pattern both refuse the set. Records.Decision.title (contracts/record/decision.tsp) shares this break set (spec 005, FR-025)
+ */
+export type Line = string;
+/**
  * @minItems 1
  */
 export type Texts = [Text, ...Text[]];
@@ -82,7 +86,7 @@ export type Url = string;
  */
 export type PublicUrl = string;
 /**
- * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+ * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
  */
 export type ArtifactPath = string;
 /**
@@ -380,7 +384,7 @@ export type Version = string;
  */
 export type Revision = string;
 /**
- * A file path relative to the project root, under hw/, with no . or .. segment
+ * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
  */
 export type ProjectPath = string;
 /**
@@ -497,7 +501,7 @@ export interface Obligation {
 }
 export interface FileHash {
   /**
-   * project-relative, under hw/
+   * project-relative, under design/
    */
   path: string;
   sha256: Sha256;

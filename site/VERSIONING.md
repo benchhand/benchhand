@@ -11,7 +11,7 @@ Keep latest-only until benchhand 1.0 ships. At the first release after 1.0 that 
 Reasons:
 
 - Nothing is released yet, and `docs/contract/versioning.md` says a narrowing keeps its version before the first release. Archiving versions now would archive drafts.
-- A release already attaches a per-tag schema tarball with a `SHA256SUMS` (`release-docs`). That is the durable per-version record of the contracts until the site needs more.
+- A release already carries a per-tag schema tarball with a `SCHEMAS-SHA256SUMS` (`release-candidate` attaches them before publication). That is the durable per-version record of the contracts until the site needs more.
 - Option B reuses what exists: `release-docs` runs on a tag, `DOCS_URL` sets the base for each build, and a build of a tag's checkout regenerates the contract pages from that tag.
 - The plugin (option A) keeps copies of the pages in the repository. The synced and generated pages are gitignored by design, so archived copies would have to be committed and could drift from the generator.
 

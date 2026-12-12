@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Analyze: Record model extensions
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any no-follow resolution, separate writer lock or URL-userinfo warning named below (FreeCAD pins are unaffected), and the spec, research and data model govern. The text stays as history._
+
 **Date**: 2026-11-28 | **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Molecule**: `bhn-mol-st6`,
 implement step `bhn-mol-t0l`, analyze step `bhn-mol-z3c`
 
@@ -32,7 +34,7 @@ Each is a technical, ownership or wording call, recorded so the lead can review 
 | D7 | Annotation edits carry `id`, `op` (`add`, `replace`, `remove`) and a key per entry kind. | Critique C7 (FR-084). |
 | D8 | `RecordTransaction` takes a writer lock and journals earlier bytes under `.benchhand/record-txn/`, recovered at the next open. | Security S2. In-memory rollback can't survive a killed process (FR-081; plan M17 and Complexity Tracking). |
 | D9 | Work bounds: the shared reader's file limits (4 MiB, depth 64, 100 aliases, from spec 003 or 007, whichever lands first), 10 000 annotation references, 2 000 part files. | Security S6. The largest record file in `reference/examples` is 13 KB, so the bounds leave three orders of magnitude (FR-083). |
-| D10 | New URL fields refuse userinfo (`Common.public_url`, `HttpsUrl`). An existing `Common.url` with userinfo gets a warning, and the published pattern stays. | Security S5 without narrowing a published scalar (FR-082). |
+| D10 | New URL fields refuse userinfo (`Common.public_url`, `HttpsUrl`). An existing `Common.url` with userinfo got a warning, and the published pattern stays. *Security cut S19 removed the warning, `record.url_credentials` (owner, item 62).* | Security S5 without narrowing a published scalar (FR-082). |
 | D11 | The moved model keeps the name `Common.Quantity.quantity`. | It is the `$defs` name `record/common` already publishes, so the alias is a bare `$ref` of the same name (plan M15). Spec 008's `bhn-0jw2` has a note. |
 | D12 | Spec 002 adds the field for its condition-and-message rules across parameters (lead decision 002-Q2) to `record/part`. This spec adds `parameters` only, and FR-068 gives canonical values. | The rule shape is the CEL pipeline's (plan M16). |
 | D13 | A bought part counts as a pass only when its basis is cleared and it has no error finding. Naming a STEP `artifact` makes its bytes required evidence. A STEP that names none is never checked for bytes. | Check C2: without a pass rule, a changed STEP beside an envelope gave both no error and an error. The decision table is now normative in the spec (FR-012, FR-014, FR-015, FR-085). |
@@ -311,7 +313,7 @@ written to it.
 5. **New refusals and warnings (D8 to D10, D15, D16).** Users can now see `record.busy`, `record.transaction_recovered`,
    `record.transaction_unrecoverable`, `record.transaction_open`, `record.read_inconsistent`, `record.work_limit`
    and `record.path_refused`. They can also see userinfo refused in the new URL fields, `record.url_credentials` on
-   existing ones, and a string answer refused at its pointer. *Recommend: accept.* The storage layout under
+   existing ones (removed in security cut S19), and a string answer refused at its pointer. *Recommend: accept.* The storage layout under
    `.benchhand/` isn't a user question.
 6. **Legacy approvals without a hash (FR-079, plan M18).** A decision with no `manifest_sha256` stays valid, but it
    isn't verified evidence. Can it still satisfy a freeze or release policy? *Recommend: yes, during a migration

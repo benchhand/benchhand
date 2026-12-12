@@ -25,14 +25,14 @@ from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
 
-REQUIREMENTS = "hw/requirements.yaml"
+REQUIREMENTS = "design/requirements.yaml"
 BINDING = "requirements.visibility_binding"
 REQUIREMENTS_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
 
 
 def bind(root: Path, **binding: Any) -> None:
     """Give REQ-003 one iso binding, LMP-0004 as window over LMP-0009, with `binding`'s fields over it."""
-    file = root / "hw" / "requirements.yaml"
+    file = root / "design" / "requirements.yaml"
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     document["requirements"][2]["visibility"] = [
         {"view": "iso", "window": ["LMP-0004"], "targets": ["LMP-0009"], **binding}
@@ -41,7 +41,7 @@ def bind(root: Path, **binding: Any) -> None:
 
 
 def stage(root: Path, name: str) -> None:
-    file = root / "hw" / "product.yaml"
+    file = root / "design" / "product.yaml"
     product = yaml.safe_load(file.read_text(encoding="utf-8"))
     product["flow"]["stage"] = name
     file.write_text(yaml.safe_dump(product, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -131,7 +131,7 @@ def test_an_overlap_message_names_the_requirement_and_the_occurrence_only(lamp_a
 
 
 def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
-    file = root / "hw" / "assembly.yaml"
+    file = root / "design" / "assembly.yaml"
     assembly = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(assembly)
     file.write_text(yaml.safe_dump(assembly, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -161,7 +161,9 @@ def place_a_missing_part(assembly: dict[str, Any]) -> None:
 
 
 def assembly_findings(findings: list[Finding]) -> list[tuple[str, str | None, str]]:
-    return [(item.code, item.pointer, item.message) for item in findings if item.path == "hw/assembly.yaml"]
+    return [
+        (item.code, item.pointer, item.message) for item in findings if item.path == "design/assembly.yaml"
+    ]
 
 
 REFUSED = {
@@ -186,7 +188,7 @@ def test_a_refused_inventory_skips_the_check_and_reports_no_false_overlap(
     assert [item for item in findings if item.code == BINDING] == []
     assert [item for item in assembly_findings(findings) if item[0] != "record.check_skipped"] == unbound
     skipped = [item for item in findings if item.code == "record.check_skipped" and item not in before]
-    assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
+    assert [(item.path, item.severity) for item in skipped] == [("design/assembly.yaml", Severity.info)]
     assert "visibility-binding check" in skipped[0].message
 
 
@@ -227,16 +229,16 @@ def test_a_malformed_fraction_is_the_readers_schema_finding_and_the_rule_stays_s
 
 def test_an_unreadable_assembly_names_the_binding_check_as_skipped(lamp_arm: Path) -> None:
     bind(lamp_arm, targets=["LMP-0099"])
-    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    (lamp_arm / "design/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert [item for item in findings if item.code == BINDING] == []
     skipped = [
         item for item in findings if item.code == "record.check_skipped" and "visibility" in item.message
     ]
-    assert [(item.path, item.severity) for item in skipped] == [("hw/assembly.yaml", Severity.info)]
+    assert [(item.path, item.severity) for item in skipped] == [("design/assembly.yaml", Severity.info)]
 
 
 def test_an_unreadable_assembly_with_no_binding_names_no_skip(lamp_arm: Path) -> None:
-    (lamp_arm / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    (lamp_arm / "design/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert [item for item in findings if "visibility" in item.message] == []

@@ -128,13 +128,13 @@ class Variation(ContractModel):
     )
     stack_case: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
     """
-    an hw/analysis/cases/<ID> case id
+    a design/analysis/cases/<ID> case id
     """
     contributors: Annotated[list[Contributor], Field(min_length=1)]
     method: Method2
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -275,7 +275,7 @@ class Play(ContractModel):
         list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]] | None, Field(min_length=1)
     ] = None
     """
-    hw/motion/cases/<ID> case ids
+    design/motion/cases/<ID> case ids
     """
 
 
@@ -374,9 +374,9 @@ class Interface(ContractModel):
     functional: Functional | None = None
 
 
-class BenchhandInterfacesRecordHwInterfacesYaml(ContractModel):
+class BenchhandInterfacesRecordDesignInterfacesYaml(ContractModel):
     """
-    The interfaces record, hw/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.
+    The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.
     """
 
     model_config = ConfigDict(

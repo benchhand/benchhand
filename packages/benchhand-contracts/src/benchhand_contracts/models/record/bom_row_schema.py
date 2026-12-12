@@ -16,9 +16,9 @@ class MakeBuy(Enum):
     none_type_none = None
 
 
-class BenchhandEbomRowHwBomCsv(ContractModel):
+class BenchhandEbomRowDesignBomCsv(ContractModel):
     """
-    One hw/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty
+    One design/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty
     """
 
     model_config = ConfigDict(

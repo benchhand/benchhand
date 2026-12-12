@@ -220,11 +220,15 @@ relies on, in the form decision, rationale, alternatives.
   2. runs `record.evidence.assess` on it, and hashes the same bytes for the evidence digest;
   3. refuses, naming the refusal, when the acceptance is refused, when spec 003's presence check finds cited bytes
      absent, or when its collision check finds the label collided (ledger 003-M1);
-  4. assembles the commit with `flow.frozen {version, manifest_sha256, decision, evidence_sha256}` (FR-061);
-  5. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed`, publishing
-     nothing, when either changed since step 1 (FR-065);
-  6. otherwise publishes the commit and completes it. The marker keeps the digest of the assessed bytes, so a
-     later check of the freeze sees a change after the publish as a mismatch.
+  4. assembles the decision and the marker `flow.frozen {version, manifest_sha256, decision, evidence_sha256}`
+     as the targets of one record transaction (FR-061; superseded by ADR-0026: it once assembled a flow
+     commit);
+  5. refuses with `flow.write.conflict` when a record file it read was edited meanwhile (FR-061). There is no
+     second verification of the manifest or the cited bytes: the assessed bytes are the digest input (FR-065;
+     superseded by ADR-0026: the earlier `flow.freeze.changed` re-check);
+  6. otherwise writes the transaction (FR-061; superseded by ADR-0026: it once published a flow commit and
+     completed it). The marker keeps the digest of the assessed bytes, so a later check of the freeze sees a
+     change after the write as a mismatch.
 
   The digest is the acceptance digest in `record/evidence/digest.py`, which hashes the cited files' bytes.
   `freeze.py` also holds the frozen-marker reader, which spec 003's baselines read (003 bead `bhn-psgd`).
@@ -232,6 +236,11 @@ relies on, in the form decision, rationale, alternatives.
   way to judge evidence.
 
 ## R17. The write boundary (added at analyze, revised at the analyze check)
+
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). FR-061 now uses one record transaction under the project lock. Only the text below the History marker is history; the amendment above it is live.*
+
+- **Amendment (bead bhn-mol-g7o.7)**: the write boundary of FR-061 carries four duties for decision files, in its one record transaction under the project lock (spec 012, plan ruling D1): it regenerates the decision index `design/decisions/index.md` on every decision write; it updates an existing decision under its own id; it renames the decision file when a retitle changes the slug; and it rewrites the links to the old file name in the record documents the call read, the index included. The effect list stays product, policy and trials for `commit`; the index is the boundary's own output and `commit_update` takes the rewrites. Spec 012 keeps no second writer. The mechanism is `WriteSession.commit`, `WriteSession.commit_update` and `flow.decision_index`; its last check covers the decision files the index was made from and the folder's listing of them, and the index is built from the texts the same write stages; a kill at any step of the rename recovers to the old or the new record by the journal's own recovery, with no step of its own.
+- **History**: the text below, up to R18, is the commit, swap and flow-lock design that ADR-0026 replaced.
 
 - **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id. Steps 1 to 5 run
   under an advisory `fcntl.flock` on `.benchhand/flow/.lock`, held from the read of the parent through `.done`.
@@ -315,16 +324,29 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R18. Bounds and disclosure (added at analyze)
 
-- **Decision**: `limits.py` holds the FR-063 constants: 1 MiB and 64 levels per file, the same bounds spec 011
-  sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL evaluation cost
-  budget is deferred as spec 002 defers it (002, FR-048), to the spec that first lets a less-trusted party supply
-  a rule list or an activation, under the open question `cel-evaluation-cost`; until then the list bound caps a
-  comprehension's work. Findings follow FR-064: project-relative or named-root paths, a one-line excerpt of the
-  expression only, with the content of every string and bytes literal elided in the excerpt and in any CEL
-  checker message, and no raw parser text in a log.
-- **Rationale**: security reviews S3 and S4. The shipped flow is about 220 lines, far inside every bound.
+- **Decision**: the file-size and depth bounds of FR-063 are the record store's fixed constants: the 4 MiB
+  text-read cap and the YAML depth of 64 levels (`record/formats.py`, `MAX_TEXT_BYTES` and `MAX_YAML_DEPTH`).
+  `limits.py` checks each flow, policy and contribution file against them before any parse, and holds the issue
+  bound, 100 issues per load, as a registry entry (R19). There is no bound on the size of an activation list, and
+  `flow.eval.limit_exceeded` is gone. A CEL evaluation cost budget is deferred as spec 002 defers it (002,
+  FR-048), to the spec that first lets a less-trusted party supply a rule list or an activation, under the open
+  question `cel-evaluation-cost`. Findings follow FR-064: project-relative or named-root paths, a one-line
+  excerpt of the expression only, with the content of every string and bytes literal elided in the excerpt and in
+  any CEL checker message, and no raw parser text in a log.
+- **Rationale**: security reviews S3 and S4; ADR-0026, which turns the work caps into fixed constants. The shipped
+  flow is about 220 lines, far inside every bound.
+
+  Superseded by security cut S23 (bead `bhn-5wqf.23`). History:
+
+  > **Decision**: `limits.py` holds the FR-063 constants: 1 MiB and 64 levels per file, the same bounds spec 011
+  > sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL evaluation cost
+  > budget is deferred as spec 002 defers it (002, FR-048), to the spec that first lets a less-trusted party supply
+  > a rule list or an activation, under the open question `cel-evaluation-cost`; until then the list bound caps a
+  > comprehension's work.
 
 ## R19. Tunable limits (ADR-0024)
+
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `flow` table in `benchhand.toml`. Its
@@ -342,6 +364,13 @@ relies on, in the form decision, rationale, alternatives.
   | `flow.settled_retention_days` | 14 | 224 | yes | FR-061, R17 |
   | `flow.escalate_after_attempts` | 3 | 48 | no | FR-070 |
   | `flow.max_view_packets` | 200 | 3,200 | no | FR-067, FR-063 |
+
+  Superseded by security cut S23 (bead `bhn-5wqf.23`): `flow.max_file_bytes`, `flow.max_depth`,
+  `flow.max_activation_entries` and `flow.settled_retention_days` are retired keys that give
+  `settings.retired_key`. The file-size and depth bounds are the fixed 4 MiB text-read cap and YAML depth of 64
+  (R18). The activation list has no bound (FR-063), and the settled folder that the retention pruned is gone
+  (FR-061). The registry keeps `flow.max_issues`, `flow.excerpt_max_chars`, `flow.escalate_after_attempts` and
+  `flow.max_view_packets`. The table above stays as history.
 
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead

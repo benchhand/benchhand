@@ -6,7 +6,7 @@ Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph
 
 ## Diagrams
 
-22 types in 4 diagrams.
+31 types in 5 diagrams.
 
 ### 1. `flow`
 
@@ -40,11 +40,27 @@ Relationships in diagram 1:
 | flow | composition via `check_evidence` | CheckEvidence | 0..* |
 | flow | composition via `finding_routes` | FindingRoute | 0..* |
 
-### 2. `FlowGate`
+### 2. `GateView`
 
-![Diagram 2 of flow/flow, FlowGate: the table below lists its relationships](flow/02-flowgate.svg)
+![Diagram 2 of flow/flow, GateView: the table below lists its relationships](flow/02-gateview.svg)
 
 Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| GateView | composition via `transition` | GateTransition | 0..1 |
+| GateViewItem | composition via `baseline` | GateViewBaseline | 0..1 |
+| GateView | composition via `items` | GateViewItem | 0..* |
+| GateViewMigratedDecision | composition via `migrated_gate` | GateTransition | 1 |
+| GateView | composition via `migrated_decisions` | GateViewMigratedDecision | 0..* |
+| GateView | composition via `evidence_blockers` | GateViewEvidenceBlocker | 0..* |
+| GateView | composition via `incomplete_scope` | GateViewIncompleteItem | 0..* |
+
+### 3. `FlowGate`
+
+![Diagram 3 of flow/flow, FlowGate: the table below lists its relationships](flow/03-flowgate.svg)
+
+Relationships in diagram 3:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -53,11 +69,11 @@ Relationships in diagram 2:
 | FlowStagedGate | composition via `requires` | FlowStagedGate.requires | 1 |
 | FlowGate | inheritance (the source is the parent) | FlowStagedGate | — |
 
-### 3. `FlowCommitments`
+### 4. `FlowCommitments`
 
-![Diagram 3 of flow/flow, FlowCommitments: the table below lists its relationships](flow/03-flowcommitments.svg)
+![Diagram 4 of flow/flow, FlowCommitments: the table below lists its relationships](flow/04-flowcommitments.svg)
 
-Relationships in diagram 3:
+Relationships in diagram 4:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -66,15 +82,17 @@ Relationships in diagram 3:
 | FlowCommitments | composition via `freeze` | FlowSealedCommitment | 1 |
 | FlowCommitments | composition via `issue` | FlowSealedCommitment | 1 |
 
-### 4. `ApprovalScope`
+### 5. `TransitionRequest`
 
-![Diagram 4 of flow/flow, ApprovalScope: the table below lists its relationships](flow/04-approvalscope.svg)
+![Diagram 5 of flow/flow, TransitionRequest: the table below lists its relationships](flow/05-transitionrequest.svg)
 
-Relationships in diagram 4:
+Relationships in diagram 5:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| ApprovalScope | composition via `items` | ApprovedItem | 1..* |
+| TransitionRequest | composition via `decision` | ReleaseDecision | 0..1 |
+| TransitionRequest | composition via `approval` | TransitionApproval | 0..1 |
+| ApprovalScope | composition via `items` | ApprovedItem | 0..* |
 
 Types of other contracts, drawn as stubs: [`flow/rules`](rules.md).
 
@@ -206,9 +224,100 @@ One route of the route table: a finding whose code starts with prefix goes to ac
 | `prefix` | `FindingCodePrefix` | yes |  |
 | `activity` | `FlowActivity` | yes |  |
 
-### `FlowGate` «abstract»
+### `GateView`
 
 In diagram 2.
+
+Provisional: the gate view a human gate shows (spec 012, FR-065, FR-073). It holds the gate, the transition the engine resolved (none on the edgeless release gate), the version, the current evidence digest (none when spec 007 gives none, FR-068) and four sections that match the card. listing_sha256 is the sha256 of the canonical JSON of the whole view with only listing_sha256 left out, every section included (FR-025's digest()). Each section is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gate` | `gate_id` | yes |  |
+| `transition` | `GateTransition` | no |  |
+| `version` | `version` | yes |  |
+| `items` | `GateViewItem[]` | yes | The changed, added, removed and unreadable items, each with its diff inline |
+| `migrated_decisions` | `GateViewMigratedDecision[]` | yes | Each unconfirmed migrated decision (FR-040, FR-042) |
+| `evidence_blockers` | `GateViewEvidenceBlocker[]` | yes | Each evidence blocker (FR-068) |
+| `incomplete_scope` | `GateViewIncompleteItem[]` | yes | Each item that was never approved and can't be fingerprinted. An approval is refused while it isn't empty (FR-069) |
+| `evidence_sha256` | `sha256` | no | The current evidence digest |
+| `listing_sha256` | `sha256` | yes |  |
+
+### `GateTransition`
+
+In diagram 2.
+
+A flow edge a gate decision approves, by the stage it moves from and the stage it moves to. record/decision's gate_decision.transition refers to it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `from` | `stage` | yes |  |
+| `to` | `stage` | yes |  |
+
+### `GateViewItem`
+
+In diagram 2.
+
+One item of the gate view. baseline is the item's baseline decision with its version and fingerprint (FR-066): an added item has none, and every other item has one. fingerprint is the current one: a removed or unreadable item has none, and every other item has one. diff is the item's rendered diff as text, baseline values against current values, an added or removed item against nothing, and for an unreadable item the file that doesn't read. It is cut at a constant per-item cap, and truncated is true when it was cut
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `ApprovedItemKind` | yes |  |
+| `id` | `string` | yes |  |
+| `status` | `GateViewItemStatus = changed\|added\|removed\|unreadable` | yes |  |
+| `baseline` | `GateViewBaseline` | no |  |
+| `fingerprint` | `sha256` | no | The item's fingerprint now |
+| `diff` | `string` | yes |  |
+| `truncated` | `boolean` | yes |  |
+
+### `GateViewBaseline`
+
+In diagram 2.
+
+An item's baseline: the decision that last approved it, the version it was on, and the fingerprint that decision's scope recorded
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `decision` | `decision` | yes |  |
+| `version` | `version` | yes |  |
+| `fingerprint` | `sha256` | yes |  |
+
+### `GateViewMigratedDecision`
+
+In diagram 2.
+
+An unconfirmed migrated decision, by its id and its gate-key trace, the from and to of its design_decision.migrated_gate in record/decision
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `decision` | yes |  |
+| `migrated_gate` | `GateTransition` | yes |  |
+
+### `GateViewEvidenceBlocker`
+
+In diagram 2.
+
+An evidence blocker: the decision whose stored evidence_sha256 no longer matches the current digest, with that stored digest
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `decision` | `decision` | yes |  |
+| `evidence_sha256` | `sha256` | yes |  |
+
+### `GateViewIncompleteItem`
+
+In diagram 2.
+
+An item that was never approved and can't be fingerprinted, with the path of the file that doesn't read when there is one
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `ApprovedItemKind` | yes |  |
+| `id` | `string` | yes |  |
+| `path` | `project_path` | no |  |
+
+### `FlowGate` «abstract»
+
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -216,7 +325,7 @@ In diagram 2.
 
 ### `FlowSingleHumanGate`
 
-In diagram 2.
+In diagram 3.
 
 A gate the user approves in one step. Each requirement must hold
 
@@ -230,7 +339,7 @@ A gate the user approves in one step. Each requirement must hold
 
 ### `FlowSingleHumanGate.requires`
 
-In diagram 2.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -238,7 +347,7 @@ In diagram 2.
 
 ### `FlowStagedGate`
 
-In diagram 2.
+In diagram 3.
 
 A gate that approves a built version in three steps: the provisional gate after the fast checks, the full check on the same version, then the human gate. Each step's requirements must hold
 
@@ -252,7 +361,7 @@ A gate that approves a built version in three steps: the provisional gate after 
 
 ### `FlowStagedGate.requires`
 
-In diagram 2.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -262,7 +371,7 @@ In diagram 2.
 
 ### `FlowCommitments`
 
-In diagram 3.
+In diagram 4.
 
 The four commitments, by their kind (record/decision.schema.json#/$defs/commitment_kind). A brief or approach binds named basis items and lists their kinds; a freeze or issue binds the sealed bytes of its version and evidence, and lists none (spec 001, FR-068, FR-069)
 
@@ -275,7 +384,7 @@ The four commitments, by their kind (record/decision.schema.json#/$defs/commitme
 
 ### `FlowBriefCommitment`
 
-In diagram 3.
+In diagram 4.
 
 The brief: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds requirement and verification, each once, in any order
 
@@ -286,7 +395,7 @@ The brief: the gate whose human step makes it, and the kinds of named basis item
 
 ### `FlowApproachCommitment`
 
-In diagram 3.
+In diagram 4.
 
 The approach: the gate whose human step makes it, and the kinds of named basis item it binds, as ADR-0019 binds approved items. It binds variant, scores and interface, each once, in any order
 
@@ -297,7 +406,7 @@ The approach: the gate whose human step makes it, and the kinds of named basis i
 
 ### `FlowSealedCommitment`
 
-In diagram 3.
+In diagram 4.
 
 A freeze or issue: the gate whose human step makes it. It binds the sealed bytes of its version and evidence, so it lists no items
 
@@ -305,57 +414,79 @@ A freeze or issue: the gate whose human step makes it. It binds the sealed bytes
 |---|---|---|---|
 | `gate` | `gate_id` | yes |  |
 
-### `ApprovalScope`
+### `TransitionRequest`
 
-In diagram 4.
+In diagram 5.
 
-Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. The decision contract refers to it once Phase 2 adds it there
+Provisional: the request of flow.transition (spec 012, FR-001). to is the stage the step moves to: release for the edgeless release gate, its one exception; otherwise the engine resolves it from the recorded step or the one declared edge out of the current stage when it is absent (FR-062). version is the built version the step decides on, and a provisional step needs it (FR-020). decision is void, a VOID the user names, which withdraws the gate's provisional decision that the engine finds by gate and version and so carries the user's approval (FR-010), or spec 001's release marker, which goes with to release (FR-062). approval is the user's: channel app or chat, who decided and their words, each with at least one character that isn't whitespace (NonblankText). The request never takes channel form, as form elicitation is not used (ADR-0018), nor auto, which only the engine records (FR-002). listing_sha256 is the digest of the gate view the user saw, which a request that approves a human gate carries and the write boundary rechecks (FR-065). The request names no items (research R4) and has no field for the decision that accepts unproved between-sample intervals: the engine supplies that citation from the record (FR-004)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `items` | `ApprovedItem[1..*]` | yes |  |
+| `to` | `stage` | no | The stage the step moves to |
+| `version` | `version` | no | The built version the step decides on |
+| `decision` | `TransitionDecision` | no |  |
+| `approval` | `TransitionApproval` | no |  |
+| `listing_sha256` | `sha256` | no | The listing_sha256 of the gate view the user saw |
+
+### `ReleaseDecision`
+
+In diagram 5.
+
+Spec 001's release marker: the release gate's decision request, with status approved (spec 001, FR-057)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `gate` | `const release` | yes |  |
+| `status` | `const approved` | yes |  |
+
+### `TransitionApproval`
+
+In diagram 5.
+
+The user's approval in a transition request: the human channel, who decided and their words, quoted
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `channel` | `TransitionApprovalChannel = app\|chat` | yes |  |
+| `by` | `nonblank_text` | yes | Who decided |
+| `quote` | `nonblank_text` | yes | The user's words, quoted |
+
+### `ApprovalScope`
+
+In diagram 5.
+
+Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. An empty list covers no items: the approved version held none of the approved item kinds (spec 012, FR-057). record/decision's gate_decision.scope refers to it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `ApprovedItem[]` | yes |  |
 
 ### `ApprovedItem`
 
-In diagram 4.
+In diagram 5.
 
-Provisional (ADR-0019): one approved item
+Provisional (ADR-0019): one approved item. reapproves names the item's baseline decision when this approval approves the item again (spec 012, FR-066)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | `ApprovedItemKind = concept\|envelope\|interface\|joint\|part` | yes |  |
+| `kind` | `ApprovedItemKind` | yes |  |
 | `id` | `string` | yes | The item's id in the record, such as an interface id or a PN |
 | `fingerprint` | `sha256` | yes |  |
-
-### `GateDecisionRequest`
-
-In diagram 4.
-
-What the flow engine takes to record a human-gate decision, from the gate card (app) or from the user's reply in chat. status approved passes the gate. status void withdraws the gate's provisional approval because of a change the user named at the human gate, so it needs a human channel (app or chat) and cites that provisional decision; the VOID the interpreter records itself, after a failing full check or a MAJOR light-review finding, doesn't go through this request. provisional cites the provisional decision of a provisional+full+human gate. The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left: the engine supplies that citation from the record, the decision on the same version that accepts them. Every channel but auto names who decided and quotes their words, and each has at least one character that isn't whitespace (NonblankText): an empty answer is no answer, and a blank name is nobody. form is refused: form elicitation is not used (ADR-0018)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `gate` | `gate_id` | yes |  |
-| `status` | `GateDecisionStatus = approved\|void` | yes |  |
-| `version` | `version` | no | The built version the decision is on |
-| `channel` | `channel = app\|form\|chat\|auto` | yes |  |
-| `by` | `nonblank_text` | no | Who decided |
-| `quote` | `nonblank_text` | no | The user's words, quoted |
-| `provisional` | `decision` | no |  |
+| `reapproves` | `decision` | no | The item's baseline decision, which this approval approves it again after |
 
 ### `ApprovedItemState`
 
-In diagram 4.
+In diagram 5.
 
-Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it. The stage stays where it is
+Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it; removed: the item is gone, and a later decision's removes confirms it; unreadable: a file the item relies on doesn't read. A removed or unreadable item has no fingerprint, and every other item has one (spec 012, FR-059, FR-069). decision is the item's baseline, so an item that was never approved is never an ApprovedItemState. The stage stays where it is
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | `ApprovedItemKind = concept\|envelope\|interface\|joint\|part` | yes |  |
+| `kind` | `ApprovedItemKind` | yes |  |
 | `id` | `string` | yes |  |
 | `decision` | `decision` | yes | The decision that approved it |
-| `status` | `ApprovedItemStatus = approved\|changed_since_approval` | yes |  |
-| `fingerprint` | `sha256` | yes | The item's fingerprint now |
+| `status` | `ApprovedItemStatus = approved\|changed_since_approval\|removed\|unreadable` | yes |  |
+| `fingerprint` | `sha256` | no | The item's fingerprint now |
 
 ## Enums
 
@@ -367,6 +498,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `BriefItemKind` | `requirement`, `verification` | The kind of a named basis item of the brief, the part before the colon of record/product.schema.json#/$defs/named_basis_item: requirement:\<REQ id> or verification:\<REQ id> |
 | `ApproachItemKind` | `variant`, `scores`, `interface` | The kind of a named basis item of the approach, the part before the colon of record/product.schema.json#/$defs/named_basis_item: variant:chosen, scores:\<candidate id> or interface:\<IF id> |
 | `CheckEvidenceTop` | `checks`, `motion`, `drawings` | The bundle kind that holds a check's evidence, a kind of record/bundle-manifest.schema.json#/$defs/BundleKind |
-| `GateDecisionStatus` | `approved`, `void` |  |
-| `ApprovedItemStatus` | `approved`, `changed_since_approval` |  |
-| `ApprovedItemKind` | `concept`, `envelope`, `interface`, `joint`, `part` |  |
+| `TransitionApprovalChannel` | `app`, `chat` | The human channels of record/decision's approval_channel: app (an MCP App) or chat (the user's words in the conversation) |
+| `ApprovedItemStatus` | `approved`, `changed_since_approval`, `removed`, `unreadable` |  |
+| `ApprovedItemKind` | `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant`, `scores` | The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do |
+| `GateViewItemStatus` | `changed`, `added`, `removed`, `unreadable` | How an item of the gate view differs from its baseline: changed, added (no approval scope lists it), removed or unreadable |

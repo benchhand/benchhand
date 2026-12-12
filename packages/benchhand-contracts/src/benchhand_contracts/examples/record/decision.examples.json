@@ -59,6 +59,87 @@
           }
         },
         {
+          "id": "DR-015",
+          "kind": "gate",
+          "title": "Design freeze of v3, on the manifest the owner saw",
+          "date": "2026-11-27",
+          "status": "approved",
+          "gate": "design_freeze",
+          "stage": "design_freeze",
+          "version": "v3",
+          "approval": {
+            "channel": "app",
+            "by": "A. Owner",
+            "quote": "Freeze v3.",
+            "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+          }
+        },
+        {
+          "id": "DR-016",
+          "kind": "gate",
+          "title": "Layout freeze of v4, the changed interface confirmed",
+          "date": "2026-11-28",
+          "status": "approved",
+          "gate": "layout_freeze",
+          "stage": "layout",
+          "version": "v4",
+          "supersedes": [
+            "DR-015"
+          ],
+          "approval": {
+            "channel": "app",
+            "by": "A. Owner",
+            "quote": "Yes, freeze v4."
+          },
+          "transition": {
+            "from": "layout",
+            "to": "parts"
+          },
+          "scope": {
+            "items": [
+              {
+                "kind": "interface",
+                "id": "IF-001",
+                "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                "reapproves": "DR-013"
+              }
+            ]
+          },
+          "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+          "confirms": [
+            "DR-002"
+          ],
+          "accepts_intervals": "DR-022",
+          "removes": [
+            {
+              "kind": "part",
+              "id": "LMP-0007"
+            }
+          ]
+        },
+        {
+          "id": "DR-017",
+          "kind": "gate",
+          "title": "The provisional layout freeze of v3 withdrawn",
+          "date": "2026-11-28",
+          "status": "void",
+          "gate": "layout_freeze",
+          "stage": "layout",
+          "version": "v3",
+          "supersedes": [
+            "DR-012"
+          ],
+          "approval": {
+            "channel": "chat",
+            "by": "the user",
+            "quote": "The arm needs 20 mm more reach; don't freeze this."
+          },
+          "transition": {
+            "from": "layout",
+            "to": "parts"
+          }
+        },
+        {
           "id": "DR-020",
           "kind": "design",
           "title": "Access of op-1 accepted, not verified",
@@ -100,6 +181,41 @@
           "migrated_gate": {
             "from": "layout",
             "to": "parts"
+          }
+        },
+        {
+          "id": "DR-025",
+          "kind": "design",
+          "title": "Two clamp variants, the v3 FEA carried onto v4",
+          "date": "2026-11-29",
+          "status": "accepted",
+          "decision_makers": [
+            "A. Owner"
+          ],
+          "chosen_options": [
+            "Screw clamp",
+            "Spring clamp"
+          ],
+          "carry_forward": {
+            "version": "v4",
+            "evidence": [
+              "EV-002",
+              "EV-004"
+            ]
+          }
+        },
+        {
+          "id": "DR-026",
+          "kind": "design",
+          "title": "The concept gate asks again",
+          "date": "2026-11-30",
+          "status": "accepted",
+          "decision_makers": [
+            "A. Owner"
+          ],
+          "policy": {
+            "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+            "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730"
           }
         },
         {
@@ -336,6 +452,294 @@
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
+            "kind": "gate",
+            "title": "Design freeze of v3, on the manifest the owner saw",
+            "date": "2026-11-27",
+            "status": "approved",
+            "gate": "design_freeze",
+            "stage": "design_freeze",
+            "version": "v3",
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Freeze v3.",
+              "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-015",
+            "kind": "gate",
+            "title": "Design freeze of v3, on the manifest the owner saw",
+            "date": "2026-11-27",
+            "status": "approved",
+            "gate": "design_freeze",
+            "stage": "design_freeze",
+            "version": "v3",
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Freeze v3.",
+              "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "gate",
+            "title": "Design freeze of v3, on the manifest the owner saw",
+            "date": "2026-11-27",
+            "status": "approved",
+            "gate": "design_freeze",
+            "stage": "design_freeze",
+            "version": "v3",
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Freeze v3.",
+              "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+            }
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "gate",
+            "title": "Layout freeze of v4, the changed interface confirmed",
+            "date": "2026-11-28",
+            "status": "approved",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v4",
+            "supersedes": [
+              "DR-015"
+            ],
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Yes, freeze v4."
+            },
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "scope": {
+              "items": [
+                {
+                  "kind": "interface",
+                  "id": "IF-001",
+                  "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                  "reapproves": "DR-013"
+                }
+              ]
+            },
+            "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+            "confirms": [
+              "DR-002"
+            ],
+            "accepts_intervals": "DR-022",
+            "removes": [
+              {
+                "kind": "part",
+                "id": "LMP-0007"
+              }
+            ]
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-016",
+            "kind": "gate",
+            "title": "Layout freeze of v4, the changed interface confirmed",
+            "date": "2026-11-28",
+            "status": "approved",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v4",
+            "supersedes": [
+              "DR-015"
+            ],
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Yes, freeze v4."
+            },
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "scope": {
+              "items": [
+                {
+                  "kind": "interface",
+                  "id": "IF-001",
+                  "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                  "reapproves": "DR-013"
+                }
+              ]
+            },
+            "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+            "confirms": [
+              "DR-002"
+            ],
+            "accepts_intervals": "DR-022",
+            "removes": [
+              {
+                "kind": "part",
+                "id": "LMP-0007"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "gate",
+            "title": "Layout freeze of v4, the changed interface confirmed",
+            "date": "2026-11-28",
+            "status": "approved",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v4",
+            "supersedes": [
+              "DR-015"
+            ],
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Yes, freeze v4."
+            },
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "scope": {
+              "items": [
+                {
+                  "kind": "interface",
+                  "id": "IF-001",
+                  "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                  "reapproves": "DR-013"
+                }
+              ]
+            },
+            "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+            "confirms": [
+              "DR-002"
+            ],
+            "accepts_intervals": "DR-022",
+            "removes": [
+              {
+                "kind": "part",
+                "id": "LMP-0007"
+              }
+            ]
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "gate",
+            "title": "The provisional layout freeze of v3 withdrawn",
+            "date": "2026-11-28",
+            "status": "void",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v3",
+            "supersedes": [
+              "DR-012"
+            ],
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "The arm needs 20 mm more reach; don't freeze this."
+            },
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            }
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-017",
+            "kind": "gate",
+            "title": "The provisional layout freeze of v3 withdrawn",
+            "date": "2026-11-28",
+            "status": "void",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v3",
+            "supersedes": [
+              "DR-012"
+            ],
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "The arm needs 20 mm more reach; don't freeze this."
+            },
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "gate",
+            "title": "The provisional layout freeze of v3 withdrawn",
+            "date": "2026-11-28",
+            "status": "void",
+            "gate": "layout_freeze",
+            "stage": "layout",
+            "version": "v3",
+            "supersedes": [
+              "DR-012"
+            ],
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "The arm needs 20 mm more reach; don't freeze this."
+            },
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            }
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
             "kind": "design",
             "title": "Access of op-1 accepted, not verified",
             "date": "2026-11-25",
@@ -353,7 +757,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -376,7 +780,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -398,7 +802,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 7,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -415,7 +819,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 7,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -434,7 +838,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 7,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -452,7 +856,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 8,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -470,7 +874,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 8,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -490,7 +894,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 8,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -509,7 +913,142 @@
           }
         },
         {
-          "example": 6,
+          "example": 9,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
+            "title": "Two clamp variants, the v3 FEA carried onto v4",
+            "date": "2026-11-29",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "chosen_options": [
+              "Screw clamp",
+              "Spring clamp"
+            ],
+            "carry_forward": {
+              "version": "v4",
+              "evidence": [
+                "EV-002",
+                "EV-004"
+              ]
+            }
+          }
+        },
+        {
+          "example": 9,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-025",
+            "kind": "design",
+            "title": "Two clamp variants, the v3 FEA carried onto v4",
+            "date": "2026-11-29",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "chosen_options": [
+              "Screw clamp",
+              "Spring clamp"
+            ],
+            "carry_forward": {
+              "version": "v4",
+              "evidence": [
+                "EV-002",
+                "EV-004"
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 9,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "Two clamp variants, the v3 FEA carried onto v4",
+            "date": "2026-11-29",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "chosen_options": [
+              "Screw clamp",
+              "Spring clamp"
+            ],
+            "carry_forward": {
+              "version": "v4",
+              "evidence": [
+                "EV-002",
+                "EV-004"
+              ]
+            }
+          }
+        },
+        {
+          "example": 10,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
+            "title": "The concept gate asks again",
+            "date": "2026-11-30",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "policy": {
+              "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+              "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730"
+            }
+          }
+        },
+        {
+          "example": 10,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-026",
+            "kind": "design",
+            "title": "The concept gate asks again",
+            "date": "2026-11-30",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "policy": {
+              "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+              "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 10,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "The concept gate asks again",
+            "date": "2026-11-30",
+            "status": "accepted",
+            "decision_makers": [
+              "A. Owner"
+            ],
+            "policy": {
+              "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
+              "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730"
+            }
+          }
+        },
+        {
+          "example": 11,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -523,7 +1062,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 11,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -539,7 +1078,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 11,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -554,7 +1093,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 12,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -568,7 +1107,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 12,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -584,7 +1123,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 12,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {

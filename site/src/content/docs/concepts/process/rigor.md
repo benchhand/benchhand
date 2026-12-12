@@ -7,7 +7,7 @@ sidebar:
 
 ## The levels
 
-A project has one of two rigor levels, set by `rigor` in [`hw/policy.yaml`](/concepts/policy/policy-yaml/):
+A project has one of two rigor levels, set by `rigor` in [`design/policy.yaml`](/concepts/policy/policy-yaml/):
 
 - `standard`, the default. A project without `rigor`, or without a policy file, is at `standard`.
 - `regulated`, which adds requirements to the gates.
@@ -26,7 +26,7 @@ Its last choice gives `[]`: no unmet requirement.
 Rigor holds only when the list of messages is empty, and each message tells you and the agent what is missing.
 
 benchhand's own rigor list refuses a project-start setting that turns a check off.
-The answers you give at INTENT are recorded as `flow.profile` in `hw/product.yaml`, and some of them can turn a check off, such as `stack_up: off` or `critique: off`.
+The answers you give at INTENT are recorded as `flow.profile` in `design/product.yaml`, and some of them can turn a check off, such as `stack_up: off` or `critique: off`.
 At `standard`, those answers stand as recorded.
 At `regulated`, such a setting is an unmet requirement.
 

@@ -13,11 +13,13 @@ import copy
 import hashlib
 import json
 from dataclasses import dataclass, field
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.provider.cli_schema import ProviderCliAdminInput
 from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.middleware import (
     BoundTool,
@@ -32,7 +34,8 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
-from benchhand_core.middleware.dispatch import admin_command
+from benchhand_core.middleware.descriptors import ToolDescriptor
+from benchhand_core.middleware.dispatch import DispatchRefused, admin_command, dispatch
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
@@ -67,11 +70,11 @@ def context(surface: Surface, project_root: Path | None = None) -> CallContext:
 
 @dataclass
 class Record:
-    """What one recording audit or provenance step would write: the name digest or the tool, never the raw name
-    of an unknown tool, and the final codes."""
+    """What one recording audit or provenance step would write: the tool, or ``unknown_tool`` for an unknown
+    tool name, never its raw name, and the final codes."""
 
     tool: str | None
-    tool_sha256: str | None
+    unknown_tool: bool
     status: str
     codes: list[str]
 
@@ -89,7 +92,7 @@ class Recorder:
         assert call.envelope is not None
         return Record(
             tool=None if call.descriptor is None else call.descriptor.name,
-            tool_sha256=call.unknown_tool_digest,
+            unknown_tool=call.descriptor is None,
             status=call.envelope.status.value,
             codes=[finding.code for finding in call.envelope.findings],
         )
@@ -167,6 +170,13 @@ def chain(registry: ToolRegistry, recorder: Recorder) -> Chain:
 
 def codes_of(result: Envelope) -> list[str]:
     return [finding.code for finding in result.findings]
+
+
+def shipped_descriptor(name: str) -> ToolDescriptor:
+    """The descriptor of ``name`` in the generated registry that benchhand ships."""
+    registry = json.loads((files("benchhand_contracts") / "tools/registry.json").read_text())
+    (entry,) = (entry for entry in registry["tools"] if entry["descriptor"]["name"] == name)
+    return ToolDescriptor.model_validate(entry["descriptor"])
 
 
 def assert_refused(result: Envelope, recorder: Recorder, code: str) -> None:
@@ -267,9 +277,7 @@ def test_arguments_that_fail_to_parse_never_hide_an_unknown_name(registry: ToolR
     result = chain(registry, recorder).call("no.such_tool", raw, context(Surface.mcp))
 
     assert_refused(result, recorder, findings.DISPATCH_UNKNOWN_TOOL)
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [
-        (None, hashlib.sha256(b"no.such_tool").hexdigest())
-    ]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(None, True)]
 
 
 @pytest.mark.parametrize("raw", [b'{"a": 1, "a": 2}', b"[", b'{"a": NaN}', b"x" * (MAX_ARGUMENTS_BYTES + 1)])
@@ -279,7 +287,7 @@ def test_arguments_that_fail_to_parse_never_hide_an_admin_refusal(registry: Tool
     result = chain(registry, recorder).call(ADMIN, raw, context(Surface.mcp))
 
     assert_refused(result, recorder, findings.DISPATCH_ADMIN_REFUSED)
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(ADMIN, None)]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(ADMIN, False)]
 
 
 @dataclass
@@ -315,7 +323,7 @@ class Spy:
             raise RuntimeError("telemetry is down")
 
 
-def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegistry, tmp_path: Path) -> None:
+def test_an_unknown_name_never_reaches_the_steps(registry: ToolRegistry, tmp_path: Path) -> None:
     # Every position holds the real step but telemetry, whose commit fails so the chain log gets a line.
     name = f"secret.{SEED.replace('-', '_')}"
     seen: list[str] = []
@@ -331,23 +339,23 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
 
     digest = hashlib.sha256(name.encode()).hexdigest()
     assert len(seen) == 3 * len(OUTBOUND_AND_COMMIT)
-    assert all(name not in state for state in seen)
-    assert any(digest in state for state in seen)
+    assert all(name not in state and digest not in state for state in seen)
     assert codes_of(result) == [findings.DISPATCH_UNKNOWN_TOOL]
     assert name not in result.model_dump_json()
     assert result.provenance is not None
-    assert result.provenance.tool_sha256 == digest
+    assert result.provenance.unknown_tool is True
     assert result.provenance.tool is None
+    assert digest not in result.model_dump_json()
     [line] = (tmp_path / ".benchhand" / "logs" / "chain.log").read_text().splitlines()
     assert "tool" not in json.loads(line)
     assert name not in line
     [audit_file] = (tmp_path / ".benchhand" / "logs" / "audit").iterdir()
     [entry] = audit_file.read_text().splitlines()
-    assert name not in entry
-    assert (json.loads(entry)["tool_sha256"], json.loads(entry).get("tool")) == (digest, None)
+    assert name not in entry and digest not in entry
+    assert (json.loads(entry)["unknown_tool"], json.loads(entry).get("tool")) == (True, None)
 
 
-def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied(
+def test_an_unknown_name_is_marked_unknown_in_the_audit_and_the_stamp_and_never_copied(
     registry: ToolRegistry,
 ) -> None:
     recorder = Recorder()
@@ -355,9 +363,8 @@ def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied
 
     result = chain(registry, recorder).call(name, encoded({}), context(Surface.mcp))
 
-    digest = hashlib.sha256(name.encode()).hexdigest()
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(None, digest)]
-    assert [(stamp.tool, stamp.tool_sha256) for stamp in recorder.stamps] == [(None, digest)]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(None, True)]
+    assert [(stamp.tool, stamp.unknown_tool) for stamp in recorder.stamps] == [(None, True)]
     assert name not in result.model_dump_json()
 
 
@@ -370,7 +377,7 @@ def test_arguments_one_byte_over_the_bound_are_refused_before_validation(registr
     result = chain(registry, recorder).call(READ, raw, context(Surface.mcp))
 
     assert_refused(result, recorder, findings.VALIDATION_ARGUMENTS_TOO_LARGE)
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(READ, None)]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(READ, False)]
 
 
 def test_arguments_one_level_over_the_bound_are_refused_before_validation(registry: ToolRegistry) -> None:
@@ -414,14 +421,49 @@ def test_result_retrieve_gets_the_project_and_session_from_the_context(
     assert (seen.context.project_root, seen.context.session_id) == (tmp_path, "session-of-the-call")
 
 
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.debug])
+def test_the_provider_admin_refusal_names_the_mount_command(surface: Surface) -> None:
+    # spec 010, FR-051: an admin entry runs as `benchhand <provider> <admin-cmd>`, not as its tool name.
+    descriptor = shipped_descriptor("provider.cli_admin")
+    tool = BoundTool(descriptor, lambda *_: None)  # type: ignore[arg-type,return-value]
+
+    refused = dispatch({descriptor.name: tool}, descriptor.name, b"{}", surface)
+
+    assert isinstance(refused, DispatchRefused)
+    [action] = refused.envelope.next_actions
+    assert (action.tool, action.needs_user) == ("provider.cli_admin", True)
+    assert action.reason == (
+        "Ask the user to run `benchhand <provider> <admin-cmd>` from the command line; it is an admin command."
+    )
+
+
+def test_the_mount_command_fills_in_the_admin_input_fields() -> None:
+    # Each placeholder of the form is a field the mount fills in from the command line: <provider> is the
+    # provider, and <admin-cmd> the cli entry's name.
+    # bhn-07u5: no CLI mount is registered yet, so the form isn't pinned against a registered command.
+    command = admin_command(shipped_descriptor("provider.cli_admin"))
+    placeholders = {"<provider>": "provider", "<admin-cmd>": "command"}
+
+    assert command.split() == ["benchhand", *placeholders]
+    required = {name for name, field in ProviderCliAdminInput.model_fields.items() if field.is_required()}
+    assert set(placeholders.values()) == required
+
+
 @pytest.mark.parametrize(
     ("tool_name", "command"),
-    # spec 009, FR-008: `setup`, `policy set` and `provider trust` are its admin commands.
+    # spec 009, FR-008: `setup` and `policy set` are its admin commands.
     [
         ("policy.set", "benchhand policy set"),
         ("setup", "benchhand setup"),
-        ("provider.trust", "benchhand provider trust"),
     ],
 )
 def test_the_admin_command_is_the_cli_name_in_spec_009(tool_name: str, command: str) -> None:
-    assert admin_command(tool_name) == command
+    assert admin_command(tool_descriptor(tool_name, Access.admin)) == command
+
+
+@pytest.mark.parametrize("name", ["rules.compile", "config.get", "config.set"])
+def test_a_shipped_admin_tool_without_a_command_line_keeps_its_derived_command(name: str) -> None:
+    descriptor = shipped_descriptor(name)
+
+    assert descriptor.cli_command is None
+    assert admin_command(descriptor) == "benchhand " + name.replace(".", " ")

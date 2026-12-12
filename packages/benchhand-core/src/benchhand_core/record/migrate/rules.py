@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from benchhand_core.record.documents import LEGACY
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import FormatError
 from benchhand_core.record.migrate import decisions, product
@@ -22,7 +23,7 @@ from benchhand_core.record.migrate.renames import csv_columns, csv_numbers, yaml
 from benchhand_core.record.migrate.rule import Rule
 from benchhand_core.record.migrate.yaml_edit import ANY
 
-DECISIONS = ("hw/decisions/DR-*.md",)
+DECISIONS = (f"{LEGACY}/decisions/DR-*.md",)
 
 
 def _fixture(rule_id: str) -> str:
@@ -32,7 +33,7 @@ def _fixture(rule_id: str) -> str:
 RULES: tuple[Rule, ...] = (
     Rule(
         id="record-version",
-        documents=("hw/product.yaml",),
+        documents=(f"{LEGACY}/product.yaml",),
         changes="record_version 2, or the record version 1 of prototype PR #319, becomes 3",
         source="b0bce410 (record_version 2, the manufacturing-intent work)",
         fixture=_fixture("record-version"),
@@ -40,8 +41,8 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="human-approval",
-        documents=("hw/product.yaml",),
-        changes="flow.profile.human_approval and its flow.profile.asked entry are removed; no hw/policy.yaml "
+        documents=(f"{LEGACY}/product.yaml",),
+        changes="flow.profile.human_approval and its flow.profile.asked entry are removed; no design/policy.yaml "
         "is written, so every gate asks, and a value other than all is reported",
         source="1903d0a0 (#307, the project-start profile)",
         fixture=_fixture("human-approval"),
@@ -49,7 +50,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="heat-set-keys",
-        documents=("hw/interfaces.yaml",),
+        documents=(f"{LEGACY}/interfaces.yaml",),
         changes="interfaces[].limits.heat_set[]: hole_d, hole_tol and depth_min become hole_diameter_mm, "
         "hole_deviation_mm and min_depth_mm",
         source="164ab11c (the plugin import; hole_d reworded in b0bce410)",
@@ -61,7 +62,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="bom-columns",
-        documents=("hw/bom.csv",),
+        documents=(f"{LEGACY}/bom.csv",),
         changes="the columns specification_ref and specification_rev become specification_reference and "
         "specification_revision",
         source="164ab11c (the plugin import)",
@@ -72,7 +73,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="verification-column",
-        documents=("hw/verification.csv",),
+        documents=(f"{LEGACY}/verification.csv",),
         changes="the column requirement_id becomes requirement",
         source="164ab11c (the plugin import)",
         fixture=_fixture("verification-column"),
@@ -80,7 +81,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="bom-number-spacing",
-        documents=("hw/bom.csv",),
+        documents=(f"{LEGACY}/bom.csv",),
         changes="white space around a number in a numeric column (level, qty, mass) is removed; the "
         "prototype's int() and float() accepted it",
         source="164ab11c (the plugin import, validate.py)",
@@ -89,7 +90,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="evidence-configuration-rev",
-        documents=("hw/manufacturing/evidence.yaml",),
+        documents=(f"{LEGACY}/manufacturing/evidence.yaml",),
         changes="entries[].configuration.part_rev becomes rev",
         source="b0bce410 (the manufacturing-intent work)",
         fixture=_fixture("evidence-configuration-rev"),
@@ -97,7 +98,7 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         id="waiver-valid-until",
-        documents=("hw/manufacturing/evidence.yaml", "hw/manufacturing/findings.yaml"),
+        documents=(f"{LEGACY}/manufacturing/evidence.yaml", f"{LEGACY}/manufacturing/findings.yaml"),
         changes="a waiver's expires becomes valid_until, in evidence entries[] and findings dispositions[]",
         source="b0bce410 (the manufacturing-intent work)",
         fixture=_fixture("waiver-valid-until"),

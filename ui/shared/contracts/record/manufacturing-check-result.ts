@@ -87,7 +87,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -105,7 +105,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -219,7 +219,7 @@ export type Finding = {
   /**
    * @minItems 1
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decisions?: [string, ...string[]];
 };
@@ -351,7 +351,7 @@ export type Texts = [string, ...string[]];
 /**
  * One producer's required-check packet for one version: the obligations it was asked to cover (enumerated from the record before it ran), one outcome per obligation, its findings, the dependency fingerprints it read and whether it covered every expected obligation. A producer cannot shrink its scope by omission: an expected obligation without an outcome makes the packet incomplete, and unknown never counts as pass. Ported to v3 from the prototype's manufacturing-check-result schema at reference_commit 412b5d9: its record_version is the v3 record_version
  */
-export interface BenchhandManufacturingIntentCheckResultResultJsonOfAHwChecksVSBundle {
+export interface BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle {
   schema_version: 1;
   /**
    * The record format version these contracts describe. Any other value is refused, never guessed
@@ -435,7 +435,7 @@ export interface FactUnknown {
 }
 export interface FileHash {
   /**
-   * project-relative, under hw/
+   * project-relative, under design/
    */
   path: string;
   sha256: string;

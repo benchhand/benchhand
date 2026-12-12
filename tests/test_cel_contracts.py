@@ -252,10 +252,6 @@ REFUSED = {
         False,
         "/bundle",
     ),
-    "settings-zero-bound": Case("settings", "", {"max_source_bytes": 0}, False, "/max_source_bytes"),
-    "settings-negative-bound": Case(
-        "settings", "", {"compile_timeout_seconds": -1}, False, "/compile_timeout_seconds"
-    ),
     "settings-relative-celcheck-path": Case(
         "settings", "", {"celcheck_path": "tools/celcheck/benchhand-celcheck"}, False, "/celcheck_path"
     ),
@@ -339,25 +335,16 @@ def test_the_schema_refuses(case: Case) -> None:
     assert {violation.pointer for violation in violations(case.schema_id, case.instance)} == {case.pointer}
 
 
-def test_an_empty_cel_table_takes_the_fr_048_defaults() -> None:
+def test_an_empty_cel_settings_object_holds_no_compile_tool() -> None:
     settings = BenchhandCelSettingsProvisional.model_validate({})
-    assert settings.model_dump(exclude_none=True) == {
-        "max_source_bytes": 262144,
-        "max_artifact_bytes": 4194304,
-        "max_json_depth": 64,
-        "max_expression_depth": 64,
-        "compile_timeout_seconds": 10,
-        "max_output_bytes": 1048576,
-        "max_error_bytes": 65536,
-        "max_authored_text_bytes": 1024,
-    }
+    assert settings.model_dump(exclude_none=True) == {}
     assert settings.celcheck_path is None
 
 
 @pytest.mark.parametrize(
     "instance",
-    [{"max_source_bytes": 0}, {"celcheck_path": "relative/celcheck"}, {"max_bundle_bytes": 1024}],
-    ids=["zero-bound", "relative-celcheck-path", "unknown-key"],
+    [{"celcheck_path": "relative/celcheck"}, {"max_source_bytes": 1024}],
+    ids=["relative-celcheck-path", "retired-limit-key"],
 )
 def test_the_settings_model_refuses(instance: dict[str, Any]) -> None:
     with pytest.raises(ValidationError, match=next(iter(instance))):

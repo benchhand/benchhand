@@ -8,11 +8,12 @@ flow/migration (ADR-0017).
 
 A call previews by default and writes nothing. Its result carries `preview_sha256`, the digest that binds the whole
 preview, the project the engine judged included, so a preview of one copy never authorizes another. An apply passes
-that digest back. The call previews again, and refuses a digest that isn't the new preview's with
-`flow.migration.preview_changed` and the new preview, writing nothing. Otherwise it hands that preview to
-`migrate`, which judges it again under the flock and refuses with its own findings unless the record still gives
-it and it shows every section (FR-075). A finding here is fixed text or the engine's own, never a record value or a
-host path (FR-064).
+that digest back. The call hands it to `migrate`, which, in its write session under the flock and after the record
+journal settled, judges the preview again, refuses a digest that isn't that preview's with
+`flow.migration.preview_changed` and the new preview, writing nothing, and otherwise refuses with its own findings
+unless the record still gives it and it shows every section (FR-075). A record journal settle that refuses is the
+call's one result, before any preview is judged (PR #184 review r4). A finding here is fixed text or the engine's
+own, never a record value or a host path (FR-064).
 
 STUB(bhn-bmzl): `NO_FACTS` answers None for every fact, so a preview through it shows the facts' sections as not
 available and an apply refuses, until the activation builder implements `MigrationFacts`."""
@@ -44,10 +45,12 @@ from benchhand_core.flow.migration import (
     JudgedCommitments,
     MigrationFacts,
     MigrationPreview,
+    PreviewCheck,
     PreviewStatus,
     Unavailable,
     migrate,
     preview,
+    refused_preview,
 )
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
@@ -128,6 +131,10 @@ class MigrationCall:
     result: CheckedMigrationResult
     findings: tuple[Finding, ...]
     refused: bool = False
+    records: tuple[Finding, ...] = ()
+    """What the call's settles found, `record.transaction_recovered` when it restored a journal (spec 005, FR-081),
+    reported apart from the call's own findings and from
+    the preview, so it never changes the preview's digest (PR #184 review r5, medium)."""
 
 
 def profile_unavailable() -> Finding:
@@ -179,22 +186,38 @@ def _result(judged: MigrationPreview, *, applied: bool) -> CheckedMigrationResul
     return CheckedMigrationResult.model_validate({"applied": applied, "preview": _preview_wire(judged)})
 
 
-def _apply(
-    root: Path, target: MigrationTarget, judged: MigrationPreview, today: datetime.date
-) -> MigrationCall:
-    """Hand `judged`, the preview the user's digest named, to the engine's migration."""
+def _digest_check(digest: str | None) -> PreviewCheck:
+    """The check `migrate` runs on the preview it judged in its write session, after the record journal settled:
+    `flow.migration.preview_changed` unless its digest is `digest`, the one the user passed back; else the
+    preview's own findings when it isn't ready (FR-075; PR #184 review r4, P1)."""
+
+    def check(judged: MigrationPreview) -> tuple[Finding, ...]:
+        if _preview_wire(judged)["preview_sha256"] != digest:
+            return (error(PREVIEW_CHANGED, _PRODUCT, _CHANGED),)
+        return judged.findings if judged.status is not PreviewStatus.ready else ()
+
+    return check
+
+
+def _apply(root: Path, target: MigrationTarget, digest: str | None, today: datetime.date) -> MigrationCall:
+    """Run the engine's migration on the preview the user's `digest` names, judged again in its write session."""
     boundary = WriteBoundary(root, RecordStoreDecisionWriter())
     try:
-        outcome = migrate(boundary, target.flow, target.facts, judged, today=today)
+        outcome = migrate(boundary, target.flow, target.facts, _digest_check(digest), today=today)
     except FlowFileError as failure:
-        return MigrationCall(_result(judged, applied=False), (failure.finding(),), refused=True)
+        found = (failure.finding(),)
+        return MigrationCall(_result(refused_preview(found), applied=False), found, refused=True)
     except RecordTooLargeError as failure:
-        return MigrationCall(_result(judged, applied=False), tuple(failure.findings()), refused=True)
+        found = tuple(failure.findings())
+        return MigrationCall(_result(refused_preview(found), applied=False), found, refused=True)
     refused = not outcome.written and (
         outcome.findings or outcome.preview.status is not PreviewStatus.migrated
     )
     return MigrationCall(
-        _result(outcome.preview, applied=outcome.written), outcome.findings, refused=bool(refused)
+        _result(outcome.preview, applied=outcome.written),
+        outcome.findings,
+        refused=bool(refused),
+        records=outcome.records,
     )
 
 
@@ -202,11 +225,10 @@ def run_migration(
     root: Path, arguments: MigrationArguments, target: MigrationTarget, *, today: datetime.date
 ) -> MigrationCall:
     """Preview the move of the project at `root` to `target`'s hybrid profile, or, with `arguments.apply`, make it
-    on the preview that `arguments.preview_sha256` names, dated `today`."""
+    on the preview that `arguments.preview_sha256` names, dated `today`. An apply previews nothing before its write
+    session: the preview it checks the digest against is judged there, after the record journal settled, so a
+    journal that settle restores never changes it, and a settle that refuses is the call's one result."""
+    if arguments.apply:
+        return _apply(root, target, arguments.preview_sha256, today)
     judged = preview(root, target.flow, target.facts)
-    shown = _result(judged, applied=False)
-    if not arguments.apply:
-        return MigrationCall(shown, judged.findings)
-    if arguments.preview_sha256 != shown.preview.preview_sha256:
-        return MigrationCall(shown, (error(PREVIEW_CHANGED, _PRODUCT, _CHANGED),), refused=True)
-    return _apply(root, target, judged, today)
+    return MigrationCall(_result(judged, applied=False), judged.findings)

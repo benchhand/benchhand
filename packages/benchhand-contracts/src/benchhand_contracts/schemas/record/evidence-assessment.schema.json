@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
   "title": "benchhand evidence assessment of one built version",
-  "description": "The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger hw/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived",
-  "x-version": "1.0.0",
+  "description": "The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived",
+  "x-version": "1.0.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -23,7 +23,7 @@
       "$ref": "common.schema.json#/$defs/version"
     },
     "manifest_sha256": {
-      "description": "sha256 of hw/versions/<V>/manifest.json",
+      "description": "sha256 of .benchhand/sealed/versions/<V>/manifest.json",
       "$ref": "common.schema.json#/$defs/sha256"
     },
     "build_staleness": {
@@ -122,7 +122,7 @@
         "status": "formed",
         "evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "inventory": {
-          "hw/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          "design/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         }
       }
     }
@@ -239,7 +239,7 @@
       }
     },
     "acceptance_formed": {
-      "description": "The acceptance inventory (hw/ path to sha256) and its digest: sha256 of {\"schema\": \"cad-acceptance-inventory/1\", \"files\": the sorted [path, sha256] pairs} as canonical JSON",
+      "description": "The acceptance inventory (project-relative path to sha256) and its digest: sha256 of {\"schema\": \"cad-acceptance-inventory/1\", \"files\": the sorted [path, sha256] pairs} as canonical JSON",
       "type": "object",
       "additionalProperties": false,
       "required": [

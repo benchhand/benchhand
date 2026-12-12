@@ -154,7 +154,7 @@ function plainText(node) {
   return (node.children ?? []).map(plainText).join("");
 }
 
-// A contract field page names its file in its title, "benchhand part record (hw/parts/<PN>/part.yaml)",
+// A contract field page names its file in its title, "benchhand part record (design/parts/<PN>/part.yaml)",
 // and the sidebar shows that file name. A title without one keeps its title as the label.
 const FILE_NAME = /[\w<>#*./-]+\.(?:yaml|csv|json|toml|md|celpolicy)\b/;
 function fileNameLabel(title) {

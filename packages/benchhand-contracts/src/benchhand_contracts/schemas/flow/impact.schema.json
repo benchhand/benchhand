@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/flow/impact.schema.json",
+  "title": "benchhand flow.impact arguments, provisional",
+  "description": "Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, FR-064). The payload is record/change-impact",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "since_version"
+  ],
+  "properties": {
+    "since_version": {
+      "description": "The sealed version to compare the record with",
+      "$ref": "../record/common.schema.json#/$defs/version"
+    }
+  },
+  "examples": [
+    {
+      "since_version": "v2"
+    }
+  ]
+}

@@ -28,7 +28,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -46,7 +46,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -392,7 +392,7 @@ export type TrialDue = "freeze" | "issue";
 /**
  * Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty.
  */
-export interface BenchhandRequirementsRecordHwRequirementsYaml {
+export interface BenchhandRequirementsRecordDesignRequirementsYaml {
   /**
    * What ranks feasible options; a preference never compensates a mandatory failure
    */
@@ -424,7 +424,7 @@ export interface BenchhandRequirementsRecordHwRequirementsYaml {
     validation: string;
     status: "open" | "validated" | "invalidated";
     /**
-     * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+     * A decision record id; design/decisions/DR-###-<slug>.md holds it
      */
     decision?: string;
   }[];
@@ -448,7 +448,7 @@ export interface BenchhandRequirementsRecordHwRequirementsYaml {
       answer: string;
       source?: Source;
       /**
-       * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+       * A decision record id; design/decisions/DR-###-<slug>.md holds it
        */
       decision?: string;
     };

@@ -19,7 +19,6 @@ What the repo runs to keep code, config and workflows clean, where each check ru
 | CI `check` job | Needs `reuse`, `tests`, `shards`, `wheels`, `typescript`, `contracts` and `prose`, not `hooks`: it merges the shard coverage into the job summary and fails unless all of those passed, and fails if a shard's coverage file is missing. It is the job that was called `check` when CI was a single job, so requiring `check` keeps what it gated. `hooks` stays a required check of its own | See "CI run time" below. |
 | CI `security` workflow | osv-scanner on the three lockfiles | On pull requests that change a lockfile or `mise.toml`, and weekly. The audit covers `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml` only. The tools pinned in `mise.toml` and the `reuse` install are not audited: nothing here reads their advisories. |
 | CI `secrets` workflow | gitleaks over the whole history (`just secrets-history`) | Nightly on `main` and on demand. On a pull request, the `hooks` job scans only that pull request's commits instead. The CLI needs no licence key or secret. |
-| CI `trivy` workflow | `trivy config` (misconfiguration), SARIF to code scanning | Nightly on `main` and on demand. It finds nothing until the repo holds a Dockerfile or a manifest; give it its pull request trigger back then. |
 | CI `codeql` workflow | CodeQL's default query suite (`build-mode: none`, Go `autobuild`) | On pull requests that change more than `reference/**`, `docs/**` or Markdown: actions, JavaScript/TypeScript and Python. Nightly on `main` and on demand (`workflow_dispatch`): those three plus Go and Rust, which live only under `research/`. Never on a push to `main`. It replaces GitHub's default setup, which can't skip push events. |
 | `license/cla` status check | Hosted cla-assistant.io, linked to the benchhand organisation: a pull request needs a signed CLA (`CLA.md`). No workflow in this repository | Not a CI job. cla-assistant.io sets the status when a pull request opens or changes. |
 | `just check`, pre-commit and the CI `check` job | `reuse lint`: every file has an SPDX licence and copyright, or a `REUSE.toml` entry | Seconds. The hook is the REUSE project's own, at a pinned rev. |
@@ -53,8 +52,9 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-shard` in CI | | | Yes | `tests` job |
 | Wheel tests | `test-wheel` | | | Yes | `wheels` job |
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
-| Misconfiguration | none (`trivy-action`) | | | | `trivy` workflow |
 | Prose on changed Markdown | none (`uvx slopvac`) | | | | `prose` job, pull requests only |
+| Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate, and every release tag (`release-candidate`) |
+| Pull request title is a Conventional Commit | none (a script step) | | | | `pr-title` workflow: each pull request, again when its title is edited |
 
 The duplicates removed:
 
@@ -139,7 +139,7 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 ## What CI runs, and what it doesn't
 
-`ci.yml` runs on every pull request, except one that changes only `reference/**`, nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs nothing, because it lands a squash merge of a pull request that CI already ran. Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+`ci.yml` runs on every pull request, except one that changes only `reference/**`, nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs no CI, because it lands a squash merge of a pull request that CI already ran. Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
 
 ### CI run time
 
@@ -170,6 +170,15 @@ What CI doesn't run:
 - `issues-sync`, `contracts-equivalence` and `reference-changes`: these are on demand, and need private files, half an hour, or the network.
 - Any workflow for a branch other than `main` until it has a pull request.
 
+### Releases
+
+The release workflows run on `main` and on tags, not on pull requests ([docs/release/candidates.md](release/candidates.md), [ADR-0027](adr/0027-release-please.md)):
+
+- `release-please.yml` runs on each push to `main`. It keeps the release PR up to date: the next candidate's `CHANGELOG.md` entry and its version in `.release-please-manifest.json`. It acts with the release app's token, so CI runs on that PR. Merging the PR makes release-please tag `rc/vX.Y.Z-rc.N` and create an unpublished prerelease.
+- `release-candidate.yml` runs on that tag. It builds and checks the candidate, adopts release-please's unpublished release, attaches the assets and publishes it.
+- `pr-title.yml` fails a pull request whose title isn't a Conventional Commit, because release-please reads only those subjects. A hold goes on a label.
+- `release-docs.yml` and `release-provenance.yml` are for stable releases (`bhn-bn3w.1`).
+
 ## Skipping regeneration when nothing changed: not done
 
 Option (c), no skipping and only parallelism, is the choice. A hash stamp would save little and could pass a stale tree.
@@ -195,14 +204,14 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Dead code | none for Python | vulture at 100% confidence with reviewed exceptions | None | Added vulture 2.16 at 60% confidence, which finds unused functions, classes and variables, not just unused arguments. Config and reasons in `[tool.vulture]`. Pre-push and CI. |
 | Duplicate code | none | `jscpd` as a report, not a gate | None | Recommend only. Run `jscpd` once as a report on `packages/` and `tools/` before choosing a threshold. |
 | Complexity | slopvac lizard (`-C 15`) | cognitive 15 with `complexipy`; cyclomatic 10-12 | ruff `C901` at 10, `PLR0912/0913/0915`, enforced | Kept. Add `complexipy` (cognitive 15) only if the owner wants Sonar-style nesting weights. |
-| Secrets | slopvac trufflehog (CI) and trivy secret scan; astro-up and platevault gitleaks (hook) | gitleaks offline in the hook, trufflehog over history in CI | None | Added gitleaks 8.30.1 on the staged diff (hook) and over the whole history (`secrets` workflow). trufflehog is the steering's pick for the history scan; gitleaks does both here to keep one tool. Trivy's secret scanner is off: see "Trivy against osv-scanner and gitleaks". |
+| Secrets | slopvac trufflehog (CI) and trivy secret scan; astro-up and platevault gitleaks (hook) | gitleaks offline in the hook, trufflehog over history in CI | None | Added gitleaks 8.30.1 on the staged diff (hook) and over the whole history (`secrets` workflow). trufflehog is the steering's pick for the history scan; gitleaks does both here to keep one tool. Trivy isn't used: see "Trivy against osv-scanner and gitleaks". |
 | Dependency vulnerabilities | slopvac osv-scanner on `uv.lock`; Dependabot or Renovate | `pip-audit` or `uv audit`; osv-scanner where several ecosystems share a repo | None | Added osv-scanner 2.7.1 on `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml`: it covers Python and pnpm in one tool. 0 findings. Runs on lockfile changes and weekly. |
 | Licences | slopvac `cargo-deny licenses`; `about.toml` | inventory against policy; REUSE for published source | None; the repo had no `LICENSE` file | The repo is MPL-2.0 (owner decision), checked by REUSE (next row). The dependency allowlist is still open: `osv-scanner --licenses` or `pip-licenses` fits. |
 | REUSE | The owner's `benchhand-test-src` and `cad-agent-v6-showcase` (MPL-2.0, `REUSE.toml`) | `reuse lint` in `just check`, the REUSE hook, `fsfe/reuse-action` in a required job | None | Added reuse 6.3.0 (mise, `pipx:reuse` with the `charset-normalizer` extra, locked), `REUSE.toml`, SPDX headers on the hand-written sources, `LICENSES/`, `NOTICE`. See "REUSE" below. |
 | CLA | platevault `cla-assistant.yml` (CLA Assistant v2.6.1, GitHub App token) | n/a | None | Hosted cla-assistant.io, linked to the benchhand organisation, with the Benchhand gist. `CLA.md` is the gist's text. No workflow and no secrets. See "CLA" below. |
 | Container image scan | slopvac trivy | digest-pinned Trivy, `trivy image` on the built image | No image yet | Recommend only, for Phase 7: `trivy image` on the image the release builds, in the release workflow, SARIF to code scanning, `exit-code: 1` on HIGH and CRITICAL. |
 | SAST | slopvac CodeQL, trivy fs | ruff `S`; CodeQL where supported; Semgrep or Opengrep | None | Added CodeQL (the `codeql` workflow) and ruff `S`. |
-| Misconfiguration (IaC) | slopvac `trivy fs` with the misconfig scanner | `trivy config` | None | Added `.github/workflows/trivy.yml`: `trivy config`, HIGH and CRITICAL, SARIF to code scanning, nightly (the check database changes without a commit). It reports nothing on this tree: the repo has no Dockerfile, Kubernetes manifest or Terraform. |
+| Misconfiguration (IaC) | slopvac `trivy fs` with the misconfig scanner | `trivy config` | None | Removed under ADR-0026. The `trivy` workflow ran `trivy config` nightly and reported nothing, because the repo has no Dockerfile, Kubernetes manifest or Terraform. Add a scan with the first such file. |
 | Workflow lint | slopvac actionlint and zizmor | actionlint, zizmor, pinact | None | Added actionlint 1.7.12 and zizmor 1.33.1 (offline in the hook; online audits in CI). Fixed what they found: see below. |
 | Action pinning | slopvac pinact, SHA pins; harness-plugins SHA pins; astro-up and platevault use tags | pin by full SHA with a version comment; one updater owns the pins | Tags (`@v4`) | Added pinact 5.0.2. All `uses:` are full SHAs with a comment, each checked against the GitHub API. The hook checks for a full SHA; CI also checks the comment matches. |
 | YAML lint | slopvac yamllint | `check-yaml` | None | `check-yaml` in the hook (syntax). yamllint left out: actionlint covers workflows, and the other YAML is small. |
@@ -214,22 +223,22 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Merge conflicts, private keys, line endings | astro-up, platevault | baseline hooks | None | Added merge-conflict, detect-private-key, trailing-whitespace and end-of-file. `mixed-line-ending` is left out: nothing has CRLF. |
 | Commit messages | platevault cocogitto; astro-up `semantic-pr` | conventional-pre-commit `--strict` at commit-msg, plus a CI check over the PR range | None; the log already follows `type(scope): subject` | Recommend only: add a commit-msg hook and a CI check, once the owner confirms the scopes. |
 | Supply chain and provenance | slopvac `release-provenance.yml`, SHA-checked mise installs | `actions/attest-build-provenance`, OIDC publishing, SBOM | No releases yet | `mise.lock` checksums added. Provenance and SBOM are recommend only until there is a release. |
-| Dependabot or Renovate | slopvac and harness-plugins use Renovate | One updater, with cooldowns and action-pin updates | None | Recommend Renovate, since both peers use it: action SHAs, `uv.lock`, the pnpm lockfiles and `mise.toml` would drift without it. Needs the Renovate app installed on the repo. |
+| Dependabot or Renovate | slopvac and harness-plugins use Renovate | One updater, with cooldowns and action-pin updates | None | Added Renovate, since both peers use it. It updates the action SHAs, `uv.lock`, the pnpm lockfiles, `mise.toml` and the pins in provider manifests. See [Dependency updates](#dependency-updates). |
 | Required check | astro-up and slopvac have a gate job | one `ci-gate` job as the only required check | `check` job; `paths-ignore: reference/**` on the PR trigger | Recommend only: a `ci-gate` job (`re-actors/alls-green`) and branch protection naming it. The `paths-ignore` on the trigger would block merges once the check is required. |
 
 ## Trivy against osv-scanner and gitleaks
 
-The brief asked for `trivy fs` (vulnerabilities and secrets) and `trivy config`. Two of those concerns already have a scanner, so Trivy runs `config` only. One scanner per concern, after running all three tools over this tree:
+The brief asked for `trivy fs` (vulnerabilities and secrets) and `trivy config`. Two of those concerns already have a scanner, so Trivy ran `config` only. ADR-0026 removed that workflow too, because the repo holds nothing for it to scan. One scanner per concern, after running all three tools over this tree:
 
 | Concern | Kept | Dropped | Why |
 |---|---|---|---|
 | Dependency vulnerabilities | osv-scanner | `trivy fs --scanners vuln` | On `uv.lock` and `ui/pnpm-lock.yaml` both report nothing. Trivy skips development dependencies by default and listed no result for `contracts/pnpm-lock.yaml`, whose packages are all dev dependencies, while osv-scanner scans its 250 packages. The two differ only under `research/cel-neutral/`, which ships nothing: Trivy reports 2 HIGH advisories on `golang.org/x/text` and 1 on `lodash-es`, and osv-scanner reports the `lodash-es` ones only. osv-scanner is already a gate, reads every ecosystem here from one tool and uses osv.dev, which aggregates the GitHub advisories. A second scanner would report the same advisories twice and miss the dev-tool lockfile. |
 | Secrets | gitleaks | `trivy fs --scanners secret` | gitleaks runs in the pre-commit hook on the staged diff and in CI over the whole history. Trivy scans the tree only: in a probe repo with a key committed and then removed, gitleaks flagged it (`generic-api-key`) and Trivy did not. |
-| Misconfiguration | Trivy (`config`) | none | Neither other tool does this. |
+| Misconfiguration | none | `trivy config` | ADR-0026 removed the `trivy` workflow, because the repo holds no Dockerfile or manifest to scan. Add a scan with the first one. |
 
-Trivy's SARIF upload puts the findings in the Security tab. osv-scanner can emit SARIF too (`--format sarif`); that is a possible later step and the gate doesn't need it.
+osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a possible later step and the gate doesn't need it.
 
-`trivy config` found nothing on this tree ("Detected config files: 0"). The workflow is ready for the Phase 7 image and its manifests. The action is `aquasecurity/trivy-action` v0.36.0, pinned by commit SHA, with Trivy at v0.76.2. The steering restricts Trivy after the March 2026 compromise of the action's tags; the SHA pin answers that for the action, and a digest-pinned Trivy binary is not done.
+`trivy config` found nothing on this tree ("Detected config files: 0"). The Phase 7 image brings the first Dockerfile, and its scan is decided then (the "Container image scan" row).
 
 ## REUSE
 
@@ -264,19 +273,35 @@ Trivy's SARIF upload puts the findings in the Security tab. osv-scanner can emit
 
 ## Left for the owner
 
-- Renovate (or Dependabot) for the action SHAs, lockfiles and `mise.toml`. Both peers with an updater use Renovate.
 - A `ci-gate` job, and branch protection that names it. See the `paths-ignore` note in the table.
 - ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, on pull requests and nightly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
-- SLSA provenance, an SBOM and OIDC publishing, once a release exists.
-- Code scanning must be enabled on the repository for the Trivy SARIF upload. The API reports it as configured.
+- An SBOM and OIDC publishing, with the Phase 7 publishing steps. Release candidates attest their build provenance already (`actions/attest` in `release-candidate.yml`, [docs/release/candidates.md](release/candidates.md)).
+- Code scanning must be enabled on the repository for CodeQL's results. The API reports it as configured.
 - The dependency licence allowlist (`osv-scanner --licenses` or `pip-licenses`), now that the repo's own licence is set.
 - A commit-msg hook and a PR-range commit check.
 - A markdown link check (lychee) and markdownlint.
 - `jscpd` as a duplication report.
 - `mypy` is in the dev group and unused since pyright is the gate; drop it if the owner agrees.
 - Hooks live in the clone's `.git/hooks`, which the worktrees share. This machine's `core.hooksPath` points at a system-wide directory, so `prek install` refuses without `--force`. `just hooks-install` doesn't pass it: it is the owner's call whether to chain the system hooks.
+
+## Dependency updates
+
+Renovate owns every version pin. The config is `.github/renovate.json5`, and the Renovate app is installed on the `benchhand` organisation.
+
+- **What it updates:**
+  - the Python workspace (`pyproject.toml` and `uv.lock`);
+  - the pnpm workspaces (`contracts/`, `ui/`, `site/`);
+  - the mise tools in `mise.toml`;
+  - GitHub Actions, pinned by full SHA with a version comment;
+  - the lockfiles, refreshed weekly.
+- **Provider manifests:** in `benchhand-provider.toml`, a FreeCAD addon pin (`url` and a 40-digit `commit`) moves to the head of the addon's default branch, and an exact uv dependency such as `build123d==0.13.0` moves to the next PyPI release. Each addon gets its own PR, labelled `freecad-addon`, because each needs its geometry comparison test (design D-8).
+- **D2 and buf:** the contract generators refuse any version other than the one they name (`domain_d2.py`, `cel_proto.py`). Renovate moves those constants together with `mise.toml`. These PRs change committed generated output, so they wait for approval on the Dependency Dashboard.
+- **When:** updates run before 06:00 on Mondays, with at most 6 PRs open at a time. A new release waits 7 days. Security fixes skip both the wait and the schedule.
+- **Grouping:** minor and patch updates are grouped per ecosystem. A major update, and a minor on a 0.x package (a break under semver item 4), wait for approval on the Dependency Dashboard.
+- **Titles:** every PR title has the form `chore(deps): …`, which passes the `pr-title` check that release-please reads.
+- **Not covered:** `reference/`, `research/`, `.specify/` and `tests/fixtures/` are ignored. A `mise.toml` bump also needs `mise.lock` regenerated. The hosted app can't run `mise lock`, so that is done on the PR before it merges.
 
 ## Worktrees
 

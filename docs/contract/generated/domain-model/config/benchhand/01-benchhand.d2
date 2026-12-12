@@ -9,90 +9,33 @@ direction: right
     label: "benchhand  «document»"
     shape: sql_table
     "providers": "settings"
-    "doctor": "DoctorSettings"
-    "setup": "SetupSettings"
-    "rules": "RulesSettings"
     "flow": "FlowSettings"
-    "cel": "CelLimits"
-    "storage": "StorageSettings"
     "jobs": "JobSettings"
     "assembly": "AssemblySettings"
     "record": "RecordSettings"
-    "evidence": "EvidenceSettings"
     "chain": "ChainSettings"
     "audit": "AuditSettings"
-  }
-  "config_benchhand__DoctorSettings": {
-    class: owned
-    label: "DoctorSettings  «type»"
-    shape: sql_table
-    "probe_timeout_s": "integer"
-    "probe_max_output_bytes": "integer"
-  }
-  "config_benchhand__SetupSettings": {
-    class: owned
-    label: "SetupSettings  «type»"
-    shape: sql_table
-    "download_timeout_s": "integer"
-    "download_max_bytes": "integer"
-    "extract_max_bytes": "integer"
-    "extract_max_entries": "integer"
-  }
-  "config_benchhand__RulesSettings": {
-    class: owned
-    label: "RulesSettings  «type»"
-    shape: sql_table
-    "max_walk_entries": "integer"
-    "max_walk_depth": "integer"
-    "max_lists": "integer"
   }
   "config_benchhand__FlowSettings": {
     class: owned
     label: "FlowSettings  «type»"
     shape: sql_table
-    "max_file_bytes": "integer"
-    "max_depth": "integer"
     "max_issues": "integer"
-    "max_activation_entries": "integer"
     "excerpt_max_chars": "integer"
-    "settled_retention_days": "integer"
     "escalate_after_attempts": "integer"
     "max_view_packets": "integer"
-  }
-  "config_benchhand__StorageSettings": {
-    class: owned
-    label: "StorageSettings  «type»"
-    shape: sql_table
-    "max_path_bytes": "integer"
   }
   "config_benchhand__AssemblySettings": {
     class: owned
     label: "AssemblySettings  «type»"
     shape: sql_table
-    "max_occurrences": "integer"
-    "max_subassemblies": "integer"
-    "max_steps": "integer"
-    "max_retained_by_ids": "integer"
     "max_depth": "integer"
   }
   "config_benchhand__RecordSettings": {
     class: owned
     label: "RecordSettings  «type»"
     shape: sql_table
-    "max_matrix_bytes": "integer"
-    "max_matrix_rows": "integer"
-    "max_bom_bytes": "integer"
-    "max_bom_rows": "integer"
-    "max_document_bytes": "integer"
-    "max_document_depth": "integer"
-    "max_part_folders": "integer"
     "quote_max_chars": "integer"
-  }
-  "config_benchhand__EvidenceSettings": {
-    class: owned
-    label: "EvidenceSettings  «type»"
-    shape: sql_table
-    "yaml_aliases": "integer"
   }
   "config_benchhand__ChainSettings": {
     class: owned
@@ -102,15 +45,10 @@ direction: right
     "max_arguments_depth": "integer"
   }
 }
-"stub__cel_settings__CelLimits": {
-  class: stub
-  label: "CelLimits\n(cel/settings)"
-  link: "../../cel/settings/01-settings.svg"
-}
 "stub__jobs_job__JobSettings": {
   class: stub
   label: "JobSettings\n(jobs/job)"
-  link: "../../jobs/job/02-jobjournalentry.svg"
+  link: "../../jobs/job/02-jobsettings.svg"
 }
 "stub__provider_settings": {
   class: stub
@@ -124,15 +62,9 @@ direction: right
 }
 
 "aggregate__config_benchhand"."config_benchhand"."providers" -> "stub__provider_settings": "providers [0..1]" { class: association }
-"aggregate__config_benchhand"."config_benchhand"."doctor" -> "aggregate__config_benchhand"."config_benchhand__DoctorSettings": "doctor [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."setup" -> "aggregate__config_benchhand"."config_benchhand__SetupSettings": "setup [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."rules" -> "aggregate__config_benchhand"."config_benchhand__RulesSettings": "rules [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."flow" -> "aggregate__config_benchhand"."config_benchhand__FlowSettings": "flow [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."cel" -> "stub__cel_settings__CelLimits": "cel [0..1]" { class: association }
-"aggregate__config_benchhand"."config_benchhand"."storage" -> "aggregate__config_benchhand"."config_benchhand__StorageSettings": "storage [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."jobs" -> "stub__jobs_job__JobSettings": "jobs [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."assembly" -> "aggregate__config_benchhand"."config_benchhand__AssemblySettings": "assembly [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."record" -> "aggregate__config_benchhand"."config_benchhand__RecordSettings": "record [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."evidence" -> "aggregate__config_benchhand"."config_benchhand__EvidenceSettings": "evidence [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."chain" -> "aggregate__config_benchhand"."config_benchhand__ChainSettings": "chain [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."audit" -> "stub__tool_audit__AuditSettings": "audit [0..1]" { class: association }

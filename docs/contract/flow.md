@@ -51,17 +51,17 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 ## Gate decisions
 
-`GateDecisionRequest` is what the flow engine takes to record a human-gate decision. The engine writes the decision record itself, in the [decision](generated/record/decision.md) shape.
+`TransitionRequest`, `{to?, version?, decision?, approval?, listing_sha256?}`, is the request of `flow.transition`, which moves the flow and records a gate decision (spec 012, FR-001). The engine writes the decision record itself, in the [decision](generated/record/decision.md) shape. Superseded by `bhn-e8i` (flow/flow 0.5.0), which removes `GateDecisionRequest`; the old text is under [History](#history-gate-decisions).
 
-- `status` is `approved`, or `void` for a change the user names at the human gate. A `void` needs a human channel, `app` or `chat`, and cites the provisional decision it withdraws. The interpreter records the other VOIDs itself, after a failing full check or a MAJOR light-review finding, without this request.
-- `channel` uses the decision record's channel values. A request refuses `form`, because v1 doesn't use form elicitation (ADR-0018). The record contract still accepts `form`.
-- Every channel except `auto` names who decided (`by`) and quotes their words (`quote`). Both have at least one character that isn't whitespace, `NonblankText`, because an empty answer is no answer (plan section 11) and a blank name is nobody. Whitespace there is every Unicode `White_Space` character, which includes every `Zs` character and U+0085 NEXT LINE. It also covers U+FEFF, from the ECMAScript whitespace class, and U+001C to U+001F, from Python's `str.isspace`. The pattern lists them as code points, because the regex engines read `\s` differently. An `auto` decision quotes nobody.
-- `provisional` cites the provisional decision of a `provisional+full+human` gate.
-- The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
+- `decision` is `void`, for a change the user names at the human gate, or spec 001's release marker `{gate: release, status: approved}`, which goes with `to: release` (FR-062). A `void` carries the user's approval, and the engine finds the provisional decision it withdraws by gate and version. The interpreter records the other VOIDs itself, after a failing full check or a MAJOR light-review finding, without this request.
+- `approval` is `{channel, by, quote}`, with channel `app` or `chat`. A request refuses `form`, because v1 doesn't use form elicitation (ADR-0018), and `auto`, which only the engine records (FR-002). The record contract still accepts both.
+- `by` and `quote` have at least one character that isn't whitespace, `NonblankText`, because an empty answer is no answer (plan section 11) and a blank name is nobody. Whitespace there is every Unicode `White_Space` character, which includes every `Zs` character and U+0085 NEXT LINE. It also covers U+FEFF, from the ECMAScript whitespace class, and U+001C to U+001F, from Python's `str.isspace`. The pattern lists them as code points, because the regex engines read `\s` differently.
+- `to` is the stage the step moves to, `version` the built version the step decides on, and `listing_sha256` the digest of the `GateView` the user saw, which a request that approves a human gate carries (FR-065).
+- The request names no items, and it has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
 
-**Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change.
+**Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `TransitionRequest` is its request. Superseded by `bhn-e8i` (flow/flow 0.5.0). History: "and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change."
 
-- Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `hw/policy.yaml`. A plain edge needs no approval.
+- Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `design/policy.yaml`. A plain edge needs no approval.
 - The provisional step of a staged gate needs `version`. It is refused unless every fast check for that version passed and is current: their fingerprints match. Each fast check the step requires, `version.provisional_checks`, must be among them. The engine writes the provisional decision itself, with `channel: auto`, and cites the evidence. The step is idempotent per gate and version, and never takes an `approval`.
 - A human gate is refused without `approval {channel: chat|app, by, quote}`, unless its policy mode is `auto`. Then the engine records `channel: auto`.
 - A VOID the user names is `decision: void` with an approval, and cites the provisional decision.
@@ -69,7 +69,7 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 **Decided 2026-11-28: stages, key gates and the freeze digest.** The owner answered three questions of the Phase 2 specs, in the Inbox thread "benchhand-next build".
 
-- **Key gates are never `auto`.** The design-freeze gate and the release gate always need the user's explicit approval, so `hw/policy.yaml` can't set either to `auto` ([policy](policy.md#the-projects-policy-file)). Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file.
+- **Key gates are never `auto`.** The design-freeze gate and the release gate always need the user's explicit approval, so `design/policy.yaml` can't set either to `auto` ([policy](policy.md#the-projects-policy-file)). Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file.
 - **Tool calls and the stage.** Building and checking run at any stage, so the user can explore. Only a tool that seals, freezes or releases has a stage check, and an out-of-order call fails it with a reason and a next action, as an out-of-order transition does.
 - **A freeze needs its digest.** A freeze requires `evidence_sha256`. A refusal by the evidence assessment refuses the freeze.
 
@@ -114,7 +114,7 @@ The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"
 
 ## Stage outputs and stage checks
 
-- A stage may list its `outputs`: the record documents it produces, relative to `hw/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
+- A stage may list its `outputs`: the record documents it produces, relative to `design/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
 - `stage_checks` says at which stages a tool of each stage-gate class may run. It has one condition for each of `seal`, `freeze` and `release`, and no other key. Class `none` is never checked. Each condition sees the current stage and the gate state, and holds where the class may run. A flow without `stage_checks` refuses every seal, freeze and release, and so does a condition that can't be evaluated.
 
 ## Hybrid profile
@@ -131,7 +131,7 @@ The flow loader checks what refers across the file. It refuses a stage in no pha
 
 ## Activations
 
-[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.5.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
+[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.6.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
 
 Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.yaml) point at these models. Each scope declares one CEL variable per top-level field of its model and omits no field:
 
@@ -146,7 +146,7 @@ Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.ya
 | `rule_list.fidelity` | `fidelity` | `FidelityActivation` | `stage`, `stage_order` |
 | `rule_list.rigor` | `rigor` | `RigorActivation` | `policy`, `record` |
 
-The approval-scope selector and the design parameters have no scope yet. The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work.
+The approval-scope selector and the design parameters have no scope yet. The selector's model, `ReapprovalScopeActivation`, is in place, and spec 002's swap `bhn-efb0` declares its scope. The design parameters wait for spec 002's design-parameter work. Superseded by flow/activation 0.6.0 (bead `bhn-8pg19`). History: "The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work."
 
 - A CEL variable is a message or a scalar, never a list or a map ([CEL scopes](cel.md)). So a top-level list is wrapped in a message that holds it as `items`, and a top-level map in one that holds it as `entries`, as `ProvisionalChecks` holds `version.provisional_checks`. A rule reads `gates.items`, `decisions.items`, `unconfirmed_decisions.items`, `commitments.items` and `stale.items`, and `stage_order.entries` and, in `checks_by_iteration`, the map `gates.entries`. The field names didn't change in version `0.5.0`, only their shapes (`docs/contract/versioning.md`).
 
@@ -155,11 +155,12 @@ The approval-scope selector and the design parameters have no scope yet. The sel
 - `DispatchActivation.obligation` is a `$ref` to the record's obligation, not a copy. The dispatcher always binds `operation`, the route operation that `obligation.subject.operation` names. When the subject names no operation, it binds `{}`. `operation.kind` is then absent, so a dispatch list guards it with `has(operation.kind)`.
 - The version facts are those of the exact version the step judges: its sealed identity, its failed checks, its outputs, its expected checks and their results. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-072). A profile's requirements may add conditions on those steps, but never remove one.
 - `version.provisional_checks` holds the fast checks a staged gate's provisional step requires: those the pinned `checks_by_iteration` list selects for the version's facts at the `provisional` iteration, with the gate's stage (FR-014). It holds only the step's pre-advance prerequisites; a check that runs after the stage advances is never in it. The shipped profiles refuse the step unless each is among `version.fast_checks`, passed and current. The list is wrapped in a message, so `has(version.provisional_checks)` tells a set not yet derived from an empty one, and the step is refused while it is absent.
-- Activations have no `when` slot (ledger 001-M4). The approval-scope selector's scope belongs to the approvals spec, so no activation covers it.
+- Activations have no `when` slot (ledger 001-M4). Superseded by flow/activation 0.6.0 (bead `bhn-8pg19`). History: "The approval-scope selector's scope belongs to the approvals spec, so no activation covers it."
+- `ReapprovalScopeActivation`, provisional, is what `reapproval_scope` sees (spec 012, FR-030 and FR-067). It has two variables. `item` is one approved item, `{kind, id, fingerprint}`, with `kind` a `$ref` to `flow/flow`'s `ApprovedItemKind` and `id` and `fingerprint` taken from its `ApprovedItem`. `change` is a message whose `items` hold the `{kind, id}` of each approved item whose fingerprint differs from its baseline, each once. The expression gives a `bool`, true when the change affects the item. The gate activation gains no `approvals`.
 - `GateActivation` and `StageCheckActivation` hold `commitments`, the state of each commitment on this version (FR-068, FR-069): its `kind`, `version` and `decision` as `$ref`s to `record/product`'s commitment, the derived `current`, `stale` and `unconfirmed`, `changed_count`, and `changed`. `changed` lists the basis items that changed since the commitment, as `$ref`s to `record/product`'s `basis_item_name`. A rule reads each item as a string ([CEL scopes](cel.md)). `changed` is optional, because a repeated field has no presence, so a rule reads an absent list as empty. A producer must supply the complete list whenever `changed_count` is above 0. A rule that relies on the list being complete checks it against the count, as in `c.changed.size() == c.changed_count`. The trials come from the 2026-11-30 amendment too, and join once their record contract is on `main` (`bhn-8vwk`).
 - `version.findings` holds the findings the runs gave on the version, with their dispositions (FR-070, FR-071). The lead settled the semantics on 2026-12-01:
   - The list has every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail.
-  - Each entry comes from the producer's finding row in its bundle, because a finding without a disposition has no row in `hw/manufacturing/findings.yaml`. Its `id`, `code`, `obligation`, `severity` and `outcome` are `$ref`s to `record/common`'s finding. Its `producer` and `status` are `$ref`s to `record/manufacturing-findings`'s `producer_bundle` and `finding_status`, and its `decision` is the `record/common` decision a disposition names. `producer` is the bundle and its manifest sha256, the key a disposition names.
+  - Each entry comes from the producer's finding row in its bundle, because a finding without a disposition has no row in `design/manufacturing/findings.yaml`. Its `id`, `code`, `obligation`, `severity` and `outcome` are `$ref`s to `record/common`'s finding. Its `producer` and `status` are `$ref`s to `record/manufacturing-findings`'s `producer_bundle` and `finding_status`, and its `decision` is the `record/common` decision a disposition names. `producer` is the bundle and its manifest sha256, the key a disposition names.
   - The effective disposition is the latest one that names the same finding id and the same producer. A finding that no disposition names reads `open`.
   - An `accepted_not_verified` disposition names a result row, not a finding. It sets no finding's status, and `finding_status` refuses it. It shows only as the row's `results[].accepted_not_verified`.
   - `activity` is the owning activity, from the first route of the flow's `finding_routes` whose `prefix` starts the code. It is absent when no route matches, or when the flow has no route table, as under the legacy profile.
@@ -167,3 +168,17 @@ The approval-scope selector and the design parameters have no scope yet. The sel
   - The list is wrapped in a message, so `has(version.findings)` tells findings not yet built from a version with none, as with `light_review.findings`. A finding is a fact of the version and never a commitment's basis item (FR-068, FR-069).
 
 `tests/test_flow_activation_contract.py` types each model with the generator's structural walk. It then resolves every member read of the prototype fixture's expressions and rule lists against those types, so the contract and the fixture can't drift.
+
+<a id="history-gate-decisions"></a>
+
+## History: gate decisions
+
+Before flow/flow 0.5.0 (bead `bhn-e8i`), the "Gate decisions" section read:
+
+> `GateDecisionRequest` is what the flow engine takes to record a human-gate decision. The engine writes the decision record itself, in the [decision](generated/record/decision.md) shape.
+>
+> - `status` is `approved`, or `void` for a change the user names at the human gate. A `void` needs a human channel, `app` or `chat`, and cites the provisional decision it withdraws. The interpreter records the other VOIDs itself, after a failing full check or a MAJOR light-review finding, without this request.
+> - `channel` uses the decision record's channel values. A request refuses `form`, because v1 doesn't use form elicitation (ADR-0018). The record contract still accepts `form`.
+> - Every channel except `auto` names who decided (`by`) and quotes their words (`quote`). Both have at least one character that isn't whitespace, `NonblankText`, because an empty answer is no answer (plan section 11) and a blank name is nobody. Whitespace there is every Unicode `White_Space` character, which includes every `Zs` character and U+0085 NEXT LINE. It also covers U+FEFF, from the ECMAScript whitespace class, and U+001C to U+001F, from Python's `str.isspace`. The pattern lists them as code points, because the regex engines read `\s` differently. An `auto` decision quotes nobody.
+> - `provisional` cites the provisional decision of a `provisional+full+human` gate.
+> - The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.

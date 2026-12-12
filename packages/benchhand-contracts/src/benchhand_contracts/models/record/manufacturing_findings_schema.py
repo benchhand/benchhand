@@ -29,7 +29,7 @@ class ProducerBundle(ContractModel):
     )
     bundle: (
         Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-        | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
     )
     """
     the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
@@ -70,7 +70,7 @@ class Disposition(ContractModel):
     reason: Annotated[str, Field(min_length=1)]
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
     """
@@ -98,7 +98,7 @@ class Disposition(ContractModel):
     """
 
 
-class BenchhandFindingDispositionsHwManufacturingFindingsYaml(ContractModel):
+class BenchhandFindingDispositionsDesignManufacturingFindingsYaml(ContractModel):
     """
     The lead's dispositions of immutable producer findings. Each names the exact producer bundle manifest it lives in and, apart from accepted_not_verified, the finding id; producer rows are never copied or edited here. The file is append-only: a later disposition of the same finding in the same bundle manifest supersedes an earlier one, and a rerun publishes a new bundle beside the old one, so it adds findings and never removes a fail. The activity that owns a finding is derived from its code by the flow profile's route table, and is not stored. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition
     """

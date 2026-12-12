@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from benchhand_contracts.base import ContractModel
@@ -25,8 +26,26 @@ from benchhand_core.record.model import (
     Trials,
     VerificationRow,
 )
+from benchhand_core.storage.layout import ProjectLayout
 
-HW = "hw"
+# The authored record folder, `design/` (FR-001), relative to the project root.
+DESIGN = ProjectLayout(Path()).design.as_posix()
+
+
+def _legacy_folder() -> str:
+    folder = ProjectLayout(Path(), legacy_record=True).legacy_root
+    if folder is None:  # pragma: no cover - legacy_record=True always names the folder
+        raise AssertionError("the layout names no legacy record folder")
+    return folder.as_posix()
+
+
+# The prototype record folder, `hw/`: read by migrate's dry run and the legacy read only, never written (FR-002).
+LEGACY = _legacy_folder()
+
+
+def legacy(path: str) -> str:
+    """`path`, a document path under design/, at its prototype place under hw/."""
+    return f"{LEGACY}/{path.removeprefix(f'{DESIGN}/')}" if path.startswith(f"{DESIGN}/") else path
 
 
 @dataclass(frozen=True)
@@ -37,18 +56,18 @@ class DocumentSpec:
     model: type[ContractModel]  # the generated model of the contract: of the document, or of one CSV row
 
 
-PRODUCT = DocumentSpec(f"{HW}/product.yaml", "product", "yaml", Product)
-REQUIREMENTS = DocumentSpec(f"{HW}/requirements.yaml", "requirements", "yaml", Requirements)
-INTERFACES = DocumentSpec(f"{HW}/interfaces.yaml", "interfaces", "yaml", Interfaces)
-ASSEMBLY = DocumentSpec(f"{HW}/assembly.yaml", "assembly", "yaml", Assembly)
-BOM = DocumentSpec(f"{HW}/bom.csv", "bom-row", "csv", BomRow)
-VERIFICATION = DocumentSpec(f"{HW}/verification.csv", "verification-row", "csv", VerificationRow)
-POLICY = DocumentSpec(f"{HW}/policy.yaml", "policy", "yaml", Policy)
-TRIALS = DocumentSpec(f"{HW}/trials.yaml", "trial", "yaml", Trials)
+PRODUCT = DocumentSpec(f"{DESIGN}/product.yaml", "product", "yaml", Product)
+REQUIREMENTS = DocumentSpec(f"{DESIGN}/requirements.yaml", "requirements", "yaml", Requirements)
+INTERFACES = DocumentSpec(f"{DESIGN}/interfaces.yaml", "interfaces", "yaml", Interfaces)
+ASSEMBLY = DocumentSpec(f"{DESIGN}/assembly.yaml", "assembly", "yaml", Assembly)
+BOM = DocumentSpec(f"{DESIGN}/bom.csv", "bom-row", "csv", BomRow)
+VERIFICATION = DocumentSpec(f"{DESIGN}/verification.csv", "verification-row", "csv", VerificationRow)
+POLICY = DocumentSpec(f"{DESIGN}/policy.yaml", "policy", "yaml", Policy)
+TRIALS = DocumentSpec(f"{DESIGN}/trials.yaml", "trial", "yaml", Trials)
 
-PARTS_DIR = f"{HW}/parts"
-DECISIONS_DIR = f"{HW}/decisions"
-MANUFACTURING_DIR = f"{HW}/manufacturing"
+PARTS_DIR = f"{DESIGN}/parts"
+DECISIONS_DIR = f"{DESIGN}/decisions"
+MANUFACTURING_DIR = f"{DESIGN}/manufacturing"
 GUIDELINES_DIR = f"{MANUFACTURING_DIR}/guidelines"
 DECISION_CONTRACT = "decision"
 

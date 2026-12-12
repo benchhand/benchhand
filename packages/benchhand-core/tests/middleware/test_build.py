@@ -22,12 +22,15 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Envelope,
+    PlaceholderBody,
     RegistryRefused,
     RunInputs,
     Surface,
     ToolBody,
+    ToolRegistry,
     build_chain,
 )
+from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -46,7 +49,7 @@ class Inputs:
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
 
-    def report_config(self, call: CallState) -> Envelope | None:
+    def report_config(self, call: CallState) -> None:
         return None
 
 
@@ -119,6 +122,16 @@ def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
     assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
 
 
+def test_jobs_start_is_listed_only_behind_its_flag_and_the_other_jobs_tools_are_not_gated() -> None:
+    # Spec 014, FR-035: with jobs-start off, jobs.start is not listed; jobs.status, result and cancel don't wait on it.
+    off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    on, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags={"jobs-start"})
+
+    assert "jobs.start" not in off.view(Surface.cli)
+    assert {"jobs.status", "jobs.result", "jobs.cancel"} <= set(off.view(Surface.cli))
+    assert "jobs.start" in on.view(Surface.cli)
+
+
 def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_flag(tmp_path: Path) -> None:
     off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
     assert "flow.migrate" not in off.view(Surface.cli)
@@ -142,8 +155,11 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("config.set", "bhn-4fhw"),
         ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
-        ("provider.trust", "bhn-kfd6"),
+        ("flow.impact", "bhn-wn9bm"),
+        ("provider.cli", "bhn-mol-psm3.3"),
+        ("provider.cli_admin", "bhn-mol-psm3.3"),
         ("rules.compile", "bhn-iby0"),
+        ("selection.assess", "bhn-299p8"),
     ],
 )
 def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
@@ -165,9 +181,81 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 
 
 STUB_ARGUMENTS = {
-    "config.get": {"name": "jobs.result_max_bytes"},
-    "config.set": {"name": "jobs.result_max_bytes", "value": 1, "target": "user"},
-    "provider.trust": {"location": "providers/manifest.yaml"},
+    "config.get": {"name": "jobs.log_max_bytes"},
+    "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
+    "flow.impact": {"since_version": "v2"},
+    "provider.cli": {"provider": "solver-calculix", "command": "probe"},
+    "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
     "rules.compile": {"root": "design/rules"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""
+
+
+def _context(tmp_path: Path, surface: Surface) -> CallContext:
+    return CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=surface
+    )
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_version_parts_is_listed_on_no_surface_with_every_flag_on(surface: Surface) -> None:
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    listed = registry.view(surface)
+    assert "version.parts" not in listed
+    assert listed  # the view isn't empty: the placeholder alone is left out
+
+
+def test_a_built_tool_is_still_listed_beside_the_placeholder() -> None:
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert {"config.get", "flow.migrate"} <= set(registry.view(Surface.cli))
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_a_call_to_version_parts_is_refused_as_an_unknown_tool_and_returns_no_payload(
+    surface: Surface, tmp_path: Path
+) -> None:
+    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    result = chain.call("version.parts", b"{}", _context(tmp_path, surface))
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
+
+
+def test_the_placeholder_still_satisfies_the_body_check_of_the_shipped_registry() -> None:
+    assert "version.parts" in SHIPPED_TOOLS
+    assert isinstance(wiring.BODIES["version.parts"](Inputs()), PlaceholderBody)
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    assert registry.schemas("version.parts").input.id  # the generated descriptor's schemas stay loaded
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its descriptor ships before its body (bhn-mol-9jv.4), so the shipped registry neither lists nor runs it."""
+    assert isinstance(wiring.BODIES["version.seal"](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas("version.seal").input.id
+    assert "version.seal" not in registry.view(surface)
+    result = chain.call(
+        "version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface)
+    )
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
+
+
+def test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both(tmp_path: Path) -> None:
+    folder = write_registry(tmp_path / "tools", tool_descriptor("built.tool"), tool_descriptor("later.tool"))
+    bodies: dict[str, ToolBody] = {"built.tool": _body, "later.tool": PlaceholderBody("later.tool")}
+    registry = ToolRegistry.load(bodies, defined_flags=(), enabled_flags=(), folder=folder)
+    chain = registry.chain()
+    assert list(registry.view(Surface.cli)) == ["built.tool"]
+    assert chain.call("built.tool", b"{}", _context(tmp_path, Surface.cli)).status == EnvelopeStatus.ok
+    refused = chain.call("later.tool", b"{}", _context(tmp_path, Surface.cli))
+    assert refused.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    # FR-070: the placeholder is a body, but dropping it leaves an entry with no body.
+    with pytest.raises(RegistryRefused):
+        ToolRegistry.load({"built.tool": _body}, defined_flags=(), enabled_flags=(), folder=folder)

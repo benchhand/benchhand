@@ -146,11 +146,11 @@ Written by the provider under `outDir`, then copied by `model.build` into the st
 
 ## `kernel/settings`: `KernelSettings`
 
-| Field | Default | Minimum | Ceiling | Project may raise |
-| --- | --- | --- | --- | --- |
-| `build_workers` | 4 | 1 | 64 | no |
-| `diff_time_budget_s` | 30 | 1 | 480 | no |
-| `diff_reply_headroom_s` | 5 | 1 | 80 | no |
+| Field | Default | Minimum | Ceiling |
+| --- | --- | --- | --- |
+| `build_workers` | 4 | 1 | 64 |
+| `diff_time_budget_s` | 30 | 1 | 480 |
+| `diff_reply_headroom_s` | 5 | 1 | 80 |
 
 ## State transitions
 

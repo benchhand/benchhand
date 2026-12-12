@@ -65,7 +65,7 @@ def _pointers(document: dict[str, Any]) -> list[str]:
 
 
 def test_the_contract_is_version_1_2() -> None:
-    assert SCHEMA["x-version"] == "1.2.0"
+    assert SCHEMA["x-version"] == "1.2.1"
 
 
 def test_a_disposition_refers_to_the_named_producer_bundle() -> None:

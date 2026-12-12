@@ -2,9 +2,9 @@
 // Source: contracts/record/part.tsp
 
 /**
- * One part's record, hw/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
+ * One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
  */
-export type BenchhandPartRecordHwPartsPNPartYaml = BenchhandPartRecordHwPartsPNPartYaml1;
+export type BenchhandPartRecordDesignPartsPNPartYaml = BenchhandPartRecordDesignPartsPNPartYaml1;
 export type View = {
   id: string;
   kind: "orthographic" | "auxiliary" | "section" | "detail";
@@ -117,7 +117,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -153,7 +153,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -171,7 +171,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -508,7 +508,7 @@ export type DimensionSource = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -540,7 +540,7 @@ export type BoughtStep = BoughtStep1 & {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   verified?: Source1;
@@ -579,7 +579,7 @@ export type Source1 = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -597,7 +597,7 @@ export type Source1 = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -610,7 +610,7 @@ export type Source1 = {
   locator?: string;
 };
 
-export interface BenchhandPartRecordHwPartsPNPartYaml1 {
+export interface BenchhandPartRecordDesignPartsPNPartYaml1 {
   /**
    * A part number
    */
@@ -651,7 +651,7 @@ export interface BenchhandPartRecordHwPartsPNPartYaml1 {
   make_buy: "make" | "buy" | "existing";
   supplier?: string | null;
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decisions?: string[];
   /**
@@ -689,7 +689,7 @@ export interface BenchhandPartRecordHwPartsPNPartYaml1 {
      */
     reason?: string;
     /**
-     * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+     * A decision record id; design/decisions/DR-###-<slug>.md holds it
      */
     decision?: string;
     /**
@@ -732,7 +732,7 @@ export interface Procurement {
     reference: string;
     revision: string;
     /**
-     * frozen copy of the specification, relative to hw/
+     * frozen copy of the specification, relative to design/
      */
     artifact?: string;
     /**
@@ -1052,7 +1052,7 @@ export interface Intent {
   route: [Operation, ...Operation[]] | FactUnknown;
   rationale?: {
     /**
-     * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+     * A decision record id; design/decisions/DR-###-<slug>.md holds it
      */
     decision?: string;
     selection?: string;
@@ -1088,7 +1088,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }
@@ -1230,6 +1230,16 @@ export interface Setup {
         })
       | FactUnknown
       | FactNotApplicable;
+    /**
+     * the stock's coating or film, "none" for uncoated stock; a cutting approval must name the same
+     */
+    coating?:
+      | (FactKnown & {
+          value?: string;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
     state?: string;
     supplier?: string;
   };
@@ -1352,7 +1362,7 @@ export interface Orientation {
         angle_deg: number;
       };
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   selection?: string;

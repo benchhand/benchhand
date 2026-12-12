@@ -1,22 +1,21 @@
 
  Usage: benchhand record migrate [OPTIONS] [hw]
 
- Experimental, not offered in this release: migrate a prototype record
- (record_version 2) to record version 3. Off unless the record-migration
- feature flag is on.
+ Experimental, not offered in this release: the dry run of migrating a
+ prototype record (record_version 2) to record version 3. Off unless the
+ record-migration feature flag is on.
 
- A dry run unless --apply, which first backs up the files it changes to
- .benchhand/migrate-backups/. Stop
- every other process that writes under hw/ first.
+ Migrate is deprecated: it prints the changes and writes nothing. --apply,
+ --resume and --undo refuse
+ with migrate.deprecated.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────╮
-│   hw      <path>  The project's hw/ directory.                               │
+│   hw      <path>  The project's prototype hw/ directory.                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --apply         <bool>  Write the changes; else print them.                  │
-│ --resume        <bool>  With --apply: finish a stopped apply from its        │
-│                         backup.                                              │
-│ --undo          BACKUP  Put back the files an apply changed, from BACKUP.    │
+│ --apply         <bool>  Deprecated: refused, writes nothing.                 │
+│ --resume        <bool>  Deprecated: refused, writes nothing.                 │
+│ --undo          BACKUP  Deprecated: refused, writes nothing.                 │
 │ --help          <bool>  Show this message and exit.                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 

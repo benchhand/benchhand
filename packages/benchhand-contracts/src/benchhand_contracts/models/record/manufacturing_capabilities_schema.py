@@ -736,19 +736,22 @@ class Result(ContractModel):
     )
     limits: common_schema.Quantity
     """
-    the measured range of the characteristic
+    the range of the characteristic, measured or published
     """
     distribution: Annotated[str | None, Field(min_length=1)] = None
     uncertainty: common_schema.Quantity | None = None
     """
     the measurement uncertainty
     """
-    samples: Annotated[int, Field(ge=1)]
+    samples: Annotated[int | None, Field(ge=1)] = None
+    """
+    the number of measured samples: required unless the source kind is supplier
+    """
 
 
 class Calibration(ContractModel):
     """
-    One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence
+    One demonstrated capability: the characteristic, its exact scope and the limits with their uncertainty and evidence. A measured calibration states its sample count. A supplier calibration may leave out the sample count and the uncertainty and cite the supplier's published figure. A calibration without a sample count names the document's revision (source.revision). A supplier calibration with a sample count may still leave out the revision
     """
 
     model_config = ConfigDict(
@@ -769,7 +772,7 @@ class Calibration(ContractModel):
     ] = None
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -834,7 +837,7 @@ class Profile(ContractModel):
     source: common_schema.Source | None = None
 
 
-class BenchhandManufacturingCapabilityProfilesHwManufacturingCapabilitiesYaml(ContractModel):
+class BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml(ContractModel):
     """
     What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS
     """

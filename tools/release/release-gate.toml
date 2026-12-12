@@ -1,0 +1,92 @@
+# Release-readiness gate (docs/release/readiness-gate.md). `python -m release_gate gate` reads this file;
+# `just release-gate-ci` runs its command items and `just release-gate <tag>` runs every item.
+#
+# Each [[command]] runs from the repository root and passes when it exits 0; a missing program is
+# "incomplete" (exit 2). `run` must equal the argv in TRUSTED_COMMANDS in tools/release/release_gate/gate.py,
+# so a change here needs the matching change there.
+
+[release]
+# The version the candidates lead to. A tag of another version fails the gate. 0.3.0 and not 0.2.0: the
+# prototype (benchhand/benchhand) released v0.2.0 on 2026-11-28, and this repository takes its name at the swap
+# (ADR-0015), so its first release sorts above the prototype's last.
+version = "0.3.0"
+
+[beads]
+# Open beads with the release label that the stable gate tolerates. On a candidate, its own cut bead (`cut`
+# below) may stay open: it closes on the owner's sign-off, after the candidate is built.
+allowed_open = []
+
+# One entry per candidate, numbered from 1. A candidate is cut only when its phase summary is in the tree and its
+# acceptance command is configured (docs/release/candidates.md, "What a candidate needs").
+# `cut` is the bead id of "Cut 0.3.0-rc.N". The candidates of 0.3.0 belong to the epic bhn-bn3w.
+# An empty `summary` or `acceptance` is not set yet: the lead sets both with the candidate's first work. Until
+# then a run without a tag lists what the candidate lacks, and the gate fails every tag that covers it: that
+# candidate's own tag, every later one, and v0.3.0.
+[[candidate]]
+n = 1
+summary = "docs/phases/phase-0-1.md"
+acceptance = "acceptance-rc1"
+cut = "bhn-ol7o"
+
+[[candidate]]
+n = 2
+summary = "docs/phases/phase-2a.md"
+acceptance = "acceptance-rc2"
+cut = "bhn-gqey"
+
+[[candidate]]
+n = 3
+summary = "docs/phases/phase-2b.md"
+acceptance = "acceptance-rc3"
+cut = "bhn-wguv"
+
+[[candidate]]
+n = 4
+summary = ""
+acceptance = ""
+cut = "bhn-bn3w.2"
+
+[[candidate]]
+n = 5
+summary = ""
+acceptance = ""
+cut = "bhn-0lyy"
+
+[[candidate]]
+n = 6
+summary = ""
+acceptance = ""
+cut = "bhn-nc2h"
+
+[[candidate]]
+n = 7
+summary = ""
+acceptance = ""
+cut = "bhn-vbr7"
+
+[[candidate]]
+n = 8
+summary = ""
+acceptance = ""
+cut = "bhn-fq6s"
+
+[[candidate]]
+n = 9
+summary = ""
+acceptance = ""
+cut = "bhn-2hx1"
+
+[[command]]
+id = "acceptance-rc1"
+title = "rc.1 acceptance: the installed wheels migrate and validate the reference record"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc2"
+title = "rc.2 acceptance: the installed wheels run the record core on a design/ record"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc3"
+title = "rc.3 acceptance: the installed wheels run a tool call and jobs through the middleware chain"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]

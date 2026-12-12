@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
+import errno
 import os
 import shutil
 import stat
-import threading
+import subprocess
+import sys
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,8 @@ from benchhand_contracts import Finding, schema_at
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow import policy as policy_module
-from benchhand_core.flow.boundary import Recovery, WriteBoundary, WriteSession
+from benchhand_core.flow.boundary import WriteBoundary, WriteSession
 from benchhand_core.flow.cel import ScopeSlot
-from benchhand_core.flow.commits import CommitState
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import (
@@ -60,11 +60,11 @@ from benchhand_core.flow.policy import (
     Source,
     check_rigor,
 )
-from benchhand_core.record import store
+from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
-from benchhand_core.record.formats import split_front_matter
-from benchhand_core.record.migrate import MigrationStatus, migrate
-from benchhand_core.storage import fences as fences_module
+from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
+from benchhand_core.storage import lock as lock_module
+from record_support import convert
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -122,9 +122,9 @@ def _refused(load: PolicyLoad) -> list[Finding]:
 
 
 def _tree(root: Path) -> dict[str, bytes]:
-    """Every file of the project but the flow's lock, which taking the flock creates empty and which names no
+    """Every file of the project but the project lock, which taking the lock creates empty and which names no
     owner."""
-    lock = root / ".benchhand" / "flow" / ".lock"
+    lock = root / ".benchhand" / "lock"
     return {
         str(path.relative_to(root)): path.read_bytes()
         for path in sorted(root.rglob("*"))
@@ -133,7 +133,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 
 
 def _decision_files(root: Path) -> list[str]:
-    return sorted(path.name for path in (root / "hw" / "decisions").glob("DR-*-policy-change.md"))
+    return sorted(path.name for path in (root / "design" / "decisions").glob("DR-*-policy-change.md"))
 
 
 # --- no policy file (FR-025, FR-033) -------------------------------------------------------------------------
@@ -173,12 +173,15 @@ def test_without_a_policy_file_an_agent_owned_step_delegates_and_a_commitment_as
 
 
 def test_a_migrated_project_without_a_policy_asks_at_every_gate(tmp_path: Path, legacy: Flow) -> None:
-    """FR-033's regression case: record migrate writes no policy, even for the prototype's key-gates profile."""
-    root = tmp_path / "migrated"
-    shutil.copytree(LAMP_ARM_HW, root / "hw")
-    product = root / "hw" / "product.yaml"
+    """FR-033's regression case: record migrate's rules write no policy, even for the prototype's key-gates
+    profile."""
+    prototype = tmp_path / "prototype" / "hw"
+    shutil.copytree(LAMP_ARM_HW, prototype)
+    product = prototype / "product.yaml"
     product.write_text(product.read_text().replace('human_approval: "all"', 'human_approval: "key"', 1))
-    assert migrate(root, apply=True).status == MigrationStatus.applied
+    root = tmp_path / "migrated"
+    convert(prototype, root)
+    assert not (root / "design" / "policy.yaml").exists()
 
     policy = _loaded(root, legacy)
 
@@ -192,8 +195,8 @@ def test_a_migrated_project_without_a_policy_asks_at_every_gate(tmp_path: Path, 
 @pytest.mark.parametrize(
     ("policy", "pointer"),
     [
-        ({"policy_version": 1, "gates": {"parts": {"mode": "chat"}}}, "/gates/*"),
-        ({"policy_version": 1, "gates": {"parts": {"mode": "auto"}}}, "/gates/*"),
+        ({"policy_version": 1, "gates": {"parts": {"mode": "chat"}}}, "/gates/parts"),
+        ({"policy_version": 1, "gates": {"parts": {"mode": "auto"}}}, "/gates/parts"),
         ({"policy_version": 1, "default": "chat"}, ""),
         ({"policy_version": 1, "default": "auto"}, ""),
     ],
@@ -210,8 +213,8 @@ def test_a_relaxation_without_its_decision_is_refused_at_load(
 
 @pytest.mark.parametrize("gate", COMMITMENT_GATES)
 def test_auto_on_a_commitment_gate_is_refused_at_load(lamp_arm: Path, hybrid: Flow, gate: str) -> None:
-    """record/policy 2.0.0 refuses it; the same entry on another gate loads. The finding's pointer names no
-    gate id, which the contract doesn't declare as a key."""
+    """record/policy 2.0.0 refuses it; the same entry on another gate loads. The finding's pointer names the
+    gate."""
     entry = {"mode": "auto", "decision": "DR-001"}
     _write_policy(lamp_arm, {"policy_version": 1, "gates": {"parts": entry}})
     assert _loaded(lamp_arm, hybrid).mode("parts").mode is Mode.auto
@@ -219,7 +222,7 @@ def test_auto_on_a_commitment_gate_is_refused_at_load(lamp_arm: Path, hybrid: Fl
 
     findings = _refused(_service(lamp_arm, hybrid).load())
 
-    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, "/gates/*/mode")}
+    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, f"/gates/{gate}/mode")}
 
 
 def test_a_policy_naming_a_gate_the_flow_does_not_declare_is_refused_at_load(
@@ -240,24 +243,32 @@ def test_a_policy_naming_a_gate_the_flow_does_not_declare_is_refused_at_load(
     assert "brief" not in finding.message
 
 
-def test_a_policy_file_over_its_byte_bound_gives_one_limit_finding(lamp_arm: Path, legacy: Flow) -> None:
-    """FR-063: the bytes pass file_bound before they are parsed."""
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-
-    [finding] = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64)).load())
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert "64 bytes" in finding.message
-
-
-def test_a_policy_file_deeper_than_its_depth_bound_gives_one_limit_finding(
+def test_a_policy_file_over_the_fixed_text_read_cap_gives_one_limit_finding(
     lamp_arm: Path, legacy: Flow
 ) -> None:
-    _write_policy(lamp_arm, "policy_version: 1\ngates:\n  parts:\n    mode: [[[ask]]]\n")
+    """FR-063: the flow's byte bound is the record store's fixed text-read cap, and on those equal bounds an
+    oversized policy reports the flow's, at load and at a change."""
+    _write_policy(lamp_arm, "policy_version: 1\n" + "#" * MAX_TEXT_BYTES + "\n")
+    service = _service(lamp_arm, legacy)
 
-    [finding] = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_depth=3)).load())
+    [finding] = _refused(service.load())
+    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
 
     assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert f"{MAX_TEXT_BYTES} bytes" in finding.message
+    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+def test_a_policy_file_deeper_than_the_fixed_yaml_depth_gives_one_limit_finding(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    nested = "[" * MAX_YAML_DEPTH + "ask" + "]" * MAX_YAML_DEPTH
+    _write_policy(lamp_arm, f"policy_version: 1\ngates:\n  parts:\n    mode: {nested}\n")
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert f"{MAX_YAML_DEPTH} levels" in finding.message
 
 
 def test_a_policy_file_that_is_a_link_is_refused_through_the_boundary(
@@ -412,7 +423,7 @@ def test_each_change_writes_one_decision_record_that_holds_it(lamp_arm: Path, le
         assert outcome.decision_id is not None
         [new] = sorted(set(_decision_files(lamp_arm)) - set(before))
         assert new.startswith(f"{outcome.decision_id}-")
-        written.append((lamp_arm / "hw" / "decisions" / new).read_text())
+        written.append((lamp_arm / "design" / "decisions" / new).read_text())
         assert outcome.policy == service.load().policy
 
     titles = [split_front_matter(text)[0]["title"] for text in written]
@@ -543,7 +554,7 @@ def test_a_rigor_list_that_fails_to_evaluate_never_holds() -> None:
     assert not result.held
 
 
-# --- round 1: the hybrid default, the session snapshot, recovery, read failures and the issue cap -------------
+# --- round 1: the hybrid default, the session snapshot, read failures and the issue cap -----------------------
 
 
 def test_default_auto_leaves_all_four_commitment_gates_at_ask_under_the_hybrid_profile(
@@ -604,33 +615,6 @@ def test_a_save_after_the_session_read_never_persists_a_mode_that_no_decision_re
     assert _loaded(lamp_arm, legacy).mode("parts").mode is Mode.ask
 
 
-def test_a_refused_change_after_a_recovery_still_reports_the_recovery(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-061: the call settles the unsettled commit before it judges the request, and reports that apart."""
-    real_mark = boundary_module.mark
-
-    def failing_done(root: object, key: str, state: CommitState) -> object:
-        if state is CommitState.done:
-            raise OSError(5, "injected")
-        return real_mark(root, key, state)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(boundary_module, "mark", failing_done)
-    service = _service(lamp_arm, legacy)
-    with pytest.raises(OSError):
-        service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-    monkeypatch.undo()
-    [pending] = _decision_files(lamp_arm)
-
-    outcome = service.set(GateModeChange("release", Mode.auto, "Release.", decision="DR-003"), today=TODAY)
-
-    assert [finding.code for finding in outcome.findings] == [KEY_GATE_AUTO]
-    assert outcome.recovery is not None
-    assert pending.startswith(f"{outcome.recovery.decision_id}-")
-    assert (outcome.recovery.state, outcome.recovery.findings) == (CommitState.done, ())
-    assert _loaded(lamp_arm, legacy).rigor is Rigor.regulated
-
-
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 def test_a_policy_file_that_cannot_be_read_is_refused_never_read_as_absent(
     lamp_arm: Path, legacy: Flow
@@ -680,93 +664,16 @@ def test_the_issue_bound_caps_the_contract_findings_too(lamp_arm: Path, legacy: 
     assert findings[-1].code == TOO_MANY_ISSUES
 
 
-def test_a_policy_over_the_record_bound_reports_the_flow_byte_bound(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The flow's byte bound applies at the confined read, before the record store's own bound."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 128, "bytes"))
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 40)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
-
-    [finding] = _refused(service.load())
-    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+# --- round 2: read failures and a failed commit -------------------------------------------------------------
 
 
-# --- round 2: one session's recovery through a refused read, read failures, equal bounds ----------------------
+def _fail_transaction_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the commit's record transaction fail with EIO at its first write."""
 
+    def failing(self: store.RecordTransaction, path: str, text: str) -> None:
+        raise OSError(errno.EIO, "injected")
 
-def _fail_done_mark(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the boundary's done marker fail, so a commit stays unsettled with its decision and effect written."""
-    real_mark = boundary_module.mark
-
-    def failing_done(root: object, key: str, state: CommitState) -> object:
-        if state is CommitState.done:
-            raise OSError(5, "injected")
-        return real_mark(root, key, state)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(boundary_module, "mark", failing_done)
-
-
-def test_a_refused_read_reports_the_recovery_its_own_session_ran(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Another writer leaves a pending commit just before this call's write session. The session recovers it,
-    then its own read of the policy fails, and the refusal reports the recovery that ran (FR-061)."""
-    real_write, real_recover = WriteBoundary.write, WriteBoundary._recover
-    armed: list[bool] = []
-    started: list[bool] = []
-    read_fails: list[bool] = []
-
-    @contextlib.contextmanager
-    def another_writer_first(
-        self: WriteBoundary, paths: Iterable[str], **options: Any
-    ) -> Iterator[WriteSession]:
-        if not started:
-            started.append(True)  # the other writer's own session goes straight through
-            with pytest.MonkeyPatch.context() as inner:
-                _fail_done_mark(inner)
-                with pytest.raises(OSError):
-                    _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-            armed.append(True)
-        with real_write(self, paths, **options) as session:
-            yield session
-
-    def recovering(self: WriteBoundary) -> Recovery | None:
-        recovery = real_recover(self)
-        if armed:
-            read_fails.append(True)  # the session's recovery ran; its own read comes next
-        return recovery
-
-    def failing_after_the_recovery(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
-        def confined(root: object, path: str, **options: Any) -> bytes | None:
-            if read_fails and path == POLICY:
-                raise OSError(5, "failed: /a/host/path/hw/policy.yaml")
-            return read(root, path, **options)
-
-        return confined
-
-    monkeypatch.setattr(WriteBoundary, "write", another_writer_first)
-    monkeypatch.setattr(WriteBoundary, "_recover", recovering)
-    monkeypatch.setattr(
-        policy_module, "read_confined", failing_after_the_recovery(policy_module.read_confined)
-    )
-    monkeypatch.setattr(
-        boundary_module, "read_confined", failing_after_the_recovery(boundary_module.read_confined)
-    )
-
-    outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
-
-    [pending] = _decision_files(lamp_arm)
-    [finding] = outcome.findings
-    assert (finding.code, finding.path) == (POLICY_UNREADABLE, POLICY)
-    assert "EIO" in finding.message
-    assert "host" not in finding.message
-    assert outcome.recovery is not None
-    assert pending.startswith(f"{outcome.recovery.decision_id}-")
-    assert (outcome.recovery.state, outcome.recovery.findings) == (CommitState.done, ())
+    monkeypatch.setattr(store.RecordTransaction, "write", failing)
 
 
 def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
@@ -787,7 +694,7 @@ def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
     def failing_in_session(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
         def confined(root: object, path: str, **options: Any) -> bytes | None:
             if in_session and path == POLICY:
-                raise PermissionError(13, "denied: /a/host/path/hw/policy.yaml")
+                raise PermissionError(13, "denied: /a/host/path/design/policy.yaml")
             return read(root, path, **options)
 
         return confined
@@ -809,146 +716,29 @@ def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
 def test_a_failure_of_the_commits_own_write_is_not_masked_as_unreadable(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fail_done_mark(monkeypatch)
+    _fail_transaction_write(monkeypatch)
 
     with pytest.raises(OSError):
         _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
 
 
-def test_on_equal_bounds_the_flow_byte_bound_wins(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-063: with the flow's and the record store's byte bounds equal, an oversized policy reports the flow's."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
-
-    [finding] = _refused(service.load())
-    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
-
-
-# --- round 3: one snapshot for load, recovery conflicts first, unequal byte bounds ----------------------------
-
-
-def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-061: a relaxation is installed and its commit left unsettled. A reader reads its bytes; then a save
-    lands, recovery supersedes the relaxation's commit, and a newer commit finishes. The reader never returns the
-    superseded mode. Every step waits on an event; a writer blocked on the flock says so through a non-blocking
-    probe of the same lock, not a timer."""
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with pytest.raises(OSError):
-            _service(lamp_arm, legacy).set(
-                GateModeChange("parts", Mode.auto, "Close parts.", decision="DR-003"), today=TODAY
-            )
-    assert yaml.safe_load((lamp_arm / POLICY).read_text())["gates"]["parts"]["mode"] == "auto"
-
-    read_done, resume, writer_settled = threading.Event(), threading.Event(), threading.Event()
-    real_read, real_flock = policy_module.read_confined, fences_module.fcntl.flock
-
-    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
-        data = real_read(root, path, **options)  # type: ignore[arg-type]
-        if threading.current_thread().name == "reader" and path == POLICY:
-            read_done.set()
-            assert resume.wait(60)
-        return data
-
-    def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                writer_settled.set()  # the reader holds the flow lock: this writer waits for it
-        return real_flock(fd, operation)
-
-    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
-    service = _service(lamp_arm, legacy)
-    loads: list[PolicyLoad] = []
-    changes: list[object] = []
-
-    def write() -> None:
-        _write_policy(lamp_arm, {"policy_version": 1})  # a save: the relaxation's commit is then superseded
-        changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
-        changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
-        writer_settled.set()
-
-    reader = threading.Thread(target=lambda: loads.append(service.load()), name="reader")
-    writer = threading.Thread(target=write, name="writer")
-    reader.start()
-    assert read_done.wait(60)
-    writer.start()
-    assert writer_settled.wait(60)
-    resume.set()
-    reader.join(60)
-    writer.join(60)
-
-    [load] = loads
-    assert load.policy is not None, load.findings
-    assert load.policy.mode("parts").mode is not Mode.auto
-    superseded, written = changes
-    assert [finding.code for finding in superseded.findings] == [CONFLICT]  # type: ignore[attr-defined]
-    assert written.decision_id is not None  # type: ignore[attr-defined]
-    monkeypatch.undo()
-    final = _loaded(lamp_arm, legacy)
-    assert (final.mode("parts").mode, final.rigor) == (Mode.ask, Rigor.regulated)
-
-
-def test_a_recovery_conflict_is_the_primary_result_over_a_bound_refusal(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The recovery finds the policy saved after its commit, a save over the flow bound and under the record
-    store's: the call reports flow.write.conflict, not the bound."""
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with pytest.raises(OSError):
-            _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
-
-    outcome = service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
-
-    assert outcome.findings
-    assert {finding.code for finding in outcome.findings} == {CONFLICT}
-    assert outcome.recovery is not None
-    assert outcome.recovery.state is CommitState.superseded
-    assert outcome.decision_id is None
-
-
-def test_a_file_past_both_bounds_reports_the_flow_bound_when_it_is_the_larger(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-063: with the flow bound raised above the record store's, a file past both reports the flow bound."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
-
-    [finding] = _refused(service.load())
-    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+# --- round 3: a record bound below the flow's byte bound -----------------------------------------------------
 
 
 def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 8)
     assert 64 < (lamp_arm / POLICY).stat().st_size <= 128
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
+    service = _service(lamp_arm, legacy)
 
     [finding] = _refused(service.load())
 
     assert (finding.code, finding.path) == ("record.too_large", POLICY)
 
 
-# --- round 4: a reader writes nothing, needs no write access, and shares the lock -----------------------------
+# --- round 4: a reader writes nothing, needs no write access, and takes no lock -------------------------------
 
 
 def _paths_and_bytes(root: Path) -> dict[str, bytes | None]:
@@ -976,22 +766,23 @@ def test_a_first_read_on_a_project_without_a_flow_folder_creates_nothing(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a file whatever its mode")
-def test_a_read_works_on_a_read_only_fence_and_flow_folder(lamp_arm: Path, legacy: Flow) -> None:
+def test_a_read_works_on_a_read_only_machine_folder_and_lock(lamp_arm: Path, legacy: Flow) -> None:
+    """FR-081: a reader takes no lock and needs no write access, so a read-only `.benchhand/` and lock file read."""
     service = _service(lamp_arm, legacy)
     assert service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY).decision_id is not None
-    folder = lamp_arm / ".benchhand" / "flow"
-    fence = folder / ".lock"
-    assert fence.is_file()
-    fence.chmod(0o444)
+    folder = lamp_arm / ".benchhand"
+    lock = folder / "lock"
+    assert lock.is_file()
+    lock.chmod(0o444)
     folder.chmod(0o555)
     try:
         before = _paths_and_bytes(lamp_arm)
         load = service.load()
         after = _paths_and_bytes(lamp_arm)
-        modes = (stat.S_IMODE(fence.stat().st_mode), stat.S_IMODE(folder.stat().st_mode))
+        modes = (stat.S_IMODE(lock.stat().st_mode), stat.S_IMODE(folder.stat().st_mode))
     finally:
         folder.chmod(0o755)
-        fence.chmod(0o600)
+        lock.chmod(0o644)
 
     assert load.policy is not None, load.findings
     assert load.policy.rigor is Rigor.regulated
@@ -999,238 +790,263 @@ def test_a_read_works_on_a_read_only_fence_and_flow_folder(lamp_arm: Path, legac
     assert modes == (0o444, 0o555)
 
 
-def test_a_first_commit_while_a_reader_reads_without_the_fence_refuses_the_read(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No fence yet, so the reader takes no lock. A writer's first commit lands between the reader's two reads
-    of the commit state: the read fails closed with flow.write.conflict, and isn't retried."""
-    shutil.rmtree(lamp_arm / ".benchhand" / "flow", ignore_errors=True)
-    _write_policy(lamp_arm, {"policy_version": 1})
-    read_done, written = threading.Event(), threading.Event()
+def _paused_load(
+    service: PolicyService, monkeypatch: pytest.MonkeyPatch, write: Callable[[int], object], pauses: int
+) -> tuple[PolicyLoad, list[str]]:
+    """A load whose first `pauses` reads of the policy each stop once the bytes are read, while `write(n)` runs
+    to completion for the n-th of them; then the load goes on. Its result, and every policy read it made."""
     real_read = policy_module.read_confined
     reads: list[str] = []
+    writing: list[bool] = []
 
     def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
         data = real_read(root, path, **options)  # type: ignore[arg-type]
-        if threading.current_thread().name == "reader" and path == POLICY:
+        if path == POLICY and not writing:
             reads.append(path)
-            read_done.set()
-            assert written.wait(60)
+            if len(reads) <= pauses:
+                writing.append(True)
+                write(len(reads))
+                writing.clear()
         return data
 
     monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    service = _service(lamp_arm, legacy)
-    loads: list[PolicyLoad] = []
-    changes: list[object] = []
-
-    def write() -> None:
-        changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
-        written.set()
-
-    reader = threading.Thread(target=lambda: loads.append(service.load()), name="reader")
-    reader.start()
-    assert read_done.wait(60)
-    writer = threading.Thread(target=write, name="writer")
-    writer.start()
-    writer.join(60)
-    reader.join(60)
-
-    [load] = loads
-    assert load.policy is None
-    assert [(finding.code, finding.path) for finding in load.findings] == [(CONFLICT, POLICY)]
-    assert reads == [POLICY]  # one read: no retry
-    [change] = changes
-    assert change.decision_id is not None  # type: ignore[attr-defined]
+    load = service.load()
+    monkeypatch.undo()
+    return load, reads
 
 
-def test_two_readers_hold_the_lock_together_while_a_writer_waits_for_both(
+def test_a_flow_write_between_the_readers_reads_is_read_again(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Both loads hold the shared lock at once, before either releases; an exclusive writer stays blocked until
-    both have released. A writer blocked on the flock says so through a non-blocking probe of the same lock."""
+    """FR-061 with spec 005 FR-081: a whole flow write, one record transaction, lands after the load read the
+    policy and before it samples the generation again: the load reads once more and gives the new policy."""
+    _write_policy(lamp_arm, {"policy_version": 1})
     service = _service(lamp_arm, legacy)
-    assert service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY).decision_id is not None
-    both_inside = threading.Barrier(3, timeout=60)
-    resume, writer_blocked = threading.Event(), threading.Event()
-    real_read, real_flock = policy_module.read_confined, fences_module.fcntl.flock
-    order: list[str] = []
-
-    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
-        data = real_read(root, path, **options)  # type: ignore[arg-type]
-        if threading.current_thread().name.startswith("reader") and path == POLICY:
-            both_inside.wait()  # each reader holds the shared lock here
-            assert resume.wait(60)
-        return data
-
-    def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                writer_blocked.set()
-        return real_flock(fd, operation)
-
-    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
-    loads: list[PolicyLoad] = []
-
-    def read(name: str) -> None:
-        loads.append(service.load())
-        order.append(name)
-
-    def write() -> None:
-        outcome = service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
-        order.append("writer" if outcome.decision_id is not None else "writer refused")
-
-    readers = [threading.Thread(target=read, args=(f"reader-{n}",), name=f"reader-{n}") for n in (1, 2)]
-    for reader in readers:
-        reader.start()
-    both_inside.wait()  # both readers are inside the lock before either releases
-    writer = threading.Thread(target=write, name="writer")
-    writer.start()
-    assert writer_blocked.wait(60)
-    assert order == []
-    resume.set()
-    for thread in (*readers, writer):
-        thread.join(60)
-
-    assert sorted(order[:2]) == ["reader-1", "reader-2"]
-    assert order[2] == "writer"
-    assert all(load.policy is not None for load in loads)
-
-
-# --- bhn-15up: a stream of loads never keeps a writer out --------------------------------------------------
-
-
-READERS = 2
-READS_EACH = 8  # small: without the writer's intent the writer waits for every one of them
-PARK_AT = 2  # the loads done before the relay parks on a reader that holds the lock
-
-
-def _reader(name: str) -> int | None:
-    """The index of the reader thread `name`, or None for any other thread."""
-    return int(name.removeprefix("reader-")) if name.startswith("reader-") else None
-
-
-@dataclass
-class _Relay:
-    """Loads that hand the shared lock on: each reader leaves its read only once another reader has entered
-    since it did, can't enter, or is done, so at every moment one load holds the lock. Once `PARK_AT` loads are
-    done, the relay parks: a reader that enters holds the lock until the writer's non-blocking try of it has
-    failed, so the writer meets the readers whatever the scheduling. Counts are work, not time: `reads` is the
-    number of loads done, sampled when the writer starts to wait and when it gets in. A thread blocked on a
-    flock says so through a non-blocking try of the same lock first, not a timer."""
-
-    real_flock: Callable[[int, int], None]
-    turn: threading.Condition = field(default_factory=threading.Condition)
-    entries: list[int] = field(default_factory=lambda: [0] * READERS)
-    stuck: list[bool] = field(default_factory=lambda: [False] * READERS)
-    done: list[bool] = field(default_factory=lambda: [False] * READERS)
-    reads: int = 0
-    parked: int = 0
-    waited_at: int | None = None
-    locked_at: int | None = None
-
-    def inside(self, me: int) -> None:
-        """Reader `me` holds the lock shared: it stays until the lock is handed on, and while the relay is parked,
-        until the writer has tried the lock and failed."""
-        with self.turn:
-            seen = list(self.entries)
-            self.entries[me] += 1
-            self.turn.notify_all()
-            if self.reads >= PARK_AT and self.waited_at is None:
-                self.parked += 1
-                self.turn.notify_all()
-                assert self.turn.wait_for(lambda: self.waited_at is not None, 60)
-            assert self.turn.wait_for(lambda: self._handed_on(me, seen), 60)
-
-    def _handed_on(self, me: int, seen: list[int]) -> bool:
-        others = (n for n in range(READERS) if n != me)
-        return any(self.entries[n] > seen[n] or self.stuck[n] or self.done[n] for n in others)
-
-    def update(self, change: Callable[[], None]) -> None:
-        with self.turn:
-            change()
-            self.turn.notify_all()
-
-    def flock(self, fd: int, operation: int) -> None:
-        """The flock of the thread running it, which records when it has to wait."""
-        if operation & (fcntl.LOCK_UN | fcntl.LOCK_NB):
-            return self.real_flock(fd, operation)
-        try:
-            return self.real_flock(fd, operation | fcntl.LOCK_NB)
-        except BlockingIOError:
-            pass
-        name = threading.current_thread().name
-        me = _reader(name)
-        if me is not None:
-            return self._reader_waits(me, fd, operation)
-        if name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is None:
-            self.update(lambda: setattr(self, "waited_at", self.reads))  # the readers hold the lock
-            self.real_flock(fd, operation)
-            return self.update(lambda: setattr(self, "locked_at", self.reads))
-        return self.real_flock(fd, operation)
-
-    def _reader_waits(self, me: int, fd: int, operation: int) -> None:
-        self.update(lambda: self.stuck.__setitem__(me, True))  # this reader can't enter while it waits
-        try:
-            self.real_flock(fd, operation)
-        finally:
-            self.update(lambda: self.stuck.__setitem__(me, False))
-
-
-def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_per_reader(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-061: two readers load in a loop and hand the shared lock on, so it is never free between loads. The
-    relay parks on a reader that holds the lock, and the writer starts then, so it has to wait for the lock. It
-    gets it after at most one more load per reader: a load that starts while a writer waits yields to it."""
-    service = _service(lamp_arm, legacy)
-    assert service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY).decision_id is not None
-    relay = _Relay(fences_module.fcntl.flock)
-    real_read = policy_module.read_confined
-
-    def relaying_read(root: object, path: str, **options: Any) -> bytes | None:
-        data = real_read(root, path, **options)  # type: ignore[arg-type]
-        me = _reader(threading.current_thread().name)
-        if me is not None and path == POLICY:
-            relay.inside(me)  # this load holds the lock shared here
-        return data
-
-    monkeypatch.setattr(policy_module, "read_confined", relaying_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", relay.flock)
-    loads: list[PolicyLoad] = []
     changes: list[PolicyChangeOutcome] = []
 
-    def read(me: int) -> None:
-        try:
-            for _ in range(READS_EACH):
-                loads.append(service.load())
-                relay.update(lambda: setattr(relay, "reads", relay.reads + 1))
-        finally:
-            relay.update(lambda: relay.done.__setitem__(me, True))
+    load, reads = _paused_load(
+        service,
+        monkeypatch,
+        lambda _: changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)),
+        pauses=1,
+    )
 
-    def write() -> None:
-        changes.append(service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY))
-
-    with contextlib.ExitStack() as stack:
-        for n in range(READERS):
-            reader = threading.Thread(target=read, args=(n,), name=f"reader-{n}")
-            reader.start()
-            stack.callback(reader.join, 60)
-        with relay.turn:  # a reader holds the lock, parked, before the writer starts
-            assert relay.turn.wait_for(lambda: relay.parked >= 1, 60)
-        writer = threading.Thread(target=write, name="writer")
-        writer.start()
-        stack.callback(writer.join, 60)
-
-    assert relay.parked >= 1
-    assert relay.waited_at is not None  # the writer's try of the lock failed: it waited
-    assert relay.waited_at >= PARK_AT
-    assert relay.locked_at is not None
-    assert relay.locked_at - relay.waited_at <= READERS
-    assert relay.waited_at + READERS < READERS * READS_EACH  # loads were still to come when it got in
-    assert len(loads) == READERS * READS_EACH
-    assert all(load.policy is not None for load in loads), [load.findings for load in loads]
     [change] = changes
     assert change.decision_id is not None
+    assert reads == [POLICY, POLICY]
+    assert load.policy is not None, load.findings
+    assert load.policy.rigor is Rigor.regulated
+
+
+def test_a_record_transaction_between_the_readers_reads_is_read_again(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 005 FR-081: a whole record transaction, a save of the policy, lands after the load read the policy and
+    before it samples the generation again. The generation changed, so the load reads once more and gives the
+    saved policy, never the bytes of before it."""
+    _write_policy(lamp_arm, {"policy_version": 1})
+    saved = render_yaml({"policy_version": 1, "rigor": "regulated"})
+    service = _service(lamp_arm, legacy)
+
+    load, reads = _paused_load(
+        service,
+        monkeypatch,
+        lambda _: store.save_document_text(lamp_arm, documents.POLICY, saved),
+        pauses=1,
+    )
+
+    assert reads == [POLICY, POLICY]
+    assert load.policy is not None, load.findings
+    assert load.policy.rigor is Rigor.regulated
+
+
+def test_a_record_transaction_during_each_of_the_readers_passes_refuses_the_read(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 005 FR-081: a whole record transaction lands during both passes of a load. The load reads twice, no
+    more, and refuses with record.read_inconsistent, the record's own finding, rather than give a policy of no one
+    state."""
+    _write_policy(lamp_arm, {"policy_version": 1})
+    texts = [render_yaml({"policy_version": 1, "rigor": rigor}) for rigor in ("regulated", "standard")]
+    service = _service(lamp_arm, legacy)
+
+    load, reads = _paused_load(
+        service,
+        monkeypatch,
+        lambda n: store.save_document_text(lamp_arm, documents.POLICY, texts[n - 1]),
+        pauses=2,
+    )
+
+    assert reads == [POLICY, POLICY]
+    assert load.policy is None
+    assert [(finding.code, finding.path) for finding in load.findings] == [
+        ("record.read_inconsistent", store.TXN_GENERATION)
+    ]
+
+
+def test_a_policy_change_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
+    lamp_arm: Path, legacy: Flow, tmp_path: Path
+) -> None:
+    """PR #226 review r2, P1 (spec 003 FR-063): `.benchhand` is a link to a folder outside the project. The flow
+    write's lock path resolves outside, so the call gives one storage.path_refused, writes nothing and creates
+    nothing outside."""
+    shutil.rmtree(lamp_arm / ".benchhand", ignore_errors=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (lamp_arm / ".benchhand").symlink_to(outside)
+    before = _tree(lamp_arm)
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert outcome.decision_id is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("storage.path_refused", ".benchhand/lock")
+    ]
+    assert [finding.code for finding in outcome.records] == ["storage.path_refused"]
+    assert list(outside.iterdir()) == []
+    assert _tree(lamp_arm) == before
+
+
+# --- PR #184 round 2: the record journal's recovery reaches the policy outcome ------------------------------
+
+_KILLED_RECORD_WRITER = r"""
+import os, sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+real = store._write_target
+
+def replaced_then_killed(root, at, data):
+    real(root, at, data)
+    if at == path:
+        os._exit(9)  # killed after its first write: the journal stays, and no roll-back runs
+
+store._write_target = replaced_then_killed
+with store.RecordTransaction(root) as transaction:
+    transaction.write(path, text)
+"""
+"""A record writer that dies, without a roll-back, right after it replaces `path` by `text`."""
+
+
+def test_a_policy_change_after_a_killed_record_writer_reports_the_record_recovery_beside_its_success(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """PR #184 review r2, P2 (spec 005 FR-081 with spec 001 FR-061): a record writer is killed after it replaced
+    product.yaml, leaving its journal. A policy change then restores the journal in its write session and
+    succeeds; its outcome carries the record recovery apart from its own result."""
+    product = documents.PRODUCT.path
+    earlier = (lamp_arm / product).read_bytes()
+    command = [
+        sys.executable,
+        "-c",
+        _KILLED_RECORD_WRITER,
+        str(lamp_arm),
+        product,
+        earlier.decode() + "# lost\n",
+    ]
+    assert subprocess.run(command, check=False, timeout=60).returncode == 9
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert outcome.decision_id is not None and outcome.findings == ()
+    assert [(finding.code, finding.path) for finding in outcome.records] == [
+        ("record.transaction_recovered", store.TXN_JOURNAL)
+    ]
+    assert (lamp_arm / product).read_bytes() == earlier
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- PR #184 round 3: a journal refusal is the policy change's one result -----------------------------------
+
+_STOPPED_RECORD_WRITER = """
+import sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+real = store._write_target
+
+def replaced_then_wait(root, at, data):
+    real(root, at, data)
+    if at == path:
+        print("stopped", flush=True)
+        sys.stdin.read()
+
+store._write_target = replaced_then_wait
+with store.RecordTransaction(root) as transaction:
+    transaction.write(path, text)
+print("committed", flush=True)
+"""
+"""A live record writer: it replaces `path` by `text`, says `stopped`, and holds its transaction, with the
+project lock, until its input closes."""
+
+
+def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_judges(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
+    record transaction of assembly.yaml mid-way, with the project lock. A policy change waits out the lock's
+    bound, here shortened, and gives exactly one storage.busy, not decision.ids_exhausted: its write session's lock
+    refuses first, and no journal settle, policy read, snapshot read or check of the change runs. Every file is
+    byte-identical."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
+    source = store.read_decision(
+        lamp_arm, next(iter(sorted((lamp_arm / documents.DECISIONS_DIR).iterdir()))).name
+    )
+    last = replace(source, slug="last", front=source.front.model_copy(update={"id": "DR-999"}))
+    path, text = store.render_new_decision(last)
+    (lamp_arm / path).write_text(text, encoding="utf-8")
+    ran: list[str] = []
+    policy_bytes = policy_module._policy_bytes
+
+    def counted(*args: Any) -> Any:
+        ran.append("policy read")
+        return policy_bytes(*args)
+
+    monkeypatch.setattr(policy_module, "_policy_bytes", counted)
+    for module, name in (
+        (policy_module, "_change_refusals"),
+        (policy_module, "_override_refusals"),
+        (boundary_module, "settle_journal"),
+        (boundary_module, "read_confined"),
+    ):
+        real = getattr(module, name)
+
+        def spy(*args: Any, _real: Callable[..., Any] = real, _name: str = name, **kwargs: Any) -> Any:
+            ran.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, spy)
+    assembly = documents.ASSEMBLY.path
+    command = [
+        sys.executable,
+        "-c",
+        _STOPPED_RECORD_WRITER,
+        str(lamp_arm),
+        assembly,
+        (lamp_arm / assembly).read_text(encoding="utf-8") + "\n",
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "stopped\n"
+            before = _tree(lamp_arm)
+            outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+            after = _tree(lamp_arm)
+            out, _ = process.communicate(timeout=60)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    assert process.returncode == 0 and out == "committed\n"
+
+    assert outcome.decision_id is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("storage.busy", ".benchhand/lock")
+    ]
+    assert [finding.code for finding in outcome.records] == ["storage.busy"]
+    assert ran == []
+    assert after == before

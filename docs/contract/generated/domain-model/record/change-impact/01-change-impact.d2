@@ -1,0 +1,74 @@
+...@../../classes
+direction: right
+
+"aggregate__record_change_impact": {
+  class: aggregate
+  label: "change-impact"
+  "record_change_impact": {
+    class: document
+    label: "change-impact  «document»"
+    shape: sql_table
+    "since": "impact_since" { constraint: "req" }
+    "status": "impact_status = unchanged|impact|incomplete" { constraint: "req" }
+    "incomplete": "unread_input[]" { constraint: "req" }
+    "recheck": "recheck_window" { constraint: "req" }
+    "changed": "fingerprint_domain[] by key" { constraint: "req" }
+    "additions": "subject_key[]" { constraint: "req" }
+    "removals": "subject_key[]" { constraint: "req" }
+    "stale_obligations": "fingerprint_domain[] by key" { constraint: "req" }
+    "stale_evidence": "stale_evidence_domain[] by key" { constraint: "req" }
+    "carry_forward": "carry_forward_candidate[]" { constraint: "req" }
+    "selection": "selection_comparison" { constraint: "req" }
+    "proposed_recheck_from": "stage"
+    "affected_parts": "pn[]" { constraint: "req" }
+    "truncated": "integer by key" { constraint: "req" }
+    "findings": "finding[]" { constraint: "req" }
+  }
+  "record_change_impact__impact_since": {
+    class: owned
+    label: "impact_since  «type»"
+    shape: sql_table
+    "version": "version"
+    "manifest_sha256": "sha256"
+  }
+  "record_change_impact__unread_input": {
+    class: owned
+    label: "unread_input  «type»"
+    shape: sql_table
+    "input": "text" { constraint: "req" }
+    "subjects": "subject_key[]" { constraint: "req" }
+  }
+  "record_change_impact__recheck_window": {
+    class: owned
+    label: "recheck_window  «type»"
+    shape: sql_table
+    "status": "recheck_status = complete|incomplete" { constraint: "req" }
+    "stages": "stage[]" { constraint: "req" }
+  }
+  "record_change_impact__carry_forward_candidate": {
+    class: owned
+    label: "carry_forward_candidate  «type»"
+    shape: sql_table
+    "evidence": "evidence_id" { constraint: "req" }
+    "note": "text" { constraint: "req" }
+  }
+  "record_change_impact__selection_comparison": {
+    class: owned
+    label: "selection_comparison  «type»"
+    shape: sql_table
+    "compared": "boolean" { constraint: "req" }
+    "changed": "boolean"
+  }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/01-finding.svg"
+}
+
+"aggregate__record_change_impact"."record_change_impact"."since" -> "aggregate__record_change_impact"."record_change_impact__impact_since": "since [1]" { class: composition }
+"aggregate__record_change_impact"."record_change_impact"."incomplete" -> "aggregate__record_change_impact"."record_change_impact__unread_input": "incomplete [0..*]" { class: composition }
+"aggregate__record_change_impact"."record_change_impact"."recheck" -> "aggregate__record_change_impact"."record_change_impact__recheck_window": "recheck [1]" { class: composition }
+"aggregate__record_change_impact"."record_change_impact"."carry_forward" -> "aggregate__record_change_impact"."record_change_impact__carry_forward_candidate": "carry_forward [0..*]" { class: composition }
+"aggregate__record_change_impact"."record_change_impact"."selection" -> "aggregate__record_change_impact"."record_change_impact__selection_comparison": "selection [1]" { class: composition }
+"aggregate__record_change_impact"."record_change_impact"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

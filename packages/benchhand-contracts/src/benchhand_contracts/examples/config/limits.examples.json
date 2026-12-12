@@ -7,50 +7,46 @@
         {
           "limits": [
             {
-              "name": "doctor.probe_timeout_s",
-              "owner": "009",
-              "value": 3,
-              "default": 5,
-              "minimum": 1,
-              "ceiling": 80,
-              "unit": "seconds",
-              "source": "project",
-              "file": "~/projects/lamp/benchhand.toml",
-              "project_may_raise": false
-            },
-            {
-              "name": "rules.max_walk_depth",
-              "owner": "009",
+              "name": "assembly.max_depth",
+              "owner": "006",
               "value": 64,
               "default": 32,
               "minimum": 1,
               "ceiling": 256,
               "unit": "levels",
-              "source": "cli",
-              "project_may_raise": false
+              "source": "cli"
             },
             {
-              "name": "setup.download_timeout_s",
-              "owner": "009",
-              "value": 3600,
-              "default": 1800,
+              "name": "flow.max_view_packets",
+              "owner": "001",
+              "value": 200,
+              "default": 200,
               "minimum": 1,
-              "ceiling": 28800,
+              "ceiling": 3200,
+              "unit": "entries",
+              "source": "default"
+            },
+            {
+              "name": "providers.hook_timeout_s",
+              "owner": "010",
+              "value": 120,
+              "default": 300,
+              "minimum": 1,
+              "ceiling": 4800,
+              "unit": "seconds",
+              "source": "project",
+              "file": "~/projects/lamp/benchhand.toml"
+            },
+            {
+              "name": "providers.long_hook_timeout_s",
+              "owner": "010",
+              "value": 7200,
+              "default": 3600,
+              "minimum": 1,
+              "ceiling": 57600,
               "unit": "seconds",
               "source": "user",
-              "file": "~/.config/benchhand/benchhand.toml",
-              "project_may_raise": false
-            },
-            {
-              "name": "setup.extract_max_entries",
-              "owner": "009",
-              "value": 200000,
-              "default": 200000,
-              "minimum": 1,
-              "ceiling": 3200000,
-              "unit": "entries",
-              "source": "default",
-              "project_may_raise": false
+              "file": "~/.config/benchhand/benchhand.toml"
             }
           ]
         }
@@ -69,50 +65,46 @@
           "instance": {
             "limits": [
               {
-                "name": "doctor.probe_timeout_s",
-                "owner": "009",
-                "value": 3,
-                "default": 5,
-                "minimum": 1,
-                "ceiling": 80,
-                "unit": "seconds",
-                "source": "project",
-                "file": "~/projects/lamp/benchhand.toml",
-                "project_may_raise": false
-              },
-              {
-                "name": "rules.max_walk_depth",
-                "owner": "009",
+                "name": "assembly.max_depth",
+                "owner": "006",
                 "value": 64,
                 "default": 32,
                 "minimum": 1,
                 "ceiling": 256,
                 "unit": "levels",
-                "source": "cli",
-                "project_may_raise": false
+                "source": "cli"
               },
               {
-                "name": "setup.download_timeout_s",
-                "owner": "009",
-                "value": 3600,
-                "default": 1800,
+                "name": "flow.max_view_packets",
+                "owner": "001",
+                "value": 200,
+                "default": 200,
                 "minimum": 1,
-                "ceiling": 28800,
+                "ceiling": 3200,
+                "unit": "entries",
+                "source": "default"
+              },
+              {
+                "name": "providers.hook_timeout_s",
+                "owner": "010",
+                "value": 120,
+                "default": 300,
+                "minimum": 1,
+                "ceiling": 4800,
+                "unit": "seconds",
+                "source": "project",
+                "file": "~/projects/lamp/benchhand.toml"
+              },
+              {
+                "name": "providers.long_hook_timeout_s",
+                "owner": "010",
+                "value": 7200,
+                "default": 3600,
+                "minimum": 1,
+                "ceiling": 57600,
                 "unit": "seconds",
                 "source": "user",
-                "file": "~/.config/benchhand/benchhand.toml",
-                "project_may_raise": false
-              },
-              {
-                "name": "setup.extract_max_entries",
-                "owner": "009",
-                "value": 200000,
-                "default": 200000,
-                "minimum": 1,
-                "ceiling": 3200000,
-                "unit": "entries",
-                "source": "default",
-                "project_may_raise": false
+                "file": "~/.config/benchhand/benchhand.toml"
               }
             ],
             "x-conformance-unknown": true
@@ -158,7 +150,7 @@
       "schema_id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
       "valid": [
         {
-          "name": "doctor.probe_timeout_s"
+          "name": "providers.hook_timeout_s"
         }
       ],
       "invalid": [
@@ -173,7 +165,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "name": "doctor.probe_timeout_s",
+            "name": "providers.hook_timeout_s",
             "x-conformance-unknown": true
           }
         },
@@ -191,13 +183,13 @@
       "schema_id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
       "valid": [
         {
-          "name": "setup.download_timeout_s",
-          "value": 3600,
+          "name": "providers.long_hook_timeout_s",
+          "value": 7200,
           "target": "user"
         },
         {
-          "name": "doctor.probe_timeout_s",
-          "value": 3,
+          "name": "providers.hook_timeout_s",
+          "value": 120,
           "target": "project"
         }
       ],
@@ -207,7 +199,7 @@
           "mutation": "remove-property",
           "pointer": "/name",
           "instance": {
-            "value": 3600,
+            "value": 7200,
             "target": "user"
           }
         },
@@ -216,8 +208,8 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "name": "setup.download_timeout_s",
-            "value": 3600,
+            "name": "providers.long_hook_timeout_s",
+            "value": 7200,
             "target": "user",
             "x-conformance-unknown": true
           }
@@ -228,7 +220,7 @@
           "pointer": "/name",
           "instance": {
             "name": 12345,
-            "value": 3600,
+            "value": 7200,
             "target": "user"
           }
         },
@@ -237,7 +229,7 @@
           "mutation": "remove-property",
           "pointer": "/name",
           "instance": {
-            "value": 3,
+            "value": 120,
             "target": "project"
           }
         },
@@ -246,8 +238,8 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "name": "doctor.probe_timeout_s",
-            "value": 3,
+            "name": "providers.hook_timeout_s",
+            "value": 120,
             "target": "project",
             "x-conformance-unknown": true
           }
@@ -258,7 +250,7 @@
           "pointer": "/name",
           "instance": {
             "name": 12345,
-            "value": 3,
+            "value": 120,
             "target": "project"
           }
         }

@@ -1,0 +1,1617 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of the migration issue register
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: R-IR-001
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A gate test where a process-check fail settled by
+      an approved waiver bound to the bundle does not block, and
+      the same fail without it does.
+  bound_sha256: 29a9058bf83fd00d8b1f7771c88eb8b36548c8f52bfc1dacf9dcd3f86a6b74a2
+
+- id: R-IR-002
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A checks-process test where a part placed twice
+      with no operations is unknown at layout and fails only once
+      operations are due.
+  bound_sha256: 15e2ea5655cdd7b4a293b47360034a6dd57020e271efd3a10b64358b790e9ea6
+
+- id: R-IR-003
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The port survey's tests, where the BOM and product.step
+      leave an existing part out, the scene and the sweep keep it,
+      it has no purchase obligations, and a range is checked at
+      both ends.
+  bound_sha256: a8a3f5d2aad2fad1c8d94b48ebe43174033d46daf4ce7312e7ac0e2602141051
+
+- id: R-IR-004
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: None needed.
+  bound_sha256: d62010afead1ce5fe72791472e4dd7cb774b1ac52d5f2b8e9491ddafb80e940a
+
+- id: R-IR-005
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The port survey's PR 334 tests, plus a migrate fixture
+      where a record using the local bench kind becomes a sub-build.
+  bound_sha256: 7c2ddfac6b98d37e5404e151a77777766967c12696ab5c2dfc5636ca1f4bc739
+
+- id: R-IR-006
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Contract examples with instructions validate; an
+      access test where a hand-only step is not_applicable with
+      coverage text, and every tool designation the tool emits is
+      read back.
+  bound_sha256: 7de8e1572bdc931e97534d7cce5107eda4112a1847ec112cb73d30c6811f6372
+
+- id: R-IR-007
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Record tests where a delivered place step without
+      retained_by, or naming a step that isn't a later joint, is
+      refused, a non-delivered one validates without it, and the
+      retaining joint's change makes the placed part's evidence
+      stale.
+  bound_sha256: 2aa9ba120a685e01db6be5e45b531b96a22311b104bf49f424b3ee80c0bcbe7f
+
+- id: R-IR-008
+  not_built: drawings
+  bound_sha256: 551053e99a81143ca5e20f7fe20c3a420d539e4c2e0a26bccfefcb936846f61b
+
+- id: R-IR-009
+  not_built: motion-analysis
+  bound_sha256: c157384df171d1243fddfafa7b19a831cee889dc5136db75e351867aa0274120
+
+- id: R-IR-010
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A guide test that the variant rule and its split
+      steps are in the guide, and a migrate dry run on a two-station
+      record that reports the split as a manual step.
+  bound_sha256: f36545cd170537fd855732ff3d7da3ea0eb51a43fd8266bdd1a525db6ebbe898
+
+- id: R-IR-011
+  not_built: motion-analysis
+  bound_sha256: e5790ae00eb6cbcf3b848040d4ab6e47069f29caba2393f6f32278b7f76a5c04
+
+- id: R-IR-012
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Version tests where planted metadata never enters
+      a snapshot, one written after sealing doesn't stale the version,
+      a version built before the change still verifies, and a cited
+      artifact that is missing blocks the freeze; a snapshot that
+      a global excludes file does not change; a project outside
+      git with the same snapshot; scratch and release tests that
+      leave junk out; and a managed-ignores test where setup leaves
+      the user's top-level .gitignore byte-identical.
+  bound_sha256: 6f5d3d2b2350430eda45a750f1af8a9fa5fc2561e01b304e8de7b0d4e4d036be
+
+- id: R-IR-013
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The PR 335 port tests, where a printed part with
+      no calibration is graded on guideline values or is not_assessed
+      with reason no_guideline, and none asks for a calibration.
+  bound_sha256: 16751d58e0ba6ea31bd21c4fabad08a7a4a51dc92137c0e5815a4d48f990cef9
+
+- id: R-IR-014
+  not_built: fits-calculators
+  bound_sha256: fcfb90b8414324e63404cb6d5e4cbd731cfd40c7ba6f6cfd3ea79c8081f3e643
+
+- id: R-IR-015
+  not_built: drawings
+  bound_sha256: ba48c67411bbbf784c4d486a0f603fd5dd07523f0d310f750fea0d318709b25a
+
+- id: R-IR-016
+  not_built: scratch-workspaces
+  bound_sha256: ae042ad3d13b39d55c0396dfe091c47f5fcd49c30c8b89113e739006071ce5af
+
+- id: R-IR-017
+  not_built: scratch-workspaces
+  bound_sha256: 9c47a9fd31d01310f5f51ad85aea2658a527119f4b2a92a3284d51721424e7f0
+
+- id: R-IR-018
+  not_built: drawings
+  bound_sha256: c3b6e13f7fc8b3d750c302d7492a3ba8d5aea49b40b63bdf322b6cbf2842a779
+
+- id: R-IR-019
+  not_built: drawings
+  bound_sha256: 1ac08e73b1385614eb78d4fb6de73ecc43be52a837e66c0bae26f8c1e470cbe8
+
+- id: R-IR-020
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A contract example with a standard calibration state
+      validates; a check report names the state and still grades
+      on guideline values. A guideline-backed pass for an operation
+      with no machine profile quotes no calibration state.
+  bound_sha256: b264473a5253e920b8ae0e2fa1b5cc3e05df664f12640c56a4fe57e0cb8df163
+
+- id: R-IR-021
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A collision test where two mirrored placements give
+      equal volumes over repeated runs, and a sub-tolerance overlap
+      gives the non-blocking finding.
+  bound_sha256: 5712e10aba48ae0b1652e24f21e4205891baaa45061392a44da6d1322cac2226
+
+- id: R-IR-022
+  not_built: drawings
+  bound_sha256: e9e72734429dc2b4e11a504464929b9e6a7050c8a19313d80344e244c32dbf09
+
+- id: R-IR-023
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Validate tests where a specification in the shared
+      folder gets a finding that names the part's folder, and the
+      mismatch remedy is complete in compact output.
+  bound_sha256: b81d77176dca0573d2f4c03aea33556b8f80348a7f2a79e5b183e031912423cb
+
+- id: R-IR-024
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: SDK tests that build threads at the pitches printed
+      threads use and pass a Boolean with their host, and a drawing
+      test for a non-standard thread callout.
+  bound_sha256: 58d06b4ceb9ebe4d794c41afed718e76b21d1d5738ccb462aa18e15c183838cf
+
+- id: R-IR-025
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Record and BOM tests where a kit item is placed
+      with the occurrence role kit and make_buy existing, appears
+      in the BOM, and takes part in the collision check, the sweep
+      and the access plan. A form-check test where a stowed kit
+      item with no bore on its joint axis and no parent contact
+      gives no joint-bore or connection finding.
+  bound_sha256: e68984c9dd7f8ebd1afc1446e6cf5a647bbf99864cfe346ded0f01f8082282cb
+
+- id: R-IR-026
+  not_built: scratch-workspaces
+  bound_sha256: b5150a6fd5bddaab847980242a3796b0c05ac84c0cf2b4e388429c8b3e09fb58
+
+- id: R-IR-027
+  not_built: scratch-workspaces
+  bound_sha256: 3f5da9ca06b0e5f339bfac5123cfe59095fd86bd708773a9ffb354f598526faa
+
+- id: R-IR-028
+  not_built: motion-analysis
+  bound_sha256: 9709312d9819e53d1dbefc733463e4f2a0d2ca9023e0776426010e1f8d472df4
+
+- id: R-IR-029
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A pose test where moving a subassembly's placement
+      moves every member and the static check sees the moved positions.
+  bound_sha256: 42a57b4cf110f6015bf903cf53b1b3224527cb1eae500d9bf9734c8f8ab32f26
+
+- id: R-IR-030
+  not_built: motion-analysis
+  bound_sha256: 0c8aa6bb409819400c7834013bc8eb82dfb91659326dbb7c5acecd5b0564d2fd
+
+- id: R-IR-031
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A checks-process test where a bought part with only
+      an envelope and its dimension source passes the detail gate
+      as F3-envelope with a warning, one with a supplier STEP passes
+      as F3-as-bought, and the release notes list the first.
+  bound_sha256: 1f12b8539ef3c99b759715d45eea706170a44a2a017ba7f6347f443f83a4f377
+
+- id: R-IR-032
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A kernel-provider test that imports the allowed
+      library objects under the pinned runtime, and an SDK test
+      that records a library part's provenance.
+  bound_sha256: 098c52f997472fb0b3ae442c8f1bc796a7184dca331f5dee39195fed2b7de975
+
+- id: R-IR-033
+  not_built: process-checks
+  bound_sha256: c0bd85fa3aa66e3fe35cb334fcfdd9318665da5f5094cb23010e892cbf1d72fe
+
+- id: R-IR-034
+  not_built: drawings
+  bound_sha256: 0eacd1c04473e82dd77504200fe5323da756018077b680754124eab2f1575c5d
+
+- id: R-IR-035
+  not_built: process-checks
+  bound_sha256: 7fbd4a72030b58aff8451362797b58599ccca02a2e122011b255f11fbb14e34a
+
+- id: R-IR-036
+  not_built: motion-analysis
+  bound_sha256: ac93e69ddd3678cd00304c68728952cad93f5c6a64c8e9e3db14bc038e643904
+
+- id: R-IR-037
+  not_built: process-checks
+  bound_sha256: 602e43b6cf3e31f959d098d2ca47616fa84beaaad0b70ea79dcff89384ade632
+
+- id: R-IR-038
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Envelope tests where a failed build returns its
+      cause as a finding, and a delivery result names only changed
+      files. A drawing test with two features that have no visible
+      point gets one finding naming both.
+  bound_sha256: 993cd8a349008acbdb9c1a0f19c613cba9b563f5826a0f14c23920b24fc2c6f5
+
+- id: R-IR-039
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Contract tests where an engaged acceptance with
+      two features is refused and one with one feature validates.
+  bound_sha256: d85e8e8ac73b0cce7779eaa1fb8f5850b05a2dad30f45060c58785cd261f74e2
+
+- id: R-IR-040
+  not_built: process-checks
+  bound_sha256: a2860f01db447dfac077676de89f26abf088810860462165d2398a115a1145f6
+
+- id: R-IR-041
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A test where renaming a model feature makes validate
+      after the build report each stale reference by name.
+  bound_sha256: 6224a5689adf564b5e5d4f2f304220396d0c663cf8db5587175b5df1f8860057
+
+- id: R-IR-042
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A test that walks every generated obligation family
+      and fails on one with no producer and no record path.
+  bound_sha256: a41debcc2e40bc3904535f57124e466c8714ac7b42a119693e1c40b96d05e5ea
+
+- id: R-IR-043
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A gate test where a failing early step leaves later
+      obligations marked as not run, with the step named.
+  bound_sha256: 0b437fdcb096421bd03a15d84bcd2b643db367c3de6b0ccba7a0d02b82368cef
+
+- id: R-IR-044
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: None needed.
+  bound_sha256: a44fec17085e49a9feb3e2e52c188ca83a979bcb97e35ff33691351e40fbbe5e
+
+- id: R-IR-045
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: None needed.
+  bound_sha256: db2b7e00a203eddf0dfaf2a3a936de7c015037edebd61a32893fa3166ab65b2c
+
+- id: R-IR-046
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Validate tests where a part file with a YAML syntax
+      error and an interfaces document of the wrong type each give
+      one parse or schema finding with no missing-part finding and
+      no crash, an uncited decision record with an invalid status
+      gives a finding, and a decision-record index that differs
+      from the regenerated one gives a finding; a docs check that
+      the supersession guidance names superseded-by. A product document
+      without a required key gives a schema finding, and the acceptance
+      digest reports its inputs incomplete, not an unchanged freeze
+      as stale.
+  bound_sha256: 7f60cbe70e18a63d285e52279155f7e67b9680d1bfbf4abf65097a49e73d28a1
+
+- id: R-IR-047
+  not_built: drawings
+  bound_sha256: dc832f158a290f351c1790f4c9dc04415545ebbd6c861e485bc578b393cda599
+
+- id: R-IR-048
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A gate test where a fit_assembly design with unknown
+      strength passes analysis and design freeze with an out-of-scope
+      info row and the release claims nothing for it, while a production
+      design still blocks.
+  bound_sha256: 11b4549d696478faab3c7a3bb3284d83a5225caac42c9ebcde957cb1cbd22910
+
+- id: R-IR-049
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_scope.py
+  bound_sha256: f4851ea12b7f3d2dd93d93b5acb4269b95cf2573c8a56aa7c98687ae4c2ec1d3
+
+- id: R-IR-050
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Evidence tests where a working_prototype release
+      with check-before-use obligations is a trial that claims no
+      physical validation, and a safety_critical one is refused.
+  bound_sha256: b908782787ddfc7ffa6a9157f07d3257a063e22891e8d60257a83dcf0ee15dd7
+
+- id: R-IR-051
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A versioning test where a change after release A
+      adds a planned verification row and validates, while A still
+      verifies against its seal.
+  bound_sha256: 420008cea11e17344baf9697f2763bd10ad1e6792137b82cf971bae2804c6b27
+
+- id: R-IR-052
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An evidence test where a part with a passing test
+      result and an old expired waiver is not blocked, and the same
+      part without the result is.
+  bound_sha256: b58963f6ca51864a6ead45c3c28d8937ac8b21bd7b489dfaa16e55bc2cedf370
+
+- id: R-IR-053
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A release test where approved carry-forward evidence
+      from the previous version is accepted, and the same evidence
+      with a changed input is stale.
+  bound_sha256: 00f46f1a4bbb33d3a89efa2cbf15fe4f9323f19489c8bf48169f8148948a5e8f
+
+- id: R-IR-054
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A release-readiness test where a waived row citing
+      its decision is ready and one citing nothing is not.
+  bound_sha256: 781285c04f40b83b5c7bcf0e8bc1f28c689253add3d4c90ab6957a80d1c074ce
+
+- id: R-IR-055
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_a_justified_not_applicable_row_is_accepted_by_the_evidence_assessment_and_an_unexplained_one_is_a_finding
+  bound_sha256: 71a4eb861075fd1acdc13567347e1a14380df719e3300b9a13155180a6f5436a
+
+- id: R-IR-056
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_column_is_one_named_finding
+  bound_sha256: a1aab01914ef8fe188543b9ca30c3ed6fe9b62012de20e94c1bf879e773c4a3f
+
+- id: R-IR-057
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Record tests where a drilled stock plate releases
+      and a machined catalogue enclosure validates.
+  bound_sha256: e5a13cd59b8c77ec4d55366568dcac2682140abcc267b0e980abaa9c189914ce
+
+- id: R-IR-058
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Phase 1 evidence tests where a CAD-level ledger
+      entry leaves a physical obligation open, with one test for
+      each other gap the bead lists.
+  bound_sha256: cd3061ea4d6b0eb61c3f494549c0bd706fcef427814c679cb0cef06687680a8f
+
+- id: R-IR-059
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An evidence test where a change-limited waiver settles
+      the fail during its change and not after it closes.
+  bound_sha256: 70572ab080e3dee44051a2e02b21cf1c81bb8b8eced422914e08c976a4e0e6aa
+
+- id: R-IR-060
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A gate test where an approval whose evidence digest
+      changed fails to authorise the advance.
+  bound_sha256: eb950ace51e2506ba49b245c1551cc483ecd57138c4f9449c053dff8fdab073a
+
+- id: R-IR-061
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Flow tests where, under key approvals, the detail
+      gate advances on a profile approval and the design-freeze
+      gate refuses one.
+  bound_sha256: 822984b661313f9b3c9400ddcfc0a96db0aca36164c95c1278b12cbaf2044c11
+
+- id: R-IR-062
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Evidence tests for a missing file, an overlong file
+      name and a missing ledger artifact, each one finding on its
+      field, with the output validated against the schema.
+  bound_sha256: 8c7046f1eb6a99ced8fbdef6d1709f96d95158d5bb3a6e580e3fcd249d59317b
+
+- id: R-IR-063
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_finding_before_release
+  bound_sha256: 9ce33a78d967be3e4b8e9f6acf5d1719a9a722a78011f963cb05fbfc5fcae140
+
+- id: R-IR-064
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An evidence test where a physical not-assessed outcome
+      appears in the gate summary, and a validate test for a malformed
+      stated one.
+  bound_sha256: 6d033eb7c2b7d4b7f819b594a44c140e95e492acdbc8f7a7a8c0bd4f32820f67
+
+- id: R-IR-065
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_constraints.py::test_a_laser_approval_without_extraction_is_not_assumed
+  bound_sha256: 324057cf7339df134eafbda9d1be457060f9bc154c3db81808340995a0460ae1
+
+- id: R-IR-066
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_proposed.py::test_a_proposed_catalogue_candidate_is_judged_on_its_own_evidence_and_not_reported_missing
+  bound_sha256: 3a129eeb4478b8553ea955407b62cbbf7699c57b724e0eb0cc900d86ebedb9c5
+
+- id: R-IR-067
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_optics.py
+  bound_sha256: 0816c7f9a306d3d7079bcf9855c73615eff4f3ba5a643abf0dce153a8cf215d4
+
+- id: R-IR-068
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py::test_an_interface_named_by_occurrence_keeps_the_fingerprint_of_its_part
+  bound_sha256: 846c3c0a7f278e0dca0ce2940d162d30f19b675738335d8f84e5b95b469d5af8
+
+- id: R-IR-069
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_quality.py
+  bound_sha256: 2fce3dfb314a895988370ce4e6ad2862d63063c72082476678eb07c35edaae75
+
+- id: R-IR-070
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_coverage.py
+  bound_sha256: b4268706d59ba63e579dbf807b26e16009f153665128eccd05cf49abbf4b0187
+
+- id: R-IR-071
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An obligation test with two seal regions on one
+      feature that gives two obligations, and a sealed stack packet
+      from before the change that isn't credited for a region it
+      never measured.
+  bound_sha256: 0277ce849d1df86084202dd4911ad2fb0a5b1512fecdd8241e1f7809f7777ed0
+
+- id: R-IR-072
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A use-case test where one known and one unknown
+      load give an unknown finding for the second.
+  bound_sha256: d8b345c2f2b08f1d41c2d91848f385975b366a9049873bb178b649bd04e1b576
+
+- id: R-IR-073
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Record tests where a 24 V rating and a pressure
+      load validate, and an unknown unit gives one units finding.
+  bound_sha256: bbc8dbd682f1227be07798fc2c805cc64983e54171d4725de807fefaf1c75b68
+
+- id: R-IR-074
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_bounds.py
+  bound_sha256: 78a835f1b17b20b659a34b05b038ad2edbc398bca7229d79963ff9621e2ece75
+
+- id: R-IR-075
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A selection test where a polymer housing with metal
+      pins is judged per component.
+  bound_sha256: b1e694464b286bc1deafd9dfddd477732c56a7e584ad00244bed0dd9ab675c9e
+
+- id: R-IR-076
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A validate test where a misspelled heat-set limit
+      key gives a schema finding.
+  bound_sha256: 5ea7fe152b33c0f7f440e6a1164798d6ace74b329c47822875191b641de98539
+
+- id: R-IR-077
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A flow test that takes an empty project from intent
+      to layout with no placeholder record or digest.
+  bound_sha256: 03f002e1d23e323574a9500d4f496a59c5f17b7410cfc898e8c21522b88eae08
+
+- id: R-IR-078
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Envelope tests where an unknown sub-result makes
+      the headline unknown, and a sweep that excludes joint pairs
+      reports partial scope.
+  bound_sha256: 31d4416fea528aa290cfbd351fcfafefcbbc6b1dba61b529de4dae036824e802
+
+- id: R-IR-079
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Reader tests where a huge integer witness and a
+      non-finite quantity each give a number finding.
+  bound_sha256: 2cab8d231bb29edc208b67ce23c679e31fb5538fb1b2237b8ff1f0a0bacee6a9
+
+- id: R-IR-080
+  kind: cited
+  test: packages/benchhand-core/tests/record/selection/test_assess.py::test_a_value_of_the_wrong_shape_gives_one_schema_finding_and_no_report
+  bound_sha256: 1533677abf2a4ba5a5ffe393f3c6b6ed93a1d6a77760995fbc815ffe128f3d8b
+
+- id: R-IR-081
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_decision_transitions.py::test_a_decision_for_an_undeclared_backward_gate_is_refused_when_written_and_a_finding_in_the_record
+  bound_sha256: 11a9d0dc290baf2eda43b78dfcaf0bcdc1dcf922e08d3e00c2a124d6cd7ea386
+
+- id: R-IR-082
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A contract review at each new reason that it has
+      a producer and a test.
+  bound_sha256: 6435cc83f373a2af8487522fc99098d706a2ca62aa5b16e2348f7812ecfff5d8
+
+- id: R-IR-083
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Flow tests that advance a stage, write a decision
+      record and refresh the selection digest through the services,
+      with no hand edit.
+  bound_sha256: e70d7632dd965255c557e49e8898faaf2dd3f018dc31f8e0910c761a0b093f7a
+
+- id: R-IR-084
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_decision_writer.py::test_a_design_decision_records_two_chosen_options_and_a_carry_forward_disposition
+  bound_sha256: 7362f5782d900a42ba4d30a0e92ccd09c41f18b6b6a3bcbfffd06b13a252888d
+
+- id: R-IR-085
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py
+  bound_sha256: e3cb53599614ed845f43176731f5c15014e4d66636509a0e0ec287cdfc26e772
+
+- id: R-IR-086
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A versioning test where a project with no freeze
+      reports that, not a drift against the build.
+  bound_sha256: 3c1162b0ad22c412262515ae06c03533bdb009d558c6ba8f5013bc2508366fce
+
+- id: R-IR-087
+  kind: cited
+  test: packages/benchhand-core/tests/recheck/test_verify.py::test_a_stamp_that_matches_the_staged_record_passes
+  bound_sha256: 6a5c2d3304b3d88971f0948f18f857a511bff9c0a1257aa3b65285952e70a717
+
+- id: R-IR-088
+  not_built: motion-analysis
+  bound_sha256: 5d8351e4d6329128301b8cd32d7983f4f8a20cd7cfc59f319213fb5413dcb075
+
+- id: R-IR-089
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An assembly test where an existing host with a material
+      profile gets a temperature verdict and one without stays unknown.
+  bound_sha256: 8d754771f69149ccd22d8b8381407e6648419d1699458945fd3fc55985198aa4
+
+- id: R-IR-090
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An assembly-order test where a print-in-place hinge
+      member needs no install step.
+  bound_sha256: 3c38185dbc2fdb2498b3d154047b5dc77fbd60eb3e3e6e55dee9e91feabd7fb7
+
+- id: R-IR-091
+  not_built: motion-analysis
+  bound_sha256: 6932d42e5df60d37897f1555bc7229a9f9fe69adade03347fa284624205ad311
+
+- id: R-IR-092
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A validate test where a large clearance warns and
+      validates, and a contract audit lists the reason for each
+      hard bound.
+  bound_sha256: a3ebe36bbf365406fa41b79fda7ed55891df097bac63afae1a7932ae17f7f1e0
+
+- id: R-IR-093
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An assembly test where a cited interference-fit
+      calculation qualifies a retention value.
+  bound_sha256: 104fd6acea06397f70b6dbe5cd998db5dcf0407dd230e650a91e7df52427833c
+
+- id: R-IR-094
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A validate test where a welded torque path with
+      its joining operation validates and one without is a finding.
+  bound_sha256: bdce9a48071159eef76a0fb7d5964e5a4cf453cb14b1017a394580fc9f1b2754
+
+- id: R-IR-095
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Parser tests where a JIS socket screw gets an identity,
+      a Unified thread draws with its minor diameter checked, a
+      fine-pitch metric thread is accepted, a blank standard is
+      one finding, and a part whose standard_designation names an
+      unlisted standards body validates and gives one unknown-identity
+      finding naming the field.
+  bound_sha256: c6ef6ec3f9bcbe63476fffc2cfa8ccc937ffeeacb225d84fc6f66872e2faf387
+
+- id: R-IR-096
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A purchased-part test where a decorative label with
+      a reasoned not-applicable rating raises no rating finding.
+  bound_sha256: 90d2b8860ab3d1f972dfd58195a44be79da58c5c61c2fea51a332c1d932db71c
+
+- id: R-IR-097
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An assembly test where a zero engagement length
+      fails.
+  bound_sha256: 0a7f9a94fe870f3b5da430bd58454f7473818bcff6886fa381c7d4da26065de1
+
+- id: R-IR-098
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Build-guide tests on an older version, a recorded
+      inspection step, and a fastener whose procurement text differs
+      from its designation.
+  bound_sha256: c4b3069bf63abdee0b0623b8ab04a2291b3c25eabe0d788c55b523f20b69979a
+
+- id: R-IR-099
+  not_built: fits-calculators
+  bound_sha256: 162853a74b0e215e4f5d1b894788610d2604e32b27de829db8e491714690b305
+
+- id: R-IR-100
+  not_built: process-checks
+  bound_sha256: 5a21ba395e142a707e5c86b0214d60482ae355071d0a01ccaf4b755bfb3294b2
+
+- id: R-IR-101
+  not_built: process-checks
+  bound_sha256: c2f7c44e37da131aa42b58a929bea79e1cb9874f16380976fcef8aedee6ecec4
+
+- id: R-IR-102
+  not_built: process-checks
+  bound_sha256: cc443ec2b5a53d77fcac5c8c3b3bfb0113115433be157f4456dd314e64576c1a
+
+- id: R-IR-103
+  not_built: process-checks
+  bound_sha256: 006aecda56b7dfe46169b4b890155ff85c3f135335173021d30c1e2cd8f0d685
+
+- id: R-IR-104
+  not_built: process-checks
+  bound_sha256: ab5b595a47a5cf6c9c7cd606c78177410b3e13fe7cb7083430c389dccc27775c
+
+- id: R-IR-105
+  not_built: process-checks
+  bound_sha256: 549f5669a85400021d47edb1c24b53971487a67fd2b4960c3bc9bf3eb85e8772
+
+- id: R-IR-106
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Process tests where a fit_assembly vise setup with
+      no clamp force is not applicable, a production one stays unknown,
+      a caliper on a fitted bore below production is advisory, and
+      a cold join owes no distortion check.
+  bound_sha256: 94909f0867fc85497b9c511d7aa44266f13eda2d59ca3584c0f7bcdd6885def0
+
+- id: R-IR-107
+  not_built: process-checks
+  bound_sha256: 7328e31e813cb7bb4102f5358b1aa336898d9a3dad711d7ffa902b0fc1b66d78
+
+- id: R-IR-108
+  not_built: fits-calculators
+  bound_sha256: 82ef9e8a9dd31dca8bc306f86d6eb9164f778bb41328b2e744b284fd086deb15
+
+- id: R-IR-109
+  not_built: fits-calculators
+  bound_sha256: a3831850fcb410ae12dd1ddff03382c3abd913cee8542b5e3e8bdb46386ff1c7
+
+- id: R-IR-110
+  not_built: process-checks
+  bound_sha256: 2b3c0bd873b41e76fbd0fcd5a0b185d84ac7cb7f84719b08dc5e0b63624a6a8b
+
+- id: R-IR-111
+  not_built: process-checks
+  bound_sha256: a8a351e68e2f3ee8ca08e51d61d60d595d989ee5d0b7bed33ef636faaa288076
+
+- id: R-IR-112
+  not_built: process-checks
+  bound_sha256: c1d842d9876a43b9f30ccbd509e234995881b54a6d8ec81c2e3c1912e56b5067
+
+- id: R-IR-113
+  not_built: process-checks
+  bound_sha256: a118909168fbec8a188013443bd601cebbda62c26740a0771b661c5805529a81
+
+- id: R-IR-114
+  not_built: fits-calculators
+  bound_sha256: 66dbfafa1f8a79f60065dd9e19e23344d37246dbafa13121b023356ef2ef1a1d
+
+- id: R-IR-115
+  not_built: motion-analysis
+  bound_sha256: c9a176aac8ddd862f77245f8e406d66b0b1cf37ef75d96a05045813e6cb2a1a1
+
+- id: R-IR-116
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Model-check tests where a tapered seat passes, an
+      unrelated bore fails to qualify, and an unbound seat is unknown.
+  bound_sha256: ca796c2f19c2ad154d8f55f3f390dd323adc390433071aa20402e57b2c1dc804
+
+- id: R-IR-117
+  not_built: motion-analysis
+  bound_sha256: 02389fbc71d25dd04698b2baac1993db28391cb8f7700b05b30ed47aa54501ab
+
+- id: R-IR-118
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A model-check test where a hand-cut gasket gives
+      a readback result and exit 0.
+  bound_sha256: 3f710c80ff06c570e9ba256d751def98be0230363f54db747cd0b8b974ad8d0b
+
+- id: R-IR-119
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A model test where a machined component in a printed
+      kit releases without an orientation.
+  bound_sha256: 851e02937159f8dbb9b4e9654f6c66c5f6aef80a85c108be0250f8a638f273b9
+
+- id: R-IR-120
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A model-check test where two leaves on a shared
+      hinge pin both keep a valid joint.
+  bound_sha256: 0c7217df5a90e4f4e0323dc270dcf7ea8bae396d78ffefe898d5af88fe35a9fa
+
+- id: R-IR-121
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A check test where a quick run after a full run
+      leaves the full-check result in the evidence.
+  bound_sha256: de55e35f071e1d9fb835ae31b191ac6a429a096f44ca985651190db8d8799f40
+
+- id: R-IR-122
+  not_built: viewer
+  bound_sha256: ec94cf4e709adae3cdf78af03ab03af0243ec07b0bcba268fe778c448f03bdf1
+
+- id: R-IR-123
+  not_built: render-output
+  bound_sha256: 094cc9877026f9284f7c86d8d15019dfb405177ce8bddaa95b0c82f95cf8436c
+
+- id: R-IR-124
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A kernel-provider test where a flat-state hook with
+      engraved text builds with the pinned font.
+  bound_sha256: 1156eb836db45c85e53f12abb1378e233452965b74ef1368ebf87efd87083b9e
+
+- id: R-IR-125
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A kernel test where a small intersection of a large
+      solid is kept.
+  bound_sha256: 3c017b4e215647015fb99df1e401415f56bdb38b0c0fcb28017382a622e402a1
+
+- id: R-IR-126
+  not_built: render-output
+  bound_sha256: c4f16be00a5ae4e401778615f1c79518fc2818fbcec68e8832874e8c2ecc9217
+
+- id: R-IR-127
+  not_built: render-output
+  bound_sha256: 3f3c41501a9186d3cd9d2916c2baa507d7ad5b1cff078c97da26f19da71d5cbc
+
+- id: R-IR-128
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A kernel test where a refused functional fillet
+      gives a finding and an unchanged model.
+  bound_sha256: 39fae4cd5bc574ff81b95d8073cb79364fd4d60898dcebaf8ca0d1e1ce29d048
+
+- id: R-IR-129
+  not_built: viewer
+  bound_sha256: 975e654875f4c2c304225af6bb0d3d910bfeb5be665b220022efcea1407d0cd7
+
+- id: R-IR-130
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A build test where a part with only a hashed supplier
+      STEP builds, and a hash mismatch is a finding.
+  bound_sha256: c7a66c3d1018217f068096e505cf82cd7d236ce54df89dcd58969655c923bac8
+
+- id: R-IR-131
+  not_built: motion-analysis
+  bound_sha256: 8a67828a7225174fda7eeb6e9836b1c7aae4efcb43a59ce9e9046ffb5a92ab06
+
+- id: R-IR-132
+  not_built: motion-analysis
+  bound_sha256: 5b0a86145f26a5ace5af2be69442dacdc69649c0d74aecd26878a5928c605aab
+
+- id: R-IR-133
+  not_built: motion-analysis
+  bound_sha256: d82cd05e4f315a170597c1e4bd27a2e8ad1504f5322553c1b3d1e959a97efc65
+
+- id: R-IR-134
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An access test where a removal through waypoints
+      is swept.
+  bound_sha256: 677e65e72716cb55bc368f1da5376e03b42a78813e6f33afc3174a607a3eb9d5
+
+- id: R-IR-135
+  not_built: motion-analysis
+  bound_sha256: b87c6aa542f574410b54a724deaac57c6bdde41acdb3268c2e47d44b7cf6a564
+
+- id: R-IR-136
+  not_built: motion-analysis
+  bound_sha256: 2d4ba749d0d65e6f47387b07fd1203b591a49fb351a092ac870468326093efea
+
+- id: R-IR-137
+  not_built: motion-analysis
+  bound_sha256: 692b75a3be13426ea5b561ad5b30f5968cca9166f24d4756f62cb4cfa6fdf9ec
+
+- id: R-IR-138
+  not_built: motion-analysis
+  bound_sha256: 1ff7cb1d4967d33c25d0736b79f5922c73382c044e92bc06fe2c3b8a7cf63be5
+
+- id: R-IR-139
+  not_built: motion-analysis
+  bound_sha256: 787a6352e089d42ac59f63f0f4a946724ccbe9e88364f513c3da99b8c2930fc3
+
+- id: R-IR-140
+  not_built: motion-analysis
+  bound_sha256: bf5f7c4d8e0ef1ee58c5d16414d83b641737339faa7c79686d47f032a72296a7
+
+- id: R-IR-141
+  not_built: motion-analysis
+  bound_sha256: 59dbeada1f3e7f0a630a36445787a4ead5939db2b53f6e324e1da6625ed58cd1
+
+- id: R-IR-142
+  not_built: drawings
+  bound_sha256: 53eba2595dbf7d698bb00e72a17e4a0e16e32c571bc3f836242078ec72de5018
+
+- id: R-IR-143
+  not_built: drawings
+  bound_sha256: c899292333fb4b5082ed83b88142675571a494122bf39541ec84d321f9ab1b68
+
+- id: R-IR-144
+  not_built: drawings
+  bound_sha256: ac246e793a5bee661c6fec16fd88161f9ccc006e314878c6cc962f1107eb45f3
+
+- id: R-IR-145
+  not_built: drawings
+  bound_sha256: b9602f2bcf72f781f195961c741a3ad8dc0732a54eb14fa1267c059ed10c0eaa
+
+- id: R-IR-146
+  not_built: drawings
+  bound_sha256: 4f3c5a55b6ff4995bf6d83b1f99d4d9b5e5f54118f54e9182928e3406870709e
+
+- id: R-IR-147
+  not_built: drawings
+  bound_sha256: 563512cdd1c931265ce17dc9ac0f579ec985c7fef6db6a680f7b9b5b0772c7f0
+
+- id: R-IR-148
+  not_built: drawings
+  bound_sha256: 49e6c1a14e6fa533cd395c3fcff549df4ced58b46808d97097bd20291fff9615
+
+- id: R-IR-149
+  not_built: drawings
+  bound_sha256: 0874e8597024c0d42bcd29c7e410c195643d5a8babc35ddf0df029105c0af9cb
+
+- id: R-IR-150
+  not_built: drawings
+  bound_sha256: 5f1b9ae196ca73e98fd53917d0504f4d9966ca6d6a627dd8e09ed29647ff770d
+
+- id: R-IR-151
+  not_built: drawings
+  bound_sha256: 251bbc9ef106fbf5992557ccba0603efef49207d7ae304840d397c24474896c4
+
+- id: R-IR-152
+  not_built: drawings
+  bound_sha256: 76a9f09127b88d50ad8b871839f1fba4bf5bc53a9150d730d92e3901446111f1
+
+- id: R-IR-153
+  not_built: drawings
+  bound_sha256: 757d654cddf64c9becaa69d02a7d1dcaff81a07b44b73e3c60ce7df2b52c6182
+
+- id: R-IR-154
+  not_built: drawings
+  bound_sha256: ed2d22fada6be5b29a5e00de540afedfc689232cecf8f74381f4aace03727309
+
+- id: R-IR-155
+  not_built: drawings
+  bound_sha256: b0f270e608f9817ef65f14a410eb8a095aa3384f97271f76aabeb2885f3774d5
+
+- id: R-IR-156
+  not_built: drawings
+  bound_sha256: 66b0cb93bc11b228dc9864e228a605a544dfd3368e9cbdf8ad43d6dd00d916d9
+
+- id: R-IR-157
+  not_built: render-output
+  bound_sha256: 842e3b2e2ed760716a5e7255b7e68b386ca8f16f87a8fe0f0d28d04d4e4c2340
+
+- id: R-IR-158
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A product-export test where a node pointing at a
+      missing or empty mesh fails.
+  bound_sha256: 3478a67fda9f60d11aa9c285845d01563ab01264e55b652d2637f8045773ade1
+
+- id: R-IR-159
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The port survey's PR 341 tests, plus a joint whose
+      only nearby bore has the wrong role.
+  bound_sha256: 7b7609a7efce5ad3948ff2ca442170507b31b41a137af2579438af9d089e7a3d
+
+- id: R-IR-160
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A model-check test where a belt mounted by wrap
+      contact has a valid connection.
+  bound_sha256: a7ca262d56803ca2310be83781c0312aadbb476e85968cc13c81cbd44c9b2b3f
+
+- id: R-IR-161
+  not_built: motion-analysis
+  bound_sha256: 065e338725434eea7c2e1da573ea8bd7585bf34781acbb60bef0323cfe310bcd
+
+- id: R-IR-162
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A validate test where three structure errors give
+      three findings in one run.
+  bound_sha256: 0bb9a990797541538f60886069de5d48c406d2a6714879a9b5b26858b276694f
+
+- id: R-IR-163
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: None needed.
+  bound_sha256: 7fbc43066788e823cf9dbeef4e0765fdb1c4dfc24851404d851a2a24a1a8aaba
+
+- id: R-IR-164
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Doctor tests where setup with no solver passes with
+      FEA off or no profile, and fails with FEA on; plus the missing-import
+      and malformed-profile cases.
+  bound_sha256: 115d577fe87102752b813523791666f7c4d7d1e5b049518a170ebc7b19105740
+
+- id: R-IR-165
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Profile tests where a machining-only project records
+      with its few answers, a printing project still needs all of
+      them, and a skipped option is one named finding.
+  bound_sha256: 283fe68b91d3329c3d7661dda83e9cea199abde2e63f133143fe5add5706f9ad
+
+- id: R-IR-166
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Flow tests where, with FEA and stack-up off, no
+      stage guide or next action asks for them.
+  bound_sha256: b00fd322368eb5e83e90d2e267729be8ccea82b750adfcfe01a8b978ed264c00
+
+- id: R-IR-167
+  not_built: fea-analysis
+  bound_sha256: 7aa7334fcd97db7a7e6f7c2a73fbdf2356c9576383f60b575605da12302996fa
+
+- id: R-IR-168
+  not_built: fea-analysis
+  bound_sha256: 54dadaab0e5797c90d696db0691c707e0fa0f9a8cdaf912487db64d6984472bc
+
+- id: R-IR-169
+  not_built: fea-analysis
+  bound_sha256: 06c90b9e412195a92fe0b9884455da336b719b7b4184184162007d3ead9eb367
+
+- id: R-IR-170
+  not_built: fea-analysis
+  bound_sha256: f8b873e692c4d949840190f2a7320b12a933b817e903fcde83d9f757065491ba
+
+- id: R-IR-171
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_no_gate_shortcut_in_guidance
+  bound_sha256: 2b082fa42fa14a39a79d81e09da4dbb8595ce6bec681129503f6c3a1c4e500bc
+
+- id: R-IR-172
+  not_built: concept-scene
+  bound_sha256: 298af548108b47e3b5efcc24aafaf43e7ead6b90e6b07095b88ea6c93a308aed
+
+- id: R-IR-173
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Use-case tests where an appearance_concept project
+      is final-ready on its asked facts and a production project
+      is asked every question.
+  bound_sha256: 156416630eb6359f902bc99cbc2320f0e27af9a12f8927f7609e7f56210175c3
+
+- id: R-IR-174
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Store tests with a flow-style profile and with two
+      consecutive updates of a quoted key.
+  bound_sha256: 00afa80f258004ca4a09c66232aef3bfc938bf0b3c068f908885d915f03a4c5a
+
+- id: R-IR-175
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_fragments_resolve
+  bound_sha256: 752d436aa0328a456ecaea2d3e1d3aafe59791206dd9297739434d8c5a1e0006
+
+- id: R-IR-176
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The port of PR 324's tests, including a reclassified
+      machine-less part whose evidence goes stale.
+  bound_sha256: d72534a0295411dd7fe0930a451a0dccd56c5640373f2258297457416d02871e
+
+- id: R-IR-177
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Tests where a profile built from cited specs validates,
+      an undecided provider gives no provider-mismatch finding,
+      and a write never replaces a profile a route uses.
+  bound_sha256: d3bc6d38cf38337e9168b1005380633011e8697e3d4d6a81d42dda1dc7e9716e
+
+- id: R-IR-178
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A provider test that resolves a shipped material,
+      printer and nozzle profile, and one that loads a profile from
+      the per-user directory.
+  bound_sha256: 6228f8afdeb76a3649c49b4d4038d051af9fe3ab03f1069082e8b3baaeb3ff5b
+
+- id: R-IR-179
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Tests where a recorded calibration overrides a guideline
+      limit and reports its grade, and a project with none passes
+      on guidelines.
+  bound_sha256: dea9f2671ec75a31fc4640d9c285650d250ed21316c22b2a888a7ab8836355c4
+
+- id: R-IR-180
+  not_built: harness-install
+  bound_sha256: 8f08eddae06a6a7713e173636b5fcba6139a852aca5be3da4b91b61666e6a7ed
+
+- id: R-IR-181
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A sourcing test where a cited dimension is checked
+      against the stored source file, not a page summary; a regression
+      on a synthetic HTML table whose label cells span two columns,
+      where the extracted row and its values sit under the correct
+      header and not the next column; and a synthetic PDF whose
+      dimension table the extraction finds as text.
+  bound_sha256: 634068f7412562aa87719e59484d69c6736978b60bd7162d1a4d5b7959dd77b1
+
+- id: R-IR-182
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A flow test where a self-written review is recorded
+      as not independent and the gate says so.
+  bound_sha256: 43c2fa30f7cc9175c92f5ac190c575f947730cef82fbdba8ab3bab4e41117d51
+
+- id: R-IR-183
+  not_built: fits-calculators
+  bound_sha256: b8b4106ffaa19d023ee5ddf54880f3fc5ac30ceede1a78411829d7ebe7561f1d
+
+- id: R-IR-184
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A job test where a preview reports progress and
+      a low-detail preview finishes first.
+  bound_sha256: 709f22117dff989545ac811ded9d0bc9cb28a02150b66fcb508e01469d59cbd9
+
+- id: R-IR-185
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A build test where changing one part rebuilds only
+      it, and a sweep test where a smoke run reports partial scope.
+  bound_sha256: 5cc5ee62fa66524d59b47ea03bb5e0438efc3e705004ccc05ca4901761427788
+
+- id: R-IR-186
+  not_built: concept-scene
+  bound_sha256: da08ba9d3a45d03711a095f30fa428b85d805fc57dae1e91a671a68c7b9a15e0
+
+- id: R-IR-187
+  not_built: concept-scene
+  bound_sha256: 866cdcf4acb3eb8b6bbc85fb414c93860423d2fe1abbb37cc0ac3d56b68038af
+
+- id: R-IR-188
+  not_built: fea-analysis
+  bound_sha256: b084d04ca636d04c79129a5eb6458ff0a420b13e83e8cdae7054ac7a705638e5
+
+- id: R-IR-189
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A provider conformance test where a model script
+      that writes outside its run directory is refused.
+  bound_sha256: 725678a83ca7fee4a6af4fbf3fb42a3b14e34bab998cfb53d18a2cebbeba6e40
+
+- id: R-IR-190
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A store test where a parts folder replaced by a
+      link is refused and nothing is written.
+  bound_sha256: ee084fd1a189f1e1c833db296ad8a829db730ec94a8e86b8b99cfd3c19ff09a2
+
+- id: R-IR-191
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A store test where a same-size rewrite within the
+      timestamp resolution is not reused.
+  bound_sha256: 7b453061ca98042e4726705d09ffb7e20c0425beb75a5ab9401a31ae8f3679bc
+
+- id: R-IR-192
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A resource test that every record contract has a
+      minimal and a full example that validate.
+  bound_sha256: 633cd17811d0bade08908254f209ed7fe136e85c6571ff3427c7dc3ea04e58ca
+
+- id: R-IR-193
+  not_built: harness-install
+  bound_sha256: 60d24fe2180ded12f1233d7851d0fc4f38f2b70975ac909cc8bd0dcb41dd599c
+
+- id: R-IR-194
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A build test where the scene STEP is grouped by
+      sourcing and motion, drawings and BOM still find every occurrence.
+  bound_sha256: 50b3e3342980f7d553f611171fe03737b22d7206872d1289a98b18a0512b92b8
+
+- id: R-IR-195
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A build test where a part reads a mating screw's
+      head diameter through the record, a change to that diameter
+      stales the part and its self-check sees the new value, and
+      a declared parameter the mating part lacks gives one finding.
+  bound_sha256: 227a7145dca3bbc00107b1e0a69d15265b3bcfe396b4969fd55bf726d88a93ba
+
+- id: R-IR-196
+  not_built: motion-analysis
+  bound_sha256: 4c1ca6c673f887ce3d9147dff735e6d158b41105268ba0e1153838f680b65852
+
+- id: R-IR-197
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A kernel-provider test where a study queries the
+      faces, bounds and a distance of a synthetic STEP file, the
+      record is unchanged, and a malformed query gives one finding.
+  bound_sha256: 0c2f4eb35ed76013d6baa296f1f844bb0186184c4390467c32bc6ea325bd2d35
+
+- id: R-IR-198
+  not_built: drawings
+  bound_sha256: 9ed3034e40e577393b451f491a45b6dd144a878ff01b6804846d1dad0bd7d6d8
+
+- id: R-IR-199
+  not_built: render-output
+  bound_sha256: afb0960285f81bdf320df3fe784d8c101d2c9183214be356529cc36c9422fdf2
+
+- id: R-IR-200
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_part_findings.py
+  bound_sha256: b48cd9675eb31ca675d9f5daeb8039f3794ce5ba4ce81e84c4178540c0c765ac
+
+- id: R-IR-201
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A model.diff test on two versions that differ, which
+      returns status ok, no verdict and the changed parts.
+  bound_sha256: f11f5f26a59469fbed67ad091f17f336dbc17fefc3e1deb808418515793d45c5
+
+- id: R-IR-202
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py::test_after_a_service_is_killed_mid_build_the_next_start_removes_only_its_stale_folder
+  bound_sha256: adaca0c121489b3930815af9e5452c30f37f5b85578e2b3a8a5fa594549c8d2e
+
+- id: R-IR-203
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A kernel-provider test that writes a STEP file and
+      finds no OCCT banner and no ANSI escape on stderr, with the
+      transfer messages as $/log lines.
+  bound_sha256: 05168e897bdce0bd474fc45abf710d09da6e52631eedd8dc1f38ed582b30f40c
+
+- id: R-IR-204
+  not_built: drawings
+  bound_sha256: 3a05af808df2297f7e256f0fe14bb4c73f30393dd00e925d25bba53e22fe7676
+
+- id: R-IR-205
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A check test on a synthetic assembly where, after
+      one part changes, only that part's facts are computed and
+      the others come from the cache, and an identical re-check
+      reads no STEP file. A STEP file that differs only in its header
+      is a cache hit.
+  bound_sha256: 56e657ee492e6eb30537235f9dcc22e336515dcd089ac0535ccb3d1609f1c454
+
+- id: R-IR-206
+  not_built: motion-analysis
+  bound_sha256: 71c812bb62532a91f42a1356f7c276b89caabdbc5b786cf0c90304c50ce94483
+
+- id: R-IR-207
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A conformance case that runs a boolean in a forked
+      worker within the hook deadline, a forced cold run whose result
+      reports warm false with a reason, and a platform without fork
+      whose result reports warm false with that reason.
+  bound_sha256: 05ed2c81104c71ca0a64a81d78a9b57ebf2614229c7a1427d3d655d1cf9dbe4e
+
+- id: R-IR-208
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An edit-loop test on a synthetic assembly after
+      a one-part edit that returns that part as changed, its shared,
+      A-only and B-only volumes, and no STEP reload of an unchanged
+      part.
+  bound_sha256: 31ee02307ea0f922c363b217618350f6fcfe41eaf0462e0001b355f9da965f8c
+
+- id: R-IR-209
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An environment test with two fake providers whose
+      builds overlap in time, and a doctor report that shows both
+      in progress.
+  bound_sha256: e6a25f26ea9394420e8ef18d4bc0478ebe2219208f120fbfed18b4639bae5818
+
+- id: R-IR-210
+  not_built: render-output
+  bound_sha256: c17b9b7af43c377c022a6a4269e6b9390c8566cf48dd13e3303e7e8fdc1a974a
+
+- id: R-IR-211
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Job-service tests where a replayed key starts no
+      second job, a key with changed inputs is refused with a reason,
+      a dropped call's job is still reported by jobs.status, and
+      a client that disconnects while the server runs can fetch
+      the job's result.
+  bound_sha256: 31082ff81e3d276aa97bb7c806f02f9e4f8f901b4f770c7a92941db9d0533899
+
+- id: R-IR-212
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An interference test on one synthetic assembly with
+      a declared press-fit overlap within its limits and an undeclared
+      overlap above the collision provider's stated tolerance, where
+      the verdict is fail, exactly one finding blocks and names
+      the undeclared pair and its mm³, and the declared pair's row
+      is allowed with its fit, interface id and mm³. A case where
+      a declared fit's overlap exceeds its limits fails with exactly
+      one blocking finding that names the fit, its interface id,
+      the mm³ and the limit. A declared fit with zero overlap raises
+      no finding.
+  bound_sha256: 986f3ec3b36a6a1c1b06d60ea944cebb81fb4af8c306858513a083cb55c2d756
+
+- id: R-IR-213
+  not_built: render-output
+  bound_sha256: a5295723dbb04c12c9383b7d3111d2d284001a6d339f5a7826054756ca486f7c
+
+- id: R-IR-214
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_decision_update.py::test_a_retitle_renames_the_file_and_rewrites_every_link_to_it
+  bound_sha256: 9873f3603a4c3026ccc98e19a5cc5093462aca4d655bfe400bc18920b0dc676f
+
+- id: R-IR-215
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A build test that edits one record file while a
+      synthetic build runs, and gets one refusal naming that file
+      and the root.
+  bound_sha256: bfbcba0d52d16e13fb699effd563e83e839450886b9d4309b89e218fefbac67e
+
+- id: R-IR-216
+  not_built: harness-install
+  bound_sha256: d4fd3687c827dcf769b47e114b1f694a79af894f6c8258d5333bbe08db6d8232
+
+- id: R-IR-217
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A build test with one clashing pair and one failed
+      form rule, whose result names both subjects, each value and
+      limit, and the full result's path.
+  bound_sha256: 52eeae1f2ea12791dbee8817a083cdcc4d9d2e6082b96dd088c149e205d6c6b7
+
+- id: R-IR-218
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: 'Validate tests on a synthetic record: an unused
+      part folder gives one finding, a placed part with no BOM row
+      gives one finding, and the record with both fixed is clean.'
+  bound_sha256: 4f86cd513dab4277142f223971f1b1b186ed7c731e1ce5ba8ef3914a3722be5b
+
+- id: R-IR-219
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A provider test where a synthetic model prints a
+      line and reports a value, and the job log shows the line under
+      its part and the metrics hold the value.
+  bound_sha256: 27ce65eabb40233eec76d8992a5ff801a7bb8e3bcca1ca393260b13571ba9968
+
+- id: R-IR-220
+  not_built: motion-analysis
+  bound_sha256: fa1f8d9cdf001ea4a96c376af137cf6c60b69cedf29f7e524e8fecca93bcbc69
+
+- id: R-IR-221
+  not_built: drawings
+  bound_sha256: 58070525b0cf9a2f11c69147cb5535db9748b370cac35c2e05e5a7ef0d02dd99
+
+- id: R-IR-222
+  not_built: drawings
+  bound_sha256: 92330f6dd6fb2b78ee67d78ba18320d2ff3c9841ef16c43609854b736220a0d4
+
+- id: R-IR-223
+  not_built: drawings
+  bound_sha256: f5448e9287a0fff7cd1481bc6f96e24b2b9894f846e7d0fc512d45de8a1bb6f7
+
+- id: R-IR-224
+  not_built: motion-analysis
+  bound_sha256: 6b84aab447be6d4a7959a42b0fd6a546972afe72ca4cd662862124a984f38d70
+
+- id: R-IR-225
+  not_built: motion-analysis
+  bound_sha256: 733a20bacb708cfe1a08f588bf11f742138710589065bed40e0d5890dc738290
+
+- id: R-IR-226
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_criteria_drifted_from_an_edited_requirement_is_one_finding_and_the_re_based_row_is_clean
+  bound_sha256: d8726a2b60ec465cd9fdf595d367ece2677f432a21ef6f83f77695737bc20e01
+
+- id: R-IR-227
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: 'Export tests on a synthetic assembly with one context
+      part, one tool and one kit item: product.step holds the made
+      and purchased parts in their groups, and the kit; scene.step
+      holds all of them, with the hidden flags the note sets; the
+      release refuses a product file that contains a context or
+      tooling part; and a single-part export has the same groups.'
+  bound_sha256: a6cd9a167b144939d9a94ce497502c61b4c9de1f5e9aa8c7e9217dbbcf4c3b5a
+
+- id: R-IR-228
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: 'Tests with two synthetic projects and a synthetic
+      library: the using project builds from its copy after the
+      library is removed (an information finding), a newer library
+      revision gives a finding and changes nothing until updated,
+      an edited copy fails its digest check, and a fork keeps its
+      origin and stops following the library.'
+  bound_sha256: c7474bfec1997664d271dec96b1011c95287b740a7b8148d3c2a86db0921a104
+
+- id: R-IR-229
+  not_built: concept-scene
+  bound_sha256: 554491e9b4aa4d6bef9677c436a9f7a430b4fad3f9f935f09259c24760f92b95
+
+- id: R-IR-230
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: 'Build-guide tests on a synthetic record with operations
+      and no assembly drawing: the guide lists every step with its
+      instructions, the access tools are in the tool table, an existing
+      part isn''t in the buy list, and a guide with no steps gives
+      a finding.'
+  bound_sha256: b9584980362b083e7cdf134282c0639956a3d0aac7e14a0daae548684d1bdf27
+
+- id: R-IR-231
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: 'Part SDK tests: a guarded cut whose tool misses
+      the host and a guarded fuse that leaves two solids are each
+      refused, the same calls unguarded still pass, and a kernel
+      warning appears in the error text.'
+  bound_sha256: 9b87d1211f20e5624dc3d35f5e10451820732f4eb0481effdf3175747ed2cba2
+
+- id: R-IR-232
+  not_built: fea-analysis
+  bound_sha256: 3e3988e9238df2546f381f66ab1b72fa52a0df84309f7a3bee8f6dbd33b63bd9
+
+- id: R-IR-233
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: 'Documentation-set tests on a synthetic record with
+      another product''s drawing number: its measured gaps are kept,
+      the manifest has no unknown-value key, and no text names a
+      field the product contract lacks or claims a format the output
+      doesn''t follow.'
+  bound_sha256: aa7540bbc73bf2455cac0d6eb96d8dc7394d100b9490e7dd753a034d295bb2a9
+
+- id: R-IR-234
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: A diff test where a part's exact operation exceeds
+      a small budget and is reported as timed out, with its other
+      metrics present, and the other parts are diffed in full.
+  bound_sha256: a4fc5ddb148a286dda365a41bd2ff04c0bbe5dc94b2b68f04785e6dd7a7b70c5
+
+- id: R-IR-235
+  not_built: process-checks
+  bound_sha256: 59f4366c39029f391b5600ab81f42ea18550cf4ca1824b0edc46d6ad2111a904
+
+- id: R-IR-236
+  not_built: process-checks
+  bound_sha256: 9b29cdc058d8582e8658010c86df00399f38dae325dd02465421c66ebdb4be82
+
+- id: R-IR-237
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An assembly-contract test where an operation's tool
+      envelope cites a project part, validates, and resolves to
+      that part's built geometry in a synthetic version; a rebuilt
+      tool changes the envelope with no record edit.
+  bound_sha256: 4037f6cea9fe867c9fb9139d30694441eac053f1255637888ca4f887aca6e8d1
+
+- id: R-IR-238
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Work-unit tests where a start for a part the record
+      lacks is refused, the result names the absolute project root,
+      and a discarded unit leaves no folder and no reserved ids.
+  bound_sha256: c38939e9d1348efd8134f2d8312dfc19599a2fef5a6d85e72fed40c6e934a144
+
+- id: R-IR-239
+  not_built: drawings
+  bound_sha256: f46f03c7a09aeb448c33af2c2019276c3830d45688862d9427331545a7fafe9c
+
+- id: R-IR-240
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: Decision-writer tests on a synthetic record where
+      the next new decision takes the number after the highest,
+      and a rewrite through the update call keeps its number and
+      every citation of it.
+  bound_sha256: ad96243dd5ae5802be759473b8892532397ddaa0474df8ba704aee291d2390c2
+
+- id: R-IR-241
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: An evidence test where an approved waiver bound
+      to a sealed form-check bundle settles its finding, and the
+      same waiver pointing at a staged result does not.
+  bound_sha256: a832ee01514c1e481408b8ed50cc98d6725fc4dfc1e63f2dbd9510144bf50816
+
+- id: R-IR-242
+  not_built: motion-analysis
+  bound_sha256: d221a750c33b0906dd43b51bf41c0981286b9d4972c070756e2ab5833d01d3f6
+
+- id: R-IR-243
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The acceptance of bhn-mntz.1. A record test where
+      a part's print settings validate, and an analysis test where
+      an infill below the material's coupon basis is derated or
+      not_assessed, never a silent pass.
+  bound_sha256: db222939810f2032d87201144922124b0357d3cd49bb3c33c512a436317dceb2
+
+- id: R-IR-244
+  not_built: drawings
+  bound_sha256: 3a1def81dd6cbbcc67a390b19d311fae6a33356bafc0c09b3bd6179656ba3eaa
+
+- id: R-IR-245
+  not_built: motion-analysis
+  bound_sha256: fe8fef983ab44ad1f6a03304332e262354240757c265e4bbe3bf804ebe99d980
+
+- id: R-IR-246
+  not_built: harness-install
+  bound_sha256: 133dcf57bdcf2be031333f588738d97ca475befa6ed1d7a67901307e557b77d5
+
+- id: R-IR-247
+  kind: simple
+  surface: mcp
+  expected:
+    acceptance: The acceptance of bhn-mntz.2. A ranking test on
+      a synthetic part that prefers the pose with no supports on
+      its visible face, and refuses the other unless a recorded
+      trade-off names it.
+  bound_sha256: 1dad05bedeece47b46a17543e9e067e988dd4591d4b6e7872a89c65b82d37203

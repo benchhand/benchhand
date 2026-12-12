@@ -13,21 +13,20 @@ Consent and the reviewed plan (FR-032, FR-033, FR-067; security S2): a call with
 and runs nothing. An apply, or a FreeCAD download, without ``consent`` is refused with
 ``setup.consent_missing``. An apply recomputes the plan and compares its digest with the ``plan_sha256`` the user
 reviewed; any difference is refused with ``setup.plan_changed`` and the new plan, before any step runs. The
-digest is spec 011's RFC 8785 sha256 of what the contract binds: the project root by its resolved path and its
-file-system identity, each step's id, kind, destination and branch, and each download's URL and SHA-256.
+digest is spec 011's RFC 8785 sha256 of what the contract binds: the project root's resolved path, each step's
+id, kind, destination and branch, and each download's URL and SHA-256. A digest made before ADR-0026, which also
+bound the folder's device and inode, is a different digest and gets the same refusal.
 
 The run (FR-035, FR-036): steps run in plan order. A manual step is never run and stays ``planned``. A step that
 needs FreeCAD is skipped when the FreeCAD download was declined, failed or was refused on its SHA-256, and every
 other step still runs. A failed step keeps the fix its source gave for that kind of failure.
 
-The planner fails closed. A project root whose file-system identity can't be read gives
-``setup.root_unreadable``: no source is asked for a step, and the call is refused, so no digest can match it. A
-source that raises, or plans a step the contract refuses, is never read as "nothing missing": the plan, from its
-first call on, is refused with ``setup.source_failed``, and none of that source's steps is kept. A declined
-FreeCAD download adds the warning ``setup.freecad_declined``, with both ways to add FreeCAD later. The planner
-writes nothing of its own and registers no agent host (FR-038); every effect is a source's step. Its findings
-hold fixed messages, a step or source id and at most an errno or exception name, never a host path or a value a
-source returned. The four ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
+The planner fails closed. A source that raises, or plans a step the contract refuses, is never read as "nothing
+missing": the plan, from its first call on, is refused with ``setup.source_failed``, and none of that source's
+steps is kept. A declined FreeCAD download adds the warning ``setup.freecad_declined``, with both ways to add
+FreeCAD later. The planner writes nothing of its own and registers no agent host (FR-038); every effect is a
+source's step. Its findings hold fixed messages, a step or source id and at most an errno or exception name,
+never a host path or a value a source returned. The three ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
 
 from __future__ import annotations
 
@@ -53,7 +52,6 @@ __all__ = [
     "FREECAD_DOWNLOAD_STEP",
     "MAIN_LINE_STEP",
     "PLAN_CHANGED",
-    "ROOT_UNREADABLE",
     "SOURCE_FAILED",
     "STEP_FAILED",
     "WITHOUT_FREECAD",
@@ -79,8 +77,6 @@ SOURCE_FAILED = "setup.source_failed"
 """A source raised while planning, or planned a step the contract refuses. Provisional."""
 STEP_FAILED = "setup.step_failed"
 """A step whose source raised, or gave no outcome the planner knows, while it ran. Provisional."""
-ROOT_UNREADABLE = "setup.root_unreadable"
-"""The project root's file-system identity, which the plan digest binds, can't be read. Provisional."""
 FREECAD_DECLINED = "setup.freecad_declined"
 """The warning of a declined FreeCAD download (data-model.md, the envelope). Provisional."""
 
@@ -99,13 +95,10 @@ _OS_ERROR_FIX = (
     "Check that the step's destination is writable and has free space, then run benchhand setup again."
 )
 _ERROR_FIX = "Run benchhand doctor to find what is missing, then run benchhand setup again."
-_ROOT_FIX = "Check that the project folder exists and that you can read it, then run benchhand setup again."
 _DECLINED = "The FreeCAD download was declined."
 _FREECAD_FIXES = (
     "Run benchhand setup again and agree to the FreeCAD download, or set FREECADCMD to a supported FreeCAD."
 )
-_INCOMPLETE = frozenset({SOURCE_FAILED, ROOT_UNREADABLE})
-"""The refusals of a plan that couldn't be made in full."""
 
 
 def installed_sources() -> tuple[StepSource, ...]:
@@ -180,8 +173,7 @@ class StepSource(Protocol):
 class SetupOutcome:
     """The result of one ``env.setup`` call. ``refusal`` is the reason code of a refused call, and ``result``
     then holds the plan as it is now, with every step ``planned``. A plan that couldn't be made in full, from its
-    first call on, is refused with ``setup.root_unreadable`` or ``setup.source_failed``. ``findings`` come in the
-    order they arose: a failed step's finding, the declined download's warning, or the refusal's. ``written``
+    first call on, is refused with ``setup.source_failed``. ``findings`` come in the order they arose: a failed step's finding, the declined download's warning, or the refusal's. ``written``
     names each file the run's steps wrote."""
 
     result: SetupResult
@@ -199,7 +191,6 @@ class _Planned:
 @dataclass(frozen=True)
 class _Plan:
     context: SetupContext
-    identity: dict[str, JsonValue]
     planned: tuple[_Planned, ...]
     findings: tuple[Finding, ...]
     refusal: str | None
@@ -212,7 +203,7 @@ class _Plan:
     def digest(self) -> str:
         # STUB(bhn-mol-rk7c.10): the document the digest hashes isn't in the contract yet; that bead pins it.
         return canonical_sha256(
-            {"project_root": self.identity, "steps": [_bound(item.step) for item in self.planned]}
+            {"project_root": str(self.context.root), "steps": [_bound(item.step) for item in self.planned]}
         )
 
     def result(
@@ -259,10 +250,10 @@ class SetupPlanner:
         return _Run(plan, arguments.download_freecad).outcome()
 
     def _plan(self, root: Path) -> _Plan:
-        resolved, identity, cause = _root_identity(root)
+        resolved, cause = _resolved_root(root)
         context = SetupContext(resolved, self._home)
-        if cause is not None:  # No source is asked for a step against a root the digest can't bind.
-            return _Plan(context, identity, (), (_root_failure(cause),), ROOT_UNREADABLE)
+        if cause is not None:
+            return _Plan(context, (), (_root_failure(cause),), SOURCE_FAILED)
         planned: list[_Planned] = []
         findings: list[Finding] = []
         for source in self._sources:
@@ -270,7 +261,7 @@ class SetupPlanner:
             planned += [_Planned(source, step) for step in steps]
             findings += [] if failure is None else [failure]
         refusal = SOURCE_FAILED if findings else None
-        return _Plan(context, identity, tuple(planned), tuple(findings), refusal)
+        return _Plan(context, tuple(planned), tuple(findings), refusal)
 
 
 class _Freecad(Enum):
@@ -431,21 +422,13 @@ def _bound(step: SetupStep) -> dict[str, JsonValue]:
     }
 
 
-def _root_identity(root: Path) -> tuple[Path, dict[str, JsonValue], str | None]:
-    """The project root resolved, and its identity: its resolved path and its file-system identity, the device
-    and inode numbers as decimal text, since either can pass the I-JSON integer range. A root that can't be
-    resolved or read has no identity, and its errno or exception name is the third value."""
+def _resolved_root(root: Path) -> tuple[Path, str | None]:
+    """``root`` resolved, which is what the plan digest binds, and None; or ``root`` as given and why it can't be
+    resolved, such as a symbolic-link loop. The planner then refuses before any source runs."""
     try:
-        resolved = root.resolve()
-        status = resolved.stat()
+        return root.resolve(strict=True), None
     except (OSError, RuntimeError) as error:  # RuntimeError: a symbolic-link loop, before Python 3.13.
-        return root, {"path": str(root), "device": None, "inode": None}, _cause(error)
-    identity: dict[str, JsonValue] = {
-        "path": str(resolved),
-        "device": str(status.st_dev),
-        "inode": str(status.st_ino),
-    }
-    return resolved, identity, None
+        return root, type(error).__name__
 
 
 def _cause(error: BaseException) -> str:
@@ -463,16 +446,17 @@ def _refused(plan: _Plan, code: str, message: str, action: str) -> SetupOutcome:
     return SetupOutcome(plan.result(), (finding,), code)
 
 
+def _root_failure(cause: str) -> Finding:
+    message = f"Setup can't resolve the project folder ({cause}), so it made no plan."
+    action = "Check that the project folder exists and is not a broken link, then run benchhand setup again."
+    fields = {"code": SOURCE_FAILED, "severity": Severity.error, "message": message, "action": action}
+    return Finding.model_validate(fields | {"subject": _TOOL})
+
+
 def _source_failure(source: StepSource, cause: str) -> Finding:
     message = f"A setup step source couldn't plan its steps ({cause}), so the plan isn't complete."
     fields = {"code": SOURCE_FAILED, "severity": Severity.error, "message": message, "action": _ERROR_FIX}
     return Finding.model_validate(fields | _subject(source.name))
-
-
-def _root_failure(cause: str) -> Finding:
-    message = f"Setup can't read the project folder's identity ({cause}), so it made no plan."
-    fields = {"code": ROOT_UNREADABLE, "severity": Severity.error, "message": message, "action": _ROOT_FIX}
-    return Finding.model_validate(fields | {"subject": _TOOL})
 
 
 def _declined_warning() -> Finding:
@@ -513,7 +497,7 @@ def render_plan(outcome: SetupOutcome) -> str:
     can rewrite the terminal."""
     result = outcome.result
     root = _escaped(result.project_root)
-    complete = outcome.refusal not in _INCOMPLETE
+    complete = outcome.refusal != SOURCE_FAILED
     if complete and not result.steps:
         return f"Nothing to set up for {root}.\n"
     end = ":" if result.steps else "."

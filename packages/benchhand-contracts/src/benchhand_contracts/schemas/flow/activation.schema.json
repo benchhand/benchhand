@@ -4,7 +4,7 @@
   "title": "benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
   "description": "Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, \"Structural scopes\"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs",
   "x-status": "provisional",
-  "x-version": "0.5.1",
+  "x-version": "0.6.0",
   "examples": [
     {
       "obligation": {
@@ -1220,6 +1220,85 @@
         }
       }
     },
+    "ReapprovalScopeActivation": {
+      "description": "Provisional: what reapproval_scope sees, evaluated once for each approved item in scope, once per approval and once per gate view, also when change.items is empty (spec 012, FR-030, FR-067). It gives a bool, true when the change affects the item. The selector only adds: an item whose own fingerprint differs is changed_since_approval whatever it gives. The gate activation gains no approvals",
+      "x-status": "provisional",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "change"
+      ],
+      "properties": {
+        "item": {
+          "description": "The approved item the selector is evaluated for",
+          "$ref": "#/$defs/ReapprovalItem"
+        },
+        "change": {
+          "description": "The change the item is judged against",
+          "$ref": "#/$defs/ReapprovalChange"
+        }
+      }
+    },
+    "ReapprovalItem": {
+      "description": "One approved item in scope: its kind, its id and its fingerprint, as flow/flow's ApprovedItem holds them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "fingerprint"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "flow.schema.json#/$defs/ApprovedItemKind"
+        },
+        "id": {
+          "description": "The item's id in the record, such as an interface id or a PN",
+          "type": "string",
+          "minLength": 1
+        },
+        "fingerprint": {
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "ReapprovalChange": {
+      "description": "The change: each approved item in scope whose fingerprint differs from its baseline, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ReapprovalChangedItem"
+          }
+        }
+      }
+    },
+    "ReapprovalChangedItem": {
+      "description": "One changed item: its kind and its id",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "flow.schema.json#/$defs/ApprovedItemKind"
+        },
+        "id": {
+          "description": "The item's id in the record, such as an interface id or a PN",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "StageCheckActivation": {
       "description": "What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057)",
       "type": "object",
@@ -1370,7 +1449,7 @@
       ],
       "properties": {
         "git_commit": {
-          "description": "The version is stamped at a git commit of hw/",
+          "description": "The version is stamped at a git commit of design/",
           "type": "boolean"
         },
         "has_independent_joint": {

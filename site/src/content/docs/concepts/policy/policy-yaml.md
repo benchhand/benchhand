@@ -9,7 +9,7 @@ The [policy contract](/reference/contracts/record/policy/) lists its fields.
 
 ## Where it lives
 
-A project's policy is the file `hw/policy.yaml`.
+A project's policy is the file `design/policy.yaml`.
 It sets how each gate asks for approval and the project's rigor level.
 
 Without the file, every gate asks you and the rigor is `standard`.

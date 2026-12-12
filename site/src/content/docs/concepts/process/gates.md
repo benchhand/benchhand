@@ -14,7 +14,7 @@ Gates guide the process; they are not a security control.
 They make the guided path the easy one, and they catch honest mistakes: a skipped step, an approval nobody asked you for, or a stale version.
 They don't defend against an agent that sets out to get around them.
 
-Every gate decision is a decision record under `hw/decisions/`, with `kind: gate`, the gate, the stage and, for a built version, the version it decided on.
+Every gate decision is a decision record under `design/decisions/`, with `kind: gate`, the gate, the stage and, for a built version, the version it decided on.
 Decisions are append-only: a later decision supersedes an earlier one, and none is rewritten.
 
 ## The two kinds of gate
@@ -76,7 +76,7 @@ A change to something an earlier gate approved doesn't reopen that stage.
 
 ## Gate modes
 
-Each gate has a mode, set in [`hw/policy.yaml`](/concepts/policy/policy-yaml/):
+Each gate has a mode, set in [`design/policy.yaml`](/concepts/policy/policy-yaml/):
 
 | Mode | How the gate asks |
 |---|---|
@@ -88,4 +88,4 @@ A mode other than `ask` is a relaxation, and the policy file cites the decision 
 `benchhand policy set` writes both.
 Under `auto`, an approval goes through the channel `auto` and quotes nobody, and validation accepts such an approval only while the gate's mode is `auto`.
 
-A project without `hw/policy.yaml` asks at every gate.
+A project without `design/policy.yaml` asks at every gate.

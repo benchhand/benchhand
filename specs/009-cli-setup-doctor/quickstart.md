@@ -42,22 +42,28 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
 
 ### 2a. Tunable limits (B13)
 
-1. In the user file, set `[jobs] result_max_bytes = 16777216` under a comment line. In the project file, set
-   `[cel] max_source_bytes = 1048576` and `[cel] max_json_depth = 32`. Load them. Expected:
-   `jobs.result_max_bytes` is 16 MiB from the user file; `cel.max_json_depth` is 32 from the project file,
-   because a project may lower a limit; `cel.max_source_bytes` keeps its default with one
-   `settings.limit_project_raise` warning that names the project file and the key.
-2. Set `[jobs] result_max_bytes = 999999999999` in the project file. Expected: `settings.limit_out_of_range`
-   names the project file, its line, the key and the range, and the value stays the user file's. Set it to
-   `33554432` instead, within the ceiling. Expected: `settings.limit_project_raise`, and the value stays the
-   user file's.
+1. In the user file, set `[audit] rotate_bytes = 16777216` under a comment line and
+   `[jobs] journal_retention_days = 14`. In the project file, set `[audit] rotate_bytes = 33554432` (32 MiB, within
+   the 128 MiB ceiling) and `[audit] retention_days = 7`. Load them. Expected: `audit.rotate_bytes` is 33,554,432
+   from the project file, a raise of a key that the earlier rule never let a project raise, because precedence is
+   plain within the ceiling; `audit.retention_days` is 7 from the project file. No `settings.limit_project_raise`
+   warning exists.
+2. Set `[jobs] journal_retention_days = 999999` in the project file. Expected: `settings.limit_out_of_range`
+   names the project file, its line, the key and the range, and a command that reads the limit refuses with
+   it. Set it to `90` instead, within the ceiling. Expected: no finding, and the value is 90 from the project file.
+   Then set the retired key `[jobs] result_max_bytes = 16777216` in the user file. Expected: one
+   `settings.retired_key` warning that names the file and the key, the value is ignored, and the result cap stays
+   the fixed 8 MiB. It isn't an unknown-key error.
 3. Run `uv run benchhand config list --project "$SCRATCH/project" --json`. Expected: one envelope whose
    `LimitList` shows each limit's value, default, minimum, ceiling and source.
-4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file gains the key, and
-   its comment line and other keys are byte for byte unchanged.
-5. Run `uv run benchhand doctor --project "$SCRATCH/project" --limit jobs.max_running_jobs=4`. Expected: the
-   `config` check lists `jobs.result_max_bytes` from the user file and `jobs.max_running_jobs` from
-   `--limit`, and fails on the out-of-range value of step 2.
+4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file's existing key
+   changes from 14 to 60, and its comment line and other keys are byte for byte unchanged. `config list` still
+   shows 90 from the project file, which outranks the user file.
+5. Set the project file's `[jobs] journal_retention_days` back to `999999`, then run
+   `uv run benchhand doctor --project "$SCRATCH/project" --limit jobs.max_running_jobs=4`. Expected: `doctor`
+   reports the bad value rather than refusing (FR-073): the `config` check lists `jobs.max_running_jobs` from
+   `--limit`, and fails with `settings.limit_out_of_range` naming the project file and
+   `jobs.journal_retention_days`.
 6. Run `uv run benchhand doctor --limit jobs.max_running_jobs=100000`. Expected: a usage error, exit 2, with
    `settings.limit_out_of_range`.
 
@@ -123,7 +129,7 @@ Expected: every gate is `ask` before the change. The middle gate changes and a d
 Compile a synthetic policy provider's rule lists with `uv run benchhand rules compile <dir>`. Expected: the
 bundles are written next to the lists and the host loads them. A list with a type error gives its file, line and
 column and exits 1. With the compile tool moved away, the command exits 2 and writes no bundle. Run it on a
-synthetic project's `design/rules/`. Expected: each bundle and its `.celbundle.mac` appear under the project's
+synthetic project's `design/rules/`. Expected: each bundle appears under the project's
 `.benchhand/rules/`, and `design/` is unchanged. Each file equals, byte for byte, the one a host load writes
 for the same lists.
 
@@ -158,20 +164,16 @@ Each phase gate copies the test project's record into `$SCRATCH/project` and run
 
 Record the commands and their outcomes, without record content, in the phase doc of `docs/phases/`.
 
-### 11. Provider trust (B14, Phase 4)
+### 11. Provider authority (Phase 4)
+
+`benchhand provider trust` is removed (ADR-0026). This section checks its replacement.
 
 1. Name a synthetic manifest location only in the project's file. Run `uv run benchhand doctor --project
-   "$SCRATCH/project"`. Expected: the location shows with its reason, and the fix is
-   `benchhand provider trust <location>`.
-2. Run that command in a terminal and answer no. Expected: it shows the location, the manifest's `name` and
-   its SHA-256, writes nothing, and starts no process.
-3. Run it again and answer yes. Expected: the user file gains a pinned entry, the location and its SHA-256,
-   with its comments kept, and the next `doctor` reports the provider.
-4. Run it with `--yes` and standard input from `/dev/null`. Expected: `provider.trust.needs_terminal`,
-   nothing written.
-5. Change one byte of the trusted manifest, then run `doctor` and a tool that launches the provider.
-   Expected: both refuse it with `provider.trust_stale`, start nothing, and give the fix
-   `benchhand provider trust <location>`. Running that command again replaces the pin.
+   "$SCRATCH/project"`. Expected: the location shows with its reason, and the fix names the user's
+   `providers.manifests`.
+2. Put a `{ path, sha256 }` entry in the user's file. Run `doctor`. Expected: the provider is read from its
+   path, `settings.provider_pin_ignored` appears once, and a later change to the manifest's bytes doesn't
+   refuse it.
 
 ## Clean up
 

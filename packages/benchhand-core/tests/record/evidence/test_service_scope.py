@@ -31,7 +31,7 @@ from benchhand_contracts.models.record.common_schema import EvidenceLevel, Servi
 from benchhand_contracts.models.record.service_scope_schema import (
     BenchhandServiceClassTableServiceScopeYamlProvisional as ServiceScopeTable,
 )
-from benchhand_core.record import contracts, store
+from benchhand_core.record import contracts, formats
 from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
@@ -109,7 +109,7 @@ def with_class(record: RecordView, value: str) -> RecordView:
 
 def finding_codes(root: Path) -> set[str]:
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     return {finding.code for finding in assess(record, built, TODAY).findings}
 
 
@@ -437,10 +437,10 @@ def aliased_table() -> bytes:
 def test_the_table_is_read_under_the_record_yaml_bounds(
     monkeypatch: pytest.MonkeyPatch, depth: int, aliases: int, accepted: bool
 ) -> None:
-    """The table is read under the record reader's depth and alias bounds, the ones a project tunes, not a bound of
-    its own: a valid table nested or aliased past them is refused with the fixed finding."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_DEPTH", replace(store.MAX_DOCUMENT_DEPTH, value=depth))
-    monkeypatch.setattr(store, "YAML_ALIASES", replace(store.YAML_ALIASES, value=aliases))
+    """The table is read under the record reader's fixed depth and alias bounds, not a bound of its own: a valid
+    table nested or aliased past them is refused with the fixed finding."""
+    monkeypatch.setattr(formats, "MAX_YAML_DEPTH", depth)
+    monkeypatch.setattr(formats, "MAX_YAML_ALIASES", aliases)
     table = scope.read_table(aliased_table())
     assert (table.table is not None) is accepted
     refused = [] if accepted else [(scope.TABLE_REFUSED, scope.REFUSAL)]

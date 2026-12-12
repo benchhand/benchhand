@@ -4,7 +4,8 @@
 
 """existing.interface_missing (spec 006 FR-009), ported from prototype #333 (merge 2ef059f8): existing equipment
 is what the product mounts onto, so an interface joins each existing part to a product part. The half that
-refuses an operation installing existing equipment (`existing.installed`, FR-008) is bead bhn-jv5p's."""
+refuses an operation installing existing equipment (`existing.installed`, FR-008) is ported too, from the same
+merge, narrowed to the plan: a place or a disassemble may move existing equipment."""
 
 from __future__ import annotations
 
@@ -55,13 +56,13 @@ def interface(ident: str, from_: str, to: str) -> dict[str, Any]:
 
 
 def add_part(root: Path, pn: str) -> None:
-    folder = root / "hw/parts" / pn
+    folder = root / "design/parts" / pn
     folder.mkdir()
     (folder / "part.yaml").write_text(yaml.safe_dump(part_document(pn, "existing")), encoding="utf-8")
 
 
 def edit(root: Path, name: str, change: Any) -> None:
-    file = root / "hw" / name
+    file = root / "design" / name
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(document)
     file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
@@ -104,7 +105,7 @@ def test_interface_missing_existing_equipment_with_no_interface_is_one_finding_n
     subtest (2ef059f8); the finding's path, subject and fixed message are this repo's (FR-009)."""
     findings = [item for item in validate(with_mount(lamp_arm)) if item.code == CODE]
     assert [(item.severity, item.path, item.subject) for item in findings] == [
-        (Severity.error, f"hw/parts/{MOUNT}/part.yaml", MOUNT)
+        (Severity.error, f"design/parts/{MOUNT}/part.yaml", MOUNT)
     ]
     assert findings[0].message == rule.EXISTING_MESSAGE
     assert MOUNT not in findings[0].message
@@ -124,8 +125,52 @@ def test_interface_missing_existing_equipment_joined_only_to_other_equipment_is_
 
 def test_interface_missing_existing_equipment_named_by_its_occurrence(lamp_arm: Path) -> None:
     """Ported from #333's test_existing_equipment_named_by_its_occurrence, its `placed` half (2ef059f8): an
-    `@occurrence` end counts as its occurrence's part number. (Its `installed` half is bead bhn-jv5p's.)"""
+    `@occurrence` end counts as its occurrence's part number. Its `installed` half is the test after the next."""
     assert codes(with_mount(lamp_arm, (PRODUCT, "@mount"), occurrence=True)) == []
+
+
+def press(part: str, into: str) -> Any:
+    """#333's `mount` step: a press fit of `part` into `into` across the mount interface IF-900, appended."""
+    step = {
+        "id": "mount",
+        "kind": "press_fit",
+        "part": part,
+        "into": into,
+        "interface": "IF-900",
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "seated", "features": ["bearing_face", "seat_floor"]},
+    }
+    return lambda document: document["operations"].append(step)
+
+
+@pytest.mark.parametrize(
+    ("part", "into", "expected"),
+    [
+        pytest.param(PRODUCT, MOUNT, [], id="receives a part"),
+        pytest.param(MOUNT, PRODUCT, ["existing.installed"], id="installed"),
+    ],
+)
+def test_existing_installed_equipment_receives_a_part_but_is_never_installed(
+    lamp_arm: Path, part: str, into: str, expected: list[str]
+) -> None:
+    """Ported from #333's test_existing_equipment_receives_a_part_but_is_never_installed (2ef059f8): existing
+    equipment may be a step's receiver, and a press fit of it is `existing.installed` (FR-008, narrowed: a place or
+    a disassemble may move it)."""
+    with_mount(lamp_arm, (PRODUCT, MOUNT))
+    edit(lamp_arm, "assembly.yaml", press(part, into))
+    assert codes(lamp_arm) == expected
+
+
+def test_existing_installed_equipment_named_by_its_occurrence(lamp_arm: Path) -> None:
+    """Ported from #333's test_existing_equipment_named_by_its_occurrence, its `installed` half (2ef059f8): a press
+    fit of the `@mount` occurrence is `existing.installed`, at its step, naming no record value."""
+    with_mount(lamp_arm, (PRODUCT, "@mount"), occurrence=True)
+    edit(lamp_arm, "assembly.yaml", press("@mount", PRODUCT))
+    assert codes(lamp_arm) == ["existing.installed"]
+    [found] = [item for item in validate(lamp_arm) if item.code == "existing.installed"]
+    assert (found.severity, found.path, found.subject) == (Severity.error, documents.ASSEMBLY.path, "mount")
+    assert "mount" not in found.message
+    assert MOUNT not in found.message
 
 
 def test_interface_missing_an_occurrence_end_of_existing_equipment_alone_does_not_make_the_interface(
@@ -212,7 +257,12 @@ EXISTING = Part.model_validate(part_document(MOUNT, "existing"))
 
 def too_large() -> Inventory:
     refusal = Finding.model_validate(
-        {"code": "assembly.too_large", "severity": "error", "path": "hw/assembly.yaml", "message": "too big"}
+        {
+            "code": "assembly.too_large",
+            "severity": "error",
+            "path": "design/assembly.yaml",
+            "message": "too big",
+        }
     )
     return Inventory(occurrences={}, part_numbers=frozenset(), refused=True, size_refusal=refusal)
 

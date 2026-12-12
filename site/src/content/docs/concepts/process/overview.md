@@ -11,19 +11,19 @@ The stages, the gates and the transitions between them are data in `flow.yaml`, 
 
 ## The stages
 
-The stage a project is at is `flow.stage` in [`hw/product.yaml`](/reference/contracts/record/product/).
+The stage a project is at is `flow.stage` in [`design/product.yaml`](/reference/contracts/record/product/).
 The stages come in this order:
 
 | Stage | What happens | Gate at the end |
 |---|---|---|
 | `ground` | The agent asks you about the product and its use, and records your answers. | none |
 | `intent` | The agent records what the product is for, and how you settled each project-start question. | INTENT |
-| `specify` | The agent writes the requirements, preferences, assumptions and open questions in `hw/requirements.yaml`. | none |
+| `specify` | The agent writes the requirements, preferences, assumptions and open questions in `design/requirements.yaml`. | none |
 | `concept` | The agent builds concept variants as scenes for you to compare. | VARIANT |
 | `layout` | A layout skeleton, drafted from the chosen concept, fixes the envelope and the interfaces. | LAYOUT freeze |
 | `parts` | The agent models each part in `model.py` and builds the design as a version. | PARTS |
 | `detail` | The parts get their fits, drawings and assembly steps. | DETAIL |
-| `bom` | The bill of materials is written to `hw/bom.csv`. | none |
+| `bom` | The bill of materials is written to `design/bom.csv`. | none |
 | `analysis` | The analysis cases run, such as a static FEA. | ANALYSIS |
 | `critique` | The mechanical and manufacturing reviewers review the analysed version. | none |
 | `reconcile` | The last stage of work before the freeze. | none |
@@ -32,7 +32,7 @@ The stages come in this order:
 
 In `ground`, `intent` and `specify` the agent mostly asks you questions.
 From `layout` on, the agent builds versions of the design, and checks run against each version.
-At the end, the record holds a frozen version, its evidence and a release under `hw/releases/<REV>/`.
+At the end, the record holds a frozen version, its evidence and a release under `releases/<REV>/`.
 
 The gates and what each one asks are on [Gates](/concepts/process/gates/).
 
@@ -56,12 +56,12 @@ A subagent, such as a part designer or a reviewer, calls `flow.guide` with its o
 Each transition in `flow.yaml` is an edge, and an edge can pass through a gate.
 Every condition on an edge or a gate is a CEL expression, and the server checks all of them when it loads `flow.yaml`, so a typo fails at start and not halfway through a project.
 
-The flow engine moves `flow.stage` and writes the gate decisions under `hw/decisions/`.
+The flow engine moves `flow.stage` and writes the gate decisions under `design/decisions/`.
 A call that is out of order, such as one that would skip a gate, is refused.
 The result says why, and its `next_actions` names what has to come first.
 
 The process guides the agent; it doesn't police it.
-The server doesn't sign decisions or stop direct edits to `hw/`.
+The server doesn't sign decisions or stop direct edits to `design/`.
 It catches honest mistakes, such as a skipped step, an approval nobody asked you for, or a check on a stale version.
 Validation reports a direct edit to the record as a finding.
 

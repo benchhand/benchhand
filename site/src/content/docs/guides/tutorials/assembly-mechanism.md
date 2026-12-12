@@ -19,7 +19,7 @@ An assembly adds parts of three kinds, joints, assembly steps, joint evidence an
 | Heat-set inserts and screws | bought | `product` |
 | The customer's enclosure | existing | `context` |
 
-At the end, the record holds the assembly in [`hw/assembly.yaml`](/reference/contracts/record/assembly/): the occurrences of each part, the hinge joint, and the numbered steps that put it together.
+At the end, the record holds the assembly in [`design/assembly.yaml`](/reference/contracts/record/assembly/): the occurrences of each part, the hinge joint, and the numbered steps that put it together.
 
 ## Record what already exists
 
@@ -57,7 +57,7 @@ The release refuses a product export that holds a `context` or `tooling` part.
 
 ## Describe the interfaces and the joint
 
-In LAYOUT, the agent records each interface between parts in [`hw/interfaces.yaml`](/reference/contracts/record/interfaces/): where the base meets the enclosure, the pin's fit in the base, and the inserts' holes.
+In LAYOUT, the agent records each interface between parts in [`design/interfaces.yaml`](/reference/contracts/record/interfaces/): where the base meets the enclosure, the pin's fit in the base, and the inserts' holes.
 An interface carries the limits of its fit, insert or ring.
 For a heat-set insert, that is the hole diameter, its deviation and the minimum depth.
 

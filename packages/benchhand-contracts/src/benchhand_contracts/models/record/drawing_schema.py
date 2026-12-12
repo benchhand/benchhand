@@ -638,7 +638,7 @@ class Specification(ContractModel):
     revision: Annotated[str, Field(min_length=1)]
     artifact: Annotated[str, Field(pattern="^[^/\\n\\r\\u2028\\u2029][^\\n\\r\\u2028\\u2029]*$")]
     """
-    frozen copy of the specification, relative to hw/
+    frozen copy of the specification, relative to design/
     """
     url: Annotated[
         str | None,
@@ -667,7 +667,7 @@ class Specification1(ContractModel):
         None
     )
     """
-    frozen copy of the specification, relative to hw/
+    frozen copy of the specification, relative to design/
     """
     url: Annotated[
         str,
@@ -835,7 +835,7 @@ class AxialRetainer(ContractModel):
     parts: Annotated[list[common_schema.Pn | common_schema.OccurrenceRef] | None, Field(min_length=1)] = None
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 

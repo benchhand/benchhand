@@ -10,10 +10,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/assembly/")
 namespace Records.Assembly;
 
-/** The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
-@summary("benchhand assembly record (hw/assembly.yaml)")
+/** The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
+@summary("benchhand assembly record (design/assembly.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.4.0")
 model Assembly {
   /** Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded */
   @oneOf
@@ -185,6 +185,9 @@ model torque_path {
     clamp,
     pin,
     adhesive,
+    weld,
+    braze,
+    solder,
   };
 
   @minItems(1)
@@ -538,6 +541,7 @@ model assembly_operation {
     /** The direction the tool approaches along, in the receiving part's model frame */
     approach?: Common.vector;
 
+    @extension("x-dimension", "length")
     reach?: Common.quantity_fact;
 
     /** The tool's envelope geometry file, authored in the operated part's model frame at the engaged pose. Only the operated part's composed placement moves it into the assembly frame */
@@ -547,8 +551,12 @@ model assembly_operation {
     envelope_part?: Common.pn;
   }[];
 
+  @extension("x-dimension", "length")
   engagement?: Common.quantity_fact;
+
+  @extension("x-dimension", "torque")
   torque?: Common.quantity_fact;
+
   retention?: Common.text_fact;
   service_access?: Common.text_fact;
 
@@ -570,6 +578,7 @@ model assembly_operation {
     )
     criterion: unknown;
 
+    @extension("x-dimension", "length")
     distance: Common.quantity_fact;
   };
 
@@ -592,6 +601,7 @@ model assembly_operation {
   instructions?: Common.nonblank_text[];
 
   /** hold: how long the part stays in its fixture, a time */
+  @extension("x-dimension", "time")
   duration?: Common.quantity_fact;
 
   /** hold or bench: what holds the part */
@@ -602,7 +612,10 @@ model assembly_operation {
 
   /** hold: the cure time and temperature of the adhesive or potting. Each counts only as a known fact with a datasheet source, and the hold lasts at least the cure time */
   cure?: {
+    @extension("x-dimension", "time")
     time: Common.quantity_fact;
+
+    @extension("x-dimension", "temperature")
     temperature?: Common.quantity_fact;
   };
 }

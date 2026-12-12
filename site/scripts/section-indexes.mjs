@@ -13,7 +13,7 @@ import { repoRoot, repoUrl } from "../site-url.mjs";
 const CONTRACT_PAGES = "docs/contract/generated";
 
 // Markdown table cells can't hold a pipe or a line break. A schema title's `<` is escaped, so a placeholder
-// such as the `<PN>` of `hw/parts/<PN>/part.yaml` is not read as an HTML tag (tools/gen markdown_prose).
+// such as the `<PN>` of `design/parts/<PN>/part.yaml` is not read as an HTML tag (tools/gen markdown_prose).
 const cell = (text) =>
   text
     .replace(/\|/g, "\\|")
@@ -23,7 +23,7 @@ const cell = (text) =>
 
 // The areas of the contracts, in reading order. A schema directory missing here fails the sync.
 const AREAS = [
-  { dir: "record", title: "Record documents", intro: "The files of a project's `hw/` record, and the definitions they share." },
+  { dir: "record", title: "Record documents", intro: "The files of a project's `design/` record, and the definitions they share." },
   { dir: "envelope", title: "Tool result envelope", intro: "The result that every benchhand MCP tool call returns." },
   { dir: "tool", title: "Tool", intro: "What each benchhand tool declares about itself, and the registry of built tools generated from those declarations." },
   { dir: "flow", title: "Flow", intro: "The flow definition, `flow.yaml`, and the rule-list files it references. Every condition in them is a CEL expression." },
@@ -34,6 +34,8 @@ const AREAS = [
   { dir: "config", title: "Config", intro: "The configuration file, `benchhand.toml`: the user's and the project's, and the settings tables other areas define." },
   { dir: "env", title: "Environment", intro: "The arguments and results of `benchhand doctor` and `benchhand setup`: the machine's prerequisites, and the plan that installs what is missing." },
   { dir: "rules", title: "Rules", intro: "The arguments and result of `benchhand rules compile`, which compiles rule lists into their bundles." },
+  { dir: "selection", title: "Selection", intro: "The arguments and payload of `selection.assess`, the read-only assessment of a project's manufacturing selection." },
+  { dir: "recheck", title: "Recheck", intro: "The arguments and payloads of `recheck.stamp` and `recheck.verify`: the stamp that binds a gate decision to its evidence, and the verdict that checks it against the tree." },
   { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts` and `version.seal`: a sealed version's parts, and the seal that writes it." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];

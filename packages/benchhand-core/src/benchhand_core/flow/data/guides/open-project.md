@@ -1,0 +1,26 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Open a project
+
+Goal: Bind this session to a project folder, or find that the folder holds no project, before any stage work starts.
+
+No project is open in this session, so no stage guide applies yet.
+
+## Steps
+
+1. Call `project.open` with no arguments. It reports the project this session is bound to. The server looks in the folder the host started in, and in the folders a client root names.
+2. If the answer names a project, call `flow.guide` again. It now gives the guide of the project's stage.
+3. If no project is bound, ask the user for the absolute path of the project's folder: the folder that holds the project, or the folder for a new one. Call `project.open` again with that path.
+4. A folder with no project record is refused. Follow the create action when that refusal offers one. Only when it offers none, tell the user that creating a project is not available yet.
+5. If the answer says the project is read-only, tell the user. Do not try to write to it.
+
+A session works on one project. To work on another project, ask the user to start a new session in its folder.
+
+## Tools
+
+- `project.open`
+- `flow.guide`

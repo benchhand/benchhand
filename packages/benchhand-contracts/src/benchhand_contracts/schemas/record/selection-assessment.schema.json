@@ -1,0 +1,414 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json",
+  "title": "benchhand selection assessment (selection.assess payload), provisional",
+  "description": "Provisional: the payload of selection.assess, computed from the record and never stored (spec 013, FR-007, FR-008, FR-050). One decision per part, each candidate's result per hard constraint and requirement, the use-case facts still missing with their questions, the recommendation and the findings. input_sha256 is the digest of the record values the assessment read; report_sha256 is the digest of this payload with report_sha256 left out, which a confirmation takes as the reviewed digest. Decisions are sorted by part, candidates by id and evaluations by subject id: a tool rule, not a schema rule",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "input_sha256",
+    "report_sha256",
+    "recorded",
+    "use_case",
+    "decisions",
+    "findings"
+  ],
+  "properties": {
+    "input_sha256": {
+      "description": "The selection input digest of the record values the assessment read (its DIGEST_SCOPE)",
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "report_sha256": {
+      "description": "The digest of this payload with report_sha256 left out, attached after hashing",
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "recorded": {
+      "$ref": "#/$defs/recorded_selection"
+    },
+    "use_case": {
+      "$ref": "#/$defs/use_case_readiness"
+    },
+    "decisions": {
+      "description": "One decision per part",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/selection_decision"
+      }
+    },
+    "findings": {
+      "description": "In spec 008's order",
+      "type": "array",
+      "items": {
+        "$ref": "../common/finding.schema.json"
+      }
+    }
+  },
+  "examples": [
+    {
+      "input_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "report_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "recorded": {
+        "status": "assessed",
+        "input_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "current": true
+      },
+      "use_case": {
+        "ready": false,
+        "missing": [
+          {
+            "fact": "environment.temperature",
+            "question": "Q-001",
+            "material_to_choice": true,
+            "safety_relevant": false
+          }
+        ],
+        "open_questions": [
+          "Q-001"
+        ]
+      },
+      "decisions": [
+        {
+          "part": "TST-0001",
+          "candidates": [
+            {
+              "id": "printed",
+              "route": [
+                "fdm"
+              ],
+              "material": "tst_polymer_printed",
+              "evaluations": [
+                {
+                  "subject": {
+                    "kind": "constraint",
+                    "id": "see_through"
+                  },
+                  "outcome": "not_applicable"
+                },
+                {
+                  "subject": {
+                    "kind": "requirement",
+                    "id": "REQ-001"
+                  },
+                  "outcome": "unknown",
+                  "reason": "no creep data at the operating temperature"
+                }
+              ],
+              "status": "conditional"
+            }
+          ],
+          "recommendation": {
+            "primary": "printed",
+            "conditional": true,
+            "reason": "the operating temperature is not known",
+            "families_not_considered": []
+          }
+        }
+      ],
+      "findings": []
+    }
+  ],
+  "$defs": {
+    "recorded_selection": {
+      "description": "The assessment recorded in design/manufacturing/selection.yaml, and whether its digest equals input_sha256",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "current"
+      ],
+      "properties": {
+        "status": {
+          "description": "absent: the record holds no selection.yaml",
+          "enum": [
+            "absent",
+            "not_assessed",
+            "assessed",
+            "confirmed"
+          ]
+        },
+        "input_sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "decision": {
+          "$ref": "common.schema.json#/$defs/decision"
+        },
+        "current": {
+          "description": "true when the recorded digest equals input_sha256",
+          "type": "boolean"
+        }
+      }
+    },
+    "use_case_readiness": {
+      "description": "Whether the use case supports a final choice",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ready",
+        "missing",
+        "open_questions"
+      ],
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/missing_fact"
+          }
+        },
+        "open_questions": {
+          "description": "The open questions material to the choice or to safety",
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/question_id"
+          }
+        }
+      }
+    },
+    "missing_fact": {
+      "description": "A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fact",
+        "material_to_choice",
+        "safety_relevant"
+      ],
+      "properties": {
+        "fact": {
+          "description": "The use-case fact path, such as environment.temperature",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "question": {
+          "$ref": "common.schema.json#/$defs/question_id"
+        },
+        "material_to_choice": {
+          "description": "true when the fact could change the material or process choice",
+          "type": "boolean"
+        },
+        "safety_relevant": {
+          "description": "true when the fact could change safety",
+          "type": "boolean"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "question"
+          ]
+        },
+        {
+          "properties": {
+            "material_to_choice": {
+              "const": false
+            },
+            "safety_relevant": {
+              "const": false
+            }
+          }
+        }
+      ]
+    },
+    "selection_decision": {
+      "description": "The candidates for one part and the recommendation among them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "candidates",
+        "recommendation"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/selection_candidate"
+          }
+        },
+        "recommendation": {
+          "$ref": "#/$defs/selection_recommendation"
+        }
+      }
+    },
+    "selection_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "route",
+        "material",
+        "evaluations",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "route": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/route_kind"
+          }
+        },
+        "material": {
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/$defs/profile_id"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/fact_open"
+            }
+          ]
+        },
+        "evaluations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/selection_evaluation"
+          }
+        },
+        "status": {
+          "description": "eliminated by a mandatory fail; conditional while a mandatory result is unknown",
+          "enum": [
+            "final",
+            "conditional",
+            "eliminated"
+          ]
+        }
+      }
+    },
+    "selection_evaluation": {
+      "description": "One candidate's result for one hard constraint or requirement. An unknown result carries its reason",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "outcome"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/evaluation_subject"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "fail",
+            "unknown",
+            "not_applicable"
+          ]
+        },
+        "reason": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "criterion": {
+          "$ref": "common.schema.json#/$defs/criterion"
+        },
+        "value": {
+          "x-dimension": "any",
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/$defs/quantity"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/text"
+            }
+          ]
+        },
+        "uncertainty": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "source": {
+          "$ref": "common.schema.json#/$defs/source"
+        }
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "unknown"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    "evaluation_subject": {
+      "description": "What an evaluation judges: a requirement, by its REQ id, or a hard constraint",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "requirement",
+            "constraint"
+          ]
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "requirement"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/requirement_id"
+          }
+        }
+      }
+    },
+    "selection_recommendation": {
+      "description": "Conditional while the use case is incomplete. When no candidate is feasible, it names the route families not yet considered",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conditional",
+        "reason",
+        "families_not_considered"
+      ],
+      "properties": {
+        "primary": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        },
+        "conditional": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "families_not_considered": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/route_family"
+          }
+        }
+      }
+    },
+    "route_family": {
+      "enum": [
+        "additive",
+        "hybrid",
+        "machined",
+        "purchased",
+        "sheet"
+      ]
+    }
+  }
+}

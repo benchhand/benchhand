@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""record/decision.schema.json 1.1.0: a gate decision's commitment scope and its owner approval (spec 001, FR-069),
-a design decision's scoped acceptance (FR-071) and its confirmation of migrated decisions."""
+"""record/decision.schema.json: a gate decision's commitment scope and its owner approval (spec 001, FR-069), a
+design decision's scoped acceptance (FR-071) and its confirmation of migrated decisions, and the 2.1.0 fields of
+spec 012 (bead bhn-3go9c)."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd as DecisionFront,
+    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
 
@@ -152,12 +153,11 @@ def test_a_provisional_decision_approved_by_a_person_is_refused(channel: str) ->
     assert "/approval/channel" in _pointers(_provisional(approval=approval))
 
 
-@pytest.mark.parametrize("approval", [None, {"channel": "auto"}, OWNER_APPROVAL])
-def test_a_void_decision_carries_no_approval(approval: dict[str, str] | None) -> None:
-    front = _gate(status="void")
-    assert violations(DECISION_ID, front) == []
-    if approval is not None:
-        assert violations(DECISION_ID, front | {"approval": approval}) != []
+def test_a_void_the_user_names_keeps_their_approval_and_the_engine_s_void_carries_none() -> None:
+    # spec 012, FR-047: a loosening. That a void's approval isn't channel auto is validation's rule, not the schema's.
+    assert violations(DECISION_ID, _gate(status="void")) == []
+    assert violations(DECISION_ID, _gate(status="void", approval=OWNER_APPROVAL)) == []
+    assert violations(DECISION_ID, _gate(status="void", approval={"channel": "chat", "by": "the user"})) != []
 
 
 def test_a_commitment_whose_approval_names_no_approver_is_refused() -> None:
@@ -211,9 +211,8 @@ def test_an_acceptance_with_a_malformed_part_is_refused(field: str, value: str) 
     assert f"/accepts/{field}" in _pointers(_design(accepts=_accepts(**{field: value})))
 
 
-def test_a_gate_decision_cannot_accept_or_confirm() -> None:
+def test_a_gate_decision_cannot_accept() -> None:
     assert violations(DECISION_ID, _gate(accepts=_accepts())) != []
-    assert violations(DECISION_ID, _gate(confirms=["DR-002"])) != []
 
 
 def test_a_decision_confirming_migrated_decisions_is_valid() -> None:
@@ -239,6 +238,9 @@ def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quo
         _commitment(approval={"channel": "chat", "quote": "Yes."}),
         _commitment(approval=OWNER_APPROVAL | {"quote": ""}),
         _gate(status="void", approval={"channel": "auto"}),
+        _gate(status="void", approval=OWNER_APPROVAL),
+        _gate(scope={"items": []}),
+        _gate(scope={"items": [{"kind": "drawing", "id": "D-1", "fingerprint": BASIS}]}),
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(DECISION_VALIDATOR.as_uri())});\n"
@@ -247,4 +249,86 @@ def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quo
     run = subprocess.run(
         ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
     )
-    assert json.loads(run.stdout) == [True, False, False, True, True, True, False, False, False, False, False]
+    expected = [True, False, False, True, True, True, False, False, False, False, True, True, True, False]
+    assert json.loads(run.stdout) == expected
+
+
+# The fields record/decision 2.1.0 adds (spec 012, bead bhn-3go9c), each with one valid and one invalid value.
+ITEM = {"kind": "interface", "id": "IF-001", "fingerprint": BASIS}
+GATE_FIELDS = [
+    ("transition", {"from": "layout", "to": "parts"}, {"from": "layout"}),
+    ("scope", {"items": [ITEM | {"reapproves": "DR-013"}]}, {"items": [ITEM | {"kind": "drawing"}]}),
+    ("scope", {"items": []}, {}),
+    ("evidence_sha256", BASIS, "not-a-digest"),
+    ("confirms", ["DR-002"], []),
+    ("relaxation", "DR-009", "a policy file"),
+    ("accepts_intervals", "DR-019", ["DR-019"]),
+    (
+        "removes",
+        [{"kind": "part", "id": "LMP-0007"}],
+        [{"kind": "part", "id": "LMP-0007", "fingerprint": BASIS}],
+    ),
+]
+DESIGN_FIELDS = [
+    ("chosen_options", ["Screw clamp", "Spring clamp"], []),
+    ("chosen_options", ["Screw clamp"], ["Screw clamp", "Screw clamp"]),
+    ("chosen_options", ["Screw clamp"], [" "]),
+    (
+        "carry_forward",
+        {"version": "v4", "evidence": ["EV-002"]},
+        {"version": "v4", "evidence": ["EV-002", "EV-002"]},
+    ),
+    ("carry_forward", {"version": "v4", "evidence": ["EV-002"]}, {"version": "v4", "evidence": []}),
+    ("policy", {"before": BASIS, "after": BASIS[::-1]}, {"before": BASIS}),
+]
+
+
+@pytest.mark.parametrize(("field", "valid", "invalid"), GATE_FIELDS, ids=[f[0] for f in GATE_FIELDS])
+def test_each_spec_012_gate_decision_field_has_its_shape(field: str, valid: object, invalid: object) -> None:
+    assert violations(DECISION_ID, _gate(**{field: valid})) == []
+    assert violations(DECISION_ID, _gate(**{field: invalid})) != []
+
+
+@pytest.mark.parametrize(("field", "valid", "invalid"), DESIGN_FIELDS, ids=[f[0] for f in DESIGN_FIELDS])
+def test_each_spec_012_design_decision_field_has_its_shape(
+    field: str, valid: object, invalid: object
+) -> None:
+    assert violations(DECISION_ID, _design(**{field: valid})) == []
+    assert violations(DECISION_ID, _design(**{field: invalid})) != []
+
+
+def test_the_gate_decision_fields_stay_off_a_design_decision_and_the_design_fields_off_a_gate_decision() -> (
+    None
+):
+    assert violations(DECISION_ID, _design(scope={"items": []})) != []
+    assert violations(DECISION_ID, _gate(chosen_options=["Screw clamp"])) != []
+
+
+def test_a_gate_decision_in_the_2_0_0_shape_still_validates() -> None:
+    # Every new field is optional, so a decision written before 2.1.0 keeps validating (FR-015, FR-063).
+    assert violations(DECISION_ID, _gate(approval=OWNER_APPROVAL)) == []
+
+
+def test_the_gate_decision_scope_and_transition_refer_to_flow_flow() -> None:
+    schema = json.loads(
+        Path(__file__)
+        .resolve()
+        .parents[1]
+        .joinpath("packages/benchhand-contracts/src/benchhand_contracts/schemas/record/decision.schema.json")
+        .read_text()
+    )
+    properties = schema["$defs"]["gate_decision"]["properties"]
+    assert properties["scope"]["$ref"] == "../flow/flow.schema.json#/$defs/ApprovalScope"
+    assert properties["transition"]["$ref"] == "../flow/flow.schema.json#/$defs/GateTransition"
+
+
+def test_the_generated_models_read_the_new_fields() -> None:
+    gate = DecisionFront.model_validate(
+        _gate(scope={"items": [ITEM]}, removes=[{"kind": "part", "id": "P"}])
+    ).root
+    assert isinstance(gate, GateDecision) and gate.scope is not None and gate.removes is not None
+    design = DecisionFront.model_validate(
+        _design(chosen_options=["Screw clamp"], carry_forward={"version": "v4", "evidence": ["EV-002"]})
+    ).root
+    assert isinstance(design, DesignDecision) and design.carry_forward is not None
+    assert design.carry_forward.evidence == ["EV-002"]

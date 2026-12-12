@@ -38,7 +38,7 @@ def markdown_prose(text: str) -> str:
     """A schema's title or description as Markdown text that shows every ``<`` it holds.
 
     Outside code spans, a ``<`` that could open an HTML tag is backslash-escaped: Markdown would read the
-    ``<PN>`` of ``hw/parts/<PN>/part.yaml`` as a tag and print ``hw/parts//part.yaml``.
+    ``<PN>`` of ``design/parts/<PN>/part.yaml`` as a tag and print ``design/parts//part.yaml``.
     """
     parts = _CODE_SPAN.split(text)
     return "".join(part if index % 2 else _TAG_OPENER.sub(r"\\<", part) for index, part in enumerate(parts))

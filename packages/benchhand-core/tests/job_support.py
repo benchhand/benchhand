@@ -2,20 +2,39 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Helpers for the job service tests: real processes that ignore SIGTERM, and contract examples."""
+"""Helpers for the job service tests: real processes that ignore SIGTERM, starts, and journal rows."""
 
 from __future__ import annotations
 
-import copy
 import json
+import signal
+import socket
+import sqlite3
 import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
+from benchhand_core.jobs import JobSpec, JobStart
+from benchhand_core.jobs.finalise import FinishedJob
+from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
+
+
+class EmptyResult:
+    """A finaliser for tests of the service itself, which don't run a chain and don't read a result: every job's
+    result is `{}`. The tests that read a result start their jobs through the chain (tests/api)."""
+
+    def finalise(self, finished: FinishedJob) -> bytes:
+        return b"{}"
+
+
+EMPTY_RESULT = EmptyResult()
 CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 
 # A job gets this long to start on a loaded host. A test that waits longer gives up.
@@ -51,11 +70,41 @@ LINGERER = textwrap.dedent("""
     time.sleep(600)
 """)
 
-# A command that leaves a grandchild behind and ends at once.
+# A command that leaves a grandchild behind and ends at once. It writes the pid the way the other
+# scripts do (a temp file, then os.replace), so a reader sees the file whole or not at all. The optional
+# second argument is a handshake prefix: once the output file is open the command creates "<prefix>.opened"
+# (atomically), then waits for "<prefix>.go" before filling it. The test decides how long the file stays
+# open and empty, with no sleeps.
 LEAVER = textwrap.dedent("""
-    import subprocess, sys
+    import os, subprocess, sys, time
     grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    open(sys.argv[1], "w").write(str(grandchild.pid))
+    with open(sys.argv[1] + ".tmp", "w") as out:
+        if len(sys.argv) > 2:
+            open(sys.argv[2] + ".opened.tmp", "w").close()
+            os.replace(sys.argv[2] + ".opened.tmp", sys.argv[2] + ".opened")
+            deadline = time.monotonic() + 120
+            while not os.path.exists(sys.argv[2] + ".go"):
+                if time.monotonic() > deadline:
+                    sys.exit("the test never said go")
+                time.sleep(0.01)
+        out.write(str(grandchild.pid))
+    os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+""")
+
+
+# A job service in a child process. It starts each job of the JSON list in argv[2], one [tool, arguments, kind,
+# argv] each, prints each job id on a line of its own, then sleeps until it is killed.
+SERVICE_CHILD = textwrap.dedent("""
+    import json, sys, time
+    from benchhand_core.jobs import JobService, JobSpec, JobStart
+    class Empty:
+        def finalise(self, finished):
+            return b"{}"
+    service = JobService(sys.argv[1])
+    for tool, arguments, kind, argv in json.loads(sys.argv[2]):
+        handle = service.start(JobStart(tool, arguments, JobSpec(kind, argv), finaliser=Empty()))
+        print(handle.job_id, flush=True)
+    time.sleep(600)
 """)
 
 
@@ -75,12 +124,101 @@ def wait_until(predicate: Callable[[], Any], timeout: float = 10.0) -> bool:
     return bool(predicate())
 
 
-def example_record(**overrides: Any) -> dict[str, Any]:
-    """The contract's first example (a running JobRecord) with `overrides`."""
-    record = copy.deepcopy(json.loads(CONTRACT.read_text())["examples"][0])
-    record.update(overrides)
-    return record
+def unkeyed(spec: JobSpec, tool: str = "jobs.start") -> JobStart:
+    """A start of `spec` by a call of `tool` with no arguments and no idempotency key."""
+    return JobStart(tool=tool, arguments={}, spec=spec, finaliser=EMPTY_RESULT)
+
+
+def rows(project: Path) -> dict[str, dict[str, Any]]:
+    """Every committed row of the project's `jobs` table, read straight from the file: job id to its entry."""
+    connection = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    try:
+        found = connection.execute("SELECT job_id, entry FROM jobs").fetchall()
+    finally:
+        connection.close()
+    return {job_id: json.loads(entry) for job_id, entry in found}
+
+
+def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
+    """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
+    otherwise, through the journal itself. With `status="queued"`, the row stays queued with no process, as a start
+    killed between its commit and its spawn leaves it. Returns the entry."""
+    ended = pids.ended_pid()
+    leader = {"pid": ended, "identity": "ended"}
+    fields = {
+        **json.loads(CONTRACT.read_text())["$defs"]["JobJournalEntry"]["examples"][0],
+        "jobId": job_id,
+        "idempotencyKey": None,
+        "arguments": {},
+        "status": "queued",
+        "resultPath": None,
+        "resultSha256": None,
+        "exitCode": None,
+        "finishedAt": None,
+        "host": socket.gethostname(),
+        "owner": leader,
+        "process": None,
+        "startedAt": None,
+        "logPath": str(project / ".benchhand" / "logs" / "jobs" / f"{job_id}.log"),
+    }
+    queued = JobJournalEntry.model_validate(fields | {k: v for k, v in overrides.items() if k != "process"})
+    journal = JobJournal(JobsStateDatabase(project))
+    try:
+        with journal.start() as transaction:
+            transaction.insert_queued(queued)
+        if overrides.get("status") == "queued":
+            return queued.model_dump(mode="json", by_alias=True)
+        running = queued.model_dump(by_alias=True) | {
+            "status": "running",
+            "process": overrides.get("process", leader),
+            "startedAt": queued.created_at,
+        }
+        journal.write(JobJournalEntry.model_validate(running))
+    finally:
+        journal.close()
+    return running
+
+
+def read_only_write(connection: sqlite3.Connection, columns: Any) -> None:
+    """A stand-in for the journal's `_write` that fails as a read-only database does, which turns it off."""
+    error = sqlite3.OperationalError("attempt to write a readonly database")
+    error.sqlite_errorcode = sqlite3.SQLITE_READONLY  # type: ignore[attr-defined]
+    raise error
 
 
 def python(code: str, *args: str) -> list[str]:
     return [sys.executable, "-c", code, *args]
+
+
+@dataclass
+class ServiceChild:
+    """A job service in a child process, with the ids of the jobs it started, for a test to kill outright."""
+
+    process: subprocess.Popen[str]
+    job_ids: list[str]
+
+    def kill(self) -> None:
+        """SIGKILL the service, so nothing of it can clean up, and reap it."""
+        self.process.send_signal(signal.SIGKILL)
+        self.process.wait(timeout=STARTUP_SECONDS)
+        assert self.process.stdout is not None
+        self.process.stdout.close()
+
+
+def service_child(
+    project: Path, starts: Sequence[tuple[str, dict[str, Any], str, list[str]]]
+) -> ServiceChild:
+    """Run a job service of `project` in a child process that starts each (tool, arguments, kind, argv) of `starts`
+    and keeps running. Returns once it reported every job id; the caller kills it."""
+    process = subprocess.Popen(
+        python(SERVICE_CHILD, str(project), json.dumps(starts)), stdout=subprocess.PIPE, text=True
+    )
+    assert process.stdout is not None
+    child = ServiceChild(process, [])
+    try:
+        child.job_ids = [process.stdout.readline().strip() for _ in starts]
+        assert all(child.job_ids), "the service child did not report every job it started"
+    except BaseException:
+        child.kill()
+        raise
+    return child

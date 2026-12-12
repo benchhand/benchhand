@@ -33,7 +33,7 @@
               },
               "artifacts": [
                 {
-                  "path": "hw/manufacturing/sources/test.csv",
+                  "path": "design/manufacturing/sources/test.csv",
                   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                 }
               ],
@@ -103,7 +103,7 @@
                 },
                 "artifacts": [
                   {
-                    "path": "hw/manufacturing/sources/test.csv",
+                    "path": "design/manufacturing/sources/test.csv",
                     "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                   }
                 ],

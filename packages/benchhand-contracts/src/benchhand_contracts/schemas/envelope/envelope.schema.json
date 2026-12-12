@@ -4,7 +4,7 @@
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -179,9 +179,9 @@
       "findings": [],
       "next_actions": [
         {
-          "tool": "flow.record_provisional",
+          "tool": "flow.transition",
           "arguments": {
-            "gate": "layout_freeze",
+            "to": "parts",
             "version": "v3"
           },
           "reason": "v3 passed every fast check",
@@ -190,7 +190,7 @@
       ],
       "artifacts": [
         {
-          "path": "/home/user/lamp/hw/checks/v3/static/result.json",
+          "path": "/home/user/lamp/.benchhand/sealed/checks/v3/static/result.json",
           "mediaType": "application/json",
           "role": "check-result",
           "bytes": 2048,
@@ -234,13 +234,15 @@
       "job": {
         "jobId": "3f9c1a7b02de",
         "kind": "collision/sweep",
+        "idempotencyKey": null,
+        "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
         "status": "running",
         "progress": {
           "fraction": 0.4,
           "message": "pair 12 of 30"
         },
         "resultPath": null,
-        "logPath": "/home/user/lamp/.benchhand/runs/3f9c1a7b02de.log",
+        "logPath": "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
         "exitCode": null,
         "error": null,
         "createdAt": "2026-11-25T05:08:13Z",
@@ -256,7 +258,7 @@
         {
           "code": "record.version_unsupported",
           "severity": "error",
-          "path": "hw/product.yaml",
+          "path": "design/product.yaml",
           "pointer": "/record_version",
           "message": "record_version 2 is not supported; this release reads record_version 3",
           "action": "Use the benchhand release that wrote this record; nothing was changed."

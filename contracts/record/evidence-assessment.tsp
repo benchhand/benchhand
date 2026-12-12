@@ -11,14 +11,14 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/evidence-assessment/")
 namespace Records.EvidenceAssessment;
 
-/** The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger hw/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived */
+/** The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived */
 @summary("benchhand evidence assessment of one built version")
 @id("https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.0.1")
 model EvidenceAssessment {
   version: Common.version;
 
-  /** sha256 of hw/versions/<V>/manifest.json */
+  /** sha256 of .benchhand/sealed/versions/<V>/manifest.json */
   manifest_sha256: Common.sha256;
 
   /** computed: producer outcomes whose inputs changed since the build are stale. not_computed: the built record could not be compared with the current one, so no producer pass, fail or not_applicable outcome counts, and a finding says why */
@@ -89,7 +89,7 @@ model critical_finding {
   consequence?: Common.text;
 }
 
-/** The acceptance inventory (hw/ path to sha256) and its digest: sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON */
+/** The acceptance inventory (project-relative path to sha256) and its digest: sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON */
 model acceptance_formed {
   status: "formed";
   evidence_sha256: Common.sha256;
@@ -141,7 +141,7 @@ model acceptance_refused {
       status: "formed",
       evidence_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       inventory: #{
-        `hw/verification.csv`: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        `design/verification.csv`: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
       },
     },
   }

@@ -24,6 +24,8 @@ dev = [
   "pytest-cov==7.1.0",
   "pytest-xdist==3.8.0",
   "pytest-split==0.11.0",
+  "hypothesis==6.173.2",
+  "hypothesis-jsonschema==0.23.2",
 ]
 
 [tool.ruff]
@@ -49,7 +51,7 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "tests"]
+testpaths = ["packages", "tests", "tools/eval/tests"]
 pythonpath = [
   "tools/gen",
   "tools/equiv",
@@ -59,9 +61,21 @@ pythonpath = [
   "tools/catalogue",
   "tools/specs",
   "tools/replay",
+  "tools/release",
+  "tools/chain_run",
+  "tools/jobs_smoke",
+  "tools/eval",
 ]
-addopts = "-q -m 'not wheel'"
-markers = ["wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`"]
+addopts = "-q -m 'not wheel and not eval and not agent'"
+markers = [
+  "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
+  "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
+  "rc2: the acceptance of release candidate 2 (docs/release/candidates.md); the release gate runs `pytest -m rc2`",
+  "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
+  "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
+  "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
+  "agent: an agent-driven eval task (spec 017); never in CI",
+]
 
 [tool.pyright]
 include = ["packages", "tests", "tools"]
@@ -72,8 +86,8 @@ exclude = [
   "tools/probe",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
-# tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs and tools/replay are
-# imported by their tests through pytest's pythonpath, not installed.
+# tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
+# tools/release, tools/chain_run, tools/jobs_smoke and tools/eval are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -83,6 +97,10 @@ extraPaths = [
   "tools/catalogue",
   "tools/specs",
   "tools/replay",
+  "tools/release",
+  "tools/chain_run",
+  "tools/jobs_smoke",
+  "tools/eval",
 ]
 
 [tool.vulture]
@@ -108,6 +126,7 @@ ignore_names = [
   "exc_type",           # the arguments of __exit__
   "exc",
   "tb",
+  "__getattr__",        # the module hook (PEP 562) that loads storage.setup on first use (storage/__init__.py)
   "missing_ok",         # a test's stand-in for Path.unlink keeps its signature
   "form_class",         # a pydantic field a test assigns
   "inferred",           # a field of docs/architecture/reference-map.yaml entries, which tools/map reads by name
@@ -137,6 +156,28 @@ ignore_names = [
   "JOB_HANDLE_MAX_BYTES",
   # Spec 002's manifest type check (contracts_gen/cel_scopes.py); CP-3 calls it on each manifest once bhn-5hf lands.
   "check_declared_types",
+  # Spec 002's compile bounds (benchhand_core/cel/limits.py, FR-048 and FR-049); the compile pipeline reads them once
+  # it is built, and ADR-0024 records their fixed values.
+  "MAX_EXPRESSION_DEPTH",
+  "COMPILE_TIMEOUT_SECONDS",
+  "MAX_OUTPUT_BYTES",
+  "MAX_ERROR_BYTES",
+  "MAX_AUTHORED_TEXT_BYTES",
+  # Spec 009's download and extraction bounds (benchhand_core/env/limits.py, FR-068); the managed download reads
+  # them once it is built, and ADR-0024 records their fixed values.
+  "DOWNLOAD_TIMEOUT_S",
+  "DOWNLOAD_MAX_BYTES",
+  "EXTRACT_MAX_BYTES",
+  "EXTRACT_MAX_ENTRIES",
+  # Spec 013's impact and recheck bounds (benchhand_core/record/impact/limits.py and benchhand_core/recheck/limits.py,
+  # FR-061); the impact payload and the recheck stamp and verify read them once they are built (B4, B6), and ADR-0024
+  # records their fixed values.
+  "IMPACT_MAX_ENTRIES",
+  "RECHECK_MAX_CHANGED_INPUTS",
+  "RECHECK_MAX_MANIFEST_ENTRIES",
+  "RECHECK_MAX_FILE_BYTES",
+  "RECHECK_MAX_READ_BYTES",
+  "RECHECK_DEADLINE_S",
 ]
 
 [tool.coverage.run]

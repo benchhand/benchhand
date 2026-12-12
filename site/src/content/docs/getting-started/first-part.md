@@ -12,13 +12,13 @@ The agent does the work through benchhand's tools, and you answer at the gates.
 ## Write the requirements
 
 In SPECIFY, the agent turns what you told it into requirements, and records each one with `record.add_requirement`.
-The record keeps requirements, preferences, assumptions and open questions apart in [`hw/requirements.yaml`](/reference/contracts/record/requirements/).
+The record keeps requirements, preferences, assumptions and open questions apart in [`design/requirements.yaml`](/reference/contracts/record/requirements/).
 A value you haven't given stays unknown until you give it.
 
 Every `record.*` write is checked against the record's contract, so a malformed entry is refused when the agent writes it.
 
 The INTENT gate, before SPECIFY, asked you to approve what the product is for.
-Each gate decision lands in `hw/decisions/` as a [decision record](/reference/contracts/record/decision/), with who approved, through which channel, and your words quoted.
+Each gate decision lands in `design/decisions/` as a [decision record](/reference/contracts/record/decision/), with who approved, through which channel, and your words quoted.
 
 ## Pick a concept
 
@@ -36,7 +36,7 @@ You accept or change each one at the LAYOUT freeze, so the skeleton is never fro
 ## Design the part
 
 In PARTS, the agent writes the part's `model.py` in CadQuery or build123d, and registers the part with `record.add_part`.
-The part's record is [`hw/parts/<PN>/part.yaml`](/reference/contracts/record/part/): its material, process and finish, whether it is made or bought, and its design intent.
+The part's record is [`design/parts/<PN>/part.yaml`](/reference/contracts/record/part/): its material, process and finish, whether it is made or bought, and its design intent.
 
 The agent writes geometry, and benchhand's tools do the routine work:
 
@@ -47,7 +47,7 @@ The agent writes geometry, and benchhand's tools do the routine work:
 
 ## Verify it
 
-`model.build` builds the part as a new version, under `hw/versions/<V>/`.
+`model.build` builds the part as a new version, under `.benchhand/sealed/versions/<V>/`.
 The PARTS gate then approves that version in three steps:
 
 1. **PROVISIONAL.** Every fast check on the version has to pass. The next stage can start.
@@ -55,10 +55,10 @@ The PARTS gate then approves that version in three steps:
 3. **The human gate.** The agent presents the gate packet with its renders and asks you. Your explicit approval records the gate APPROVED.
 
 Which checks run at each stage, and how the process checks are picked for a material and process, come from [rule lists](/concepts/policy/rule-lists/).
-Check results are sealed in bundles under `hw/checks/<V>/<S>/`, and a manufacturing check writes its [`result.json`](/reference/contracts/record/manufacturing-check-result/) there.
+Check results are sealed in bundles under `.benchhand/sealed/checks/<V>/<S>/`, and a manufacturing check writes its [`result.json`](/reference/contracts/record/manufacturing-check-result/) there.
 When no provider covers a check, its result is UNKNOWN, never a pass.
 
-The [evidence](/concepts/record/evidence/) of a version is assessed from three sources only: the record itself, the sealed check bundles of that version, and the accepted ledger in `hw/manufacturing/evidence.yaml`.
+The [evidence](/concepts/record/evidence/) of a version is assessed from three sources only: the record itself, the sealed check bundles of that version, and the accepted ledger in `design/manufacturing/evidence.yaml`.
 `unknown` and `planned` evidence and untested obligations never count as a pass, and `stale` evidence counts as nothing.
 
 ## Export STEP
@@ -68,6 +68,6 @@ No agent script is involved: the tool takes the version and returns the artifact
 `model.export` writes STL and 3MF from the same version.
 
 A release packages a frozen version.
-After the DESIGN freeze approves the configuration, the RELEASE gate releases it into `hw/releases/<REV>/`.
+After the DESIGN freeze approves the configuration, the RELEASE gate releases it into `releases/<REV>/`.
 The release checks the version's evidence against the acceptance digest that the freeze recorded, and refuses to release when they differ.
 [Versions and the freeze](/concepts/record/versions-and-freeze/) explains both.

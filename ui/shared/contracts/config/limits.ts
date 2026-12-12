@@ -6,7 +6,7 @@
  */
 export type LimitReport = {
   /**
-   * A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes
+   * A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
    */
   name: string;
   /**
@@ -41,10 +41,6 @@ export type LimitReport = {
    * The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source
    */
   file?: string;
-  /**
-   * Whether a project's file may raise the limit. It may always lower it (FR-074)
-   */
-  project_may_raise: boolean;
 };
 /**
  * What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text
@@ -73,16 +69,16 @@ export interface LimitListInput {}
  */
 export interface LimitGetInput {
   /**
-   * A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes
+   * A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
    */
   name: string;
 }
 /**
- * The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, and for project against FR-074's rule, not this contract
+ * The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, not this contract
  */
 export interface LimitSetInput {
   /**
-   * A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes
+   * A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
    */
   name: string;
   /**

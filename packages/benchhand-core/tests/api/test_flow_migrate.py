@@ -28,10 +28,11 @@ from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.findings import DISPATCH_UNKNOWN_TOOL
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
+from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 from benchhand_core.tools.flow_migrate import NO_PROJECT, TOOL, flow_migrate_body
 from flow.conftest import lamp_arm as lamp_arm  # a migrated lamp-arm project root
-from flow.test_migration import LEGACY_GATES, TODAY, facts_of
+from flow.test_migration import LEGACY_GATES, TODAY, facts_of, killed_record_writer
 from flow.test_migration import files_under as all_files
 from flow.test_migration_surface import hybrid as hybrid  # the shipped hybrid profile, as a fixture
 
@@ -96,6 +97,29 @@ def test_a_preview_offers_the_apply_and_the_apply_makes_the_move(legacy: Path, h
     assert applied.status is EnvelopeStatus.ok and applied.next_actions == []
     assert applied.model_dump(mode="json")["payload"]["applied"] is True
     assert files_under(legacy) != before
+
+
+def test_an_apply_over_an_interrupted_record_journal_reports_its_recovery_and_keeps_the_digest_shown(
+    legacy: Path, hybrid: Flow
+) -> None:
+    """PR #184 review r5, medium (spec 005, FR-081): a record writer of product.yaml is killed after its replace, so
+    its journal stays. The apply of the digest shown before settles that journal in its write session: the tool's
+    result reports the recovery, record.transaction_recovered, beside the call's own findings, and the preview it
+    carries still has the digest the user passed back, since the report is no part of the preview."""
+    registry = _registry(MigrationTarget(hybrid, facts_of(legacy)))
+    shown = _call(registry, {}, legacy)
+    [action] = shown.next_actions
+    product = documents.PRODUCT.path
+    killed_record_writer(legacy, product, (legacy / product).read_text(encoding="utf-8") + "# interrupted\n")
+
+    applied = _call(registry, action.arguments or {}, legacy)
+
+    assert applied.status is EnvelopeStatus.ok, applied.findings
+    assert [finding.code for finding in applied.findings] == ["record.transaction_recovered"]
+    payload = applied.model_dump(mode="json")["payload"]
+    assert payload["applied"] is True
+    assert payload["preview"]["preview_sha256"] == (action.arguments or {})["preview_sha256"]
+    assert not (legacy / ".benchhand" / "record-txn" / "journal").exists()
 
 
 def test_an_apply_of_a_stale_digest_is_refused_with_a_preview_again(legacy: Path, hybrid: Flow) -> None:

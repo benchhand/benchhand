@@ -2,13 +2,13 @@
 // Source: contracts/record/verification-row.tsp
 
 /**
- * One hw/verification.csv row; the column order is the property order. A file may state both, either or
+ * One design/verification.csv row; the column order is the property order. A file may state both, either or
  * neither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived
  * row states both. A blank cell reads back as null, so a null reason or decision counts as absent.
  */
-export type BenchhandVerificationMatrixRowHwVerificationCsv = BenchhandVerificationMatrixRowHwVerificationCsv1;
+export type BenchhandVerificationMatrixRowDesignVerificationCsv = BenchhandVerificationMatrixRowDesignVerificationCsv1;
 
-export interface BenchhandVerificationMatrixRowHwVerificationCsv1 {
+export interface BenchhandVerificationMatrixRowDesignVerificationCsv1 {
   requirement: string;
   method: "I" | "A" | "D" | "T";
   criteria: string;

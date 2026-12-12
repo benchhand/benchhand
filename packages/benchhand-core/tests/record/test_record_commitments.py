@@ -35,11 +35,11 @@ def write_freeze_decision(root: Path, decision: str) -> None:
         "approval": {"channel": "chat", "by": "the owner", "quote": "Freeze it."},
     }
     text = f"---\n{yaml.safe_dump(front, sort_keys=False)}---\n\n# Freeze\n"
-    (root / "hw/decisions" / f"{decision}-freeze.md").write_text(text, encoding="utf-8")
+    (root / "design/decisions" / f"{decision}-freeze.md").write_text(text, encoding="utf-8")
 
 
 def commitment(kind: str, version: str, decision: str, *items: str) -> dict[str, Any]:
-    names = items or ("hw/product.yaml",)
+    names = items or ("design/product.yaml",)
     return {
         "kind": kind,
         "version": version,
@@ -49,7 +49,7 @@ def commitment(kind: str, version: str, decision: str, *items: str) -> dict[str,
 
 
 def set_flow(root: Path, **fields: Any) -> None:
-    file = root / "hw/product.yaml"
+    file = root / "design/product.yaml"
     product = yaml.safe_load(file.read_text(encoding="utf-8"))
     product["flow"].update(fields)
     file.write_text(yaml.safe_dump(product, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -61,7 +61,8 @@ def frozen(version: str, decision: str) -> dict[str, str]:
 
 def commitment_findings(root: Path) -> list[Finding]:
     findings = validate(root)
-    other = [finding for finding in findings if finding.code not in CODES]
+    # the freeze decision is in the 2.0.0 shape, with no transition: FR-063's warning has its own tests
+    other = [finding for finding in findings if finding.code not in CODES | {"decision.transition_missing"}]
     assert other == []
     return [finding for finding in findings if finding.code in CODES]
 
@@ -103,7 +104,7 @@ def test_a_freeze_commitment_that_names_another_version_or_decision_is_one_findi
     [finding] = commitment_findings(decided)
     assert (finding.code, finding.path, finding.pointer) == (
         "product.commitment_frozen_mismatch",
-        "hw/product.yaml",
+        "design/product.yaml",
         "/flow/commitments/0",
     )
     assert "freeze commitment" in finding.message
@@ -158,7 +159,7 @@ def test_a_basis_that_repeats_an_item_is_one_finding_at_its_first_repeat(decided
     [finding] = commitment_findings(decided)
     assert (finding.code, finding.path, finding.pointer, finding.subject) == (
         "product.commitment_basis_duplicate",
-        "hw/product.yaml",
+        "design/product.yaml",
         "/flow/commitments/0/basis/2",
         "DR-020",
     )
@@ -169,7 +170,7 @@ def test_a_basis_that_repeats_an_item_is_one_finding_at_its_first_repeat(decided
 def test_a_repeated_sealed_path_is_located_by_the_pointer_and_never_quoted(decided: Path) -> None:
     # A sealed path carries its version, so the finding names neither the path nor the version.
     sealed = ".benchhand/sealed/v7/manifest.json"
-    freeze = commitment("freeze", "v7", "DR-020", sealed, "hw/product.yaml", sealed)
+    freeze = commitment("freeze", "v7", "DR-020", sealed, "design/product.yaml", sealed)
     set_flow(decided, frozen=frozen("v7", "DR-020"), commitments=[freeze])
     [finding] = commitment_findings(decided)
     assert (finding.code, finding.pointer) == (

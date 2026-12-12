@@ -200,3 +200,33 @@ Reached only by @typespec/compiler 1.18.0's package download, run by `tsp instal
 and `tsp init` (init/init.js:83, then install/install.js:61); this repository runs neither. \
 `tsp compile` and compile() never call extract. Fixed in tar 8, which the compiler's ^7.5.22 range excludes.\
 """
+
+[[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+effectiveUntil = 2027-01-15
+reason = """\
+tar 7.5.24 (uncapped linkpath drives quadratic getDirs in path reservation, heap exhaustion DoS): in the async extract path (tar.x / Unpack). \
+Reached only by @typespec/compiler 1.18.0's package download, run by `tsp install` (core/cli/cli.js:272) \
+and `tsp init` (init/init.js:83, then install/install.js:61); this repository runs neither. \
+`tsp compile` and compile() never call extract. Fixed in tar 8, which the compiler's ^7.5.22 range excludes.\
+"""
+
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
+effectiveUntil = 2027-01-15
+reason = """\
+tar 7.5.24 (deep symlink linkpath reaches quadratic getDirs, heap exhaustion DoS): in the async extract path (tar.x / Unpack). \
+Reached only by @typespec/compiler 1.18.0's package download, run by `tsp install` (core/cli/cli.js:272) \
+and `tsp init` (init/init.js:83, then install/install.js:61); this repository runs neither. \
+`tsp compile` and compile() never call extract. Fixed in tar 8, which the compiler's ^7.5.22 range excludes.\
+"""
+
+[[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
+effectiveUntil = 2027-01-15
+reason = """\
+tar 7.5.24 (unbounded memory allocation that bypasses maxDecompressionRatio, DoS): in the async extract path (tar.x / Unpack). \
+Reached only by @typespec/compiler 1.18.0's package download, run by `tsp install` (core/cli/cli.js:272) \
+and `tsp init` (init/init.js:83, then install/install.js:61); this repository runs neither. \
+`tsp compile` and compile() never call extract. Fixed in tar 8, which the compiler's ^7.5.22 range excludes.\
+"""

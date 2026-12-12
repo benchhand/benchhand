@@ -10,6 +10,8 @@ SPDX-License-Identifier: MPL-2.0
 **Input**: Feature specification from `specs/003-project-storage/spec.md`, owner's list item 18, Phase 2. Clarify
 signed off by the owner on 2026-11-28.
 
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 cut of the spec. The spec, research and data model govern. These parts of this plan are history: the `leases` table and block B4 (`leases.py`, `test_leases.py`), the build and seal leases, `fences.py` and the folder and object-store fences, object pins and the link-count guard, the no-follow walks, the private modes of FR-065, the `.partial-<PID>` name and the whole-file `user_version`. The project lock (FR-069), atomic writes and the checks of FR-063 replace them._
+
 ## Summary
 
 The plan builds ADR-0023's three zones and the services under them, in this order:
@@ -20,15 +22,15 @@ The plan builds ADR-0023's three zones and the services under them, in this orde
    Specs 004, 007 and 011 block on these, so they are an early deliverable.
 3. The state database, with its location override, reset rule and table registry. Spec 004's journal blocks on
    it, so it is the second early deliverable.
-4. Leases, the object store, bundle publish and verification, and staged builds with their staged results.
+4. The object store, bundle publish and verification, and staged builds with their staged results.
 5. The seal service, with labels, the main line, collisions, baselines and the presence check. Then the
    managed ignores and the evidence reader's sealed paths.
 6. The `version.parts` and `version.seal` descriptors as spec 011 `const`s once its descriptor contract lands.
    `version.seal`'s `const` lands once, with spec 004's typed key. The MCP tools are phase 3.
 
-Everything but the MCP tools is Phase 2, and nothing needs a feature flag. A bundle is published by one
-no-replace rename, refused onto any existing target, an empty folder included. That rename, not the lease,
-keeps every label unique, so a deleted database can't corrupt history (research R2). The version folder's
+Everything but the MCP tools is Phase 2, and nothing needs a feature flag. A bundle is published under
+the project lock by one rename, refused onto any existing target, an empty folder included. The lock and that
+check keep every label unique, so a deleted database can't corrupt history (FR-008, FR-069). The version folder's
 rename is the seal's commit point, and the next seal completes an interrupted one (FR-060, research R6).
 
 ## Technical Context
@@ -39,9 +41,8 @@ rename is the seal's commit point, and the next seal completes an interrupted on
 **Primary Dependencies**:
 
 - `benchhand-contracts`: the generated models and the validator for the changed and new contracts.
-- The standard library: `sqlite3` (WAL), `hashlib.file_digest`, `os.link`, `os.open` with `dir_fd` and
-  `O_NOFOLLOW`, and `os.fsync`. The no-replace rename is `renameat2(RENAME_NOREPLACE)` on Linux and
-  `renameatx_np(RENAME_EXCL)` on macOS, called through `ctypes` relative to folder handles (research R2).
+- The standard library: `sqlite3` (WAL), `hashlib.file_digest`, `os.link`, `os.open` and `os.fsync`
+  (the `dir_fd` and `O_NOFOLLOW` opens of the earlier design are history, ADR-0026). A bundle is published by `os.rename` after a check that the target is absent, under the project lock (FR-008; research R2 is history on the no-replace calls).
 - Spec 011's `benchhand_core.middleware.digest` for the RFC 8785 build digest. It brings in `rfc8785`, which
   spec 011 adds.
 - `platformdirs` for the user state and cache folders, which spec 011 adds for its audit (FR-042).
@@ -73,7 +74,7 @@ identity is POSIX only, as on `main` (spec 004, A-12).
 - a seal of a lamp-arm-sized record with about 400 outputs in under 2 s, once its objects are stored;
 - verifying one version in under 1 s;
 - opening the database with `quick_check` in under 20 ms;
-- taking a lease in under 10 ms.
+- taking the project lock in under 10 ms when it is free.
 
 Hashing is linear in the bytes sealed (research R3).
 
@@ -148,20 +149,19 @@ contracts/
 packages/benchhand-core/src/benchhand_core/storage/
 ├── __init__.py                       # the public names
 ├── layout.py                         # ProjectLayout, BundleKind, the zone paths, legacy_record
-├── paths.py                          # root-relative, no-follow opens, links, renames and removals (FR-063, R16)
+├── paths.py                          # root-relative paths: containment, regular files only (FR-063; the no-follow walk of R16 is history)
 ├── bounds.py                         # parse and walk budgets, disk-full and cancellation refusals (FR-064, R17)
 ├── hashing.py                        # streamed sha256 of files and trees (FR-009)
-├── objects.py                        # ObjectStore protocol, the filesystem store, pins, collection (R4)
-├── bundles.py                        # assemble, no-replace publish, verify (R2, FR-010, FR-011)
+├── objects.py                        # ObjectStore protocol, the filesystem store, collection (R4; its pins are history)
+├── bundles.py                        # assemble, publish by rename, verify (R2, FR-010, FR-011)
 ├── staging.py                        # staged builds and results, the order, the take, trust rows (R5)
 ├── seal.py                           # the seal service, its publish order and recovery (R6, R7)
 ├── labels.py                         # the next label, label claims, collisions (R8, R9)
-├── mainline.py                       # reading HEAD, the recorded branch (R8)
+├── git.py                            # the current branch through `git symbolic-ref`, the recorded branch (R8)
 ├── baseline.py                       # freeze and --since-version comparisons, the frozen marker, presence
 ├── ignores.py                        # the managed files (R10)
 ├── setup.py                          # the storage setup entry point (FR-066)
-├── state.py                          # StateDatabase, its location, reset, table registry, user folders (R11)
-├── leases.py                         # leases, their tokens and the heartbeat (R12)
+├── state.py                          # StateDatabase, its location, per-table versions, move-aside, table registry, user folders (R11, FR-040 to FR-043)
 └── parts.py                          # the version.parts service
 
 packages/benchhand-core/src/benchhand_core/record/   # changed
@@ -172,8 +172,8 @@ packages/benchhand-core/src/benchhand_core/record/   # changed
 
 packages/benchhand-core/tests/
 ├── storage/test_layout.py, test_paths.py, test_bounds.py, test_objects.py, test_bundles.py,
-│   test_staging.py, test_seal.py, test_publication.py, test_labels.py, test_mainline.py, test_ignores.py,
-│   test_setup.py, test_state.py, test_leases.py, test_collect.py, test_privacy.py
+│   test_staging.py, test_seal.py, test_publication.py, test_labels.py, test_git_main_line.py, test_ignores.py,
+│   test_setup.py, test_state.py, test_collect.py, test_privacy.py
 ├── storage/processes.py              # runs a build or a seal in a child process, for SC-007, SC-008, SC-013
 ├── api/test_version_lifecycle.py
 └── record/                           # existing tests, moved to design/ and .benchhand/sealed/
@@ -262,10 +262,10 @@ provenance, cache or telemetry step. The checklist, item by item:
 | 5 | Descriptions say what and the preconditions, not when | Pass. See the two descriptions in data-model. |
 | 6 | No validation, stage, audit, provenance, cache or telemetry rules of its own; no own truncation | Pass. FR-053. The tool rules (main line, collision, staged build, record inputs) are tool-specific rules beyond schema validation. Long lists go to spec 008's builder. |
 | 7 | Stage rules from spec 001 through the policy step | Pass. The seal service has no stage logic (research R6, step 1). |
-| 8 | Every input file and provider is reported; seal tools hash bytes | Pass. `SealOutcome` and the parts service return the files read, with their sha256, for the chain's provenance step (FR-051). No provider is called. The seal hashes bytes (FR-009, research R3). Spec 011's FR-065 has a body read each reported input through the chain's handle; the seal reads the whole record through this spec's no-follow opens (FR-063). `needs-011`: the lead reconciles the two (analyze.md). |
+| 8 | Every input file and provider is reported; seal tools hash bytes | Pass. `SealOutcome` and the parts service return the files read, with their sha256, for the chain's provenance step (FR-051). No provider is called. The seal hashes bytes (FR-009, research R3). Spec 011's FR-065 has a body read each reported input through the chain's handle; the seal reads the whole record through this spec's contained reads of regular files (FR-063). `needs-011`: the lead reconciles the two (analyze.md). |
 | 9 | A job tool's work passes the chain with its own descriptor; its key follows spec 004 | Pass. `version.seal` is `sync-or-job`, and decides before any work by spec 011's FR-011 threshold (FR-050). Its job is started from its own body under its own descriptor, never through `jobs.start` (spec 004, FR-048; spec 011, FR-023), and its result is finalised once through spec 011's finaliser (its FR-062). Its key field is `idempotency_key`, with spec 004's replay and conflict rules. |
 | 10 | A refusal is an envelope, first actionable finding first; the chain adds audit and stamp | Pass. FR-052, and the codes in data-model. The storage services return outcomes or findings, and never raise to the tool. |
-| 11 | No audit entry is an input to a decision | Pass. FR-053 and FR-062. Leases, staging and the trust in a staged result are judged from the database and the file system, never from `logs/audit/`. |
+| 11 | No audit entry is an input to a decision | Pass. FR-053 and FR-062. Staging and the trust in a staged result are judged from the database and the file system, never from `logs/audit/`. |
 | 12 | Catalogue entries use the descriptor vocabularies; no writing tool is `gate: unspecified` | Pass. `version.parts` is in the catalogue (`docs/architecture/capabilities.yaml:4395`). Spec 011's B1 adds `version.seal` (its FR-059) and moves the entries to the new vocabulary. |
 
 ## Build order and phases
@@ -278,11 +278,11 @@ is possible (beads ledger rule).
 | --- | --- | --- | --- |
 | **B1. Rename and legacy read** | 2 | nothing in this spec but the layout; migrate's apply refuses (owner 003-Q4) | None. It merges before any block that seals. |
 | **B2. Storage contracts** (first deliverable) | 2 | nothing | None. |
-| **B3. State database** (early deliverable for spec 004) | 2 | nothing | The schema registers `objects_index`, `object_uses`, `leases` and `staged_results`. **Swap**: spec 004 registers `jobs` when its journal lands (its `bhn-3hdo`). |
-| **B4. Leases** | 2 | B3 | None. |
+| **B3. State database** (early deliverable for spec 004) | 2 | nothing | The schema registers `objects_index`, `object_uses` and `staged_results` (FR-043: no `leases` table). **Swap**: spec 004 registers `jobs` when its journal lands (its `bhn-3hdo`). |
+| **B4. Leases** | removed (ADR-0026) | | The project lock of B5 replaces it (FR-069). The number stays so the other blocks keep theirs. |
 | **B5. Paths, bounds, object store, publish and verify** | 2 | B1's layout, B2, B3 | Borrowed-part roots are an empty set. **Swap**: Phase 4 part sourcing supplies them (FR-038). |
-| **B6. Staged builds and staged results** | 2 | B2, B4, B5; spec 004's staging rule (M5); spec 011's `digest.py` (M10) | No stub for the digest: a second JCS function would break spec 004's FR-020. The job id is the caller's argument, so no swap is needed. |
-| **B7. Seal, labels, main line, baselines and setup** | 2 | B1, B4, B5, B6, B8 | None. The baseline reads the frozen marker, `Records.Product`'s `frozen`, which is on `main` (ledger 003-M1). |
+| **B6. Staged builds and staged results** | 2 | B2, B5; spec 004's staging rule (M5); spec 011's `digest.py` (M10) | No stub for the digest: a second JCS function would break spec 004's FR-020. The job id is the caller's argument, so no swap is needed. |
+| **B7. Seal, labels, main line, baselines and setup** | 2 | B1, B5, B6, B8 | None. The baseline reads the frozen marker, `Records.Product`'s `frozen`, which is on `main` (ledger 003-M1). |
 | **B8. Managed ignores** | 2 | B2 | None. B7's setup entry point calls it; spec 009's setup calls that in phase 3 (M9). |
 | **B9. Evidence sealed paths and digest keys** | 2 | B1, B2, B5, B6; spec 007 coordination (M8) | None. |
 | **B10. The two tools** | consts 2, tools 3 | spec 011 B1 for the consts; spec 004's key scalar for `VersionSealTool`; spec 011 B2 and B3, spec 24 for the tools; B7 | The input and payload models land in B2 without `x-tool`. `VersionPartsTool` goes in once spec 011 B1 merges. `VersionSealTool` and its key go in together, once spec 004's scalar lands too (analyze C6), so no descriptor without its key exists. |
@@ -293,30 +293,29 @@ What each block holds:
   - `ProjectLayout`, and every zone path in the record service, validation, evidence and migrate taken from it
     (bead `bhn-aef`);
   - the `legacy_record` value from the edge's flag evaluation, and prototype bundles under `hw/` read where they
-    lie, through B5's no-follow opens;
+    lie, through B5's contained reads;
   - migrate deprecated (owner 003-Q4): its dry run and rules stay, its apply, `--resume` and `--undo` refuse
     and write nothing, and `docs/contract/record-migration.md` records the future copy rule;
   - the tests and fixtures moved to `design/`, and the contract descriptions and docs that say `hw/`.
 - **B2**: the contract changes and new contracts above, with their examples and `docs/contract/versioning.md`
   entries.
 - **B3**: `state.py`, with the location, the `BENCHHAND_STATE_DIR` subfolders and their `project` file, the user
-  state and cache folders, WAL, the reset rule, the unavailable state and the table registry (FR-039 to FR-043),
-  and the private modes of FR-065. The state subfolder is reached by B5's no-follow walk from the state folder,
-  and SQLite opens the database by path only after that walk, then checked by `fstat` against it (FR-063).
-- **B4**: `leases.py` (FR-045 to FR-049), with the acquisition token and the stale holder's stop (FR-047), and
-  the takeover that shares the publish fence (FR-069).
+  state and cache folders, WAL, the per-table versions, the move-aside of a corrupt file, the unavailable state and the table registry (FR-039
+  to FR-043). Files take the default modes (FR-065). The state subfolder is found by name under the state folder
+  and SQLite opens the database by path (FR-063).
+- **B4**: removed (ADR-0026, FR-046 to FR-048). There is no `leases.py`, token, heartbeat or takeover.
 - **B5**:
   - `paths.py` (FR-063) and `bounds.py` (FR-064), the primitives every later service uses: the project anchor
     and the roots of FR-063, with the git and state anchors;
-  - `fences.py` (FR-069), the folder fences;
+  - the project lock (FR-069), which replaces `fences.py` and the folder fences;
   - `hashing.py`, `objects.py` and `bundles.py` (FR-006 to FR-011, FR-017, FR-018 and FR-032 to FR-036);
-  - pins and collection from the manifests with the link-count guard and the object store's fence (research
-    R4);
+  - collection from the manifests, under the project lock, that skips an unreferenced object younger than 24
+    hours (FR-035; the pins and the link-count guard of research R4 are history);
   - `ignore.py`'s TODO removed, with the fixed rule set kept.
 - **B6**: `staging.py` (FR-019's build half, FR-022, FR-054, FR-055, FR-061 and FR-062's trust rows), the complete
-  mark that spec 004 reads, the build's lease, and the staged-result writer that the check tools call. Beads
+  mark that spec 004 reads, and the staged-result writer that the check tools call. Beads
   `bhn-l9w`, `bhn-98o` and `bhn-dap` (the build half).
-- **B7**: `seal.py`, `labels.py`, `mainline.py`, `baseline.py`, `setup.py` and `parts.py` (FR-015, FR-016, FR-019's
+- **B7**: `seal.py`, `labels.py`, `git.py`, `baseline.py`, `setup.py` and `parts.py` (FR-015, FR-016, FR-019's
   seal half, FR-020, FR-021, FR-023, FR-024, FR-037, FR-056 to FR-062, FR-066 to FR-068), with the seal's
   assembly folder, its seal intent, its publish order and recovery (research R6). It includes the kill and race
   tests (SC-007, SC-008, SC-013).
@@ -377,7 +376,7 @@ No other spec has a plan yet.
   - FR-019 names `idempotency_key`, and FR-020 uses spec 011's JCS digest;
   - FR-033 spares a folder marked complete;
   - FR-048 refuses seal kinds in `jobs.start`, so `version.seal` starts its own job;
-  - A-2 leaves the `leases` table here.
+  - A-2 is superseded: ADR-0026 removes the `leases` table (FR-043).
 - Spec 006: FR-019 and FR-033 keep every sealed snapshot of the fixtures readable, which the in-memory read of
   sealed history keeps.
 - Spec 008: the envelope, `refused` with a next action, the finding and its order.

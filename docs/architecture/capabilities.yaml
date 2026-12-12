@@ -31,28 +31,18 @@ doc_corrections:
       - docs/design-plan.md:353
       - docs/adr/0018-baseline-and-no-forms.md:27
       - docs/adr/0018-baseline-and-no-forms.md:36
-      - docs/architecture/data-flow.md:349
-  - pointer: docs/architecture/data-flow.md:353
+      - docs/architecture/data-flow.md:269
+  - pointer: docs/architecture/data-flow.md:273
     says: the plan's CLI list (D1) still has no `record migrate`, an
       open question `cli-command-list`.
     correction: the question is closed; the CLI list is spec 009's
       FR-001, which includes `record migrate` behind the
       `record-migration` flag.
     settled_by:
-      - specs/009-cli-setup-doctor/spec.md:324
-      - specs/009-cli-setup-doctor/spec.md:333
+      - specs/009-cli-setup-doctor/spec.md:334
+      - specs/009-cli-setup-doctor/spec.md:339
 
 open_questions:
-  - id: cancel-tool
-    blocking: true
-    owner: project-owner
-    decision_needed: 'Whether jobs.cancel joins jobs.start, jobs.status
-      and jobs.result.'
-    origin: existing
-    question: The plan names jobs.start, jobs.status and jobs.result,
-      and no cancel tool, although the job service cancels.
-    pointers:
-      - docs/architecture/data-flow.md:351
   - id: no-phase
     blocking: true
     owner: project-owner
@@ -74,7 +64,7 @@ open_questions:
       moves them into .benchhand/sealed/ and the object store. No provider
       writes into the record (specs/016-build-kernel-interface/spec.md).
     pointers:
-      - docs/architecture/data-flow.md:345
+      - docs/architecture/data-flow.md:265
   - id: release-refusals
     blocking: true
     owner: project-owner
@@ -83,7 +73,7 @@ open_questions:
     question: The full list of release refusal checks; the plan names
       the acceptance digest and the context and tooling refusal only.
     pointers:
-      - docs/architecture/data-flow.md:352
+      - docs/architecture/data-flow.md:272
   - id: envelope-phase
     blocking: false
     origin: existing
@@ -332,7 +322,7 @@ capabilities:
     no_tool_reason: Its MCP tools are the probe's own, not benchhand's.
   - id: record-store
     title: Record store, typed reads and writes
-    purpose: 'Read and write the hw/ design record as typed documents:
+    purpose: 'Read and write the design/ record as typed documents:
       YAML, CSV and decision records, each validated against its contract
       before it touches disk, with file identity and round-trip checks
       on save. Every other record capability reads and writes through
@@ -378,7 +368,7 @@ capabilities:
     title: Record validation
     purpose: Check a whole record against its contracts and the cross-document
       rules (BOM, interfaces, assembly, drawing, decisions, verification)
-      and report findings. It is how direct edits to hw/ are caught,
+      and report findings. It is how direct edits to design/ are caught,
       as findings and not prevented (D3).
     layer: core
     container: containers.md:validate
@@ -410,11 +400,11 @@ capabilities:
       - 17
   - id: record-migrate
     title: Record migration
-    purpose: 'Migrate a prototype record (record_version 2) to record
-      version 3 as a table of rules, one row per prototype change:
-      a dry run by default, an apply that backs up every file it changes,
-      resume after a stop, and undo from the backup. Each later prototype
-      change is ported as its own row with a fixture (ADR-0015).'
+    purpose: 'Show what a prototype record (record_version 2) needs to reach
+      record version 3, as a table of rules, one row per prototype change,
+      in a dry run. Apply, resume and undo are deprecated and refuse with
+      migrate.deprecated (spec 003, FR-002). Each later prototype change
+      is ported as its own row with a fixture (ADR-0015).'
     layer: core
     container: containers.md:migrate
     phase: 1
@@ -425,7 +415,7 @@ capabilities:
       The evidence reader''s in-memory upgrade of sealed v2 snapshots
       uses the same rules and is not behind the flag.'
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674
+      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
       - packages/benchhand/src/benchhand/cli/app.py:42
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
@@ -453,8 +443,8 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:383
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:394
+      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:393
+      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:395
     note: 'Left out: the stage and selection gates (Phase 2), release
       policy, stamped packets and version acceptance (Phase 4), and
       producer orchestration, which goes to check-orchestration (reference-map
@@ -498,7 +488,7 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/jobs/service.py:119
+      - packages/benchhand-core/src/benchhand_core/jobs/service.py:120
       - packages/benchhand-core/src/benchhand_core/jobs/supervisor.py
     note: The scoped run claims and the stray-run report of the prototype's
       process_lifecycle.py are left to Phase 4, with the tools that
@@ -512,12 +502,11 @@ capabilities:
       - packages/benchhand-core
     contracts:
       - jobs/job.schema.json
+      - jobs/tools.schema.json
     prototype:
       - skills/cad-flow/scripts/process_lifecycle.py
     depends_on:
       - contract-validation
-    open_questions:
-      - cancel-tool
     adrs:
       - 4
       - 18
@@ -632,7 +621,7 @@ capabilities:
       docs/adr/0020-cel-rule-pipeline.md:113-120).
   - id: gate-policy
     title: Gate policy
-    purpose: Each project sets a mode per gate in hw/policy.yaml (ask,
+    purpose: Each project sets a mode per gate in design/policy.yaml (ask,
       chat or auto) and names its rigor; every relaxation is recorded
       in a DR. Policy providers contribute rule lists and gate requirements
       in CEL, which hold as well as the flow's own.
@@ -680,7 +669,7 @@ capabilities:
     title: Gate decisions and decision records
     purpose: Record who approved what, through which channel (app,
       chat or auto), with the user's words quoted; an empty or declined
-      answer leaves the gate open. The engine writes hw/decisions/
+      answer leaves the gate open. The engine writes design/decisions/
       itself, including the VOIDs it records after a failing full
       check.
     layer: core
@@ -694,7 +683,7 @@ capabilities:
     owner:
       - packages/benchhand-core
     contracts:
-      - flow/flow.schema.json#/$defs/GateDecisionRequest
+      - flow/flow.schema.json#/$defs/TransitionRequest
       - record/decision.schema.json
     prototype:
       - skills/cad-record/scripts/decision_records.py
@@ -706,7 +695,7 @@ capabilities:
       - 18
       - 19
     note: The engine supplies the citation of the interval-acceptance
-      decision from the record, and GateDecisionRequest has no field
+      decision from the record, and TransitionRequest has no field
       for it; the owner decided this on 2026-11-27
       (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
   - id: scoped-reapproval
@@ -851,8 +840,7 @@ capabilities:
       seals versions on the main line only and refuses a version-label
       collision at a merge (docs/adr/0023-storage-layout.md:76). The
       prototype's sealed history stays readable where it lies under hw/.
-      The code writes hw/ until bead bhn-aef renames the record folder
-      to design/.
+      The record service writes design/ and never hw/ (spec 003, FR-002).
     owner:
       - packages/benchhand-core
     contracts:
@@ -960,7 +948,9 @@ capabilities:
       same inputs replays; different inputs are a conflict. After a
       restart jobs.status answers interrupted with the exact re-run
       call, long jobs resume from their checkpoints in facts, and a
-      start removes stale .partial-<PID> staging folders.'
+      start judges and removes leftover staging folders by the rule
+      in docs/contract/jobs.md, section "Staging cleanup and garbage
+      collection".'
     layer: core
     container: containers.md:jobService
     phase: 2
@@ -1202,7 +1192,7 @@ capabilities:
   - id: design-recheck
     title: Design recheck record
     purpose: Write or verify the recheck record for the staged index
-      before a commit of hw/ changes, and show what changed since
+      before a commit of design/ changes, and show what changed since
       it was stamped.
     layer: core
     container: containers.md:domain
@@ -1635,13 +1625,13 @@ capabilities:
     contracts:
       - provider/manifest.schema.json
       - provider/protocol.schema.json#/$defs/CliRunParams
+      - provider/cli.schema.json
     depends_on:
       - provider-runtime
       - provider-host
     adrs:
       - 1
       - 13
-    no_tool_reason: A CLI extension point.
   - id: freecad-runtime
     title: FreeCAD provider and supported versions
     purpose: Find FreeCAD (FREECADCMD, which never falls back, then
@@ -2950,7 +2940,7 @@ capabilities:
     title: Standards and parts data
     purpose: A pinned data package whose rows carry their provenance,
       searched through tools; a cited row is frozen into
-      hw/manufacturing/sources/,
+      design/manufacturing/sources/,
       which the acceptance inventory already hashes.
     layer: core
     container: containers.md:domain
@@ -3274,14 +3264,14 @@ capabilities:
     scope: baseline
     evidence:
       - packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36
-      - packages/benchhand-core/src/benchhand_core/record/units.py:33
-      - packages/benchhand-core/src/benchhand_core/record/units.py:34
-      - packages/benchhand-core/src/benchhand_core/record/units.py:60
-      - packages/benchhand-core/src/benchhand_core/record/units.py:79
+      - packages/benchhand-core/src/benchhand_core/record/units.py:35
+      - packages/benchhand-core/src/benchhand_core/record/units.py:36
+      - packages/benchhand-core/src/benchhand_core/record/units.py:80
+      - packages/benchhand-core/src/benchhand_core/record/units.py:104
     note: 'Finding codes. record.unit_incomparable and
       record.unit_overflow are in code
-      (packages/benchhand-core/src/benchhand_core/record/units.py:33,
-      :34; specs/005-record-model-extensions/data-model.md:64, :69).
+      (packages/benchhand-core/src/benchhand_core/record/units.py:35,
+      :36; specs/005-record-model-extensions/data-model.md:64, :70).
       record.unit_unknown (specs/005-record-model-extensions/spec.md:623;
       specs/005-record-model-extensions/data-model.md:26) and
       record.unit_dimension_mismatch
@@ -3329,7 +3319,7 @@ tools:
   - name: flow.record_decision
     capability: decision-records
     access: write
-    input: flow/flow.schema.json#/$defs/GateDecisionRequest
+    input: not yet defined
     output: not yet defined
     envelope: sync
     gate: none
@@ -3352,11 +3342,11 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: contracts/envelope/envelope.tsp:123
+      ref: docs/contract/flow.md:62
     note: The owner dropped it on 2026-11-27 for flow.transition, whose
       provisional step the engine records itself (docs/contract/flow.md:62).
-      The envelope example still names it until the Phase 2 contract
-      change.
+      The envelope example names flow.transition since envelope/envelope
+      0.4.1 (spec 012, FR-003).
   - name: flow.advance
     capability: flow-engine
     access: write
@@ -3378,7 +3368,7 @@ tools:
   - name: flow.transition
     capability: flow-engine
     access: write
-    input: not yet defined
+    input: flow/flow.schema.json#/$defs/TransitionRequest
     output: not yet defined
     envelope: sync
     gate: none
@@ -3388,8 +3378,8 @@ tools:
       kind: contract
       ref: docs/contract/flow.md:62
     note: The one tool that moves the flow, flow.transition {to?, version?,
-      decision?, approval?}. Its request is GateDecisionRequest, which
-      Phase 2 turns into the transition request.
+      decision?, approval?, listing_sha256?}. Its request is
+      TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
   - name: flow.gate_packet
     capability: gate-packet
     access: read
@@ -3408,15 +3398,15 @@ tools:
   - name: flow.impact
     capability: change-impact
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: flow/impact.schema.json
+    output: record/change-impact.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: impact.py
+      kind: contract
+      ref: contracts/flow/impact.tsp:19
     replaces:
       - impact.py
   - name: flow.migrate
@@ -3637,7 +3627,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/012-decisions-approvals/spec.md:515
+      ref: specs/012-decisions-approvals/spec.md:569
     note: 'Writes and updates a design decision (retitle, status change,
       supersede) through spec 012''s decision writer; flow.transition writes
       the gate decisions. Owner: the Phase 3 typed record operations spec,
@@ -3717,43 +3707,43 @@ tools:
   - name: selection.assess
     capability: selection-assessment
     access: read
-    input: not yet defined
-    output: record/manufacturing-selection.schema.json
+    input: selection/assess.schema.json
+    output: record/selection-assessment.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: selection.py
+      kind: contract
+      ref: contracts/selection/assess.tsp:16
     replaces:
       - selection.py
   - name: recheck.stamp
     capability: design-recheck
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: recheck/stamp.schema.json
+    output: record/recheck-stamp.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: stamp.py
+      kind: contract
+      ref: contracts/recheck/stamp.tsp:16
     replaces:
       - stamp.py
   - name: recheck.verify
     capability: design-recheck
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: recheck/verify.schema.json#/$defs/RecheckVerifyArguments
+    output: recheck/verify.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: stamp.py
+      kind: contract
+      ref: contracts/recheck/verify.tsp:17
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed
@@ -3840,18 +3830,34 @@ tools:
       ref: docs/design-plan.md:258
     replaces:
       - preflight.py
+  - name: provider.cli
+    capability: provider-cli
+    access: read
+    input: provider/cli.schema.json#/$defs/ProviderCliReadInput
+    output: provider/protocol.schema.json#/$defs/CliRunResult
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/provider/cli.tsp:22
+    note: Runs a provider's `cli` entry of access read, which `benchhand
+      <provider> <cmd>` mounts (spec 010, FR-051 to FR-053). The contract
+      is provisional at 0.1.0. The body is a stub until spec 010 builds it.
   - name: jobs.start
     capability: job-service
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobStartInput
+    output: tool/descriptor.schema.json#/$defs/NoPayload
     envelope: job
     gate: none
-    phase: 3
+    phase: 4
+    flag: jobs-start
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:345
+      kind: contract
+      ref: contracts/jobs/tools.tsp:24
     note: The handle is the envelope's `job` field
       (jobs/job.schema.json#/$defs/JobHandle). The bounded-results proposal
       adds an idempotency key; the edit-loop note binds it to the inputs,
@@ -3860,44 +3866,41 @@ tools:
   - name: jobs.status
     capability: job-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobStatusInput
+    output: jobs/job.schema.json#/$defs/JobHandle
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:345
+      kind: contract
+      ref: contracts/jobs/tools.tsp:42
   - name: jobs.result
     capability: job-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobResultInput
+    output: jobs/tools.schema.json#/$defs/JobResult
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:345
+      kind: contract
+      ref: contracts/jobs/tools.tsp:58
   - name: jobs.cancel
     capability: job-service
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobCancelInput
+    output: jobs/job.schema.json#/$defs/JobHandle
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: tasks/cancel without its baseline
-    implied_by:
-      - docs/design-plan.md:345
-      - docs/architecture/data-flow.md:351
-    open_questions:
-      - cancel-tool
+      kind: contract
+      ref: contracts/jobs/tools.tsp:74
+    note: Added by the owner's clarify decision of 2026-11-28 (spec 004);
+      the plan's jobs.* for Phase 3 names no cancel tool.
   - name: jobs.strays
     capability: job-service
     access: read
@@ -4442,7 +4445,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:496
+      ref: specs/011-tool-contract-middleware/spec.md:503
     note: Snapshots the record and the latest build outputs into
       .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
   - name: result.retrieve
@@ -4456,7 +4459,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:719
+      ref: specs/011-tool-contract-middleware/spec.md:726
     note: Spec 008 owns its input contract, which holds the retrieve
       handle, and its payload contract.
   - name: docs.get
@@ -4975,7 +4978,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:443
+      ref: specs/009-cli-setup-doctor/spec.md:452
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
       registers with the provider environments. The entry claims no
       descriptor until the registry has it.
@@ -4997,7 +5000,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:742
+      ref: specs/009-cli-setup-doctor/spec.md:728
   - name: config get
     capability: cli-app
     status: planned
@@ -5006,7 +5009,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:742
+      ref: specs/009-cli-setup-doctor/spec.md:728
   - name: config set
     capability: cli-app
     status: planned
@@ -5015,16 +5018,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:742
-  - name: provider trust
-    capability: provider-host
-    status: planned
-    phase: 4
-    access: admin
-    role: admin
-    source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:601
+      ref: specs/009-cli-setup-doctor/spec.md:728
   - name: policy get
     capability: gate-policy
     status: planned
@@ -5073,10 +5067,27 @@ cli:
     status: planned
     phase: 4
     access: read
+    role: provider
+    source:
+      kind: plan
+      ref: docs/design-plan.md:254
+    note: A provider's `read` entry, served by the `provider.cli`
+      descriptor. Stage-gate class `none`. It never writes the record
+      (spec 010 FR-053, FR-068).
+  - name: <provider> <admin-cmd>
+    descriptor: provider.cli_admin
+    capability: provider-cli
+    status: planned
+    phase: 4
+    access: admin
     role: admin
     source:
       kind: plan
       ref: docs/design-plan.md:254
+    note: A provider's `admin` entry, served by the
+      `provider.cli_admin` descriptor. It administers the provider's own
+      environment, so its role is admin. Stage-gate class `none`. It has
+      no MCP tool (spec 010 FR-053; spec 011 FR-007).
   - name: freecad probe
     capability: freecad-runtime
     status: planned

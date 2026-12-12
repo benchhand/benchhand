@@ -7,112 +7,26 @@ from typing import Annotated
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 from ..provider import settings_schema
-from ..cel import settings_schema as settings_schema_1
 from ..jobs import job_schema
 from ..tool import audit_schema
 
 
-class DoctorSettings(ContractModel):
-    """
-    The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    probe_timeout_s: Annotated[int, Field(ge=1)] = 5
-    """
-    How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
-    """
-    probe_max_output_bytes: Annotated[int, Field(ge=1)] = 65536
-    """
-    The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
-    """
-
-
-class SetupSettings(ContractModel):
-    """
-    The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    download_timeout_s: Annotated[int, Field(ge=1)] = 1800
-    """
-    How long the managed download may take, in seconds (FR-068)
-    """
-    download_max_bytes: Annotated[int, Field(ge=1)] = 2147483648
-    """
-    The most bytes the managed download may fetch (FR-068)
-    """
-    extract_max_bytes: Annotated[int, Field(ge=1)] = 8589934592
-    """
-    The most bytes the extraction of a download may write (FR-068)
-    """
-    extract_max_entries: Annotated[int, Field(ge=1)] = 200000
-    """
-    The most archive entries the extraction of a download may write (FR-068)
-    """
-
-
-class RulesSettings(ContractModel):
-    """
-    The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    max_walk_entries: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most directory entries the walk of rules compile may visit under its root (FR-069)
-    """
-    max_walk_depth: Annotated[int, Field(ge=1)] = 32
-    """
-    How many levels below its root the walk of rules compile may descend (FR-069)
-    """
-    max_lists: Annotated[int, Field(ge=1)] = 256
-    """
-    The most rule lists one run of rules compile may compile (FR-069)
-    """
-
-
 class FlowSettings(ContractModel):
     """
-    The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)
+    The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    max_file_bytes: Annotated[int, Field(ge=1)] = 1048576
-    """
-    The largest flow, policy or contribution file, in bytes (spec 001, FR-063)
-    """
-    max_depth: Annotated[int, Field(ge=1)] = 64
-    """
-    How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)
-    """
     max_issues: Annotated[int, Field(ge=1)] = 100
     """
     The most issues one load reports before it counts the rest (spec 001, FR-063)
     """
-    max_activation_entries: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most entries a list in an evaluation's activation may hold (spec 001, FR-063)
-    """
     excerpt_max_chars: Annotated[int, Field(ge=1)] = 200
     """
     The most characters of a finding's excerpt (spec 001, FR-064)
-    """
-    settled_retention_days: Annotated[int, Field(ge=1)] = 14
-    """
-    Days a settled commit is kept (spec 001, FR-061)
     """
     escalate_after_attempts: Annotated[int, Field(ge=1)] = 3
     """
@@ -124,46 +38,15 @@ class FlowSettings(ContractModel):
     """
 
 
-class StorageSettings(ContractModel):
-    """
-    The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    max_path_bytes: Annotated[int, Field(ge=1)] = 4096
-    """
-    The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
-    """
-
-
 class AssemblySettings(ContractModel):
     """
-    The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
+    The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    max_occurrences: Annotated[int, Field(ge=1)] = 5000
-    """
-    The most part occurrences one assembly may hold (spec 006, FR-055)
-    """
-    max_subassemblies: Annotated[int, Field(ge=1)] = 1000
-    """
-    The most subassemblies one assembly may hold (spec 006, FR-055)
-    """
-    max_steps: Annotated[int, Field(ge=1)] = 2000
-    """
-    The most steps one assembly may hold (spec 006, FR-055)
-    """
-    max_retained_by_ids: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most retained-by ids one assembly may hold (spec 006, FR-055)
-    """
     max_depth: Annotated[int, Field(ge=1)] = 32
     """
     How many levels of subassemblies one assembly may nest (spec 006, FR-055)
@@ -172,65 +55,22 @@ class AssemblySettings(ContractModel):
 
 class RecordSettings(ContractModel):
     """
-    The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)
+    The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    max_matrix_bytes: Annotated[int, Field(ge=1)] = 4194304
-    """
-    The largest verification matrix, in bytes (spec 007, FR-041)
-    """
-    max_matrix_rows: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most rows of the verification matrix (spec 007, FR-041)
-    """
-    max_bom_bytes: Annotated[int, Field(ge=1)] = 2097152
-    """
-    The largest bom.csv, in bytes (spec 007, FR-041)
-    """
-    max_bom_rows: Annotated[int, Field(ge=1)] = 5000
-    """
-    The most rows of bom.csv (spec 007, FR-041)
-    """
-    max_document_bytes: Annotated[int, Field(ge=1)] = 4194304
-    """
-    The largest other record file, in bytes (spec 007, FR-041)
-    """
-    max_document_depth: Annotated[int, Field(ge=1)] = 64
-    """
-    How many levels a record file may nest (spec 007, FR-041)
-    """
-    max_part_folders: Annotated[int, Field(ge=1)] = 5000
-    """
-    The most part folders a record may hold (spec 007, FR-041)
-    """
     quote_max_chars: Annotated[int, Field(ge=1)] = 120
     """
     The most characters of a quote a finding shows (spec 007, FR-040)
     """
 
 
-class EvidenceSettings(ContractModel):
-    """
-    The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    yaml_aliases: Annotated[int, Field(ge=1)] = 1000
-    """
-    The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)
-    """
-
-
 class ChainSettings(ContractModel):
     """
-    The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)
+    The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
     """
 
     model_config = ConfigDict(
@@ -260,29 +100,9 @@ class BenchhandConfig(ContractModel):
     """
     The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
     """
-    doctor: DoctorSettings | None = None
-    """
-    The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)
-    """
-    setup: SetupSettings | None = None
-    """
-    The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)
-    """
-    rules: RulesSettings | None = None
-    """
-    The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)
-    """
     flow: FlowSettings | None = None
     """
-    The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
-    """
-    cel: settings_schema_1.CelLimits | None = None
-    """
-    The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown
-    """
-    storage: StorageSettings | None = None
-    """
-    The storage table, the bounds of project storage (spec 003, research R18)
+    The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)
     """
     jobs: job_schema.JobSettings | None = None
     """
@@ -294,11 +114,7 @@ class BenchhandConfig(ContractModel):
     """
     record: RecordSettings | None = None
     """
-    The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16)
-    """
-    evidence: EvidenceSettings | None = None
-    """
-    The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16)
+    The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
     """
     chain: ChainSettings | None = None
     """

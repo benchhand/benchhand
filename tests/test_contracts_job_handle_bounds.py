@@ -20,7 +20,8 @@ import pytest
 import rfc8785
 from benchhand_contracts import Envelope, schema_at, violations
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
-from benchhand_core.jobs import JobService, JobSpec
+from benchhand_core.jobs import JobService, JobSpec, JobStart
+from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.limits import JOB_HANDLE_MAX_BYTES
 from pydantic import ValidationError
 
@@ -207,6 +208,17 @@ def test_a_timestamp_the_handle_accepts_survives_the_model_into_an_envelope() ->
     assert violations(Envelope.published_schema_id, wire) == []
 
 
+class _EmptyResult:
+    """A finaliser for a job whose handle is under test, not its result."""
+
+    def finalise(self, finished: FinishedJob) -> bytes:
+        return b"{}"
+
+
+def _unkeyed(spec: JobSpec) -> JobStart:
+    return JobStart(tool="jobs.start", arguments={}, spec=spec, finaliser=_EmptyResult())
+
+
 def _finished(service: JobService, job_id: str) -> JobHandle:
     deadline = time.monotonic() + STARTUP_SECONDS
     while service.status(job_id).status in (JobStatus.queued, JobStatus.running):
@@ -218,10 +230,12 @@ def _finished(service: JobService, job_id: str) -> JobHandle:
 def test_the_services_handles_validate(tmp_path: Path) -> None:
     write_result = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
     with JobService(tmp_path, grace_seconds=0.5) as service:
-        succeeded = service.start(JobSpec("kernel/build", [sys.executable, "-c", write_result]))
-        failed = service.start(JobSpec("kernel/build", [sys.executable, "-c", "raise SystemExit(3)"]))
+        succeeded = service.start(_unkeyed(JobSpec("kernel/build", [sys.executable, "-c", write_result])))
+        failed = service.start(
+            _unkeyed(JobSpec("kernel/build", [sys.executable, "-c", "raise SystemExit(3)"]))
+        )
         running = service.start(
-            JobSpec("kernel/build", [sys.executable, "-c", "import time; time.sleep(600)"])
+            _unkeyed(JobSpec("kernel/build", [sys.executable, "-c", "import time; time.sleep(600)"]))
         )
         progressed = service.report_progress(running.job_id, fraction=0.5, message="building")
         ended = [_finished(service, succeeded.job_id), _finished(service, failed.job_id)]

@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""`python -m release_gate <command>`: the gate, and the steps the release workflows run (docs/release/)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tomllib
+from collections.abc import Sequence
+from dataclasses import asdict
+from pathlib import Path
+
+from . import dist, gate, provenance
+from .tags import parse_tag
+
+
+def _gate(args: argparse.Namespace) -> int:
+    if not args.commands_only and args.tag is None:
+        print("release-gate: full mode needs --tag (rc/vX.Y.Z-rc.N or vX.Y.Z)", file=sys.stderr)
+        return 2
+    try:
+        config = tomllib.loads(args.config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        print(f"release-gate: {args.config}: {err}", file=sys.stderr)
+        return 2
+    results = gate.run_gate(
+        config, gate.run_process, args.evidence, commands_only=args.commands_only, tag=args.tag
+    )
+    print(json.dumps([asdict(r) for r in results], indent=2) if args.json else gate.render_markdown(results))
+    return gate.exit_code(results)
+
+
+def _tag(args: argparse.Namespace) -> int:
+    """Print the tag's kind and versions as `key=value` lines, the form GITHUB_OUTPUT reads."""
+    try:
+        tag = parse_tag(args.name)
+    except ValueError as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    print(
+        f"tag={tag.name}\nkind={tag.kind}\nbase={tag.base}\nversion={tag.python_version}\n"
+        f"prerelease={str(tag.prerelease).lower()}"
+    )
+    return 0
+
+
+def _stamp(args: argparse.Namespace) -> int:
+    try:
+        written = dist.stamp(args.root, args.version)
+    except ValueError as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    for path in written:
+        print(f"stamped {args.version}: {path.relative_to(args.root)}")
+    return 0
+
+
+def _check_dist(args: argparse.Namespace) -> int:
+    packages = set(dist.workspace_packages(args.root))
+    problems = dist.check_dist(args.dist, args.version, packages)
+    for problem in problems:
+        print(f"release-gate: {problem}", file=sys.stderr)
+    if not problems:
+        print(f"dist: one wheel and one sdist of each of {len(packages)} packages, all at {args.version}")
+    return 1 if problems else 0
+
+
+def _check_stable(args: argparse.Namespace) -> int:
+    try:
+        candidate = provenance.check_stable(args.tag, args.repo, args.sha)
+    except (RuntimeError, ValueError) as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    print(
+        f"{args.tag} is proved by {candidate}: same tree, and its {provenance.CANDIDATE_WORKFLOW} push run passed"
+    )
+    return 0
+
+
+def _check_tag_target(args: argparse.Namespace) -> int:
+    try:
+        provenance.check_tag_target(args.tag, args.repo, args.sha)
+    except (RuntimeError, ValueError) as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    print(f"{args.tag} still points at {args.sha}")
+    return 0
+
+
+def _check_rulesets(args: argparse.Namespace) -> int:
+    """Exit 0 when a known-safe tag ruleset protects the release tags, 1 when none does, 2 when unreadable."""
+    results = gate.tag_ruleset_results(gate.run_process, args.repo)
+    print(gate.render_markdown(results))
+    return gate.exit_code(results)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="release_gate", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("gate", help="run the release-readiness gate")
+    run.add_argument("--config", type=Path, default=gate.CONFIG)
+    run.add_argument("--evidence", type=Path, default=gate.EVIDENCE, help="the owner's recorded sign-offs")
+    run.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    run.add_argument("--commands-only", action="store_true", help="skip the tracker and sign-off items (CI)")
+    run.add_argument("--tag", help="the tag the run is for: rc/vX.Y.Z-rc.N or vX.Y.Z")
+    run.set_defaults(handler=_gate)
+
+    tag = commands.add_parser("tag", help="print a release tag's kind and versions")
+    tag.add_argument("name")
+    tag.set_defaults(handler=_tag)
+
+    stamp = commands.add_parser("stamp", help="stamp a version into the workspace packages")
+    stamp.add_argument("version")
+    stamp.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    stamp.set_defaults(handler=_stamp)
+
+    check = commands.add_parser("check-dist", help="check the built wheels and sdists")
+    check.add_argument("dist", type=Path)
+    check.add_argument("version")
+    check.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    check.set_defaults(handler=_check_dist)
+
+    stable = commands.add_parser("check-stable", help="a stable tag needs a passed candidate with its tree")
+    stable.add_argument("tag")
+    stable.add_argument("--repo", required=True, help="owner/name")
+    stable.add_argument("--sha", required=True, help="the commit the workflow runs on")
+    stable.set_defaults(handler=_check_stable)
+
+    target = commands.add_parser("check-tag-target", help="the tag still points at the validated commit")
+    target.add_argument("tag")
+    target.add_argument("--repo", required=True, help="owner/name")
+    target.add_argument("--sha", required=True, help="the commit the release run validated and built")
+    target.set_defaults(handler=_check_tag_target)
+
+    protected = commands.add_parser(
+        "check-rulesets", help="a tag ruleset nobody can bypass protects the tags"
+    )
+    protected.add_argument("--repo", required=True, help="owner/name")
+    protected.set_defaults(handler=_check_rulesets)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    return args.handler(args)

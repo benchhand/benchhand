@@ -12,9 +12,9 @@ using TypeSpec.JsonSchema;
 namespace Records.ManufacturingFindings;
 
 /** The lead's dispositions of immutable producer findings. Each names the exact producer bundle manifest it lives in and, apart from accepted_not_verified, the finding id; producer rows are never copied or edited here. The file is append-only: a later disposition of the same finding in the same bundle manifest supersedes an earlier one, and a rerun publishes a new bundle beside the old one, so it adds findings and never removes a fail. The activity that owns a finding is derived from its code by the flow profile's route table, and is not stored. Declining or waiving a finding never turns a mandatory fail or unknown into a pass: the original outcome is evaluated together with the permitted, scoped disposition */
-@summary("benchhand finding dispositions (hw/manufacturing/findings.yaml)")
+@summary("benchhand finding dispositions (design/manufacturing/findings.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-findings.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.2.1")
 model ManufacturingFindings {
   dispositions: disposition[];
 }

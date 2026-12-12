@@ -21,6 +21,10 @@ contracts/tsp-output/
 # Local private-token patterns that `just issues` refuses in the issue register; never committed
 tools/issues/private-patterns.txt
 
+# The owner's recorded sign-offs of release candidates, which `just release-gate` reads; kept out of the tree, so
+# recording a sign-off never changes the tree a stable tag must share with its candidate
+tools/release/release-evidence.toml
+
 # The beads plugin's gate lock
 .beads.gate.lock
 

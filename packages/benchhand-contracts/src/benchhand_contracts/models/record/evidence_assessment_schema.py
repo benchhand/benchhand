@@ -71,9 +71,9 @@ class CriticalFinding(ContractModel):
     """
     A stable finding code, such as process.fdm.overhang
     """
-    bundle: Annotated[str, Field(pattern="^hw/[^\\\\]+$")]
+    bundle: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
     """
-    A file path relative to the project root, under hw/, with no . or .. segment
+    A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
     """
     obligation: Annotated[
         str | None,
@@ -89,7 +89,7 @@ class CriticalFinding(ContractModel):
 
 class AcceptanceFormed(ContractModel):
     """
-    The acceptance inventory (hw/ path to sha256) and its digest: sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON
+    The acceptance inventory (project-relative path to sha256) and its digest: sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON
     """
 
     model_config = ConfigDict(
@@ -115,7 +115,7 @@ class AcceptanceRefused(ContractModel):
 
 class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
     """
-    The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger hw/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
+    The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
     """
 
     model_config = ConfigDict(
@@ -128,7 +128,7 @@ class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
     """
     manifest_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
-    sha256 of hw/versions/<V>/manifest.json
+    sha256 of .benchhand/sealed/versions/<V>/manifest.json
     """
     build_staleness: BuildStaleness
     """

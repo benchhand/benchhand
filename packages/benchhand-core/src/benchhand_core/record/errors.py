@@ -12,6 +12,7 @@ from benchhand_contracts import ContractViolation
 
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import Finding, Severity, error
+from benchhand_core.record.formats import FormatError
 
 RECORD_VERSION = 3
 SOURCE_VERSIONS = (1, 2)  # the prototype's record_version 2, and PR #319's record version 1 (the same format)
@@ -42,9 +43,49 @@ class RecordMissingError(RecordError):
 
 
 class RecordReadError(RecordError):
-    """A file that is not readable as its format: YAML, CSV columns, decision front matter or file name."""
+    """A file that is not readable as its format: YAML, CSV columns, decision front matter or file name. `line`
+    and `column` (both 1-based) say where, when the reader knows; the finding carries them beside the path."""
 
     code = "record.unreadable"
+
+    def __init__(
+        self,
+        path: str,
+        message: str,
+        *,
+        code: str | None = None,
+        line: int | None = None,
+        column: int | None = None,
+    ) -> None:
+        super().__init__(path, message, code=code)
+        self.line = line
+        self.column = column
+
+    @classmethod
+    def from_format(cls, path: str, failure: FormatError) -> RecordReadError:
+        """The read error of `failure`, at the line and column it names."""
+        return cls(path, str(failure), line=failure.line, column=failure.column)
+
+    def findings(self) -> list[Finding]:
+        return [error(self.code, self.path, self.message, line=self.line, column=self.column)]
+
+
+class RecordTransactionError(RecordError):
+    """The record transaction state stops a read or a write (spec 005, FR-081): a transaction that is open or was
+    interrupted (`record.transaction_open`), a record that changed twice during a read (`record.read_inconsistent`),
+    a journal that can't be restored (`record.transaction_unrecoverable`), a journal whose targets were edited since
+    it was interrupted (`record.recovery_conflict`), a save whose commit sync failed
+    (`record.commit_unconfirmed`), or a save whose journal would pass its fixed cap
+    (`record.transaction_too_large`). A read that meets one reports it alone
+    and no validity. `cause`, when given, is the located error behind it, such as a refused restore target; its
+    findings follow this one's."""
+
+    def __init__(self, path: str, message: str, *, code: str, cause: RecordError | None = None) -> None:
+        super().__init__(path, message, code=code)
+        self.cause = cause
+
+    def findings(self) -> list[Finding]:
+        return [*super().findings(), *(self.cause.findings() if self.cause is not None else [])]
 
 
 @dataclass(frozen=True)
@@ -93,6 +134,38 @@ class RecordVersionError(RecordError):
                 severity=Severity.error,
                 path=self.path,
                 pointer="/record_version",
+                message=self.message,
+                action=action,
+            )
+        ]
+
+
+class RecordMigratedGateError(RecordError):
+    """A save that adds, changes or removes a decision's `migrated_gate` trace (spec 012, FR-053): only
+    `record migrate` writes it. The finding is at the trace's pointer, with one next action; it names no value
+    of the trace."""
+
+    code = "decision.migrated_gate"
+
+    def __init__(self, path: str, *, unreadable: bool = False) -> None:
+        super().__init__(
+            path, "only record migrate writes a migrated_gate trace, so a save leaves it as the file has it"
+        )
+        self.unreadable = unreadable
+
+    def findings(self) -> list[Finding]:
+        action = (
+            "Repair or restore the decision file so its front matter reads as a mapping, then save again;"
+            " nothing was written."
+            if self.unreadable
+            else "Save the decision with the migrated_gate trace the file already has; nothing was written."
+        )
+        return [
+            Finding(
+                code=self.code,
+                severity=Severity.error,
+                path=self.path,
+                pointer="/migrated_gate",
                 message=self.message,
                 action=action,
             )
@@ -148,34 +221,28 @@ class RecordRowWidthError(RecordError):
         ]
 
 
-# The keywords whose jsonschema message names only what the schema asks for, never a value from the instance:
-# `'x' is a required property` and `'b' is a dependency of 'a'`. Every other keyword's message quotes the
-# instance (`'…' does not match '^…'`, `'…' is not of type 'integer'`, `Additional properties are not allowed
-# ('…' was unexpected)`), so it is replaced by a fixed text (spec 005, FR-082). A violation without a schema
-# location carries one of benchhand_contracts' own fixed messages, such as the NaN refusal.
+# The keywords whose jsonschema message names only what the schema asks for: `'x' is a required property` and
+# `'b' is a dependency of 'a'`. Every other keyword's message can quote a whole object or array from the instance
+# (`{…} is not of type 'string'`), so it is replaced by a fixed text and the violation's capped scalar quote
+# (spec 005, FR-082). A violation without a schema location carries one of benchhand_contracts' own fixed
+# messages, such as the NaN refusal.
 _SCHEMA_ONLY_KEYWORDS = frozenset({"required", "dependentRequired"})
 _UNDECLARED_KEYWORDS = frozenset({"additionalProperties", "unevaluatedProperties"})
 
 
-class ValueFreeViolation(ContractViolation):
-    """A violation whose message the record service wrote, naming a column or a rule and quoting no value, so
-    `described` keeps it."""
-
-
 def described(violation: ContractViolation) -> str:
-    """`violation` as text that quotes no value of the instance, followed by the failing rule's location in the
-    contracts. A refusal or finding that leaves the process uses this, never `violation.message`."""
+    """`violation` as text, followed by the failing rule's location in the contracts: the rule, and the rejected
+    value when it is a scalar, cut to the quote bound (`ContractViolation.quote`). A refusal or finding that leaves
+    the process uses this, never `violation.message`."""
     keyword = violation.schema_path.rsplit("/", 1)[-1]
-    if (
-        isinstance(violation, ValueFreeViolation)
-        or not violation.schema_path
-        or keyword in _SCHEMA_ONLY_KEYWORDS
-    ):
+    if not violation.schema_path or keyword in _SCHEMA_ONLY_KEYWORDS:
         message = violation.message
     elif keyword in _UNDECLARED_KEYWORDS:
         message = "the object holds a property its contract doesn't declare"
     else:
         message = "the value doesn't match the field's rule"
+    if violation.quote is not None:
+        message = f"{message}: {violation.quote}"
     if len(message) > MESSAGE_LIMIT:
         message = message[: MESSAGE_LIMIT - 1] + "…"
     where = f" ({shown_location(violation.schema_path)})" if violation.schema_path else ""

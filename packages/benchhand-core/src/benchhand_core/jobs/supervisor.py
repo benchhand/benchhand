@@ -4,7 +4,7 @@
 
 """The job supervisor: runs one command in a process group of its own and ends that group with it.
 
-Stdlib only, and run by path (`python -I -S -B supervisor.py <owner> <grace> <status fd> <command...>`),
+Stdlib only, and run by path (`python -I -S -B supervisor.py <owner> <grace> <status fd> <output> <command...>`),
 so a job starts without importing benchhand.
 
 The supervisor leads its own session. It forks an anchor that leads a second process group and does
@@ -16,7 +16,19 @@ The supervisor reports on the status fd whether the command started: `started`, 
 `error <errno> <message>` when it could not be executed. It then waits for the command and kills
 the whole group when the command ends, when its owner ends, however abruptly, and `grace` seconds
 after it was asked to stop; at the first request it sends TERM to the group. It exits with the
-command's status, or dies of the same signal. Should the supervisor itself be killed outright, the
+command's status, or dies of the same signal.
+
+With `PIPES` as the output mode the supervisor keeps no log: the command inherits the supervisor's stdin, stdout and
+stderr, which are the owner's pipes, and nothing is copied or bounded. The anchor closes its copies of those pipes
+right after the fork and the supervisor closes its own once the command is running (both replace them with
+/dev/null), so the command holds the only ends the owner does not: when it closes one, the owner sees the end.
+
+With `log:<max bytes>` as the output mode the command's stdin is the supervisor's (the owner starts it from /dev/null), and its stdout and stderr
+come to the supervisor through one pipe, and a thread copies them to the
+supervisor's own stdout, the job's log. It writes the first `log max bytes` bytes. When more follows it
+writes `LOG_TRUNCATED_LINE` once, after a newline if the cut fell inside a line, and then reads and discards
+to the end, so the command runs on and never blocks on a full pipe. The log never grows past the bound and
+the line. Should the supervisor itself be killed outright, the
 anchor sees it go and kills the group; the anchor ignores TERM, INT and HUP so that a stop request
 to the group cannot take the anchor away before then.
 """
@@ -28,14 +40,23 @@ import resource
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import IO
 
 SUPERVISOR_SCRIPT = Path(__file__).resolve()
 POLL_SECONDS = 0.1  # how often the supervisor checks its owner and the stop request
 ANCHOR_POLL_SECONDS = 0.25  # how often the anchor checks its supervisor
 START_FAILED = 127
+LOG_TRUNCATED_LINE = "benchhand: log truncated at {} bytes"
+PIPES = "pipes"  # mode: the command keeps the supervisor's own stdin, stdout and stderr
+LOG_PREFIX = (
+    "log:"  # mode `log:<max bytes>`: the command's output is copied to the supervisor's stdout, bounded
+)
+COPY_CHUNK_BYTES = 65536
+READER_JOIN_SECONDS = 2.0  # a grandchild outside the group may keep the pipe open; wait this long for it
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
@@ -64,9 +85,23 @@ def _end_like(code: int) -> None:
     os._exit(code)
 
 
-def _hold_group(supervisor: int, status_fd: int) -> None:
-    """The anchor: lead a process group, and kill it when the supervisor is gone."""
+def _release_stdio() -> None:
+    """Replace this process's stdin, stdout and stderr with /dev/null, so it holds no end of the owner's pipes."""
+    null = os.open(os.devnull, os.O_RDWR)
+    try:
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+    finally:
+        os.close(null)
+
+
+def _hold_group(supervisor: int, status_fd: int, released_fd: int, *, piped: bool) -> None:
+    """The anchor: lead a process group, and kill it when the supervisor is gone. In pipes mode it lets go of
+    the owner's pipes first and says so on `released_fd`, which the supervisor waits for before it launches."""
     os.close(status_fd)
+    if piped:
+        _release_stdio()
+    os.close(released_fd)  # the supervisor reads end-of-file once every anchor copy of the pipes is gone
     for sig in STOP_SIGNALS:
         signal.signal(sig, signal.SIG_IGN)  # a stop request to the group must not end the anchor
     os.setpgid(0, 0)
@@ -75,16 +110,24 @@ def _hold_group(supervisor: int, status_fd: int) -> None:
     os.killpg(0, signal.SIGKILL)
 
 
-def _fork_anchor(status_fd: int) -> int:
+def _fork_anchor(status_fd: int, *, piped: bool) -> int:
     supervisor = os.getpid()
+    wait_fd, released_fd = os.pipe()
     anchor = os.fork()
     if anchor == 0:
         try:
-            _hold_group(supervisor, status_fd)
+            os.close(wait_fd)
+            _hold_group(supervisor, status_fd, released_fd, piped=piped)
         finally:
             os._exit(0)
+    os.close(released_fd)
     with suppress(OSError):  # the anchor does this too; whoever is first wins the race
         os.setpgid(anchor, anchor)
+    with suppress(OSError):
+        os.read(
+            wait_fd, 1
+        )  # end-of-file: the anchor has released its copies of the owner's pipes, or is gone
+    os.close(wait_fd)
     return anchor
 
 
@@ -102,6 +145,60 @@ def _end_group(anchor: int) -> None:
         os.kill(anchor, signal.SIGKILL)
     with suppress(ChildProcessError):
         os.waitpid(anchor, 0)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view) :]
+
+
+def _copy_bounded(source_fd: int, log_fd: int, max_bytes: int) -> None:
+    """Copy `source_fd` to `log_fd` until the end of the source: at most `max_bytes` bytes, then the
+    truncation line once, and the rest is read and dropped. A log that cannot be written is dropped too."""
+    written = 0
+    last = b""
+    done = False  # the bound is reached, or the log cannot be written
+    while chunk := os.read(source_fd, COPY_CHUNK_BYTES):
+        if done:
+            continue
+        keep = chunk[: max_bytes - written]
+        notice = b""
+        if len(keep) < len(chunk):
+            separator = b"" if (keep or last) and (keep or last)[-1:] == b"\n" else b"\n"
+            notice = separator + f"{LOG_TRUNCATED_LINE.format(max_bytes)}\n".encode()
+        try:
+            _write_all(log_fd, keep + notice)
+        except OSError:
+            done = True
+            continue
+        written += len(keep)
+        last = keep[-1:] or last
+        done = bool(notice)
+
+
+def _copy_then_close(source: IO[bytes], log_fd: int, max_bytes: int) -> None:
+    """Run the bounded copy, and close the source however it ends. A reader that fails gives the worker a broken
+    pipe, never a full one that blocks it."""
+    try:
+        _copy_bounded(source.fileno(), log_fd, max_bytes)
+    finally:
+        source.close()
+
+
+def _start_command(command: list[str], anchor: int, *, logged: bool) -> subprocess.Popen[bytes]:
+    if not logged:
+        return subprocess.Popen(command, process_group=anchor)
+    return subprocess.Popen(command, process_group=anchor, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def _start_copy(child: subprocess.Popen[bytes], max_bytes: int) -> threading.Thread:
+    assert child.stdout is not None
+    reader = threading.Thread(
+        target=_copy_then_close, args=(child.stdout, sys.stdout.fileno(), max_bytes), daemon=True
+    )
+    reader.start()
+    return reader
 
 
 def _wait_for(
@@ -123,23 +220,30 @@ def _wait_for(
                 os.killpg(group, signal.SIGKILL)
 
 
-def supervise(owner: int, grace_seconds: float, status_fd: int, command: list[str]) -> None:
+def supervise(owner: int, grace_seconds: float, status_fd: int, output: str, command: list[str]) -> None:
     stopping = _install_stop_handler()
     if os.getppid() != owner:
         os._exit(START_FAILED)
-    anchor = _fork_anchor(status_fd)
+    piped = output == PIPES
+    log_max_bytes = 0 if piped else int(output.removeprefix(LOG_PREFIX))
+    anchor = _fork_anchor(status_fd, piped=piped)
     try:
-        child = subprocess.Popen(command, process_group=anchor)
+        child = _start_command(command, anchor, logged=not piped)
     except OSError as error:
         _report(status_fd, f"error {error.errno or 0} {str(error.strerror or error).splitlines()[0]}")
         _end_group(anchor)
         os._exit(START_FAILED)
+    if piped:
+        _release_stdio()  # before "started": the command has its own copies, and ours would hold the pipes open
     _report(status_fd, "started")
     os.close(status_fd)
+    reader = None if piped else _start_copy(child, log_max_bytes)
     code = _wait_for(child, owner, grace_seconds, anchor, stopping)
-    _end_group(anchor)
+    _end_group(anchor)  # closes the pipe's write end in every process of the group
+    if reader is not None:
+        reader.join(READER_JOIN_SECONDS)
     _end_like(code)
 
 
 if __name__ == "__main__":
-    supervise(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])
+    supervise(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:])

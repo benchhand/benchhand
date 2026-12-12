@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json",
-  "title": "benchhand EBOM row (hw/bom.csv)",
-  "description": "One hw/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty",
-  "x-version": "1.0.0",
+  "title": "benchhand EBOM row (design/bom.csv)",
+  "description": "One design/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty",
+  "x-version": "1.0.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
