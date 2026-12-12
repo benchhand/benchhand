@@ -26,7 +26,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStore, ObjectStoreRefusedError
 
 STEP = b"ISO-10303-21; one"
-STEP_SHA256 = hashlib.sha256(STEP).hexdigest()
+STEP_SHA256 = "59ac46a7bf9821751e792109021837cdfe7a5738ba40269a24cd6d97b08252c0"
 
 
 def _file(folder: Path, name: str, data: bytes) -> Path:
@@ -172,7 +172,9 @@ def test_when_a_link_fails_link_into_copies_the_bytes_and_the_copy_hashes_to_the
 
     assert store.link_into(digest, target) is True
 
-    assert hashlib.sha256(target.read_bytes()).hexdigest() == STEP_SHA256
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == (
+        "59ac46a7bf9821751e792109021837cdfe7a5738ba40269a24cd6d97b08252c0"
+    )
     assert not os.path.samefile(target, layout.object_file(digest))
     assert target.stat().st_mode & 0o777 == 0o444
     assert sorted(os.listdir(target.parent)) == ["TST-0001.step"]
@@ -190,22 +192,132 @@ def test_a_link_error_that_is_not_a_missing_link_feature_is_not_swallowed(
     assert os.listdir(work / "bundle") == []
 
 
-def test_a_copy_whose_object_changed_is_refused_naming_the_bundles(
-    layout: ProjectLayout, work: Path, monkeypatch: pytest.MonkeyPatch
+_EDITS = {
+    "another size": (b"UNV", b"EDITED", "4172242557470abb32b4ef41a03f55b43b0c33335b3b92429d4ce1d6836090b7"),
+    "the same size, mtime put back (#245)": (
+        b"VNU",
+        b"XYZ",
+        "03b91ee992514a01ff9b0f5dd922f8d897aa3b6535be41eb00fd704261e5fa66",
+    ),
+}
+
+
+@pytest.mark.parametrize("links", ["hard links", "copy fallback"])
+@pytest.mark.parametrize("case", list(_EDITS))
+def test_an_object_edited_in_place_is_never_placed_in_a_bundle(
+    layout: ProjectLayout, work: Path, monkeypatch: pytest.MonkeyPatch, links: str, case: str
 ) -> None:
-    store = FilesystemObjectStore(layout, lambda sha256: [f"sealed/versions/v1 ({sha256[:4]})"])
-    digest = store.put(_file(work, "a.step", STEP))
-    layout.object_file(digest).chmod(0o644)
-    layout.object_file(digest).write_bytes(b"EDITED")
-    _refuse_links_out_of_the_store(monkeypatch, layout, errno.EXDEV)
-    target = work / "bundle" / "TST-0001.step"
+    """Oracle `reference/skills/cad-record/tests/test_store.py:185`: place refuses an object edited in place."""
+    store = FilesystemObjectStore(layout, lambda _sha256: ["sealed/versions/v1"])
+    data, edited, name = _EDITS[case]
+    digest = store.put(_file(work, "a.unv", data))
+    assert digest == name
+    path = layout.object_file(digest)
+    checked = path.stat()
+    path.chmod(0o644)
+    path.write_bytes(edited)  # an honest mistake: a tool writes through the object
+    os.utime(path, ns=(checked.st_atime_ns, checked.st_mtime_ns))
+    if links == "copy fallback":
+        _refuse_links_out_of_the_store(monkeypatch, layout, errno.EXDEV)
+    target = _file(work / "bundle", "TST-0001.unv", b"earlier bundle bytes")
 
     with pytest.raises(ObjectStoreRefusedError) as caught:
         store.link_into(digest, target)
 
-    assert caught.value.finding.code == "objects.changed"
-    assert caught.value.finding.message.endswith(f"It is named by sealed/versions/v1 ({digest[:4]}).")
-    assert os.listdir(target.parent) == []
+    finding = caught.value.finding
+    assert finding.code == "objects.changed"
+    assert (
+        finding.message == f"The object {name} no longer matches its name. It is named by sealed/versions/v1."
+    )
+    assert target.read_bytes() == b"earlier bundle bytes"
+    assert os.listdir(target.parent) == ["TST-0001.unv"]
+
+
+def test_a_failed_rename_into_a_bundle_leaves_the_old_target_and_removes_the_temporary_file(
+    store: FilesystemObjectStore, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = store.put(_file(work, "a.step", STEP))
+    target = _file(work / "bundle", "TST-0001.step", b"old bytes")
+
+    def fail(source: object, destination: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", fail)
+
+    with pytest.raises(ObjectStoreRefusedError) as caught:
+        store.link_into(digest, target)
+
+    assert caught.value.finding.code == "storage.disk_full"
+    assert target.read_bytes() == b"old bytes"
+    assert os.listdir(target.parent) == ["TST-0001.step"]
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT])
+def test_a_folder_sync_that_finds_the_disk_full_removes_the_object_name_this_put_made(
+    store: FilesystemObjectStore,
+    layout: ProjectLayout,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+) -> None:
+    def fail(folder: Path) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(objects, "sync_folder", fail)
+
+    with pytest.raises(ObjectStoreRefusedError) as caught:
+        store.put(_file(work, "a.step", STEP))
+
+    assert caught.value.finding.code == "storage.disk_full"
+    assert os.listdir(layout.object_files) == []
+
+
+def test_a_failed_folder_sync_never_removes_an_object_that_was_already_there(
+    store: FilesystemObjectStore, layout: ProjectLayout, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.put(_file(work, "a.step", STEP))
+
+    def fail(folder: Path) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(objects, "sync_folder", fail)
+
+    assert store.put(_file(work, "b.step", STEP)) == STEP_SHA256  # a hit syncs nothing
+
+    assert layout.object_file(STEP_SHA256).read_bytes() == STEP
+
+
+def test_a_folder_sync_failure_other_than_a_full_disk_keeps_the_object_and_raises(
+    store: FilesystemObjectStore, layout: ProjectLayout, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(folder: Path) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(objects, "sync_folder", fail)
+
+    with pytest.raises(OSError, match="Input/output error"):
+        store.put(_file(work, "a.step", STEP))
+
+    assert layout.object_file(STEP_SHA256).read_bytes() == STEP
+
+
+def test_an_object_and_a_bundle_copy_are_0444_under_umask_077(
+    store: FilesystemObjectStore,
+    layout: ProjectLayout,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    previous = os.umask(0o077)
+    try:
+        digest = store.put(_file(work, "a.step", STEP))
+        _refuse_links_out_of_the_store(monkeypatch, layout, errno.EXDEV)
+        copied = work / "bundle" / "TST-0001.step"
+        store.link_into(digest, copied)
+    finally:
+        os.umask(previous)
+
+    assert layout.object_file(digest).stat().st_mode & 0o777 == 0o444
+    assert copied.stat().st_mode & 0o777 == 0o444
 
 
 def test_a_missing_object_is_a_miss_for_link_into_and_a_put_stores_it_again(
@@ -264,7 +376,7 @@ def test_a_put_onto_a_planted_object_with_other_bytes_is_refused_naming_every_bu
     finding = caught.value.finding
     assert finding.code == "objects.changed"
     assert finding.message == (
-        f"The object {STEP_SHA256} no longer matches its name. "
+        "The object 59ac46a7bf9821751e792109021837cdfe7a5738ba40269a24cd6d97b08252c0 no longer matches its name. "
         "It is named by sealed/versions/v1, sealed/versions/v2\\x0ax."
     )
     assert planted.read_bytes() == b"not the step file"
@@ -279,10 +391,13 @@ def test_a_put_onto_a_link_to_nowhere_is_refused_as_changed(layout: ProjectLayou
         FilesystemObjectStore(layout).put(_file(work, "a.step", STEP))
 
     assert caught.value.finding.code == "objects.changed"
-    assert caught.value.finding.message.endswith("It is named by no bundle.")
+    assert caught.value.finding.message == (
+        "The object 59ac46a7bf9821751e792109021837cdfe7a5738ba40269a24cd6d97b08252c0 no longer matches its name. "
+        "It is named by no bundle."
+    )
 
 
-def test_a_put_that_finds_the_same_bytes_already_there_is_a_hit_that_writes_nothing(
+def test_a_put_that_finds_the_same_bytes_already_there_keeps_the_stored_inode(
     store: FilesystemObjectStore, layout: ProjectLayout, work: Path
 ) -> None:
     store.put(_file(work, "a.step", STEP))

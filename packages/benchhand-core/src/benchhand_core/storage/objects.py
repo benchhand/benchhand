@@ -14,14 +14,16 @@ project folder copies every object. `ObjectStore` is the protocol a later `store
   matching (FR-034). It returns the sha256. Three puts of the same bytes leave one object (SC-005). A name already
   there is rehashed: equal bytes are a hit and nothing is written; other bytes are refused with `objects.changed`,
   naming every bundle that names the object.
-- `link_into(sha256, target)` hard-links the object to `target`, replacing what is there without writing through
-  it. Where the file system refuses a link (`EXDEV`, `EPERM`, `EMLINK`, `ENOTSUP`) it copies the bytes and hashes
-  the copy against the name, so the bundle verifies the same either way (FR-033). It returns False, and writes
-  nothing, for an object that isn't there.
+- `link_into(sha256, target)` hard-links the object to a temporary name beside `target`, hashes it against the
+  name, and renames it over `target`, so what is there is replaced without writing through it. Where the file
+  system refuses a link (`EXDEV`, `EPERM`, `EMLINK`, `ENOTSUP`) it copies the bytes instead, so the bundle
+  verifies the same either way (FR-033). Bytes that don't hash to the name, an object edited in place included,
+  are refused with `objects.changed` and `target` is left as it was. It returns False, and writes nothing, for an
+  object that isn't there.
 - `has(sha256)` is whether the object's file is there; `verify(sha256)` is whether it is there and its bytes
   hash to its name. A malformed digest is neither.
-- A full disk (`ENOSPC`, `EDQUOT`) during a put or a copy gives `storage.disk_full`, and the temporary file is
-  removed (FR-064).
+- A full disk (`ENOSPC`, `EDQUOT`) during a put or a link_into gives `storage.disk_full`; the temporary file is
+  removed, and so is an object name that the put had just made but couldn't sync (FR-064).
 
 There are no pins: collection holds the project lock and skips an unreferenced object younger than 24 hours
 (FR-035, ADR-0026), so a put holds nothing after it returns.
@@ -122,6 +124,7 @@ def _copy_synced(source: Path, destination: Path) -> None:
     with os.fdopen(source_fd, "rb") as reader:
         fd = os.open(destination, _CREATE, _READ_ONLY)
         try:
+            os.fchmod(fd, _READ_ONLY)  # the umask can only narrow the mode `os.open` was given
             with os.fdopen(fd, "wb", closefd=False) as writer:
                 shutil.copyfileobj(reader, writer)
             sync_file(fd)
@@ -165,14 +168,15 @@ class FilesystemObjectStore:
     def link_into(self, sha256: str, target: Path) -> bool:
         if not self.has(sha256):
             return False
-        stored = self._layout.object_file(sha256)
-        make_dirs(target.parent)
         temporary = _temporary_beside(target)
         try:
             with _disk_full_refused():
-                if not self._link_or_copy(stored, temporary, sha256):
+                make_dirs(target.parent)
+                if not self._link_or_copy(self._layout.object_file(sha256), temporary):
                     return False
-            os.replace(temporary, target)
+                if sha256_regular(temporary) != sha256:  # the object was edited, or the copy is damaged
+                    raise self._changed(sha256)
+                os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
         return True
@@ -199,7 +203,12 @@ class FilesystemObjectStore:
             except FileExistsError:
                 if self._holds_same_bytes(name, digest):
                     return
-        sync_folder(name.parent)
+        try:
+            sync_folder(name.parent)
+        except OSError as error:
+            if error.errno in _FULL:  # this call made the name, and the disk can't take it durably
+                name.unlink(missing_ok=True)
+            raise
 
     def _holds_same_bytes(self, name: Path, digest: str) -> bool:
         """Whether `name` holds bytes that hash to `digest`; False when it vanished since the link failed. Other
@@ -216,9 +225,9 @@ class FilesystemObjectStore:
             raise self._changed(digest)
         return True
 
-    def _link_or_copy(self, stored: Path, temporary: Path, digest: str) -> bool:
-        """Make `temporary` another name for the object, or a verified copy of it where a link isn't possible;
-        False when the object isn't there."""
+    def _link_or_copy(self, stored: Path, temporary: Path) -> bool:
+        """Make `temporary` another name for the object, or a copy of it where a link isn't possible; False when
+        the object isn't there."""
         try:
             os.link(stored, temporary)
         except FileNotFoundError:
@@ -227,8 +236,6 @@ class FilesystemObjectStore:
             if error.errno not in _NO_LINK:
                 raise
             _copy_synced(stored, temporary)
-            if sha256_regular(temporary) != digest:
-                raise self._changed(digest) from None
         return True
 
     def _changed(self, digest: str) -> ObjectStoreRefusedError:
