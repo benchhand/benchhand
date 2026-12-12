@@ -212,20 +212,34 @@ def test_a_cited_bought_parts_step_bytes_stale_the_steps_access_evidence_only(
     assert found[ids[1]] == ("stale", ["EV-002 relied on geometry that changed"])
 
 
-def test_a_sealed_outcome_of_access_is_stale_when_a_cited_part_changes_and_of_order_is_not(
-    steps: Path, write_packet: WritePacket
+STALE_SINCE_BUILD = ("stale", ["its inputs changed since the version was built: geometry"])
+
+
+@pytest.mark.parametrize(
+    ("pn", "order", "access"),
+    [
+        (TOOL_PART, ("pass", ["TST"]), STALE_SINCE_BUILD),  # a cited envelope part: access only
+        ("LMP-0006", STALE_SINCE_BUILD, STALE_SINCE_BUILD),  # the operated part
+        ("LMP-0002", STALE_SINCE_BUILD, STALE_SINCE_BUILD),  # the part it goes into
+    ],
+)
+def test_a_sealed_outcome_is_stale_by_the_parts_its_family_reads(
+    steps: Path,
+    write_packet: WritePacket,
+    pn: str,
+    order: tuple[str, list[str]],
+    access: tuple[str, list[str]],
 ) -> None:
-    """The build staleness path: a producer's pass of each family, sealed with the step and its tool part as built."""
+    """The build staleness path: a producer's pass of each family, sealed with the step and its tool part as built,
+    is stale once a part its family reads changes: order reads the step's parts, access those and the envelope's."""
     _edit(steps, "assembly.yaml", _cite(TOOL))
     sha = build(steps)
     ids = (f"{ORDER}@{FASTEN}", f"{ACCESS}@{FASTEN}")
     write_packet(steps, "assembly", packet(steps, {ids[0]: "pass", ids[1]: "pass"}), sha)
     assert _results(steps, *ids) == {ids[0]: "pass", ids[1]: "pass"}
-    _grow(steps, TOOL_PART)
+    _grow(steps, pn)
     found = _assessed(steps)
-    assert found[ids[0]] == ("pass", ["TST"])
-    assert found[ids[1]][0] == "stale"
-    assert found[ids[1]][1] == ["its inputs changed since the version was built: geometry"]
+    assert (found[ids[0]], found[ids[1]]) == (order, access)
 
 
 def test_an_instructions_only_change_changes_no_fingerprint(steps: Path) -> None:

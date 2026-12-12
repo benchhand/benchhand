@@ -1026,6 +1026,36 @@ def test_changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forwar
     assert "candidate only" in result.carry_forward[0].note
 
 
+def test_a_cited_envelope_parts_geometry_stales_access_evidence_and_not_order_evidence(
+    lamp_arm: Path,
+) -> None:
+    """Spec 006 FR-053: the access projection of a step that cites an envelope part, in the comparison too."""
+
+    def cite(data: dict[str, Any]) -> None:
+        step = next(op for op in data["operations"] if op["id"] == "press_head_pin")
+        step["tool_access"] = [{"tool": "1.5 mm hex key", "approach": [1, 0, 0], "envelope_part": "LMP-0011"}]
+
+    assembly(lamp_arm, cite)
+    side = read_side(lamp_arm)
+    subject = {"assembly_operation": "press_head_pin"}
+    access = side.access_fingerprints()["op:press_head_pin"]
+    order = side.fingerprints()["op:press_head_pin"]
+    assert access["geometry"] != order["geometry"]
+    write_ledger(
+        lamp_arm,
+        ledger_entry(
+            side, "EV-001", "assembly.access@op:press_head_pin", subject, level="geometrically_manufacturable"
+        )
+        | {"fingerprints": dict(access)},
+        ledger_entry(side, "EV-002", "assembly.order@op:press_head_pin", subject, level="process_planned"),
+    )
+    result = impact_of(lamp_arm, geometry=moved_geometry(lamp_arm, "LMP-0011"))
+    assert result.stale_evidence == {"EV-001": ("geometry",)}
+    assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
+    assert "assembly.order@op:press_head_pin" not in result.stale_obligations
+    assert "op:press_head_pin" not in result.changed
+
+
 def test_an_in_process_comparison_has_no_carry_forward_candidate(lamp_arm: Path) -> None:
     """Carry-forward is of the earlier side's sealed version; two records compared in process name none."""
     built_with_ledger(lamp_arm)
