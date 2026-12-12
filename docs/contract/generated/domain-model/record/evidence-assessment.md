@@ -54,7 +54,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 | `result` | `evidence_result` | yes |  |
 | `sources` | `string[]` | yes | the packet bundles, ledger entry ids or `record` that decided it |
 | `reasons` | `string[]` | yes |  |
-| `causes` | `status_cause[]` | no | The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value |
+| `causes` | `status_cause[]` | no | The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value, except that a place step the record decides keeps its authored reason and names its retaining step ids (spec 006 FR-020) |
 | `waiver` | `waiver` | no | the approved waiver, when the result is waived |
 
 ### `status_cause`

@@ -216,7 +216,7 @@ export interface ObligationStatus {
   sources: string[];
   reasons: string[];
   /**
-   * The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value
+   * The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value, except that a place step the record decides keeps its authored reason and names its retaining step ids (spec 006 FR-020)
    */
   causes?: StatusCause[];
   waiver?: Waiver;

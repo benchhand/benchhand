@@ -138,12 +138,26 @@ def _record_sources(state: _State) -> None:
         elif obligation.family == "assembly.joint":
             joint = joints.get(obligation.id)
             if joint is None:
-                found.append(("unknown", "record", obligation.basis))
+                _undecided_joint(state, obligation, found)
                 continue
             found.append((joint.result, "record", joint.reason))
             state.causes[obligation.id] = joint.findings
         elif obligation.family.startswith(fp.RECORD_FAMILIES):
             found.append(("unknown", "record", obligation.basis))
+
+
+UNRETAINED_TEXT = "what retains the placed part is not decided"
+UNRETAINED_CODE = "joint.unretained"
+
+
+def _undecided_joint(state: _State, obligation: Obligation, found: list[Candidate]) -> None:
+    """A joint the record neither judges nor decides (an undecided `place`): unknown, with fixed text and the
+    operation id as the cause subject, never in the reason (ADR-0026: no record value in the text)."""
+    found.append(("unknown", "record", UNRETAINED_TEXT))
+    operation = subject_of(obligation).get("assembly_operation")
+    if isinstance(operation, str):
+        cause = JointFinding("unretained", UNRETAINED_CODE, UNRETAINED_TEXT, operation)
+        state.causes[obligation.id] = (cause,)
 
 
 def _stale_since_build(state: _State) -> dict[str, tuple[str, ...]]:

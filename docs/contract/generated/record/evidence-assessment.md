@@ -93,7 +93,7 @@ Type: object
 | `result` | [`evidence_result`](#evidence_result) | yes |  |
 | `sources` | array of string | yes | the packet bundles, ledger entry ids or `record` that decided it |
 | `reasons` | array of string | yes |  |
-| `causes` | array of [`status_cause`](#status_cause) | no | The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value |
+| `causes` | array of [`status_cause`](#status_cause) | no | The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value, except that a place step the record decides keeps its authored reason and names its retaining step ids (spec 006 FR-020) |
 | `waiver` | [`waiver`](common.md#waiver) | no | the approved waiver, when the result is waived |
 
 No other properties are allowed.

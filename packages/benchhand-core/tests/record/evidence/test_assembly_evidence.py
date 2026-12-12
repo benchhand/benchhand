@@ -171,7 +171,8 @@ def test_a_product_place_with_no_retainer_stays_unknown(lamp_arm: Path) -> None:
     """Fail closed: no retainer and no exemption gives no decided row, so the joint is not a pass."""
     row = statuses(lamp_arm, [place("place-link", LINK)])["assembly.joint@op:place-link"]
     assert (row["result"], row["sources"]) == ("unknown", ["record"])
-    assert row["reasons"] == ["assembly operation place-link: what retains the placed part"]
+    assert row["reasons"] == ["what retains the placed part is not decided"]
+    assert row["causes"] == [{"code": "joint.unretained", "subject": "place-link"}]
 
 
 def test_the_access_row_of_a_bench_is_not_applicable_because_it_moves_nothing(lamp_arm: Path) -> None:
@@ -251,7 +252,8 @@ def test_a_place_of_a_missing_sub_build_with_a_retainer_stays_unknown(lamp_arm: 
     steps = [place("place-ghost", "ghost", retained_by=["fasten-link"]), fasten("fasten-link")]
     row = statuses(lamp_arm, steps)["assembly.joint@op:place-ghost"]
     assert (row["result"], row["sources"]) == ("unknown", ["record"])
-    assert row["reasons"] == ["assembly operation place-ghost: what retains the placed part"]
+    assert row["reasons"] == ["what retains the placed part is not decided"]
+    assert row["causes"] == [{"code": "joint.unretained", "subject": "place-ghost"}]
 
 
 def test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hold_row(
@@ -274,3 +276,25 @@ def test_a_sealed_packet_cannot_override_a_record_decided_bench_or_tool_free_hol
         ("not_applicable", ["record"]),
     ]
     assert (found[rows[2]]["result"], found[rows[2]]["sources"]) == ("pass", ["hw/checks/v1/access"])
+
+
+def test_no_joint_reason_quotes_a_record_value_apart_from_the_decided_place_rows(lamp_arm: Path) -> None:
+    """The fixed-text guarantee: no operation id or part number in a joint reason. Skipped: the place rows the
+    record decides, which spec 006 FR-020 requires to name the retaining step ids and the authored reason."""
+    steps = [
+        place("place-link", LINK),
+        place("place-ghost", "ghost", retained_by=["fasten-link"]),
+        place("place-kept", PIN, retained_by=["fasten-link"]),
+        fasten("fasten-link"),
+    ]
+    found = statuses(lamp_arm, steps)
+    scanned = 0
+    for ident, row in found.items():
+        if not ident.startswith("assembly.joint@op:"):
+            continue
+        if row["result"] == "not_applicable":  # FR-020: a decided place row names its retaining steps
+            continue
+        for reason in row["reasons"]:
+            assert not any(word in reason for word in ("place-", "fasten-", LINK, PIN)), reason
+            scanned += 1
+    assert scanned >= 2
