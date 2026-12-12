@@ -326,6 +326,13 @@ def test_the_hybrid_profile_has_the_prototypes_hybrid_wire_data(hybrid: Shipped)
     ]
 
 
+def test_no_pinned_profile_names_recheck_domains(shipped: Shipped) -> None:
+    # Spec 013 FR-078: each stage's recheck_domains goes in the new profile revision, and the pinned legacy and
+    # hybrid revision 1 profiles keep their bytes, so no edit reopens a check it didn't before.
+    stages = shipped.flow.flow.stages
+    assert {stage: getattr(stages, stage).recheck_domains for stage in STAGES} == dict.fromkeys(STAGES)
+
+
 def test_each_gate_sits_on_at_most_one_edge(shipped: Shipped) -> None:
     on_edges = [edge["gate"] for edge in shipped.data["edges"] if "gate" in edge]
     assert len(on_edges) == len(set(on_edges))
