@@ -35,6 +35,8 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 |---|---|---|---|---|---|
 | Generic file checks: merge conflicts, private keys, large files, YAML, TOML and JSON syntax, trailing whitespace, end of file | prek built-ins | Staged files | Large files, trailing whitespace and end of file, on the pushed files | | `hooks` job, every file |
 | ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `hooks` job |
+| Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `hooks` job |
+| Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `go` job |
 | Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `reuse` job (`fsfe/reuse-action`) |
 | Spelling | `spell` | Yes | | Yes | `hooks` job |
 | TOML format | `lint-toml` | A `.toml` file | | Yes | `hooks` job |
