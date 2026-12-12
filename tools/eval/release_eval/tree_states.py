@@ -335,7 +335,7 @@ def build_git_state(scratch_root: Path, root: Path, state: GitState, file: str) 
         shutil.rmtree(resolve_in_scratch(scratch_root, root / GIT_FOLDER))
         git(root, "init", "-q")
         git(root, "commit", "-q", "--allow-empty", "-m", "base")
-    else:
+    elif state is GitState.no_repository:
         _no_repository(scratch_root, root)
 
 
