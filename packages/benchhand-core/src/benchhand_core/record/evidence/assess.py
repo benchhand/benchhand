@@ -47,7 +47,7 @@ from benchhand_core.record.evidence.paths import (
     dependents,
     disposition_problems,
 )
-from benchhand_core.record.evidence.record_decided import record_decided
+from benchhand_core.record.evidence.record_decided import held_parts, record_decided
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
@@ -55,6 +55,7 @@ from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
+from benchhand_core.record.rules.assembly_steps import Placement, build_facts, placements
 from benchhand_core.record.rules.decisions import unknown_decision
 
 FINDINGS = f"{documents.MANUFACTURING_DIR}/findings.yaml"
@@ -80,6 +81,14 @@ def _part_of(placed: Inventory | None):
     return part_of
 
 
+def _places(record: Record, placed: Inventory) -> Mapping[str, Placement]:
+    """Each place step's retention; none from a refused inventory, which gives no build state."""
+    if placed.refused:
+        return {}
+    assembly = as_json(record.assembly)
+    return placements(assembly, placed, build_facts(record.assembly, record.parts, placed))
+
+
 def _obligation_requirements(obligation: Obligation | None) -> tuple[str, ...]:
     if obligation is None:
         return ()
@@ -97,6 +106,8 @@ class _State:
     by_id: dict[str, Obligation]
     candidates: dict[str, list[Candidate]]
     collisions: frozenset[str] = frozenset()
+    # each place step's retention (FR-020); empty for a refused inventory
+    places: Mapping[str, Placement] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     waivers: dict[str, JsonMap] = field(default_factory=dict)
     entry_results: dict[str, str] = field(default_factory=dict)
@@ -110,9 +121,10 @@ class _State:
 
 def _record_sources(state: _State) -> None:
     """intent.* and assembly.joint are decided by the record itself (evidence.py:739-750)."""
-    joints = joint_results(state.record, _part_of(state.placed))
+    held = held_parts(state.places, state.placed) if state.placed is not None else {}
+    joints = joint_results(state.record, _part_of(state.placed), held)
     use_case = assess_use_case(state.record)
-    decided = record_decided(state.record)
+    decided = record_decided(state.record, state.places)
     for obligation in state.expected:
         found = state.candidates[obligation.id]
         if obligation.id in decided:
@@ -232,7 +244,7 @@ def _ledger_sources(state: _State) -> None:
     }
     _reliant(state, judgements)
     # the record decides these rows; a ledger entry naming one is treated as naming an unexpected obligation
-    decided = record_decided(state.record)
+    decided = record_decided(state.record, state.places)
     open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
@@ -475,6 +487,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
         {o.id: o for o in expected},
         {o.id: [] for o in expected},
         checks.collisions,
+        _places(record, placed),
     )
     _scope_table(state)
     _collisions(state)

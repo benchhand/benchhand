@@ -239,9 +239,17 @@ def _findings(op: JsonMap, record: RecordView, part_of: PartOf) -> list[JointFin
     return found
 
 
-def joint_results(record: RecordView, part_of: PartOf) -> dict[str, tuple[str, str]]:
-    """assembly.joint obligation id -> (result, reason) for every joining operation. AssemblyTooLargeError,
-    before any step is read, for a record past the size budget (FR-055)."""
+def _covering(reason: str, held: tuple[str, ...]) -> str:
+    """`reason`, and the parts the joint's retaining `place` steps hold (FR-020), when it holds any."""
+    return f"{reason}; coverage: holds {', '.join(held)}" if held else reason
+
+
+def joint_results(
+    record: RecordView, part_of: PartOf, held: Mapping[str, tuple[str, ...]] | None = None
+) -> dict[str, tuple[str, str]]:
+    """assembly.joint obligation id -> (result, reason) for every joining operation. `held` maps a retaining
+    step id to the part numbers its place steps hold (`record_decided.held_parts`); the reason names them as
+    coverage. AssemblyTooLargeError, before any step is read, for a record past the size budget (FR-055)."""
     refuse_too_large(record.assembly)
     results = {}
     for op in items(record.operations):
@@ -251,5 +259,8 @@ def joint_results(record: RecordView, part_of: PartOf) -> dict[str, tuple[str, s
         outcomes = {f.outcome for f in found}
         outcome = "fail" if "fail" in outcomes else "unknown" if "unknown" in outcomes else "pass"
         reason = "; ".join(f.text for f in found if f.outcome == outcome) or JOINT_METHOD
-        results[f"assembly.joint@op:{op.get('id')}"] = (outcome, reason)
+        results[f"assembly.joint@op:{op.get('id')}"] = (
+            outcome,
+            _covering(reason, (held or {}).get(op.get("id"), ())),
+        )
     return results
