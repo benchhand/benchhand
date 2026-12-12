@@ -87,7 +87,9 @@ class UnreadInput:
 class Impact:
     """The whole comparison, never cut (FR-056). `changed` holds the subjects on both sides, each with the domains
     that changed; a subject on one side only is an addition or a removal (FR-057). `removed_domains` holds each
-    removal with every domain the earlier side recorded for it, which reopens stages (FR-058). `since` is the
+    removal with every domain the earlier side recorded for it, which reopens stages (FR-058). `access_changed`
+    holds the domains that changed in the access projection of a step that cites an envelope part (spec 006
+    FR-053), which no shared fingerprint carries: it counts in the status and reopens stages. `since` is the
     earlier side's sealed version, absent for an in-process comparison of two records."""
 
     status: ImpactStatus
@@ -102,6 +104,7 @@ class Impact:
     incomplete: tuple[UnreadInput, ...] = ()
     findings: tuple[Finding, ...] = ()
     removed_domains: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    access_changed: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _evidence(
@@ -235,7 +238,7 @@ def _compared(before: Side, after: Side) -> Impact:
         SelectionComparison(compared=False) if selection_unread else _selection(before.record, after.record)
     )
     return Impact(
-        _status(bool(changed or additions or removals or selection.changed), unread),
+        _status(bool(changed or access or additions or removals or selection.changed), unread),
         changed,
         additions,
         removals,
@@ -247,6 +250,7 @@ def _compared(before: Side, after: Side) -> Impact:
         _unread_inputs(unread, (before, after)),
         (*unread, *_unresolved_references(before, after)),
         {key: differ.get(key, ()) for key in removals},
+        access,
     )
 
 

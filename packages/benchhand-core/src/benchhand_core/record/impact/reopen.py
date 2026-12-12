@@ -412,7 +412,7 @@ def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: S
     flow_stage = STAGES[-1] if flow is None else flow.stage
     domains = {
         domain
-        for changed in (impact.changed, impact.removed_domains)
+        for changed in (impact.changed, impact.removed_domains, impact.access_changed)
         for subject_domains in changed.values()
         for domain in subject_domains
     }
