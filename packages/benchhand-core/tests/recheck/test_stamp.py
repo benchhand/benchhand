@@ -242,7 +242,9 @@ def test_an_unset_causes_field_is_no_part_of_the_approved_digest() -> None:
     assert '"causes"' not in canonical
     assert '"waiver":null' in canonical
 
-    caused = _fixture_assessment(status={"causes": [{"code": "joint.retention_unsourced", "subject": "ring"}]})
+    caused = _fixture_assessment(
+        status={"causes": [{"code": "joint.retention_unsourced", "subject": "ring"}]}
+    )
     assert assessment_sha256(caused) != assessment_sha256(APPROVED)
 
 

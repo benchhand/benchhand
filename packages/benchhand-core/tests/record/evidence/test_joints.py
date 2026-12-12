@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.record.evidence import joints as joints_module
-
 from benchhand_core.record.evidence.assess import _part_of as part_of_inventory
 from benchhand_core.record.evidence.joints import (
     COVERAGE_TEXT,
@@ -432,7 +431,9 @@ def _limit_in_millimetres(record: RecordView) -> RecordView:
     value = known({"value": 60.7, "units": "mm"}, "supplier_typical", [DATASHEET])
     properties = [p for p in profile.get("properties", []) if p.get("name") not in TEMPERATURE_LIMITS]
     properties.append({"name": "max_service_temperature", "value": value})
-    return replace(record, materials={**record.materials, HOST_PROFILE: {**profile, "properties": properties}})
+    return replace(
+        record, materials={**record.materials, HOST_PROFILE: {**profile, "properties": properties}}
+    )
 
 
 @dataclass(frozen=True)
@@ -513,9 +514,7 @@ PATHS: dict[str, PathRow] = {
     ),
     "use-case temperature unknown": PathRow(
         fit_bearing(retention=PULL_OUT),
-        _unknown(
-            "joint.use_case_temperature_unknown", "fit_bearing", "the use-case temperature is unknown"
-        ),
+        _unknown("joint.use_case_temperature_unknown", "fit_bearing", "the use-case temperature is unknown"),
         None,
         {"limit": 60.7},
     ),
@@ -608,7 +607,7 @@ def test_no_emitted_joint_text_quotes_a_value_of_the_record(lamp_arm: Path) -> N
     """Every reason and every finding text of every path, in the table and the ledger case below, holds no digit
     and none of the operation, part, material, source or reason words the fixtures give."""
     scanned = 0
-    for name, row in PATHS.items():
+    for row in PATHS.values():
         found = judged(lamp_arm, row)
         for text in (found.reason, *(f.text for f in found.findings)):
             assert_quotes_no_record_value(text)
