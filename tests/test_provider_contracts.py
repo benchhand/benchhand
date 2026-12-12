@@ -92,6 +92,16 @@ REFUSED = {
         "/timeouts/solver~1solve",
         f"{SETTINGS}#/properties/timeouts/additionalProperties/type",
     ),
+    "env-passthrough-name-with-an-equals-sign": Refused(
+        {"env_passthrough": ["A=B"]},
+        "/env_passthrough/0",
+        f"{SETTINGS}#/properties/env_passthrough/items/pattern",
+    ),
+    "env-passthrough-name-starting-with-a-digit": Refused(
+        {"env_passthrough": ["1A"]},
+        "/env_passthrough/0",
+        f"{SETTINGS}#/properties/env_passthrough/items/pattern",
+    ),
     "empty-manifest-path": Refused(
         {"manifests": [""]}, "/manifests/0", f"{SETTINGS}#/$defs/ProviderManifestEntry/anyOf/0/pattern"
     ),
@@ -137,9 +147,9 @@ DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]
 model doesn't check, so the loader, which validates against the schema, refuses it."""
 
 
-def test_the_settings_contract_is_provisional_at_0_2_1() -> None:
+def test_the_settings_contract_is_provisional_at_0_3_0() -> None:
     published = _published()
-    assert (published["x-version"], published["x-status"]) == ("0.2.1", "provisional")
+    assert (published["x-version"], published["x-status"]) == ("0.3.0", "provisional")
 
 
 def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
@@ -149,6 +159,7 @@ def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
     assert examples[2] == {"select": []}
     assert [type(item) for item in examples[3]["manifests"]] == [str, dict]
     assert set(examples[4]["timeouts"]) == {"solver/solve", "solver-casadi:solver/solve"}
+    assert examples[5] == {"env_passthrough": ["HTTPS_PROXY", "SSH_AUTH_SOCK"]}
     for instance in examples:
         assert violations(SETTINGS, instance) == []
         BenchhandProviderSettingsProvisional.model_validate(instance)
@@ -169,6 +180,8 @@ ACCEPTED = {
     },
     "select-of-unique-names": {"select": ["solver-casadi", "kernel-local"]},
     "select-of-none": {"select": []},
+    "env-passthrough-names": {"env_passthrough": ["HTTPS_PROXY", "_private", "A1"]},
+    "env-passthrough-of-none": {"env_passthrough": []},
 }
 
 

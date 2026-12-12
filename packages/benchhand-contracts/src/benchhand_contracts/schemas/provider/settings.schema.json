@@ -24,11 +24,10 @@
       }
     },
     "env_passthrough": {
-      "description": "The names of host environment variables that a provider also gets, beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked",
+      "description": "The names of host environment variables that a provider also gets (letters, digits and underscores, not starting with a digit), beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked",
       "type": "array",
       "uniqueItems": true,
       "items": {
-        "description": "The name of an environment variable: letters, digits and underscores, not starting with a digit",
         "type": "string",
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
       }
@@ -69,12 +68,6 @@
       "select": []
     },
     {
-      "env_passthrough": [
-        "HTTPS_PROXY",
-        "SSH_AUTH_SOCK"
-      ]
-    },
-    {
       "manifests": [
         "providers/kernel-local/benchhand-provider.toml",
         {
@@ -90,6 +83,12 @@
       },
       "hook_timeout_s": 600,
       "long_hook_timeout_s": 7200
+    },
+    {
+      "env_passthrough": [
+        "HTTPS_PROXY",
+        "SSH_AUTH_SOCK"
+      ]
     }
   ],
   "$defs": {

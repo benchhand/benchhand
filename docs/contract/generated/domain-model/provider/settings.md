@@ -26,7 +26,7 @@ Relationships in diagram 1:
 |---|---|---|---|
 | `manifests` | `ProviderManifestEntry[]` | no | The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's |
 | `select` | `ProviderName[]` | no | The provider names this file selects, by registered manifest name. A selection only narrows the providers the user authorized and authorizes none. No key in any file means every authorized provider; an empty list selects none. A project's value overrides the user's |
-| `env_passthrough` | `string[]` | no | The names of host environment variables that a provider also gets, beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked |
+| `env_passthrough` | `string[]` | no | The names of host environment variables that a provider also gets (letters, digits and underscores, not starting with a digit), beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked |
 | `timeouts` | `integer by key` | no | Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve) |
 | `hook_timeout_s` | `integer` | no | The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks |
 | `long_hook_timeout_s` | `integer` | no | The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds |

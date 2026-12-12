@@ -25,7 +25,7 @@ model ProviderSettings {
   @uniqueItems
   select?: Provider.Manifest.ProviderName[];
 
-  /** The names of host environment variables that a provider also gets, beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked */
+  /** The names of host environment variables that a provider also gets (letters, digits and underscores, not starting with a digit), beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked */
   @uniqueItems
   env_passthrough?: ProviderEnvironmentName[];
 
@@ -71,7 +71,6 @@ scalar ProviderManifestPath extends string;
 @pattern("^[^/]")
 scalar ProviderManifestRelativePath extends string;
 
-/** The name of an environment variable: letters, digits and underscores, not starting with a digit */
 @extension("x-inline", true)
 @pattern("^[A-Za-z_][A-Za-z0-9_]*$")
 scalar ProviderEnvironmentName extends string;
@@ -83,7 +82,6 @@ scalar ProviderSettingsTimeoutsValue extends integer;
 @@example(ProviderSettings, #{});
 @@example(ProviderSettings, #{ select: #["solver-casadi", "kernel-local"] });
 @@example(ProviderSettings, #{ select: #[] });
-@@example(ProviderSettings, #{ env_passthrough: #["HTTPS_PROXY", "SSH_AUTH_SOCK"] });
 @@example(
   ProviderSettings,
   #{
@@ -103,4 +101,8 @@ scalar ProviderSettingsTimeoutsValue extends integer;
     hook_timeout_s: 600,
     long_hook_timeout_s: 7200,
   }
+);
+@@example(
+  ProviderSettings,
+  #{ env_passthrough: #["HTTPS_PROXY", "SSH_AUTH_SOCK"] }
 );

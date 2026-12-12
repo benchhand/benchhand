@@ -15,12 +15,6 @@
           "select": []
         },
         {
-          "env_passthrough": [
-            "HTTPS_PROXY",
-            "SSH_AUTH_SOCK"
-          ]
-        },
-        {
           "manifests": [
             "providers/kernel-local/benchhand-provider.toml",
             {
@@ -36,6 +30,12 @@
           },
           "hook_timeout_s": 600,
           "long_hook_timeout_s": 7200
+        },
+        {
+          "env_passthrough": [
+            "HTTPS_PROXY",
+            "SSH_AUTH_SOCK"
+          ]
         }
       ],
       "invalid": [
@@ -91,28 +91,6 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "env_passthrough": [
-              "HTTPS_PROXY",
-              "SSH_AUTH_SOCK"
-            ],
-            "x-conformance-unknown": true
-          }
-        },
-        {
-          "example": 3,
-          "mutation": "wrong-type",
-          "pointer": "/env_passthrough",
-          "instance": {
-            "env_passthrough": {
-              "not": "an-array"
-            }
-          }
-        },
-        {
-          "example": 4,
-          "mutation": "add-unknown-property",
-          "pointer": "/x-conformance-unknown",
-          "instance": {
             "manifests": [
               "providers/kernel-local/benchhand-provider.toml",
               {
@@ -124,7 +102,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/manifests",
           "instance": {
@@ -134,7 +112,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 4,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -148,7 +126,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/timeouts",
           "instance": {
@@ -157,6 +135,28 @@
             ],
             "hook_timeout_s": 600,
             "long_hook_timeout_s": 7200
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "env_passthrough": [
+              "HTTPS_PROXY",
+              "SSH_AUTH_SOCK"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/env_passthrough",
+          "instance": {
+            "env_passthrough": {
+              "not": "an-array"
+            }
           }
         }
       ]
