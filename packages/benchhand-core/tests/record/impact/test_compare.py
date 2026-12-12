@@ -86,6 +86,7 @@ ports it or the reason it has none. "same name" is a test of this module under t
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import shutil
 import time
@@ -1054,6 +1055,53 @@ def test_a_cited_envelope_parts_geometry_stales_access_evidence_and_not_order_ev
     assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
     assert "assembly.order@op:press_head_pin" not in result.stale_obligations
     assert "op:press_head_pin" not in result.changed
+
+
+STEP_ARTIFACT = "parts/LMP-0011/sources/ring.step"
+
+
+def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stales_access_evidence(
+    lamp_arm: Path,
+) -> None:
+    """Spec 006 FR-053: the bytes of a cited bought part's STEP change and no YAML does. Only the access
+    projection moves, and the verdict, the recheck domains and the stale access evidence all say so."""
+    step = lamp_arm / "design" / STEP_ARTIFACT
+    step.parent.mkdir(parents=True, exist_ok=True)
+    step.write_bytes(b"ISO-10303-21; ring v1")
+    digest = hashlib.sha256(step.read_bytes()).hexdigest()
+
+    def cite(data: dict[str, Any]) -> None:
+        operation = next(op for op in data["operations"] if op["id"] == "press_head_pin")
+        operation["tool_access"] = [
+            {"tool": "1.5 mm hex key", "approach": [1, 0, 0], "envelope_part": "LMP-0011"}
+        ]
+
+    assembly(lamp_arm, cite)
+    part(
+        lamp_arm,
+        "LMP-0011",
+        lambda data: data.update(bought_geometry={"step": {"artifact": STEP_ARTIFACT, "sha256": digest}}),
+    )
+    side = read_side(lamp_arm)
+    subject = {"assembly_operation": "press_head_pin"}
+    write_ledger(
+        lamp_arm,
+        ledger_entry(side, "EV-001", "assembly.access@op:press_head_pin", subject, level="geometrically_manufacturable")
+        | {"fingerprints": dict(side.access_fingerprints()["op:press_head_pin"])},
+        ledger_entry(side, "EV-002", "assembly.order@op:press_head_pin", subject, level="process_planned"),
+    )
+    before = read_side(lamp_arm)
+    step.write_bytes(b"ISO-10303-21; ring v2")
+    after = read_side(lamp_arm)
+    result = compared(lamp_arm, before, after)
+    assert result.status == "impact"
+    assert result.changed == {}
+    assert result.access_changed == {"op:press_head_pin": ("geometry",)}
+    assert result.stale_evidence == {"EV-001": ("geometry",)}
+    assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
+    assert "assembly.order@op:press_head_pin" not in result.stale_obligations
+    reopened = reopen(result, before, after, TEST_FLOW)
+    assert reopened.recheck_stages != ()
 
 
 def test_an_in_process_comparison_has_no_carry_forward_candidate(lamp_arm: Path) -> None:
