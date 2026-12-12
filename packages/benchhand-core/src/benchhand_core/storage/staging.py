@@ -1,0 +1,337 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The staged-build writer (spec 003, FR-022, FR-054; ADR-0026 decision 2).
+
+A build that runs as job `<job-id>` assembles `.benchhand/staging/<job-id>/build/`. Its binaries are hard links to
+the object store, or verified copies where the file system can't link. `build.json` is written last, by an atomic
+rename, and is the complete mark: a folder without it is incomplete, and spec 004's start removes it once its job
+has ended. The job id is the caller's argument; the writer makes none.
+
+The build digest is the RFC 8785 sha256 of `build.json`, computed by `middleware.digest`, the one canonical JSON
+function.
+
+The build creates its folder once, in `BuildWriter.start`, and never again. Every later step finds the folder by
+its name; a folder that is gone (spec 004's start renamed it to `.removing-<job-id>/`) fails the step with
+`staging.build_gone`, and the writer recreates nothing. The publication, which creates `results/` and writes
+`build.json`, holds the project lock (FR-045, FR-069), the lock spec 004's removal holds, so the two never
+interleave. A CAD run in between takes no lock.
+
+`completed_builds` lists the folders whose name is a `JobId` and that hold `build.json`; `.seal-*` and
+`.removing-*` folders never match a job id, so they are never builds.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import json
+import os
+import secrets
+import shutil
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Self
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
+from benchhand_contracts.models.record.staged_build_schema import (
+    BenchhandStagedBuildManifestBuildJsonProvisional as StagedBuildManifest,
+)
+from pydantic import ValidationError
+
+from benchhand_core.middleware.digest import canonical_json, canonical_sha256
+from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic
+from benchhand_core.storage.inside import NotRegularFileError, inside, read_regular, sha256_regular
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.lock import ProjectLock
+
+BUILD_GONE = "staging.build_gone"
+BUILD_EXISTS = "staging.build_exists"
+DISK_FULL = "storage.disk_full"
+OBJECT_UNUSABLE = "storage.object_unusable"
+PATH_REFUSED = "storage.path_refused"
+
+BUILD_FILE = "build.json"
+BUILD_FOLDER = "build"
+MANIFEST_CAP = 16 << 20  # bytes; a build.json larger than this is no build this writer wrote
+
+_NO_SPACE = frozenset({errno.ENOSPC, errno.EDQUOT})
+_NO_LINK = frozenset({errno.EXDEV, errno.EPERM, errno.EMLINK, errno.ENOTSUP, errno.EOPNOTSUPP})
+
+
+class StagingError(Exception):
+    """A staged build step that stopped; `code` names why and `finding()` says so to the caller."""
+
+    def __init__(self, code: str, path: str, message: str, action: str) -> None:
+        super().__init__(f"{path}: {message}")
+        self.code = code
+        self.path = path
+        self.message = message
+        self.action = action
+
+    def finding(self) -> Finding:
+        return Finding(
+            code=self.code,
+            severity=Severity.error,
+            path=self.path,
+            message=self.message,
+            action=self.action,
+        )
+
+
+@dataclass(frozen=True)
+class CompletedBuild:
+    """A staged build that holds `build.json`: its job id, its folder, the manifest and the build digest."""
+
+    job_id: str
+    folder: Path
+    manifest: StagedBuildManifest
+    digest: str
+
+
+def _relative(layout: ProjectLayout, path: Path) -> str:
+    return path.relative_to(layout.root).as_posix()
+
+
+@contextlib.contextmanager
+def _locked(layout: ProjectLayout, lock: ProjectLock | None) -> Iterator[ProjectLock]:
+    """The project lock: the one passed down, checked, or one taken here for the block."""
+    if lock is None:
+        with ProjectLock.hold(layout.root) as held:
+            yield held
+    else:
+        lock.check(layout.root)
+        yield lock
+
+
+class BuildWriter:
+    """One running build: its staging folder, created by `start`, and the steps that fill it."""
+
+    def __init__(self, layout: ProjectLayout, job_id: str) -> None:
+        self.layout = layout
+        self.job_id = job_id
+        self.folder = layout.staged_build(job_id)
+        self.build_dir = self.folder / BUILD_FOLDER
+        self._binaries: set[str] = set()
+
+    @classmethod
+    def start(cls, layout: ProjectLayout, job_id: str, lock: ProjectLock | None = None) -> Self:
+        """Create `staging/<job-id>/` and its `build/`, once, under the project lock. A folder already there,
+        complete or not, is refused with `staging.build_exists` and left as it is. An invalid job id raises
+        `ValueError`."""
+        writer = cls(layout, job_id)
+        with _locked(layout, lock), writer._guard():
+            make_dirs(layout.staging)
+            try:
+                writer.folder.mkdir()
+            except FileExistsError:
+                raise writer._error(
+                    BUILD_EXISTS,
+                    f"the staging folder of job {job_id} already exists",
+                    "pass a new job id; spec 004's start removes a leftover folder once its job has ended",
+                ) from None
+            sync_folder(layout.staging)
+            writer.build_dir.mkdir()
+            sync_folder(writer.folder)
+        return writer
+
+    def _error(self, code: str, message: str, action: str) -> StagingError:
+        return StagingError(code, _relative(self.layout, self.folder), message, action)
+
+    def _gone(self) -> StagingError:
+        return self._error(
+            BUILD_GONE,
+            f"the staging folder of job {self.job_id} is gone, so the build stopped",
+            "run the build again under a new job id",
+        )
+
+    @contextlib.contextmanager
+    def _guard(self) -> Iterator[None]:
+        """Turn a full disk into `storage.disk_full`, and a missing folder, found by name, into
+        `staging.build_gone`."""
+        try:
+            yield
+        except OSError as error:
+            if error.errno in _NO_SPACE:
+                raise self._error(
+                    DISK_FULL,
+                    "the disk is full, so no build.json was written",
+                    "free disk space and run the build again",
+                ) from error
+            if isinstance(error, FileNotFoundError) and not self.folder.is_dir():
+                raise self._gone() from error
+            raise
+
+    def _require_folder(self) -> None:
+        if not self.folder.is_dir():
+            raise self._gone()
+
+    def _make_below(self, folder: Path) -> None:
+        """Create `folder`, below `build/`, and each missing folder above it down from `build/`. `build/` is never
+        created: a missing one raises `FileNotFoundError`, which `_guard` reports as a build that is gone."""
+        missing: list[Path] = []
+        current = folder
+        while current != self.build_dir and not current.is_dir():
+            missing.append(current)
+            current = current.parent
+        for item in reversed(missing):
+            with contextlib.suppress(FileExistsError):
+                item.mkdir()
+
+    def _destination(self, relative: str) -> Path:
+        try:
+            return inside(self.build_dir, relative)
+        except ValueError:
+            raise self._error(
+                PATH_REFUSED,
+                f"{relative} resolves outside build/",
+                "name outputs by a path below build/",
+            ) from None
+
+    def write_output(self, relative: str, data: bytes) -> None:
+        """Write the output `relative`, a path below `build/`, whole and atomically."""
+        destination = self._destination(relative)
+        with self._guard():
+            self._require_folder()
+            self._make_below(destination.parent)
+            write_atomic(destination, data)
+
+    def link_binary(self, sha256: str, relative: str) -> None:
+        """Put the object-store file of `sha256` at `relative` below `build/`: a hard link, or where the file
+        system can't link, a copy whose sha256 is checked before it takes its name."""
+        source = self.layout.object_file(sha256)
+        destination = self._destination(relative)
+        with self._guard():
+            self._require_folder()
+            if not source.is_file():
+                raise self._unusable(sha256, "is not in the object store")
+            self._make_below(destination.parent)
+            try:
+                os.link(source, destination)
+            except OSError as error:
+                if error.errno not in _NO_LINK:
+                    raise
+                self._copy_verified(source, destination, sha256)
+        self._binaries.add(destination.relative_to(self.build_dir.resolve()).as_posix())
+
+    def _unusable(self, sha256: str, why: str) -> StagingError:
+        return self._error(
+            OBJECT_UNUSABLE,
+            f"object {sha256} {why}, so it wasn't put in build/",
+            "put the object in the store again",
+        )
+
+    def _copy_verified(self, source: Path, destination: Path, sha256: str) -> None:
+        temporary = destination.parent / f".{destination.name}.{secrets.token_hex(8)}.tmp"
+        try:
+            shutil.copyfile(source, temporary)
+            if sha256_regular(temporary) != sha256:
+                raise self._unusable(sha256, "changed while it was copied")
+            os.rename(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _hash_outputs(self) -> dict[str, str]:
+        """The sha256 of every file below `build/`, by its path there. Anything that isn't a regular file is
+        refused."""
+
+        def fail(error: OSError) -> None:
+            raise error
+
+        outputs: dict[str, str] = {}
+        for folder, names, files in os.walk(self.build_dir, onerror=fail):
+            for name in [*names, *files]:
+                entry = Path(folder, name)
+                if entry.is_symlink():
+                    raise self._error(PATH_REFUSED, f"{name} is a link", "build outputs are regular files")
+            for name in files:
+                entry = Path(folder, name)
+                try:
+                    digest = sha256_regular(entry)
+                except NotRegularFileError:
+                    raise self._error(
+                        PATH_REFUSED, f"{name} isn't a regular file", "build outputs are regular files"
+                    ) from None
+                outputs[entry.relative_to(self.build_dir).as_posix()] = digest
+        return outputs
+
+    def complete(
+        self,
+        inputs: Mapping[str, str],
+        parts: Mapping[str, VersionPart] | None = None,
+        *,
+        completed_at: datetime | None = None,
+        lock: ProjectLock | None = None,
+    ) -> str:
+        """Hash `build/`, then, under the project lock, create `results/` and write `build.json` last, by an
+        atomic rename. Returns the build digest. `inputs` maps each record file the build read to its sha256.
+        A folder that is gone gives `staging.build_gone`, with no `build.json` and nothing recreated; a full disk
+        gives `storage.disk_full`, with no `build.json`."""
+        with self._guard():
+            self._require_folder()
+            outputs = self._hash_outputs()
+            manifest = StagedBuildManifest(
+                job_id=self.job_id,
+                completed_at=completed_at or datetime.now(UTC),
+                inputs=dict(inputs),
+                outputs=outputs,
+                binaries=sorted(self._binaries),
+                parts=dict(parts or {}),
+            )
+            _check_part_outputs(manifest)
+            document = manifest.model_dump(mode="json", exclude_none=True)
+            with _locked(self.layout, lock):
+                self._require_folder()  # by name again, under the lock spec 004's removal holds
+                (self.folder / "results").mkdir(exist_ok=True)
+                write_atomic(self.folder / BUILD_FILE, canonical_json(document))
+        return canonical_sha256(document)
+
+
+def _check_part_outputs(manifest: StagedBuildManifest) -> None:
+    for pn, part in manifest.parts.items():
+        for output in part.outputs or []:
+            if output not in manifest.outputs:
+                raise ValueError(f"part {pn} lists {output}, which isn't an output of the build")
+
+
+def build_digest(layout: ProjectLayout, job_id: str) -> str:
+    """The build digest of the completed staged build `job_id`: the RFC 8785 sha256 of its `build.json`."""
+    return canonical_sha256(json.loads(read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)))
+
+
+def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`."""
+    try:
+        data = json.loads(read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP))
+        manifest = StagedBuildManifest.model_validate(data)
+    except (OSError, ValueError, ValidationError):
+        return None
+    if manifest.job_id != job_id:
+        return None
+    return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+
+
+def completed_builds(layout: ProjectLayout) -> list[CompletedBuild]:
+    """The completed staged builds, by job id. Only a folder named by a `JobId` is judged, so `.seal-*` and
+    `.removing-*` folders are never builds; one without a readable `build.json` is incomplete and isn't listed."""
+    if not layout.staging.is_dir():
+        return []
+    found: list[CompletedBuild] = []
+    for entry in sorted(layout.staging.iterdir()):
+        try:
+            layout.staged_build(entry.name)
+        except ValueError:
+            continue
+        if entry.is_dir() and (build := _completed(layout, entry.name)) is not None:
+            found.append(build)
+    return found
+
+
+def is_complete(layout: ProjectLayout, job_id: str) -> bool:
+    """Whether the folder `job_id` holds a readable `build.json` of its own job."""
+    return _completed(layout, job_id) is not None
