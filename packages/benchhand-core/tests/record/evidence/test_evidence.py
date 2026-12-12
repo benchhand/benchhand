@@ -196,6 +196,20 @@ def test_every_obligation_gets_exactly_one_status(built: tuple[Path, str]) -> No
     assert len(ids) == len(set(ids))
 
 
+EXPECTED_JOINT_REASONS = {
+    "heat": [
+        "retention of the joint is not a sourced fact",
+        "the joint records no edge distance",
+        "the use-case temperature is unknown",
+    ],
+    "press": [
+        "retention of the joint is not a sourced fact",
+        "the host is unknown: its part has no resolved material profile",
+    ],
+    "ring": ["retention of the joint is not a sourced fact"],
+}
+
+
 def test_record_obligations_come_from_the_record(built: tuple[Path, str]) -> None:
     """evidence.py:739-750: intent.* stays unknown and assembly.joint is judged from declared joint facts
     (evidence.py:859, assembly_operations.py:633), as the prototype judges the same record."""
@@ -204,8 +218,12 @@ def test_record_obligations_come_from_the_record(built: tuple[Path, str]) -> Non
     found = statuses(run(root))
     assert found["intent.use_case@product"]["sources"] == ["record"]
     assert found["intent.use_case@product"]["result"] == "unknown"
-    joints = {i: [s["result"], s["reasons"][0]] for i, s in found.items() if i.startswith("assembly.joint")}
-    assert joints == golden
+    joints = {i: s for i, s in found.items() if i.startswith("assembly.joint")}
+    assert {i: [s["result"]] for i, s in joints.items()} == {i: golden[i][:1] for i in golden}
+    # the texts are fixed: they name no operation, part or value, which the prototype's golden texts do
+    assert {i: s["reasons"][0] for i, s in joints.items()} == {
+        i: "; ".join(EXPECTED_JOINT_REASONS[i.split(":")[1].split("_")[0]]) for i in golden
+    }
     assert found[JOINT]["sources"] == ["record"]
 
 
@@ -1083,6 +1101,38 @@ def test_a_carried_check_whose_input_fingerprint_changed_is_stale(built: tuple[P
     assert "geometry" in found["reasons"][0]
 
 
+def test_a_staged_check_result_cited_in_prose_earns_no_credit(built: tuple[Path, str]) -> None:
+    """FR-035: an entry whose text cites a result in the staging area is `evidence.scratch_path`, though the file
+    exists: it earns nothing and no acceptance digest forms. (The ledger's path fields take no `.benchhand/`
+    path until spec 003's B9 widens the contract, so the citation is in the entry's note.)"""
+    root, version_sha = built
+    staged = root / ".benchhand/staging/job-1/checks/route/result.json"
+    staged.parent.mkdir(parents=True)
+    staged.write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    note = "route passed per .benchhand/staging/job-1/checks/route/result.json"
+    write_ledger(root, ledger_entry(root, version_sha, note=note))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.scratch_path"]
+    assert ".benchhand/staging/job-1/checks/route/result.json, which is scratch space" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_carried_check_whose_checker_code_changed_but_inputs_did_not_is_not_stale(
+    built: tuple[Path, str],
+) -> None:
+    """FR-036: staleness comes from the input fingerprints alone. The checker's code is no input, so the same
+    citation reads current after the module that ran the check changes."""
+    root, version_sha = built
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    before = statuses(run(root))[READBACK]
+    checker = root / "design/parts/LMP-0001/checker.py"
+    checker.write_text("# the checker that ran the route check, edited\n", encoding="utf-8")
+    after = statuses(run(root))[READBACK]
+    assert (before["result"], after["result"]) == ("pass", "pass")
+    assert after["reasons"] == ["EV-001 cad_valid pass"]
+
+
 # Path rules
 
 
@@ -1617,14 +1667,14 @@ def heat_set_temperature_reason(lamp_arm: Path, temperature: dict[str, Any], lim
         materials={**record.materials, "petg": petg},
     )
     placed, _ = inventory(load_record(lamp_arm).assembly, load_record(lamp_arm).parts)
-    return joint_results(record, part_of(placed))[JOINT][1]
+    return joint_results(record, part_of(placed))[JOINT].reason
 
 
 @pytest.mark.parametrize(
     ("temperature", "limit", "shown"),
     [
         ({"value": 40, "units": "deg_C"}, {"value": 60, "units": "deg_C"}, None),
-        ({"value": 70, "units": "deg_C"}, {"value": 60, "units": "deg_C"}, "above petg"),
+        ({"value": 70, "units": "deg_C"}, {"value": 60, "units": "deg_C"}, "above the host"),
         ({"value": 40, "units": "mm"}, {"value": 60, "units": "deg_C"}, "use-case temperature is unknown"),
         ({"lower": 50, "upper": 10, "units": "deg_C"}, {"value": 60, "units": "deg_C"}, "is unknown"),
         ({"value": 40, "units": "deg_C"}, {"value": 60, "units": "mm"}, "is no valid temperature"),

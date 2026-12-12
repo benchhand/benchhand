@@ -57,6 +57,7 @@ from benchhand_core.recheck.stamp import (
     STRAY_FILE,
     PinnedRecord,
     RecheckStamp,
+    assessment_sha256,
     stamp,
 )
 from benchhand_core.record import documents
@@ -225,6 +226,26 @@ def _default_stamp(root: Path) -> RecheckStamp | Finding:
 
 
 # --- a stamp, and what it binds (FR-032, FR-048, FR-064, FR-079) -----------------------------------------------
+
+
+def test_an_unset_causes_field_is_no_part_of_the_approved_digest() -> None:
+    """An approval written before `causes` existed must still match: the digest is the hash of the dump without
+    a `causes` nobody set, and a `waiver: null` stays in it. A set `causes` is part of the digest."""
+    wire = APPROVED.model_dump(mode="json")
+    assert wire["statuses"][0]["causes"] is None
+    assert wire["statuses"][0]["waiver"] is None
+    before_the_field = json.loads(json.dumps(wire))
+    del before_the_field["statuses"][0]["causes"]
+    canonical = json.dumps(before_the_field, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+    assert assessment_sha256(APPROVED) == hashlib.sha256(canonical.encode()).hexdigest()
+    assert '"causes"' not in canonical
+    assert '"waiver":null' in canonical
+
+    caused = _fixture_assessment(
+        status={"causes": [{"code": "joint.retention_unsourced", "subject": "ring"}]}
+    )
+    assert assessment_sha256(caused) != assessment_sha256(APPROVED)
 
 
 def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(project: Path) -> None:
