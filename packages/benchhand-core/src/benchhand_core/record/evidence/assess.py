@@ -266,6 +266,21 @@ def _unread_inputs(state: _State) -> None:
     state.findings.extend(state.built.unread_inputs)
 
 
+LEDGER_JOINT_TEXT = "a ledger entry targets this joint"
+LEDGER_JOINT_CODE = "joint.ledger_entry"
+
+
+def _candidate(state: _State, target: str, ident: str, given: EntryJudgement) -> None:
+    """One ledger entry's candidate for `target`. A joint is judged by the record, so its status carries fixed
+    text and a cause (the entry id is the subject), never the ledger's own reason, which quotes the entry id."""
+    if state.by_id[target].family != "assembly.joint":
+        state.candidates[target].append((given.result, ident, "; ".join(given.reasons)))
+        return
+    state.candidates[target].append((given.result, ident, LEDGER_JOINT_TEXT))
+    cause = JointFinding("ledger", LEDGER_JOINT_CODE, LEDGER_JOINT_TEXT, ident)
+    state.causes[target] = tuple(dict.fromkeys((*state.causes.get(target, ()), cause)))
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
@@ -294,7 +309,7 @@ def _ledger_sources(state: _State) -> None:
             state.findings.extend(f for f in given.findings if f not in judged.findings)
             if given.result == "waived":
                 state.waivers.setdefault(target, mapping(entry.get("waiver")))
-            state.candidates[target].append((given.result, ident, "; ".join(given.reasons)))
+            _candidate(state, target, ident, given)
         if not targets and entry.get("requirement"):
             key = (str(entry["requirement"]), str(entry.get("level")))
             state.untargeted.setdefault(key, []).append(judged.result)

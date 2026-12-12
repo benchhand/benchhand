@@ -20,12 +20,22 @@ test_record_obligations_come_from_the_record (the press_base_pin row of the lamp
 
 from __future__ import annotations
 
-from dataclasses import replace
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from benchhand_core.record.evidence import joints as joints_module
+
 from benchhand_core.record.evidence.assess import _part_of as part_of_inventory
-from benchhand_core.record.evidence.joints import JOINT_METHOD, JointResult, PartOf, joint_results
+from benchhand_core.record.evidence.joints import (
+    COVERAGE_TEXT,
+    JOINT_METHOD,
+    JointResult,
+    PartOf,
+    joint_results,
+)
 from benchhand_core.record.evidence.obligations import JOINING_KINDS
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.rules import assembly_steps
@@ -33,7 +43,7 @@ from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
 
 from .conftest import build
-from .test_evidence import DATASHEET, run, statuses
+from .test_evidence import DATASHEET, ledger_entry, run, statuses, write_ledger
 
 JOINT = "assembly.joint@op:fit_bearing"
 HOST_PROFILE = "petg"
@@ -403,3 +413,236 @@ def test_a_status_carries_the_code_and_subject_of_its_joint_apart_from_the_reaso
     ring = found["assembly.joint@op:ring_base"]
     assert ring["causes"] == [{"code": "joint.retention_unsourced", "subject": "ring_base"}]
     assert "causes" not in found["cad.readback@LMP-0001"]
+
+
+# --- every joints.py path, with the literal outcome, code, subject and text it emits -----------------------------
+
+Expected = tuple[str, list[tuple[str, str, str]]]
+Mutate = Callable[[RecordView], RecordView]
+
+
+def _no_material(record: RecordView) -> RecordView:
+    part = record.parts["LMP-0001"]
+    intent = {**part["intent"], "material_profile": "no-such-profile-31415"}
+    return replace(record, parts={**record.parts, "LMP-0001": {**part, "intent": intent}})
+
+
+def _limit_in_millimetres(record: RecordView) -> RecordView:
+    profile = record.materials[HOST_PROFILE]
+    value = known({"value": 60.7, "units": "mm"}, "supplier_typical", [DATASHEET])
+    properties = [p for p in profile.get("properties", []) if p.get("name") not in TEMPERATURE_LIMITS]
+    properties.append({"name": "max_service_temperature", "value": value})
+    return replace(record, materials={**record.materials, HOST_PROFILE: {**profile, "properties": properties}})
+
+
+@dataclass(frozen=True)
+class PathRow:
+    """One path of joints.py: the steps, the use-case temperature and host limit it is judged under, and the
+    outcome and findings (code, subject, text) it must emit."""
+
+    operations: list[dict[str, Any]]
+    expected: Expected
+    temperature: dict[str, Any] | None = None
+    host: dict[str, Any] = field(default_factory=lambda: {"limit": None})
+    mutate: Mutate | None = None
+    host_is_frame: bool = False
+    held: dict[str, tuple[str, ...]] | None = None
+
+
+MINIMUM = criterion(">=", 4.5)
+SHORT = known({"value": 4200, "units": "um"})
+WITHIN = known({"lower": 5.5, "upper": 6.5, "units": "mm"})
+SCREW_EDGE = {"criterion": MINIMUM, "distance": WITHIN}
+
+
+def _unknown(code: str, subject: str, text: str) -> Expected:
+    return "unknown", [(code, subject, text)]
+
+
+PATHS: dict[str, PathRow] = {
+    "retention unsourced": PathRow(
+        fit_bearing(),
+        _unknown("joint.retention_unsourced", "fit_bearing", "retention of the joint is not a sourced fact"),
+        degrees(10, 40),
+        {"limit": 60.7},
+    ),
+    "engagement unsourced": PathRow(
+        fasten(engagement=unknown("quoted-reason-27182"), edge_distance=SCREW_EDGE),
+        _unknown("joint.engagement_unsourced", "screw", "thread engagement is not a sourced fact"),
+    ),
+    "torque unsourced": PathRow(
+        fasten(torque=unknown("quoted-reason-16180"), edge_distance=SCREW_EDGE),
+        _unknown("joint.torque_unsourced", "screw", "thread torque is not a sourced fact"),
+    ),
+    "edge distance missing": PathRow(
+        fasten(), _unknown("joint.edge_distance_missing", "screw", "the joint records no edge distance")
+    ),
+    "edge criterion invalid": PathRow(
+        edge_distance(criterion(">", 4.5), WITHIN),
+        _unknown(
+            "joint.edge_criterion_invalid", "screw", "the edge distance criterion is not a length bound"
+        ),
+    ),
+    "edge distance reversed": PathRow(
+        edge_distance(MINIMUM, known({"lower": 9317, "upper": 2718, "units": "um"})),
+        _unknown("intent.schema", "screw", REVERSED_EDGE),
+    ),
+    "edge distance unknown": PathRow(
+        edge_distance(MINIMUM, unknown("quoted-reason-31415")),
+        _unknown("joint.edge_distance_unknown", "screw", "the edge distance is not a known length"),
+    ),
+    "edge distance outside": PathRow(
+        edge_distance(MINIMUM, SHORT),
+        ("fail", [("joint.edge_distance_outside", "screw", OUTSIDE)]),
+    ),
+    "host resolves to no part": PathRow(
+        fit_bearing(into="@frame", retention=PULL_OUT),
+        _unknown("joint.host_no_part", "fit_bearing", "the host is unknown: it resolves to no part"),
+        degrees(10, 40),
+        host_is_frame=True,
+    ),
+    "host has no material profile": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        _unknown(
+            "joint.host_no_material",
+            "fit_bearing",
+            "the host is unknown: its part has no resolved material profile",
+        ),
+        degrees(10, 40),
+        mutate=_no_material,
+    ),
+    "use-case temperature unknown": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        _unknown(
+            "joint.use_case_temperature_unknown", "fit_bearing", "the use-case temperature is unknown"
+        ),
+        None,
+        {"limit": 60.7},
+    ),
+    "host limit unknown": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        _unknown("joint.host_limit_unknown", "fit_bearing", "the host temperature limit is unknown"),
+        degrees(10, 40),
+    ),
+    "host limit invalid": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        _unknown(
+            "joint.host_limit_invalid", "fit_bearing", "the host temperature limit is no valid temperature"
+        ),
+        degrees(10, 40),
+        mutate=_limit_in_millimetres,
+    ),
+    "host temperature exceeded": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        (
+            "fail",
+            [
+                (
+                    "joint.host_temperature_exceeded",
+                    "fit_bearing",
+                    "the use-case temperature is above the host temperature limit",
+                )
+            ],
+        ),
+        degrees(10, 83),
+        {"limit": 60.7},
+    ),
+    "host limit unqualified": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        _unknown("joint.host_limit_unqualified", "fit_bearing", UNQUALIFIED),
+        degrees(10, 41),
+        {"limit": 60.7, "sourced": False},
+    ),
+    "pass with coverage": PathRow(
+        fit_bearing(retention=PULL_OUT),
+        ("pass", [("joint.coverage", "LMP-0008", COVERAGE_TEXT)]),
+        degrees(10, 41),
+        {"limit": 60.7},
+        held={"fit_bearing": ("LMP-0008",)},
+    ),
+}
+
+
+def judged(lamp_arm: Path, row: PathRow) -> JointResult:
+    record = joint_record(lamp_arm, row.operations, row.temperature, **row.host)
+    if row.mutate is not None:
+        record = row.mutate(record)
+    part_of = (lambda ref: ref) if row.host_is_frame else lamp_arm_part_of(lamp_arm)
+    results = joint_results(record, part_of, row.held)
+    assert len(results) == 1
+    return next(iter(results.values()))
+
+
+def test_every_joint_path_emits_its_literal_outcome_code_subject_and_text(lamp_arm: Path) -> None:
+    """One row per path of joints.py: each emits exactly this outcome and these findings."""
+    for name, row in PATHS.items():
+        found = judged(lamp_arm, row)
+        assert (found.result, [(f.code, f.subject, f.text) for f in found.findings]) == row.expected, name
+        if found.result != "pass":
+            assert found.reason == "; ".join(text for _, _, text in row.expected[1]), name
+
+
+def test_the_path_table_has_a_row_for_every_code_joints_py_can_emit() -> None:
+    """The table can't fall behind joints.py: each code in its source is some row's code."""
+    source = Path(joints_module.__file__).read_text(encoding="utf-8")
+    emitted = set(re.findall(r'"(joint\.[a-z_]+)"', source))
+    emitted |= {f"joint.{name}_unsourced" for name in ("engagement", "torque")}
+    tabled = {code for row in PATHS.values() for code, _, _ in row.expected[1]}
+    assert emitted <= tabled, sorted(emitted - tabled)
+    assert "intent.schema" in tabled, "the reversed interval refusal comes from reversed_interval"
+
+
+FIXTURE_WORDS = (
+    "4.5", "4200", "9317", "2718", "31415", "27182", "16180", "3.14159", "77.7", "83", "41", "60.7",
+    "fit_bearing", "screw", "LMP-0001", "LMP-0008", "petg", "quoted-reason", "no-such-profile", "TST",
+    "EV-",
+)  # fmt: skip
+
+
+def assert_quotes_no_record_value(text: str) -> None:
+    assert not DIGITS & set(text), text
+    assert not any(word in text for word in FIXTURE_WORDS), text
+
+
+def test_no_emitted_joint_text_quotes_a_value_of_the_record(lamp_arm: Path) -> None:
+    """Every reason and every finding text of every path, in the table and the ledger case below, holds no digit
+    and none of the operation, part, material, source or reason words the fixtures give."""
+    scanned = 0
+    for name, row in PATHS.items():
+        found = judged(lamp_arm, row)
+        for text in (found.reason, *(f.text for f in found.findings)):
+            assert_quotes_no_record_value(text)
+            scanned += 1
+    assert scanned >= 2 * len(PATHS)
+
+
+LEDGER_ID = "EV-417"
+LEDGER_JOINT = "assembly.joint@op:heat_set_base_bushing"
+LEDGER_TEXT = "a ledger entry targets this joint"
+
+
+def test_a_ledger_entry_targeting_a_joint_leaves_its_id_out_of_the_reasons(lamp_arm: Path) -> None:
+    """The joint carries fixed text and a cause whose subject is the entry id, not the ledger's own reason
+    (`<id> is planned`), and the scan of its reasons finds no record value."""
+    version_sha = build(lamp_arm)
+    entry = ledger_entry(
+        lamp_arm,
+        version_sha,
+        id=LEDGER_ID,
+        obligation=LEDGER_JOINT,
+        subject={"assembly_operation": "heat_set_base_bushing"},
+        level="process_planned",
+        result="planned",
+    )
+    write_ledger(lamp_arm, entry)
+    row = statuses(run(lamp_arm))[LEDGER_JOINT]
+
+    assert LEDGER_ID in row["sources"], "the ledger entry did reach this joint"
+    assert {"code": "joint.ledger_entry", "subject": LEDGER_ID} in row["causes"]
+    assert LEDGER_TEXT in row["reasons"]
+    assert row["causes"][0] == {"code": "joint.retention_unsourced", "subject": "heat_set_base_bushing"}
+    for reason in row["reasons"]:
+        assert LEDGER_ID not in reason
+        assert f"{LEDGER_ID} is planned" not in reason
+        assert "planned" not in reason.replace("a ledger entry targets this joint", "")
+        assert_quotes_no_record_value(reason.replace("heat_set_base_bushing", ""))
