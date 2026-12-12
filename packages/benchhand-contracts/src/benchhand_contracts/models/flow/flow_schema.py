@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
-from ..record import common_schema
+from ..record import common_schema, manufacturing_evidence_schema
 from typing import Annotated, Any, Dict, Literal
 from ..common import cel_schema
 from . import rules_schema
@@ -587,6 +587,12 @@ class FlowStage(ContractModel):
     ] = None
     """
     The record documents the stage produces. Record validation reports a missing one only from this stage on
+    """
+    recheck_domains: Annotated[
+        list[manufacturing_evidence_schema.FingerprintDomain] | None, Field(min_length=1)
+    ] = None
+    """
+    The dependency domains whose change reopens the stage's checks (spec 013, D1 and FR-078), each a domain of spec 007's fingerprints. Each is listed once. Absent, the stage names no domain; a changed domain that no stage names reopens every stage up to the current one (spec 013, fail closed)
     """
 
 

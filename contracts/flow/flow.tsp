@@ -8,6 +8,7 @@ import "./rules.tsp";
 import "../record/common.tsp";
 import "../record/decision.tsp";
 import "./activation.tsp";
+import "../record/manufacturing-evidence.tsp";
 
 using TypeSpec.JsonSchema;
 using Common.Cel;
@@ -21,7 +22,7 @@ namespace Flow.Flow;
 /** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements, the VOID cascade scope and the stage checks. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN */
 @summary("benchhand flow definition (flow.yaml), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 model Flow {
   flow_version: 1;
@@ -194,6 +195,11 @@ model FlowStage {
   @minItems(1)
   @uniqueItems
   outputs?: FlowRecordDocument[];
+
+  /** The dependency domains whose change reopens the stage's checks (spec 013, D1 and FR-078), each a domain of spec 007's fingerprints. Each is listed once. Absent, the stage names no domain; a changed domain that no stage names reopens every stage up to the current one (spec 013, fail closed) */
+  @minItems(1)
+  @uniqueItems
+  recheck_domains?: Records.ManufacturingEvidence.fingerprint_domain[];
 }
 
 /** A record document, relative to design/ and so never starting with design/ or hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/ */
@@ -527,6 +533,7 @@ model GateViewIncompleteItem {
       layout: #{
         guides: #{ lead: "guides/layout.md" },
         outputs: #["assembly.yaml", "bom.csv", "parts/"],
+        recheck_domains: #["geometry"],
       },
       parts: #{
         guides: #{
