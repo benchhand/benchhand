@@ -140,7 +140,7 @@ def test_a_child_kill_checks_the_kept_processes_before_the_host_is_cleaned_up(
 
     monkeypatch.setattr(JobHost, "close", closing)
 
-    run_cycle(job_place, project, tmp_path / "markers", result)
+    run_cycle(job_place, project, markers_in(tmp_path), result)
 
     assert len(orphans_when_closed[0]) == 1
     assert cycle_state(result, "failed").detail.startswith("orphaned process: ")
