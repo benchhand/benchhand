@@ -209,6 +209,12 @@ class ProviderProcess:
         the supervisor outlives its own KILL. Idempotent."""
         return self._process.terminate()
 
+    def kill(self) -> int:
+        """Stop the provider now, for a protocol deadline that ran out: the supervisor kills the group at once, with
+        no TERM and no grace, and this reaps it within a bound. Returns the provider's status (-SIGKILL). Raises
+        subprocess.TimeoutExpired when the supervisor outlives its own KILL. Idempotent."""
+        return self._process.kill()
+
     def close(self) -> None:
         """`terminate()`, then close the caller's pipes and stop the stderr reader. The reader is stopped, not
         waited on for the pipe's end of file (FR-024), whatever `terminate()` did."""

@@ -315,6 +315,21 @@ def test_a_provider_that_exits_takes_its_group_with_it(tmp_path: Path, pids: Pid
         assert wait_until(lambda: not running(child), KILL_SECONDS), "the supervisor left the group's child"
 
 
+def test_kill_stops_a_hung_provider_within_two_seconds_with_the_real_grace(
+    tmp_path: Path, pids: Pids, providers: list[ProviderProcess]
+) -> None:
+    """A protocol deadline ran out: the supervisor kills the group now, with no TERM grace. The grace is the default."""
+    assert provider_process.DEFAULT_GRACE_SECONDS == 2.0
+    provider, family = hung(tmp_path, pids, providers)
+    with provider:
+        started = time.monotonic()
+        code = provider.kill()
+        assert time.monotonic() - started < 2.0
+        assert code == -signal.SIGKILL
+        assert assert_group_gone(family.group, started) < 2.0 + KILL_SECONDS
+        assert provider.kill() == code  # idempotent
+
+
 def stop_supervisor(family: Family) -> None:
     os.kill(family.supervisor, signal.SIGSTOP)
     assert wait_until(lambda: stopped(family.supervisor), KILL_SECONDS), "the supervisor did not stop"

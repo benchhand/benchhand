@@ -38,13 +38,16 @@ strings to strings, and the supervisor execs the command with exactly that mappi
 never merges it with its own environment: nothing its own interpreter added (a coerced `LC_CTYPE`, the macOS
 `__CF_USER_TEXT_ENCODING`) reaches the command. The owner chooses the names, so the supervisor checks none.
 Losing the owner is a stop request in provider mode: TERM to the group, `grace` seconds, then KILL, so a
-provider can clean up. A job's group is killed at once, as before. Without `--provider` (a job) the supervisor
+provider can clean up. The group gets that grace even when the provider is the first to end: its helpers
+are sent TERM and have the rest of the grace, or until the group is empty, before the KILL. SIGUSR1 from the
+owner skips the grace: the group is killed now. A job's group is killed at once, as before. Without `--provider` (a job) the supervisor
 never reads the variable, and the command inherits the supervisor's environment as it is.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import resource
 import signal
@@ -68,6 +71,8 @@ LOG_PREFIX = (
 COPY_CHUNK_BYTES = 65536
 READER_JOIN_SECONDS = 2.0  # a grandchild outside the group may keep the pipe open; wait this long for it
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+KILL_SIGNAL = signal.SIGUSR1  # from the owner: kill the group now, with no grace (provider mode)
+PS_SECONDS = 5.0  # bound on one look at the process table
 ENVIRONMENT_VARIABLE = "BENCHHAND_SUPERVISED_ENVIRONMENT"
 PROVIDER_MODE = "--provider"
 
@@ -80,8 +85,12 @@ def _install_stop_handler() -> list[float]:
         if not stopping:
             stopping.append(time.monotonic())
 
+    def kill_now(_signum: int, _frame: object) -> None:
+        stopping[:] = [-math.inf]  # the grace ran out before it began
+
     for sig in STOP_SIGNALS:
         signal.signal(sig, stop)
+    signal.signal(KILL_SIGNAL, kill_now)
     return stopping
 
 
@@ -249,6 +258,36 @@ def _wait_for(child: subprocess.Popen[bytes], watch: Watch) -> int:
                 os.killpg(watch.group, signal.SIGKILL)
 
 
+def _helpers_in_group(group: int) -> bool:
+    """Whether a live process other than the anchor, which leads the group, is in `group`. A table that cannot
+    be read counts as yes, so the grace is waited out."""
+    try:
+        table = subprocess.run(
+            ["ps", "-A", "-o", "pid=,pgid=,stat="],
+            capture_output=True,
+            text=True,
+            timeout=PS_SECONDS,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    rows = (line.split() for line in table.stdout.splitlines())
+    return any(
+        len(row) == 3 and int(row[1]) == group and int(row[0]) != group and not row[2].startswith("Z")
+        for row in rows
+    )
+
+
+def _wind_down(watch: Watch) -> None:
+    """Provider mode: the provider is over, but its helpers in the group get TERM and the rest of the grace, counted
+    from the stop request when there was one, until the group is empty. The caller then kills what is left."""
+    started = watch.stopping[0] if watch.stopping else time.monotonic()
+    with suppress(OSError):
+        os.killpg(watch.group, signal.SIGTERM)
+    while time.monotonic() - started <= watch.grace_seconds and _helpers_in_group(watch.group):
+        time.sleep(POLL_SECONDS)
+
+
 class Start(NamedTuple):
     """What to run: the output mode (`PIPES` or `log:<max bytes>`), the command, and whether it is a provider."""
 
@@ -278,7 +317,10 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, start: Start) ->
     _report(status_fd, "started")
     os.close(status_fd)
     reader = None if piped else _start_copy(child, log_max_bytes)
-    code = _wait_for(child, Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider))
+    watch = Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider)
+    code = _wait_for(child, watch)
+    if start.provider:
+        _wind_down(watch)
     _end_group(anchor)  # closes the pipe's write end in every process of the group
     if reader is not None:
         reader.join(READER_JOIN_SECONDS)

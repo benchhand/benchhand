@@ -29,6 +29,7 @@ from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.supervisor import (
     ENVIRONMENT_VARIABLE,
+    KILL_SIGNAL,
     LOG_PREFIX,
     PIPES,
     PROVIDER_MODE,
@@ -172,6 +173,19 @@ class SupervisedProcess:
         """Wait up to `timeout` seconds for the supervisor to end, and reap it. Returns the command's exit status.
         Raises subprocess.TimeoutExpired when it has not ended by then."""
         return self._popen.wait(timeout)
+
+    def kill(self) -> int:
+        """Have the supervisor kill the group now, with no TERM and no grace: it is sent SIGUSR1.
+        Returns the command's exit status. Bounded:
+        a supervisor that has not ended within STOP_MARGIN_SECONDS is killed itself, and its anchor kills the group.
+        Raises subprocess.TimeoutExpired when it outlives that. Idempotent."""
+        if self._popen.returncode is None:
+            try:
+                self._popen.send_signal(KILL_SIGNAL)  # a no-op once the supervisor is reaped
+                return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
+            except subprocess.TimeoutExpired:
+                self._popen.kill()
+        return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
 
     def terminate(self, grace_seconds: float | None = None) -> int:
         """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the

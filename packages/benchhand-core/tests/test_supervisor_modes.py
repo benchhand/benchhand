@@ -47,22 +47,29 @@ def started() -> Iterator[list[subprocess.Popen[bytes]]]:
             supervisor.wait(STARTUP_SECONDS)
 
 
-def supervisor_argv(owner: int, status_fd: int, command: list[str], *, provider: bool) -> list[str]:
+def supervisor_argv(
+    owner: int, status_fd: int, command: list[str], *, provider: bool, grace: float = 0.5
+) -> list[str]:
     return [
         sys.executable, "-I", "-S", "-B", str(SUPERVISOR_SCRIPT),
         *([PROVIDER_MODE] if provider else []),
-        str(owner), "0.5", str(status_fd), PIPES, *command,
+        str(owner), str(grace), str(status_fd), PIPES, *command,
     ]  # fmt: skip
 
 
 def supervise(
-    started: list[subprocess.Popen[bytes]], command: list[str], env: Mapping[str, str], *, provider: bool
+    started: list[subprocess.Popen[bytes]],
+    command: list[str],
+    env: Mapping[str, str],
+    *,
+    provider: bool,
+    grace: float = 0.5,
 ) -> tuple[subprocess.Popen[bytes], bytes]:
     """Run `command` under the supervisor to its end. Its status and everything on the status fd."""
     read_fd, write_fd = os.pipe()
     try:
         supervisor = subprocess.Popen(
-            supervisor_argv(os.getpid(), write_fd, command, provider=provider),
+            supervisor_argv(os.getpid(), write_fd, command, provider=provider, grace=grace),
             env=dict(env),
             pass_fds=(write_fd,),
             start_new_session=True,
@@ -171,6 +178,93 @@ def test_owner_death_gives_a_provider_the_term_and_grace_and_a_job_the_kill(
         for pipe in (owner.stdin, owner.stdout):
             if pipe is not None:
                 pipe.close()
+
+
+# A provider with a helper in its group (argv: the helper's code, then its two arguments). The helper is ready when it
+# has written its second argument; the provider then exits on TERM at once, or on its own when asked to (`exit`).
+PROVIDER_WITH_HELPER = textwrap.dedent("""
+    import os, signal, subprocess, sys, time
+    from pathlib import Path
+    helper = subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2], sys.argv[3]])
+    while not Path(sys.argv[3]).exists():
+        time.sleep(0.02)
+    if sys.argv[4] == "exit":
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    Path(sys.argv[5]).write_text(str(os.getpid()))
+    time.sleep(600)
+""")
+# A helper whose TERM handler needs part of the grace: 0.5 s, then it records that it finished.
+SLOW_CLEANER = (
+    "import os, signal, sys, time\n"
+    "def term(*_):\n    time.sleep(0.5)\n    open(sys.argv[1], 'w').write('cleaned')\n    os._exit(0)\n"
+    "signal.signal(signal.SIGTERM, term)\n"
+    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    "time.sleep(600)"
+)
+# A helper that ignores TERM.
+DEAF_HELPER = (
+    "import os, signal, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    "time.sleep(600)"
+)
+
+
+def test_owner_death_gives_a_helper_the_grace_when_the_provider_exits_first(tmp_path: Path) -> None:
+    """FR-024: TERM, the grace, then KILL for the whole group, whichever process of it ends first."""
+    cleaned, helper_ready, ready = tmp_path / "cleaned", tmp_path / "helper-ready", tmp_path / "ready"
+    command = python(PROVIDER_WITH_HELPER, SLOW_CLEANER, str(cleaned), str(helper_ready), "serve", str(ready))
+    env = {**os.environ, ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
+    owner = subprocess.Popen(
+        python(OWNER, str(SUPERVISOR_SCRIPT), json.dumps(["--provider"]), *command),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+    )  # fmt: skip
+    helper = None
+    try:
+        assert owner.stdout is not None
+        assert owner.stdout.readline() == b"running\n"
+        assert wait_until(ready.exists, STARTUP_SECONDS)
+        helper = int(helper_ready.read_text())
+        owner.kill()
+        owner.wait(STARTUP_SECONDS)
+        assert wait_until(cleaned.exists, STARTUP_SECONDS), (
+            "the helper was killed before its handler finished"
+        )
+        assert wait_until(lambda: not running(helper), STARTUP_SECONDS)
+    finally:
+        if helper is not None:
+            with suppress(OSError):
+                os.kill(helper, signal.SIGKILL)
+        owner.kill()
+        owner.wait(STARTUP_SECONDS)
+        for pipe in (owner.stdin, owner.stdout):
+            if pipe is not None:
+                pipe.close()
+
+
+def test_a_provider_that_ends_alone_with_no_helper_does_not_wait_out_the_grace(
+    tmp_path: Path, started: list[subprocess.Popen[bytes]]
+) -> None:
+    env = {**PATH_ONLY, ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
+    begun = time.monotonic()
+    supervisor, _ = supervise(started, python("pass"), env, provider=True, grace=60)
+    assert supervisor.returncode == 0
+    assert time.monotonic() - begun < 30
+
+
+def test_a_helper_that_ignores_term_is_killed_after_the_whole_grace_when_the_provider_ends_alone(
+    tmp_path: Path, started: list[subprocess.Popen[bytes]]
+) -> None:
+    helper_ready = tmp_path / "helper-ready"
+    env = {**PATH_ONLY, ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
+    command = python(PROVIDER_WITH_HELPER, DEAF_HELPER, str(tmp_path / "unused"), str(helper_ready), "exit")
+    begun = time.monotonic()
+    supervisor, _ = supervise(started, command, env, provider=True, grace=1.5)
+    took = time.monotonic() - begun
+    assert supervisor.returncode == 0
+    assert took >= 1.5, "the helper was killed before the grace ran out"
+    assert wait_until(lambda: not running(int(helper_ready.read_text())), STARTUP_SECONDS)
 
 
 def main_await_start(popen: Any, read_fd: int, program: str) -> None:
