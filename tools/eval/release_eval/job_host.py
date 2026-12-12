@@ -52,7 +52,7 @@ class _EmptyResult:
 
 
 def _wire(handle: Any) -> dict[str, Any]:
-    return handle.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return handle.model_dump(mode="json", by_alias=True)
 
 
 def _reply(message: dict[str, Any]) -> None:

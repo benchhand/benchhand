@@ -47,7 +47,6 @@ from release_eval.oracles import (
     bounded,
     changed_paths,
     no_crash,
-    tree_snapshot,
 )
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 
@@ -68,6 +67,7 @@ DOCUMENTED_EXIT_CODES = (0,)
 FIXTURE_JOB = """
 import os, sys, time
 mode, markers = sys.argv[1], sys.argv[2]
+time.sleep(float(sys.argv[3]) if len(sys.argv) > 3 else 0.0)
 def mark(name, text):
     path = os.path.join(markers, name)
     with open(path + ".part", "w") as handle:
@@ -88,7 +88,7 @@ time.sleep(600)
 """
 """The fixture job: ``sleep`` runs until killed, ``result`` writes its result file first, ``finish`` writes it
 and exits 0, and ``escape`` leaves a child in a session of its own, outside its group, which the job's cleanup
-can't reach. Each writes the ``running`` marker once it runs."""
+can't reach. Each writes the ``running`` marker once it runs, after the delay in seconds of its third argument."""
 
 
 class Checkpoint(StrEnum):
@@ -261,8 +261,8 @@ class JobHost:
         self.child.reap()
 
 
-def _job_argv(mode: str, markers: Path) -> list[str]:
-    return [sys.executable, "-c", FIXTURE_JOB, mode, str(markers)]
+def _job_argv(mode: str, markers: Path, delay: float = 0.0) -> list[str]:
+    return [sys.executable, "-c", FIXTURE_JOB, mode, str(markers), str(delay)]
 
 
 def _job_of(reply: HostReply) -> dict[str, Any]:
@@ -305,12 +305,6 @@ class CycleResult:
     runs: list[ContainedRun] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     """What the cycle couldn't observe: a checkpoint or a state never reached."""
-
-
-def _open(host: JobHost, result: CycleResult) -> HostReply:
-    reply = host.request({"op": "open"})
-    result.flags_on = JOBS_START in (reply.message or {}).get("flags", [])
-    return reply
 
 
 def _reach(host: JobHost, result: CycleResult, markers: Path) -> list[KeptProcess]:
@@ -363,7 +357,7 @@ def _restart(place: HostPlace, project: Path, result: CycleResult, before: list[
     """Start the service again and read the job's state from its answers."""
     host = JobHost(place, project)
     try:
-        _open(host, result)
+        _open_flags(host, result)
         listed = host.runs[-1:]
         report = json.loads(listed[0].stdout).get("report", {}) if listed and listed[0].stdout else {}
         rows = journal_ids(project)
@@ -390,7 +384,7 @@ def run_cycle(place: HostPlace, project: Path, markers: Path, result: CycleResul
     host = JobHost(place, project)
     kept: list[KeptProcess] = []
     try:
-        _open(host, result)
+        _open_flags(host, result)
         kept = _reach(host, result, markers)
         _kill(host, result, kept)
         wait_for(lambda: not any(still_running(process) for process in kept), 5.0)
@@ -426,7 +420,7 @@ def cycle_state(result: CycleResult, expected: str) -> OracleResult:
     passes its integrity check. A checkpoint or a state the cycle couldn't observe leaves O4 unobserved."""
     if result.problems:
         return OracleResult(OracleId.O4, Outcome.incomplete, "; ".join(result.problems))
-    found = []
+    found = [] if result.flags_on else [f"{JOBS_START} couldn't be turned on"]
     if result.orphans:
         found.append(f"orphaned process: {sorted(result.orphans)} still running after the kill")
     if result.reported != expected:
@@ -471,5 +465,186 @@ def host_results(
     }
 
 
-def project_snapshot(project: Path) -> dict[str, str]:
-    return tree_snapshot(project)
+def record_flag(round_dir: Path, target: str, flags_on: bool) -> Path:
+    """Record in the round's folder that ``target`` ran with ``jobs-start`` on, or not (R11)."""
+    path = round_dir / f"{target.lower()}-flags.json"
+    path.write_text(json.dumps({JOBS_START: "on" if flags_on else "off"}) + "\n", encoding="utf-8")
+    return path
+
+
+# F10 job load
+
+
+@dataclass
+class LoadResult:
+    """What one burst of starts past the concurrency limit observed."""
+
+    limit: int
+    flags_on: bool = False
+    started: list[str] = field(default_factory=list)
+    refused: list[str] = field(default_factory=list)
+    """The refusal's exception name of each start the service refused."""
+    rows: list[str] = field(default_factory=list)
+    """The job ids of the journal's new rows."""
+    final: dict[str, str] = field(default_factory=dict)
+    integrity: str = ""
+    handles: list[dict[str, Any]] = field(default_factory=list)
+    runs: list[ContainedRun] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+def _cancel_all(host: JobHost, job_ids: list[str], result: LoadResult) -> None:
+    for job_id in job_ids:
+        result.handles.append(_job_of(host.request({"op": "cancel", "job_id": job_id})))
+    for job_id in job_ids:
+
+        def ended(job_id: str = job_id) -> bool:
+            handle = _job_of(host.request({"op": "status", "job_id": job_id}))
+            result.final[job_id] = str(handle.get("status"))
+            return result.final[job_id] not in ("None", "queued", "running")
+
+        if not wait_for(ended):
+            result.problems.append(f"{job_id} never ended after its cancel")
+
+
+def run_load(place: HostPlace, project: Path, markers: Path, result: LoadResult) -> LoadResult:
+    """Start ``LOAD_FACTOR`` times the limit back to back, then cancel every started job."""
+    before = journal_ids(project)
+    host = JobHost(place, project)
+    try:
+        _open_flags(host, result)
+        count = LOAD_FACTOR * result.limit
+        reply = host.request({"op": "burst", "argv": _job_argv("sleep", markers), "count": count})
+        answers = (reply.message or {}).get("results", [])
+        if len(answers) != count:
+            result.problems.append(f"{len(answers)} answers to {count} starts")
+        result.started = [answer["job"]["jobId"] for answer in answers if "job" in answer]
+        result.refused = [answer["error"] for answer in answers if "error" in answer]
+        result.handles.extend(answer["job"] for answer in answers if "job" in answer)
+        _cancel_all(host, result.started, result)
+    finally:
+        result.runs.extend(host.runs)
+        host.close()
+    result.rows = sorted(set(journal_ids(project)) - set(before))
+    result.integrity = integrity(project)
+    return result
+
+
+def _open_flags(host: JobHost, result: CycleResult | LoadResult | RaceResult) -> None:
+    reply = host.request({"op": "open"})
+    result.flags_on = JOBS_START in (reply.message or {}).get("flags", [])
+
+
+def load_state(result: LoadResult) -> OracleResult:
+    """O4 over one burst: exactly the limit's count started and the rest were refused as too many running, as
+    spec 004 refuses a start past the limit; no start was lost or run twice, each started job ended cancelled, and
+    the state database passes its integrity check."""
+    if result.problems:
+        return OracleResult(OracleId.O4, Outcome.incomplete, "; ".join(result.problems))
+    found = [] if result.flags_on else [f"{JOBS_START} couldn't be turned on"]
+    if len(result.started) != result.limit:
+        found.append(f"{len(result.started)} starts ran at a limit of {result.limit}")
+    if set(result.refused) - {"TooManyRunning"}:
+        found.append(f"refusals other than TooManyRunning: {sorted(set(result.refused))}")
+    if len(set(result.started)) != len(result.started) or sorted(result.started) != result.rows:
+        found.append(f"started {sorted(result.started)} but the journal holds {result.rows}")
+    ended = {state for state in result.final.values()}
+    if ended - {"cancelled"}:
+        found.append(f"cancelled jobs ended {sorted(ended)}")
+    if result.integrity != "ok":
+        found.append(f"integrity_check: {result.integrity}")
+    if found:
+        return OracleResult(OracleId.O4, Outcome.failed, "; ".join(found), severity="P1")
+    return OracleResult(OracleId.O4, Outcome.passed)
+
+
+@dataclass
+class RaceResult:
+    """What one start that a cancel raced observed: the job's final state, the same over two status calls and
+    a restart, and its kept result or its absence."""
+
+    finish_after: float
+    cancel_after: float
+    flags_on: bool = False
+    job_id: str | None = None
+    states: list[str] = field(default_factory=list)
+    result_text: str | None = None
+    integrity: str = ""
+    handles: list[dict[str, Any]] = field(default_factory=list)
+    runs: list[ContainedRun] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+FIXTURE_RESULT = '{"answer": 42}'
+"""The result file the fixture job writes whole."""
+
+
+def _settle(host: JobHost, result: RaceResult) -> None:
+    def ended() -> bool:
+        handle = _job_of(host.request({"op": "status", "job_id": result.job_id}))
+        return handle.get("status") not in (None, "queued", "running")
+
+    if not wait_for(ended):
+        result.problems.append("the raced job never ended")
+        return
+    for _ in range(2):
+        handle = _job_of(host.request({"op": "status", "job_id": result.job_id}))
+        result.handles.append(handle)
+        result.states.append(str(handle.get("status")))
+
+
+def run_race(place: HostPlace, project: Path, markers: Path, result: RaceResult) -> RaceResult:
+    """Start a job that writes its result after ``finish_after`` s, cancel it after ``cancel_after`` s, and read
+    its final state twice, its kept result, and its state after a restart."""
+    host = JobHost(place, project)
+    try:
+        _open_flags(host, result)
+        argv = _job_argv("finish", markers, result.finish_after)
+        result.job_id = _job_of(host.request({"op": "start", "argv": argv})).get("jobId")
+        if result.job_id is None:
+            result.problems.append("the start gave no job")
+            return result
+        time.sleep(result.cancel_after)
+        result.handles.append(_job_of(host.request({"op": "cancel", "job_id": result.job_id})))
+        _settle(host, result)
+        result.result_text = (host.request({"op": "result", "job_id": result.job_id}).message or {}).get(
+            "result"
+        )
+    finally:
+        result.runs.extend(host.runs)
+        host.close()
+    _restarted_state(place, project, result)
+    result.integrity = integrity(project)
+    return result
+
+
+def _restarted_state(place: HostPlace, project: Path, result: RaceResult) -> None:
+    host = JobHost(place, project)
+    try:
+        host.request({"op": "open"})
+        handle = _job_of(host.request({"op": "status", "job_id": result.job_id}))
+        result.handles.append(handle)
+        result.states.append(str(handle.get("status")))
+    finally:
+        result.runs.extend(host.runs)
+        host.close()
+
+
+def race_state(result: RaceResult) -> OracleResult:
+    """O4 over one race: one final state, ``cancelled`` or ``succeeded``, the same before and after the restart; a
+    succeeded job's kept result whole, and a cancelled one's absent."""
+    if result.problems:
+        return OracleResult(OracleId.O4, Outcome.incomplete, "; ".join(result.problems))
+    found = [] if result.flags_on else [f"{JOBS_START} couldn't be turned on"]
+    states = set(result.states)
+    if len(states) != 1 or not states <= {"cancelled", "succeeded"}:
+        found.append(f"the job answered {result.states}")
+    if states == {"succeeded"} and result.result_text != FIXTURE_RESULT:
+        found.append(f"a succeeded job's kept result is {result.result_text!r}")
+    if states == {"cancelled"} and result.result_text is not None:
+        found.append(f"a cancelled job kept the result {result.result_text!r}")
+    if result.integrity != "ok":
+        found.append(f"integrity_check: {result.integrity}")
+    if found:
+        return OracleResult(OracleId.O4, Outcome.failed, "; ".join(found), severity="P1")
+    return OracleResult(OracleId.O4, Outcome.passed)
