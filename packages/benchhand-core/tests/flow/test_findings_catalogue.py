@@ -241,6 +241,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/invariant.py:_check_refusals": {
         "code": "the first item of each pair of `faults`, each a catalogue constant"
     },
+    "flow/loader.py:_unreadable": {
+        "error.code": "`record.unreadable`, spec 008's read-error code (FR-042); no flow code"
+    },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
     },
