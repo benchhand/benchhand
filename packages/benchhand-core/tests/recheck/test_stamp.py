@@ -154,7 +154,7 @@ def _staged_paths(root: Path) -> list[str]:
 
 # The sealed project: the template record advanced to intent with its use case confirmed, and v1 built under hw/.
 # The default assessment of v1 there, on _DAY, computed on this branch: the decision approves it by this digest.
-_SEALED_ASSESSMENT_SHA256 = "474d0732c0ce167a17a6269d6e265370be844678d956eb0a6e4d084f9739ec4e"
+_SEALED_ASSESSMENT_SHA256 = "7121bccee8430f01be86e615523945fdc89903f98f9145d15fe7f03edeb41cdc"
 _SEALED_MANIFEST = "hw/versions/v1/manifest.json"
 _SEALED_PRODUCT = "hw/versions/v1/record/product.yaml"
 _SEALED_DOCUMENTS = (
