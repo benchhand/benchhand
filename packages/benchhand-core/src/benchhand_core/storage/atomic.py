@@ -38,7 +38,7 @@ def _sync(fd: int) -> None:
     os.fsync(fd)
 
 
-def sync_file(fd: int) -> None:
+def sync_fd(fd: int) -> None:
     """Flush the open file `fd` to the disk."""
     _sync(fd)
 
