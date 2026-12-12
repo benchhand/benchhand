@@ -15,6 +15,12 @@
           "select": []
         },
         {
+          "env_passthrough": [
+            "HTTPS_PROXY",
+            "SSH_AUTH_SOCK"
+          ]
+        },
+        {
           "manifests": [
             "providers/kernel-local/benchhand-provider.toml",
             {
@@ -85,6 +91,28 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "env_passthrough": [
+              "HTTPS_PROXY",
+              "SSH_AUTH_SOCK"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/env_passthrough",
+          "instance": {
+            "env_passthrough": {
+              "not": "an-array"
+            }
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
             "manifests": [
               "providers/kernel-local/benchhand-provider.toml",
               {
@@ -96,7 +124,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/manifests",
           "instance": {
@@ -106,7 +134,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -120,7 +148,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "wrong-type",
           "pointer": "/timeouts",
           "instance": {

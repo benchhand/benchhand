@@ -4,7 +4,7 @@
   "title": "benchhand provider settings, provisional",
   "description": "Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none",
   "x-status": "provisional",
-  "x-version": "0.2.1",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -21,6 +21,16 @@
       "uniqueItems": true,
       "items": {
         "$ref": "manifest.schema.json#/$defs/ProviderName"
+      }
+    },
+    "env_passthrough": {
+      "description": "The names of host environment variables that a provider also gets, beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "description": "The name of an environment variable: letters, digits and underscores, not starting with a digit",
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
       }
     },
     "timeouts": {
@@ -57,6 +67,12 @@
     },
     {
       "select": []
+    },
+    {
+      "env_passthrough": [
+        "HTTPS_PROXY",
+        "SSH_AUTH_SOCK"
+      ]
     },
     {
       "manifests": [
