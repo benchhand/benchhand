@@ -32,7 +32,7 @@ ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation
 SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
 
 # The model each standalone slot of flow.yaml and each rule-list kind sees. The approval-scope selector's model
-# is spec 012's (FR-067); its scope in contracts/cel/scopes.yaml comes with spec 002's bhn-efb0.
+# is spec 012's (FR-067); its scope in contracts/cel/scopes.yaml is spec 002's bhn-efb0.
 ACTIVATIONS = {
     "gate_requirement": "GateActivation",
     "edge_guard": "EdgeActivation",

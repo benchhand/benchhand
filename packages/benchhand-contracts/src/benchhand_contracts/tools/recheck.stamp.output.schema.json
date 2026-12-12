@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/recheck.stamp.output.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
     "version": "0.4.1"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again",
@@ -1035,13 +1035,14 @@
       "title": "benchhand recheck stamp (recheck.json), provisional",
       "description": "Provisional: the recheck stamp, .benchhand/recheck.json, tool state outside the record (spec 013, FR-032, FR-045, FR-048, FR-079). It binds the evidence of the staged record to the gate decision that approved its stage, never to a date. Its manifest maps each tracked record file of the stamped snapshot to its Git blob id and the SHA-256 of its bytes; verify compares the blob ids only. The stamp writer bounds the manifest's entry count, and the schema doesn't",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "stage",
         "gate",
         "decision",
+        "transition",
         "version",
         "manifest_sha256",
         "manifest",

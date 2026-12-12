@@ -141,7 +141,9 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
         use_case=Presence(present=record.product.use_case.status.value != "unknown"),
         requirements=requirements,
         interfaces=Presence(present=True),
-        selection=SelectionFacts(decision=Presence(present=_selection_decided(record))),
+        selection=SelectionFacts(
+            decision=Presence(present=_selection_decided(record)), current=facts.selection_current()
+        ),
         concept=ConceptFacts(handoff=facts.concept_handoff()),
         # STUB(bhn-bdbzh): no BOM-to-assembly reconciliation or manufacturing-output completeness on main
         # yet, so both read false and a requirement on them fails closed.

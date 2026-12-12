@@ -123,13 +123,18 @@ FAILED_RESULTS = {
 }
 
 
-def test_the_registry_holds_each_tool_with_its_input_and_payload_at_0_1_0() -> None:
+# The version of each contract that isn't at 0.1.0: the stamp requires its transition from 0.2.0.
+VERSION_OF = {"record/recheck-stamp.schema.json": "0.2.0"}
+
+
+def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versions() -> None:
     entries = _entries()
 
     for name, (input_contract, payload_contract) in CONTRACT_OF.items():
         entry = entries[name]
         assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}, name
-        assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": "0.1.0"}, name
+        version = VERSION_OF.get(payload_contract, "0.1.0")
+        assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": version}, name
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",
             f"{name}.output.schema.json",

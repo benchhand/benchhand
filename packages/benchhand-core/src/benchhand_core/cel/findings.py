@@ -30,6 +30,7 @@ CHECK_OUTPUT_TYPE = "cel.check.output_type"
 ACTIVATION_INVALID = "cel.activation.invalid"
 ACTIVATION_UNREPRESENTABLE = "cel.activation.unrepresentable"
 EVAL_UNKNOWN = "cel.eval.unknown"
+PRESENCE_UNGUARDED = "cel.presence.unguarded"
 
 PROFILE_DIR = "benchhand_contracts/cel"
 """The folder a finding names a packaged profile file by: its place in the installed distribution."""

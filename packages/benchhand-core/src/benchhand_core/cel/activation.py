@@ -9,8 +9,10 @@ FR-051; research R13; ADR-0020, "Presence semantics").
 
 1. The scope's declaration (``Cel.Scope.ScopeDeclaration``, which ``CelHost`` reads from the package) has been
    checked
-   against the loaded profile (``declaration.declaration_refusals``), and the activation must hold exactly the
-   variables it declares.
+   against the loaded profile (``declaration.declaration_refusals``), and the activation must hold every variable
+   it declares that the activation's schema object requires, and no variable it doesn't declare. A declared
+   variable the schema object doesn't require, such as ``GateActivation``'s ``version``, may be absent: it is left
+   unbound, so a rule that reads it fails its evaluation (``cel.eval.unknown``, FR-028) and never passes.
 2. Each variable's whole value is validated against the schema node its ``ScopeVariable`` names: the published
    schema's ``$id`` with ``pointer`` as its fragment, through ``benchhand_contracts.validation.violations``. The
    records the activation is built from were validated when the record store read them (spec 001, FR-007), so
@@ -30,7 +32,7 @@ from collections.abc import Mapping, Sequence
 
 from benchhand_contracts.models.cel.profile_schema import PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeVariable
-from benchhand_contracts.validation import violations
+from benchhand_contracts.validation import UnknownSchemaError, schema_at, violations
 from google.protobuf import json_format, message_factory
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import Message
@@ -84,14 +86,15 @@ def typed_activation(
     refusals = _variable_refusals(scope, declaration, activation)
     if refusals:
         raise EvalRefused(refusals)
-    for variable in declaration.variables:
+    present = [variable for variable in declaration.variables if variable.name in activation]
+    for variable in present:
         refusal = _schema_refusal(scope, variable, activation[variable.name])
         if refusal is not None:
             refusals.append(refusal)
     if refusals:
         raise EvalRefused(refusals)
     types = {variable.name: variable.type for variable in manifest.variables}
-    for variable in declaration.variables:
+    for variable in present:
         refusal = _number_refusal(scope, variable.name, types[variable.name], pool_message, activation)
         if refusal is not None:
             refusals.append(refusal)
@@ -99,7 +102,7 @@ def typed_activation(
         raise EvalRefused(refusals)
     return {
         variable.name: _typed_value(scope, variable.name, types[variable.name], pool_message, activation)
-        for variable in declaration.variables
+        for variable in present
     }
 
 
@@ -108,13 +111,30 @@ def _variable_refusals(
 ) -> list[Finding]:
     declared = [variable.name for variable in declaration.variables]
     found = [
-        eval_finding(ACTIVATION_INVALID, scope, f"the activation has no variable {name}")
-        for name in declared
-        if name not in activation
+        eval_finding(ACTIVATION_INVALID, scope, f"the activation has no variable {variable.name}")
+        for variable in declaration.variables
+        if variable.name not in activation and _required(variable)
     ]
     if any(not isinstance(name, str) or name not in declared for name in activation):
         found.append(eval_finding(ACTIVATION_INVALID, scope, UNDECLARED_VARIABLE))
     return found
+
+
+def _required(variable: ScopeVariable) -> bool:
+    """Whether the activation must hold ``variable``: true unless its pointer names a property of an object
+    schema whose ``required`` list leaves it out. A pointer of another form, or an object that can't be read,
+    counts as required (fail closed)."""
+    suffix = f"/properties/{variable.name}"
+    if not variable.pointer.endswith(suffix):
+        return True
+    try:
+        parent = schema_at(f"{variable.schema_}#{variable.pointer[: -len(suffix)]}")
+    except UnknownSchemaError:
+        return True
+    if not isinstance(parent, dict) or variable.name not in parent.get("properties", {}):
+        return True
+    required = parent.get("required", [])
+    return not isinstance(required, list) or variable.name in required
 
 
 def _schema_refusal(scope: str, variable: ScopeVariable, value: object) -> Finding | None:

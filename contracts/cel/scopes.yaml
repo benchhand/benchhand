@@ -100,6 +100,21 @@ scopes:
         pointer: /$defs/EdgeActivation/properties/critique
     omit: []
 
+  # What the approval-scope selector (reapproval_scope) sees, once for each approved item in scope
+  # (spec 012 FR-067).
+  - name: flow.reapproval_scope
+    slot: approval_scope_selector
+    variables:
+      - name: item
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ReapprovalScopeActivation/properties/item
+      - name: change
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/ReapprovalScopeActivation/properties/change
+    omit: []
+
   # What the VOID scope sees, once for each stage after the voided one.
   - name: flow.void_scope
     slot: void_scope

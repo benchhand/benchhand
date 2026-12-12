@@ -11,7 +11,7 @@ direction: right
     "stage": "stage" { constraint: "req" }
     "gate": "gate_id" { constraint: "req" }
     "decision": "decision" { constraint: "req" }
-    "transition": "object"
+    "transition": "object" { constraint: "req" }
     "version": "version" { constraint: "req" }
     "manifest_sha256": "sha256" { constraint: "req" }
     "manifest": "manifest_entry by key" { constraint: "req" }
@@ -34,5 +34,5 @@ direction: right
   }
 }
 
-"aggregate__record_recheck_stamp"."record_recheck_stamp"."transition" -> "aggregate__record_recheck_stamp"."record_recheck_stamp__transition": "transition [0..1]" { class: composition }
+"aggregate__record_recheck_stamp"."record_recheck_stamp"."transition" -> "aggregate__record_recheck_stamp"."record_recheck_stamp__transition": "transition [1]" { class: composition }
 "aggregate__record_recheck_stamp"."record_recheck_stamp"."manifest" -> "aggregate__record_recheck_stamp"."record_recheck_stamp__manifest_entry": "manifest [0..*]" { class: composition }

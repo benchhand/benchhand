@@ -377,7 +377,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "recheck.stamp.input.schema.json",
       "output_schema": "recheck.stamp.output.schema.json"
