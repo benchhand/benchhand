@@ -21,10 +21,16 @@ schema-sha256 db84c9d7d1dadacd69cede1384e9d63fff73e788733ff74e23ded51dc047d934 s
 schema-sha256 cecbad00c27eeebb9c3dbe27456aa4ca395507e60eac54d286ac8a1dc0915023 skills/cad-record/schemas/manufacturing-selection.schema.json
 schema-sha256 b7fb7520fa80956f7bd6db00db7857817f19f94d28ab8b51614505442628af91 skills/cad-record/schemas/manufacturing.schema.json
 schema-sha256 6e8a1ce8fc3a59e27de5cb60203fbfb12a2f7f6d47e990ec5a91a45954657f77 skills/cad-record/schemas/motion-plan.schema.json
+<<<<<<< HEAD
 schema-sha256 07a622e0eee99f19dc5b09e17beac09136b4f30983c4a3bb39f0aed8e1e0f197 skills/cad-record/schemas/motion-play-detail.schema.json
 schema-sha256 6e0abef226162aa78724b8958db0fb3464ddff043f7a287898ebe2af78bb5fb8 skills/cad-record/schemas/part.schema.json
 schema-sha256 a925c74c84c3c9b3ef53579fdb4d41f295eef9af85ea8646996db71d5db66b36 skills/cad-record/schemas/preflight-report.schema.json
 schema-sha256 1ec25097f8c2802056f7d44d0ad27f8d60a8561192d0c73d54457898c000de9f skills/cad-record/schemas/product.schema.json
+=======
+schema-sha256 52cc7ccd42d366247c815e2deabeca21286cb6cdf9aac94ce1cb3a45fabd28fa skills/cad-record/schemas/motion-play-detail.schema.json
+schema-sha256 7e31ffb8d6a6abc67e890d6b0543f581a9aa8e23af0d24fbffbbb8a0a1fe79c9 skills/cad-record/schemas/part.schema.json
+schema-sha256 08d4f6a58e7628b93cea7349042d511eedd77f0311a3894173c092ff0302ccdf skills/cad-record/schemas/product.schema.json
+>>>>>>> 63b27aa6 (fix(cad-motion): play publishes an unsampled interface with its reason)
 schema-sha256 1f824e1afee20c599bd4408606a4584208e22bcc56f626d561604a235c402f3f skills/cad-record/schemas/release-manifest.schema.json
 schema-sha256 173e076e1267b6b089748f80132cf474a0dfa8ca8dd88a85369e9e0574aa6a54 skills/cad-record/schemas/requirements.schema.json
 schema-sha256 3f66dcd1ef22b8b40aa94f0c95919cf0f90b6b848bb0e36bffb772fa506292c1 skills/cad-record/schemas/stackup.schema.json
@@ -5382,7 +5388,7 @@ Source: `/$defs/assessment`
 | `moving` | `list[str]` | yes |  | the occurrence references the joint's child subtree carries |
 | `outcome` | `Literal["pass", "fail", "unknown"]` | yes |  |  |
 | `components` | `Mapping[str, MotionPlayDetailAssessmentComponentsAdditionalProperties]` | yes |  |  |
-| `samples` | `MotionPlayDetailAssessmentSamples` | yes |  |  |
+| `samples` | `MotionPlayDetailSampled \| MotionPlayDetailUnsampled` | yes |  |  |
 | `nominal` | `MotionPlayDetailCase \| None` | yes |  |  |
 | `cases` | `list[MotionPlayDetailCase]` | yes |  |  |
 | `unknown` | `list[str]` | yes |  | why the obligation stays open |
@@ -5405,23 +5411,6 @@ Source: `/$defs/assessment/properties/components/additionalProperties`
 Constraints not expressed by the type:
 
 - additionalProperties: false
-
-### MotionPlayDetailAssessmentSamples
-
-Source: `/$defs/assessment/properties/samples`
-
-| Field | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `source` | `Literal["scenario_cases", "per_joint_sweep"]` | yes |  |  |
-| `cases` | `list[str]` | no |  |  |
-| `steps` | `int` | no |  |  |
-| `count` | `int` | yes |  |  |
-
-Constraints not expressed by the type:
-
-- additionalProperties: false
-- `steps`: minimum: 2
-- `count`: minimum: 0
 
 ### MotionPlayDetailCase
 
@@ -5579,6 +5568,41 @@ Source: `/$defs/pose`
 joint id -> value
 
 Alias of `Mapping[str, float]`
+
+### MotionPlayDetailSampled
+
+Source: `/$defs/sampled`
+
+the scenario poses play measured: the frames of the named scenario cases, else the per-joint sweep
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `source` | `Literal["scenario_cases", "per_joint_sweep"]` | yes |  |  |
+| `cases` | `list[str]` | no |  |  |
+| `steps` | `int` | no |  |  |
+| `count` | `int` | yes |  |  |
+
+Constraints not expressed by the type:
+
+- additionalProperties: false
+- `steps`: minimum: 2
+- `count`: minimum: 0
+
+### MotionPlayDetailUnsampled
+
+Source: `/$defs/unsampled`
+
+no pose was sampled, and why: no joint connects the interface's parts directly, or several do
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `source` | `Literal["unsampled"]` | yes |  |  |
+| `reason` | `str` | yes |  |  |
+
+Constraints not expressed by the type:
+
+- additionalProperties: false
+- `reason`: minLength: 1
 
 ### MotionPlayDetailWhere
 
