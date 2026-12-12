@@ -46,11 +46,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.recheck.verify_schema import (
     BenchhandRecheckVerifyVerdictProvisional as RecheckVerdict,
 )
 from benchhand_contracts.models.recheck.verify_schema import RecheckMode, RecheckStatus
-from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
@@ -130,7 +130,9 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     required = threshold is not None and _ORDER[judged.stage] >= _ORDER[threshold]
     changes: dict[str, str] = {}
     if required:
-        changes = _stamp_findings(stamp, snapshot.files, transitions, judged.stage, threshold, findings)
+        changes = _stamp_findings(stamp, snapshot.files, judged.stage, threshold, findings)
+        if stamp is not None and _other_transition(stamp, transitions):
+            findings.append(_transition_stale(stamp))
     shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
     return RecheckVerdict.model_validate(
         {
@@ -269,7 +271,6 @@ def _stray(paths: tuple[str, ...]) -> Finding:
 def _stamp_findings(
     stamp: RecheckStamp | None,
     files: tuple[TrackedFile, ...],
-    transitions: dict[str, GateTransition | None],
     stage: Stage,
     threshold: Stage | None,
     findings: list[Finding],
@@ -287,9 +288,6 @@ def _stamp_findings(
     changes = _changes(stamp, files)
     if changes:
         findings.append(_stale(changes))
-    if _other_transition(stamp, transitions):
-        message = f"the recheck stamp binds another transition than decision {stamp.decision} states"
-        findings.append(_finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN))
     return changes
 
 
@@ -318,6 +316,11 @@ def _other_transition(stamp: RecheckStamp, transitions: dict[str, GateTransition
         return False
     stated = transitions[stamp.decision]
     return stated is None or (stated.from_, stated.to) != (stamp.transition.from_, stamp.transition.to)
+
+
+def _transition_stale(stamp: RecheckStamp) -> Finding:
+    message = f"the recheck stamp binds another transition than decision {stamp.decision} states"
+    return _finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN)
 
 
 def _stage_finding(stamped: Stage, stage: Stage, threshold: Stage | None) -> Finding | None:
