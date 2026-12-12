@@ -38,9 +38,23 @@ def _sync(fd: int) -> None:
     os.fsync(fd)
 
 
+def sync_fd(fd: int) -> None:
+    """Flush the open file `fd` to the disk."""
+    _sync(fd)
+
+
 def sync_folder(folder: Path) -> None:
     """Flush the folder `folder`, so the names created, renamed or removed in it are on disk."""
     fd = os.open(folder, _FOLDER)
+    try:
+        _sync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_file(path: Path) -> None:
+    """Flush the data of the file `path` to the disk."""
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     try:
         _sync(fd)
     finally:

@@ -36,6 +36,7 @@ from pathlib import Path
 
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 from benchhand_contracts.models.record.evidence_assessment_schema import BuildStaleness, EvidenceResult
@@ -87,15 +88,14 @@ _UNFORMED = "the evidence assessment of the staged record can't be formed"
 
 @dataclass(frozen=True)
 class StagedDecision:
-    """The staged gate decision a stamp binds: the stage its transition leads to, its gate and its id, the
-    version and evidence digest it approved, and the manifest hash its approval records, if any.
-
-    STUB(bhn-3l97n): the stamp binds the decision by stage, gate and id; it copies the decision's transition
-    once that swap lands."""
+    """The staged gate decision a stamp binds: the stage its transition leads to, its gate, its id and its
+    transition, which the stamp copies (FR-032), the version and evidence digest it approved, and the manifest
+    hash its approval records, if any."""
 
     stage: Stage
     gate: str
     id: str
+    transition: GateTransition
     version: str | None
     evidence_sha256: str | None
     manifest_sha256: str | None
@@ -299,8 +299,12 @@ def _staged_decision(record: Record) -> StagedDecision | None:
     if not approving:
         return None
     front = max(approving, key=lambda found: found.id)
+    if front.transition is None:  # unreachable: only decisions with a transition are selected (fail closed)
+        return None
     manifest_sha256 = front.approval.manifest_sha256 if front.approval is not None else None
-    return StagedDecision(stage, front.gate, front.id, front.version, front.evidence_sha256, manifest_sha256)
+    return StagedDecision(
+        stage, front.gate, front.id, front.transition, front.version, front.evidence_sha256, manifest_sha256
+    )
 
 
 def _stamp_of(
@@ -318,6 +322,7 @@ def _stamp_of(
             "stage": decision.stage,
             "gate": decision.gate,
             "decision": decision.id,
+            "transition": decision.transition.model_dump(mode="json", by_alias=True),
             "version": assessment.version,
             "manifest_sha256": assessment.manifest_sha256,
             "manifest": manifest,

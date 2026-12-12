@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "name": "flow.reapproval_scope",
+  "descriptor_set": {
+    "file": "flow.reapproval_scope.binpb",
+    "sha256": "0aaa6bb007c0174bc2b4570fafe87239f035d0b3713d55b98929a05cd6d7af55"
+  },
+  "variables": [
+    {
+      "name": "item",
+      "type": "benchhand.contracts.flow.activation.ReapprovalItem"
+    },
+    {
+      "name": "change",
+      "type": "benchhand.contracts.flow.activation.ReapprovalChange"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 2
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

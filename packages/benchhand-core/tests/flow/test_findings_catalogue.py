@@ -125,6 +125,7 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
     "flow/loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
+    "flow/loader.py:_checker_issue": {"slot.value": "a ScopeSlot member"},
     "flow/loader.py:_commitment_gates": {
         "kind": _KIND,
         "expected": "a gate id of COMMITMENT_GATES, which the code fixes",
@@ -178,6 +179,12 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
 
 # Codes at a site that are no catalogue constant, per `module:function`, each with why.
 SITE_CODES: dict[str, dict[str, str]] = {
+    "flow/loader.py:_checker_issue": {
+        "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue"
+    },
+    "flow/loader.py:_requirement_check": {
+        "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue"
+    },
     "flow/decision_writer.py:_digest_missing": {
         "'decision.evidence_digest_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
     },

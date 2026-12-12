@@ -147,6 +147,7 @@ In diagram 1.
 |---|---|---|---|
 | `guides` | `FlowGuides` | yes |  |
 | `outputs` | `FlowRecordDocument[1..*]` | no | The record documents the stage produces. Record validation reports a missing one only from this stage on |
+| `recheck_domains` | `fingerprint_domain[1..*]` | no | The dependency domains whose change reopens the stage's checks (spec 013, D1 and FR-078), each a domain of spec 007's fingerprints. Each is listed once. Absent, the stage names no domain; a changed domain that no stage names reopens every stage up to the current one (spec 013, fail closed) |
 
 ### `FlowGuides`
 
