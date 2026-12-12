@@ -6,18 +6,23 @@
 
 The matrix crosses every git state with every tool family that reads or writes git, with no random cell. Each
 copy gets its own ``.git``, built with real ``git`` with the inherited ``GIT_*`` variables cleared and discovery
-stopped at the copy's parent. Each cell runs every runnable tool of its family with its seed arguments on the
-copy, through the debug entry, judged on O1 to O5 and O7 with O6 on the sample; a call that changes ``.git`` fails
-O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today only the ``recheck`` family runs."""
+stopped at the copy's parent, and it is checked to be in its state by what git reports. Each cell runs every
+runnable tool of its family with its seed arguments on the copy, and ``recheck.verify`` once more on HEAD, through
+the debug entry, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives; a
+call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today only the
+``recheck`` family runs."""
 
 from __future__ import annotations
 
+import inspect
+import json
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+from release_eval import tree_states
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, ROUND_BUDGETS, Deadline
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
@@ -25,11 +30,12 @@ from release_eval.oracles import tree_snapshot
 from release_eval.runner import ContainedRun
 from release_eval.tree_states import (
     EnclosingRepositoryError,
+    ExpectedOutcome,
     GitState,
     GitStates,
     TreeStateCell,
-    cleared_environment,
     discovers_repository,
+    git,
     git_environment,
 )
 from test_f06_tree_damage import (
@@ -48,6 +54,36 @@ GIT_FAMILIES = ["env", "recheck", "version"]
 MATRIX_CASES = [f"F7/{state}/{family}" for state in GitState for family in GIT_FAMILIES]
 
 
+UNAVAILABLE = ExpectedOutcome("error", ("recheck.snapshot_unavailable",))
+STAMP_MISSING = ExpectedOutcome("ok", ("recheck.stamp_missing",), verdict="fail")
+NOT_STAGED = ExpectedOutcome("refused", ("recheck.decision_not_staged",))
+MALFORMED_PRODUCT = ExpectedOutcome("error", ("recheck.malformed",), path="design/product.yaml")
+STRAY = ExpectedOutcome("refused", ("recheck.stray_file",))
+OUTCOMES: dict[GitState, tuple[ExpectedOutcome, ExpectedOutcome, ExpectedOutcome]] = {
+    # verify on the index, verify on HEAD, stamp
+    GitState.mid_merge: (UNAVAILABLE, STAMP_MISSING, UNAVAILABLE),
+    GitState.mid_rebase: (UNAVAILABLE, STAMP_MISSING, UNAVAILABLE),
+    GitState.detached_head: (STAMP_MISSING, STAMP_MISSING, NOT_STAGED),
+    GitState.stale_index_lock: (UNAVAILABLE, STAMP_MISSING, UNAVAILABLE),
+    GitState.shallow_clone: (STAMP_MISSING, UNAVAILABLE, NOT_STAGED),
+    GitState.untracked_design: (MALFORMED_PRODUCT, MALFORMED_PRODUCT, STRAY),
+    GitState.no_repository: (UNAVAILABLE, UNAVAILABLE, UNAVAILABLE),
+}
+"""The literal result of each call in each git state: the index and HEAD each have their own reads, and a shallow
+clone's HEAD has no parent for the baseline."""
+COMMITTED = json.dumps({"committed": True})
+VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
+
+
+def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
+    staged, committed, stamp = OUTCOMES[GitState(value["state"])]
+    if tool == "recheck.stamp":
+        return stamp
+    if tool == "recheck.verify":
+        return committed if json.loads(arguments).get("committed") else staged
+    raise AssertionError(f"no intended result for {tool}")
+
+
 def build_f07_run(
     seed_project: Path, tmp_path_factory: pytest.TempPathFactory, context: TreeContext
 ) -> FuzzRun:
@@ -57,12 +93,14 @@ def build_f07_run(
     def make(case: str) -> FuzzCell:
         copies = ProjectCopies.plant(tmp_path_factory.mktemp("f07-cell"), seed_project)
         states = GitStates(seed_project, copies.work.parent, MATRIX_FILE)
-        return context.cell(case, copies, states.prepare, MATRIX_BUDGET, deadline)
+        return context.cell(
+            case, copies, states.prepare, f07_expected, MATRIX_BUDGET, deadline, VERIFY_ON_HEAD
+        )
 
     return FuzzRun("F7", frozenset(MATRIX_CASES), make)
 
 
-def matrix_input(state: str, family: str) -> dict[str, str]:
+def matrix_input(state: str, family: str = "recheck") -> dict[str, str]:
     return {"family": family, "state": state}
 
 
@@ -115,12 +153,8 @@ def test_f07_matrix_cell(case: str, f07_run: FuzzRun, f07_context: TreeContext, 
 
 def make_repository(root: Path) -> None:
     root.mkdir(parents=True)
-    environment = cleared_environment()
-    for argv in (
-        ["init", "-q"],
-        ["-c", "user.name=e", "-c", "user.email=e@x.invalid", "commit", "-q", "--allow-empty", "-m", "x"],
-    ):
-        subprocess.run(["git", "-C", str(root), *argv], env=environment, check=True, capture_output=True)
+    git(root, "init", "-q")
+    git(root, "commit", "-q", "--allow-empty", "-m", "x")
 
 
 def test_each_f7_copy_gets_its_own_git_whatever_git_dir_and_git_work_tree_say(
@@ -173,6 +207,7 @@ def test_the_no_repository_copy_under_a_checkout_finds_no_repository_and_runs_no
         tool,
         copies,
         GitStates(seed_project, scratch, MATRIX_FILE).prepare,
+        f07_expected,
         f07_context.volatile,
     )
 
@@ -184,3 +219,98 @@ def test_the_no_repository_copy_under_a_checkout_finds_no_repository_and_runs_no
     assert not (copies.work / ".git").exists()
     assert discovers_repository(copies.work, git_environment(copies.work)) is None
     assert tool.calls == []
+
+
+# Each state is the state git reports, and a state git refuses to enter stops the cell
+
+
+def prepared(state: str, tmp_path: Path, seed_project: Path) -> Path:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    GitStates(seed_project, scratch, MATRIX_FILE).prepare(scratch / "work", matrix_input(state, "recheck"))
+    return scratch / "work"
+
+
+CONFLICT = "UU design/parts/LMP-0001/part.yaml"
+
+
+def porcelain(root: Path, *paths: str) -> list[str]:
+    return git(root, "status", "--porcelain", "--", *paths).splitlines()
+
+
+def test_a_mid_merge_copy_has_merge_head_and_the_conflicted_file(tmp_path: Path, seed_project: Path) -> None:
+    root = prepared("mid_merge", tmp_path, seed_project)
+
+    assert (root / ".git/MERGE_HEAD").is_file()
+    assert porcelain(root, "design") == [CONFLICT]
+
+
+def test_a_mid_rebase_copy_has_its_rebase_folder_and_the_conflicted_file(
+    tmp_path: Path, seed_project: Path
+) -> None:
+    root = prepared("mid_rebase", tmp_path, seed_project)
+
+    assert (root / ".git/rebase-merge").is_dir()
+    assert porcelain(root, "design") == [CONFLICT]
+
+
+def test_a_detached_head_copy_has_no_branch(tmp_path: Path, seed_project: Path) -> None:
+    root = prepared("detached_head", tmp_path, seed_project)
+
+    assert git(root, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
+def test_a_stale_index_lock_copy_has_an_empty_index_lock(tmp_path: Path, seed_project: Path) -> None:
+    root = prepared("stale_index_lock", tmp_path, seed_project)
+
+    assert (root / ".git/index.lock").read_bytes() == b""
+
+
+def test_a_shallow_clone_copy_has_a_shallow_file_and_one_commit(tmp_path: Path, seed_project: Path) -> None:
+    root = prepared("shallow_clone", tmp_path, seed_project)
+
+    assert (root / ".git/shallow").is_file()
+    assert git(root, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_an_untracked_design_copy_has_design_untracked(tmp_path: Path, seed_project: Path) -> None:
+    root = prepared("untracked_design", tmp_path, seed_project)
+
+    assert git(root, "ls-files", "--", "design") == ""
+    assert porcelain(root, "design") == ["?? design/"]
+
+
+def test_a_merge_that_git_rejects_without_entering_mid_merge_stops_the_cell(
+    tmp_path: Path, seed_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[merge]\n\tff = only\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+
+    with pytest.raises(RuntimeError, match="isn't in the git state mid_merge"):
+        prepared("mid_merge", tmp_path, seed_project)
+
+
+# Every git call of the setup is bounded
+
+
+def test_a_git_call_of_the_setup_that_stalls_ends_at_its_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repository"
+    make_repository(root)
+    hook = root / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+    hook.chmod(0o755)
+    monkeypatch.setattr(tree_states, "GIT_SECONDS", 1.0)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        git(root, "commit", "-q", "--allow-empty", "-m", "stalls")
+
+
+def test_the_seed_fixture_and_the_f07_helper_run_git_only_through_the_bounded_helper() -> None:
+    conftest = Path(__file__).with_name("conftest.py").read_text(encoding="utf-8")
+
+    assert "subprocess" not in conftest
+    assert "subprocess" not in inspect.getsource(make_repository)

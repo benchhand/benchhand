@@ -10,30 +10,43 @@ the same state.
 
 F6 damages the copy with plain file operations: it truncates a file at an offset, makes one unreadable
 (``chmod 000``), empties one, replaces one with a folder, leaves a stale ``.benchhand/lock`` whose holder was
-killed, or leaves a half-written temporary file beside its target. A call that changes a damaged file loses data,
-and a passing verdict over one is a wrong pass: both are P0.
+killed, or leaves a half-written temporary file beside its target. The copy first gets a current recheck stamp,
+so an undamaged verify passes and a damaged stamp can't hide behind a missing one. The recheck tools read git
+blobs, so a damage to a record file in the working tree never reaches them: the content damages go to the stamp,
+the one file they read from the working tree, and a half-written temporary file goes beside a record file, where
+they list it as a stray file. A call that changes a damaged file loses data, and a public passing verdict over a
+damaged one is a wrong pass: both are P0, and the data loss is reported first.
 
 F7 builds each git state with real ``git`` in the copy, which has its own ``.git``. The harness runs git with the
 inherited ``GIT_*`` variables cleared and ``GIT_CEILING_DIRECTORIES`` at the copy's parent, so its discovery never
 leaves the copy. A tool runs git its own way, and its discovery can climb into an enclosing repository, so a
 no-repository copy that sits under one isn't run: the cell stops, naming that repository. A call that changes
-``.git`` fails O5 at P0.
+``.git`` fails O5 at P0. Each state is checked to have been reached, by what git itself reports, before a tool
+runs.
+
+Each call is also judged on the literal result its state gives: its status, its finding codes and its verdict.
 
 Every path the harness damages, edits or deletes is resolved against the cell's scratch root first, and one that
 resolves outside is refused before anything changes (FR-048)."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.models.record.recheck_stamp_schema import (
+    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+)
+from benchhand_core.record.formats import parse_yaml
 from hypothesis import strategies as st
 
 from release_eval.boundary import Caller, ProjectCopies, call_results, first_code, worst
@@ -55,6 +68,10 @@ from release_eval.runner import resolve_in_scratch
 
 LOCK_FILE = ".benchhand/lock"
 """The project lock's file (spec 003 FR-069)."""
+STAMP_FILE = ".benchhand/recheck.json"
+"""The recheck stamp, the one file the recheck tools read from the working tree: their other inputs are git blobs."""
+READ_FILES = frozenset({STAMP_FILE})
+"""The files whose damage reaches a runnable tool, so a passing verdict over one is wrong."""
 GIT_FOLDER = ".git"
 GIT_IDENTITY = ("-c", "user.name=benchhand-eval", "-c", "user.email=eval@benchhand.invalid")
 GIT_DATE = "2026-01-01T00:00:00+00:00"
@@ -197,9 +214,38 @@ def damage_tree(scratch_root: Path, root: Path, damage: Damage) -> None:
         target.mkdir()
 
 
+def plant_stamp(scratch_root: Path, root: Path) -> None:
+    """Write a recheck stamp that is current for the copy's staged record, so verify passes on it: its manifest is
+    the index's design/ files, each by its blob id and the sha256 of its bytes."""
+    manifest = {}
+    for line in git(root, "ls-files", "-s", "-z", "--", "design").split("\0"):
+        if line:
+            fields, path = line.split("\t", 1)
+            digest = hashlib.sha256((root / path).read_bytes()).hexdigest()
+            manifest[path] = {"blob": fields.split()[1], "sha256": digest}
+    stage = parse_yaml((root / "design/product.yaml").read_text(encoding="utf-8"))["flow"]["stage"]
+    stamp = RecheckStamp.model_validate(
+        {
+            "stage": stage,
+            "gate": "fuzz",
+            "decision": "DR-001",
+            "version": "v1",
+            "manifest_sha256": "0" * 64,
+            "manifest": manifest,
+            "expected_sha256": "0" * 64,
+            "assessment_sha256": "0" * 64,
+        }
+    )
+    target = resolve_in_scratch(scratch_root, root / STAMP_FILE)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(stamp.model_dump(mode="json", by_alias=True, exclude_none=True)), encoding="utf-8"
+    )
+
+
 @dataclass(frozen=True)
 class TreeDamage:
-    """F6's preparation: a fresh copy of ``seed`` with the example's damages, on ``files`` of one record kind."""
+    """F6's preparation: a fresh copy of ``seed`` with a current stamp and the example's damages, on ``files``."""
 
     seed: Path
     scratch_root: Path
@@ -208,10 +254,11 @@ class TreeDamage:
     def prepare(self, root: Path, value: Any) -> Prepared:
         damages = parse_damages(value, self.files)
         fresh_copy(self.scratch_root, self.seed, root)
+        plant_stamp(self.scratch_root, root)
         for damage in damages:
             damage_tree(self.scratch_root, root, damage)
         kept = tuple(damage.file for damage in damages if damage.kind in CONTENT_DAMAGES)
-        return Prepared(kept, pass_is_wrong=bool(kept))
+        return Prepared(kept, pass_is_wrong=any(file in READ_FILES for file in kept))
 
 
 def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.SearchStrategy[Any]:
@@ -256,8 +303,9 @@ def git_environment(root: Path, environ: Mapping[str, str] = os.environ) -> dict
     }
 
 
-def git(root: Path, *args: str, fails: bool = False) -> None:
-    """Run git in the copy at ``root`` with the harness's environment; it must succeed, or fail when ``fails``."""
+def git(root: Path, *args: str, fails: bool = False) -> str:
+    """Run git in the copy at ``root`` with the harness's environment, bounded by ``GIT_SECONDS``; it must succeed,
+    or fail when ``fails``. Its output."""
     ended = subprocess.run(
         ["git", *GIT_IDENTITY, "-C", str(root), *args],
         env=git_environment(root),
@@ -268,6 +316,7 @@ def git(root: Path, *args: str, fails: bool = False) -> None:
     if (ended.returncode != 0) != fails:
         detail = ended.stderr.decode("utf-8", "replace").strip()
         raise RuntimeError(f"git {' '.join(args)} ended with {ended.returncode} in {root}: {detail}")
+    return ended.stdout.decode("utf-8", "replace").strip()
 
 
 def discovers_repository(root: Path, environment: Mapping[str, str]) -> str | None:
@@ -337,6 +386,27 @@ def build_git_state(scratch_root: Path, root: Path, state: GitState, file: str) 
         git(root, "commit", "-q", "--allow-empty", "-m", "base")
     elif state is GitState.no_repository:
         _no_repository(scratch_root, root)
+    problem = _state_problem(root, state)
+    if problem is not None:
+        raise RuntimeError(f"the copy at {root} isn't in the git state {state.value}: {problem}")
+
+
+def _state_problem(root: Path, state: GitState) -> str | None:
+    """What git itself reports that the copy at ``root`` isn't in ``state``, None when it is. The state of a
+    failed ``git merge`` or ``git rebase`` is never taken from its exit code alone."""
+    git_folder = root / GIT_FOLDER
+    reached: dict[GitState, Callable[[], bool]] = {
+        GitState.mid_merge: lambda: (git_folder / "MERGE_HEAD").is_file(),
+        GitState.mid_rebase: lambda: (git_folder / "rebase-merge").is_dir(),
+        GitState.detached_head: lambda: git(root, "symbolic-ref", "-q", "HEAD", fails=True) == "",
+        GitState.stale_index_lock: lambda: (git_folder / "index.lock").is_file(),
+        GitState.shallow_clone: lambda: git(root, "rev-parse", "--is-shallow-repository") == "true",
+        GitState.untracked_design: lambda: (
+            git(root, "ls-files", "--", "design") == "" and (root / "design").is_dir()
+        ),
+        GitState.no_repository: lambda: discovers_repository(root, git_environment(root)) is None,
+    }
+    return None if reached[state]() else "git doesn't report it"
 
 
 @dataclass(frozen=True)
@@ -361,16 +431,46 @@ class GitStates:
 
 
 def never_passes(envelope: Mapping[str, Any] | None, prepared: Prepared) -> OracleResult:
-    """O4: over a state whose record isn't whole, no result reports a passing verdict."""
+    """O4: over a state whose record isn't whole, no ``ok`` result reports a passing verdict: the envelope's
+    public ``verdict``, which is ``pass`` for a payload status of ``pass`` and of ``not_required`` alike, or a
+    payload status that is either."""
     if envelope is None:
         return OracleResult(OracleId.O4, Outcome.incomplete, "no envelope")
     payload = envelope.get("payload")
-    verdict = payload.get("status") if isinstance(payload, Mapping) else None
-    if prepared.pass_is_wrong and envelope.get("status") == "ok" and verdict == "pass":
+    status = payload.get("status") if isinstance(payload, Mapping) else None
+    passing = envelope.get("verdict") == "pass" or status in ("pass", "not_required")
+    if prepared.pass_is_wrong and envelope.get("status") == "ok" and passing:
         return OracleResult(
             OracleId.O4, Outcome.failed, "a passing verdict over a broken record", severity="P0"
         )
     return OracleResult(OracleId.O4, Outcome.passed)
+
+
+@dataclass(frozen=True)
+class ExpectedOutcome:
+    """The literal result a call must give: the envelope's status, the codes of its findings in order, its public
+    verdict, and the path of its first finding when it names one."""
+
+    status: str
+    codes: tuple[str, ...]
+    verdict: str | None = None
+    path: str | None = None
+
+
+Expect = Callable[[Any, str, str], ExpectedOutcome]
+"""The result a tool must give for an example: the example, the tool and its arguments as JSON text."""
+
+
+def outcome_problem(expected: ExpectedOutcome, envelope: Mapping[str, Any]) -> str | None:
+    """How ``envelope`` differs from ``expected``, None when it doesn't."""
+    findings = envelope.get("findings")
+    found = [item for item in findings if isinstance(item, Mapping)] if isinstance(findings, list) else []
+    codes = tuple(str(item.get("code")) for item in found)
+    path = found[0].get("path") if found else None
+    got = (envelope.get("status"), codes, envelope.get("verdict"), path if expected.path else None)
+    if got != (expected.status, expected.codes, expected.verdict, expected.path):
+        return f"expected {expected}, got status {got[0]}, codes {list(codes)}, verdict {got[2]}, path {path}"
+    return None
 
 
 def left_alone(before: Mapping[str, str], after: Mapping[str, str], kept: Collection[str]) -> OracleResult:
@@ -406,8 +506,8 @@ def _merged(judged: list[Judged]) -> Judged:
 @dataclass(frozen=True)
 class TreeStateCell:
     """One F6 or F7 cell: each example names a tool family, whose runnable tools each run with their seed
-    arguments on a fresh copy in the example's state. Each call is bounded by its limit or what is left of the
-    target's cap."""
+    arguments, and with each of their ``more_arguments``, on a fresh copy in the example's state. Each call is
+    bounded by its limit or what is left of the target's cap."""
 
     case_id: str
     target: str
@@ -418,45 +518,63 @@ class TreeStateCell:
     caller: Caller
     copies: ProjectCopies
     prepare: Prepare
+    expect: Expect
     volatile: Mapping[str, Collection[str]]
     deadline: Deadline | None = None
+    more_arguments: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """Further arguments, as JSON text, that a tool is also called with."""
 
     def check(self, value: Any, index: int) -> Judged:
         family = value.get("family") if isinstance(value, Mapping) else None
         tools = self.family_tools.get(family) if isinstance(family, str) else None
         if not tools:
             return _unobserved(f"no runnable tool family in {value!r}")
+        calls = [
+            (tool, arguments)
+            for tool in tools
+            for arguments in (self.arguments[tool], *self.more_arguments.get(tool, ()))
+        ]
         try:
-            return _merged([self._judge(tool, value, index) for tool in tools])
+            return _merged([self._judge(tool, arguments, value, index) for tool, arguments in calls])
         except MalformedStateError as error:
             return _unobserved(str(error))
 
     def _seconds(self, limit: CallLimit) -> float:
         return limit.seconds if self.deadline is None else self.deadline.bound(limit.seconds)
 
-    def _judge(self, tool: str, value: Any, index: int) -> Judged:
+    def _intended(
+        self, value: Any, tool: str, arguments: str, envelope: Mapping[str, Any] | None
+    ) -> OracleResult:
+        if envelope is None:
+            return OracleResult(OracleId.O4, Outcome.incomplete, "no envelope")
+        problem = outcome_problem(self.expect(value, tool, arguments), envelope)
+        if problem is not None:
+            return OracleResult(OracleId.O4, Outcome.failed, problem)
+        return OracleResult(OracleId.O4, Outcome.passed)
+
+    def _judge(self, tool: str, arguments: str, value: Any, index: int) -> Judged:
         sampled = index % O6_SAMPLE_EVERY == 0
         prepared = self.prepare(self.copies.work, value)
         if sampled:
             self.prepare(self.copies.twin, value)
         limit = self.limits[tool]
         before = tree_snapshot(self.copies.work)
-        run, envelope = self.caller.call_envelope(
-            self.copies.work, tool, self.arguments[tool], self._seconds(limit)
-        )
+        run, envelope = self.caller.call_envelope(self.copies.work, tool, arguments, self._seconds(limit))
         after = tree_snapshot(self.copies.work)
         runs, envelopes = [run], [envelope]
         if sampled:
             second_run, second = self.caller.call_envelope(
-                self.copies.twin, tool, self.arguments[tool], self._seconds(limit)
+                self.copies.twin, tool, arguments, self._seconds(limit)
             )
             runs.append(second_run)
             envelopes.append(second)
         results = call_results(runs, envelopes, tool, limit)
-        results[OracleId.O4] = never_passes(envelope, prepared)
+        results[OracleId.O4] = worst(
+            never_passes(envelope, prepared), self._intended(value, tool, arguments, envelope)
+        )
         results[OracleId.O5] = worst(
-            refusal_leaves_no_trace(envelope, TreeChange(before, after)),
             left_alone(before, after, prepared.kept),
+            refusal_leaves_no_trace(envelope, TreeChange(before, after)),
         )
         if sampled:
             results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile.get(tool, ()))
