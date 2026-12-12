@@ -938,7 +938,10 @@ def test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays(
     result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
 
     _refused_with(result, stage="intent")
-    assert result.reason == "the gate's human step needs the user's approval, and the request carries none"
+    assert (
+        result.reason
+        == "gate intent: the gate's human step needs the user's approval, and the request carries none"
+    )
     assert [(f.code, f.pointer) for f in result.findings] == [("decision.approval_missing", "/approval")]
     assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
         ("flow.transition", {"to": "specify", "version": "v1"}, True)

@@ -252,6 +252,8 @@ def _resolve_edge(call: TransitionState) -> FlowResult | None:
     chosen = [(index, edge) for index, edge in leaving if call.request.to in (None, edge.to)]
     if len(chosen) == 1:
         call.edge_index, call.edge = chosen[0]
+        # STUB(bhn-bnny): the gate decision's transition is the one edge through its gate, until spec 16's decision
+        # names the transition it approves; the request carries the target, so the decision takes this edge.
         call.request = call.request.model_copy(update={"to": call.edge.to})
         return None
     actions = [_step_call(call, edge, "The next valid step") for _, edge in leaving]
@@ -342,7 +344,8 @@ def _digest(call: TransitionState) -> str | None:
 
 
 def _approval_refusal(call: TransitionState, refusal: GateDecisionError) -> FlowResult:
-    return _refused(call, refusal.finding.message, refusal.next_actions, [refusal.finding])
+    reason = f"gate {call.edge.gate if call.edge else ''}: {refusal.finding.message}"
+    return _refused(call, reason, refusal.next_actions, [refusal.finding])
 
 
 def _check_approval(call: TransitionState) -> FlowResult | None:
@@ -372,10 +375,11 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
 
 
 class _Evaluated:
-    """A requirement's result as `check_gate_step` reads it: its value, None when the evaluation failed."""
+    """A requirement's result as `check_gate_step` reads it: its value, None when the evaluation failed or gave no
+    true or false."""
 
     def __init__(self, value: object) -> None:
-        self.value = value
+        self.value: bool | None = value if isinstance(value, bool) else None
         self.unknown: Finding | None = None
 
 
