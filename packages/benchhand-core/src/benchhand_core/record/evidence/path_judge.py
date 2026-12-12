@@ -116,9 +116,10 @@ def managed(rel: str) -> bool:
 class PathJudge:
     """The inside rule for one project root (evidence_paths.py:112)."""
 
-    def __init__(self, root: Path, git: GitView) -> None:
+    def __init__(self, root: Path, git: GitView, *, from_legacy: bool = False) -> None:
         self.root = Path(root).resolve()
         self.git = git
+        self.from_legacy = from_legacy
 
     def _is_tracked(self, rel: str) -> bool:
         """Whether git tracks `rel`, or a file below it. subprocess errors (a timeout, no git) and a failed
@@ -139,7 +140,7 @@ class PathJudge:
         if cited.startswith("~"):
             return Verdict(None, HOME)
         try:
-            full = _cited_target(self.root, query)
+            full = _cited_target(self.root, query, from_legacy=self.from_legacy)
         except (RuntimeError, OSError):  # Python 3.12 raises RuntimeError resolving a link loop
             return Verdict(cited, "cannot be resolved")
         location = project_location(self.root, cited, full)
@@ -177,13 +178,17 @@ def cited_candidates(query: PathQuery) -> list[str]:
     return candidates
 
 
-def _cited_target(root: Path, query: PathQuery) -> Path:
+def _cited_target(root: Path, query: PathQuery, *, from_legacy: bool = False) -> Path:
     """The path `query` names below `root`, resolved: the first of its spellings that exists, or the cited path
-    itself. RuntimeError or OSError when a spelling can't be resolved."""
-    resolved = [(root / c).resolve() for c in cited_candidates(query)]
-    return next((found for found in resolved if found.exists()), (root / query.cited).resolve())
+    itself. With `from_legacy` each spelling below design/ is the file at its place under hw/, where the
+    prototype record lies. RuntimeError or OSError when a spelling can't be resolved."""
+    place = documents.legacy if from_legacy else str
+    resolved = [(root / place(c)).resolve() for c in cited_candidates(query)]
+    return next((found for found in resolved if found.exists()), (root / place(query.cited)).resolve())
 
 
-def judge_all(root: Path, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
-    judge = PathJudge(root, git_view(root))
+def judge_all(
+    root: Path, queries: Iterable[PathQuery], *, from_legacy: bool = False
+) -> dict[PathQuery, Verdict]:
+    judge = PathJudge(root, git_view(root), from_legacy=from_legacy)
     return {query: judge.judge(query) for query in sorted(queries, key=lambda q: (q.cited, q.structured))}

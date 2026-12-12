@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.path_judge import cited_candidates, judge_all, managed
 from benchhand_core.record.evidence.paths import (
@@ -117,23 +118,33 @@ def _sealed(path: str) -> bool:
 
 class WorkingTree:
     """The project folder `root` on disk. A file under hw/ is read through `legacy`, the legacy tree, or, with
-    none, not at all (`SealedNotReadError`). The path rules judge a citation against the folder and git."""
+    none, not at all (`SealedNotReadError`). The path rules judge a citation against the folder and git.
 
-    def __init__(self, root: Path, legacy: LegacyTree | None = None) -> None:
+    With `from_legacy`, the record is the prototype's under hw/ with no design/: each design/ path is read at its
+    place under hw/, through the legacy tree, and a walk below it names its entries by their design/ paths."""
+
+    def __init__(self, root: Path, legacy: LegacyTree | None = None, *, from_legacy: bool = False) -> None:
         self.root = root
         self._legacy = legacy
+        self._from_legacy = from_legacy
 
     def _hw(self) -> LegacyTree:
         if self._legacy is None:
             raise SealedNotReadError(f"{SEALED_ROOT}/ is read only with legacy_record")
         return self._legacy
 
+    def _placed(self, path: str) -> str:
+        """Where the project path `path` is read: at its place under hw/ for a design/ path of a legacy record."""
+        return documents.legacy(path) if self._from_legacy else path
+
     def read(self, path: str, cap: int) -> bytes:
+        path = self._placed(path)
         if _sealed(path):
             return self._hw().read(path, cap)
         return read_regular(inside(self.root, path), cap)
 
     def inventory_sha256(self, path: str) -> str:
+        path = self._placed(path)
         if _sealed(path):
             return _capped_sha256(self._hw(), path)  # the legacy tree refuses a link on the path
         target = inside(self.root, path)  # the cap follows the name of the file a link resolves to
@@ -142,6 +153,7 @@ class WorkingTree:
         return sha256_regular(target)
 
     def kind(self, path: str) -> EntryKind | None:
+        path = self._placed(path)
         if _sealed(path):
             return self._hw().kind(path)
         try:
@@ -151,6 +163,7 @@ class WorkingTree:
         return "folder" if stat.S_ISDIR(found.st_mode) else "file"
 
     def names(self, path: str) -> list[str]:
+        path = self._placed(path)
         if _sealed(path):
             return self._hw().names(path)
         return sorted(os.listdir(inside(self.root, path)))
@@ -158,24 +171,32 @@ class WorkingTree:
     def walk(
         self, folder: str, /, onerror: Callable[[str], None]
     ) -> Iterator[tuple[str, list[str], list[str]]]:
+        placed = self._placed(folder)
+        if _sealed(placed):
+            self._hw()  # nothing under hw/ is opened without the legacy record
         try:
-            inside(self.root, folder)
+            inside(self.root, placed)
         except OSError as error:  # a path that can't be resolved is refused as one that leaves the project
             raise PathOutsideRootError(folder) from error
+        top = self.root / placed
+
+        def shown(path: Path) -> str:
+            inner = path.relative_to(top).as_posix()
+            return folder if inner == "." else f"{folder}/{inner}"
 
         def unlisted(error: OSError) -> None:
             if not isinstance(error, FileNotFoundError):  # a folder removed during the walk held nothing
-                listed = self.root / folder if error.filename is None else Path(os.fsdecode(error.filename))
-                onerror(listed.relative_to(self.root).as_posix())
+                onerror(shown(top if error.filename is None else Path(os.fsdecode(error.filename))))
 
-        for directory, folders, names in os.walk(self.root / folder, onerror=unlisted, followlinks=False):
-            yield Path(directory).relative_to(self.root).as_posix(), folders, names
+        for directory, folders, names in os.walk(top, onerror=unlisted, followlinks=False):
+            yield shown(Path(directory)), folders, names
 
     def is_link(self, path: str) -> bool:
+        path = self._placed(path)
         return not _sealed(path) and (self.root / path).is_symlink()
 
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
-        return judge_all(self.root, queries)
+        return judge_all(self.root, queries, from_legacy=self._from_legacy)
 
 
 # A stand-in project folder for the lexical location rule: a cited path is judged inside the project only when

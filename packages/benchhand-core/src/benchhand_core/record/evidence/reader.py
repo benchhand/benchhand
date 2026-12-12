@@ -18,7 +18,8 @@ record-migration flag the edge decided (spec 003, FR-002, FR-005, research R13):
 is opened and every version reads as not built. Every read under hw/ goes through `storage.legacy`, which
 resolves it with `inside` under hw/, so a link in the prototype tree whose target leaves hw/ is refused with
 `storage.path_refused`, and one whose target stays inside is read there. A file under design/
-is read through `inside`.
+is read through `inside`, except for a record read `from_legacy`, the prototype's under hw/ with no design/: each
+design/ path is then read at its place under hw/ through the same legacy tree, and only with `legacy_record`.
 """
 
 from __future__ import annotations
@@ -698,7 +699,9 @@ def _checks_refused(tree: FileReader, version: str) -> bool:
     return False
 
 
-def _version_digest(source: FileSource, record: RecordView, version: str) -> VersionDigest:
+def _version_digest(
+    source: FileSource, record: RecordView, version: str, *, from_legacy: bool = False
+) -> VersionDigest:
     """Fails closed wherever the assessment's reading drops or skips an input: a check bundle collection refuses,
     a checks folder that is no directory, an unreadable sources folder (OSError) and an inventory path that does
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
@@ -708,8 +711,9 @@ def _version_digest(source: FileSource, record: RecordView, version: str) -> Ver
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, version, manifest.sha256)
     files = _acceptance_files(source, record, collected, strict=True)
-    found, _ = acceptance_inventory(record, collected.bound, files)
-    missing = tuple(sorted(path for path, state in files.items() if state.problem == MISSING))
+    found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
+    place = documents.legacy if from_legacy else str
+    missing = tuple(sorted(place(path) for path, state in files.items() if state.problem == MISSING))
     if collected.refusals:
         refusals = collected.refusals
         refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
@@ -721,20 +725,27 @@ def _version_digest(source: FileSource, record: RecordView, version: str) -> Ver
 
 
 @contextmanager
-def _working_tree(root: Path, version: str, *, legacy_record: bool) -> Iterator[WorkingTree]:
+def _working_tree(
+    root: Path, version: str, *, legacy_record: bool, from_legacy: bool = False
+) -> Iterator[WorkingTree]:
     """The working tree at `root`, whose sealed history under hw/ is read only with `legacy_record`:
-    BuiltVersionError with it off, so nothing under hw/ is opened."""
+    BuiltVersionError with it off, so nothing under hw/ is opened. With `from_legacy`, the record's own files are
+    read at their place under hw/ too."""
     with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
-        yield WorkingTree(root, _legacy(tree, version))
+        yield WorkingTree(root, _legacy(tree, version), from_legacy=from_legacy)
 
 
-def version_digest(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> VersionDigest:
+def version_digest(
+    root: Path, record: Record, version: str, *, legacy_record: bool = False, from_legacy: bool = False
+) -> VersionDigest:
     """`version_digest_from` the working tree at `root`. The sealed history under hw/ is read only with
-    `legacy_record`. BuiltVersionError as read_built_version."""
+    `legacy_record`. With `from_legacy`, the record is the prototype's under hw/ with no design/: its files are
+    read there and the inventory names them there, so its frozen anchor is the prototype's digest.
+    BuiltVersionError as read_built_version."""
     refuse_too_large(as_json(record.assembly))
     try:
-        with _working_tree(root, version, legacy_record=legacy_record) as files:
-            return _version_digest(files, view(record), version)
+        with _working_tree(root, version, legacy_record=legacy_record, from_legacy=from_legacy) as files:
+            return _version_digest(files, view(record), version, from_legacy=from_legacy)
     except OSError:
         return VersionDigest(refusal=DigestRefusal.UNFORMED)
     except (ValueError, RecursionError):
@@ -759,7 +770,12 @@ def version_digest_from(source: FileSource, record: Record, version: str) -> Ver
 
 
 def _built_version(
-    source: FileSource, record: Record, version: str, shipped_guidelines: ShippedGuidelines | None
+    source: FileSource,
+    record: Record,
+    version: str,
+    shipped_guidelines: ShippedGuidelines | None,
+    *,
+    from_legacy: bool = False,
 ) -> BuiltVersion:
     manifest = sealed_manifest(source, version)
     geometry, unread_models = _geometry(source)
@@ -792,7 +808,16 @@ def _built_version(
         guidelines=guidelines,
         guideline_catalog_missing=catalog_missing,
         catalog_missing_subjects=affected,
+        from_legacy=from_legacy,
     )
+
+
+def _read_built(
+    files: WorkingTree, record: Record, version: str, shipped_guidelines: Path | None, *, from_legacy: bool
+) -> BuiltVersion:
+    refuse_too_large(as_json(record.assembly))
+    shipped = load_shipped(shipped_guidelines) if shipped_guidelines is not None else None
+    return _built_version(files, record, version, shipped, from_legacy=from_legacy)
 
 
 def read_built_version(
@@ -807,8 +832,19 @@ def read_built_version(
     catalog is ported (docs/design-plan.md, open items); until then the caller names the directory."""
     refuse_too_large(as_json(record.assembly))
     with _working_tree(root, version, legacy_record=legacy_record) as files:
-        shipped = load_shipped(shipped_guidelines) if shipped_guidelines is not None else None
-        return _built_version(files, record, version, shipped)
+        return _read_built(files, record, version, shipped_guidelines, from_legacy=False)
+
+
+def read_legacy_built_version(
+    root: Path, record: Record, version: str, *, shipped_guidelines: Path | None
+) -> BuiltVersion:
+    """`read_built_version` for the prototype record under hw/ with no design/, read with the record-migration
+    flag on: its models, sources, ledgers and guideline sets are read at their place under hw/, the path rules
+    judge them there, and the acceptance inventory names them there. The caller decided the flag; with it off
+    nothing under hw/ is read, so it does not call this."""
+    refuse_too_large(as_json(record.assembly))
+    with _working_tree(root, version, legacy_record=True, from_legacy=True) as files:
+        return _read_built(files, record, version, shipped_guidelines, from_legacy=True)
 
 
 def read_built_version_from(
