@@ -70,6 +70,7 @@ from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
 from record.evidence.conftest import build, seal
+from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -1196,6 +1197,156 @@ def test_a_missing_or_malformed_decision_never_approves_and_says_why(
     assert malformed.status is EnvelopeStatus.error
     assert [f.path for f in malformed.findings] == ["design/decisions/DR-011-intent-approved.md"]
     assert _project(lamp_arm) == before
+
+
+def _bom_edge_flow(flow_folder: Path) -> LoadedFlow:
+    """The prototype flow whose plain edge `bom` to `analysis` has a guard the lamp-arm record holds."""
+    return _edited_flow(flow_folder, ("guard: record.bom.reconciled", "guard: record.interfaces.present"))
+
+
+def _approve_gates_before_bom(root: Path, *, detail: dict[str, Any]) -> None:
+    """Hand-edit the stage to `bom` and decide each gate behind it; `detail` is the detail gate's own decision."""
+    _at(root, "bom")
+    _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _decide(root, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
+    _decide(root, 13, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(root, 14, "parts", "approved", transition={"from": "parts", "to": "detail"})
+    _decide(root, 15, "detail", **detail)
+
+
+def test_a_void_request_on_a_plain_edge_is_refused_and_the_stage_and_files_stay(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    flow = _bom_edge_flow(flow_folder)
+    _approve_gates_before_bom(
+        lamp_arm, detail={"status": "approved", "transition": {"from": "detail", "to": "bom"}}
+    )
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), request=_approval_request(version="v1", decision="void"))
+
+    _refused_with(result, stage="bom")
+    assert (
+        result.reason
+        == "a request with a decision is not taken by this call, so the stage does not move along bom to analysis"
+    )
+    assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
+        ("flow.transition", {"to": "analysis"}, False)
+    ]
+    assert _stage_of(lamp_arm) == "bom"
+    assert _project(lamp_arm) == before
+
+
+def test_a_staged_decision_with_no_transition_does_not_close_its_gate_for_the_order_check(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    flow = _bom_edge_flow(flow_folder)
+    _approve_gates_before_bom(lamp_arm, detail={"status": "provisional"})
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), to=Stage.analysis)
+
+    _refused_with(result, stage="bom")
+    assert [(f.code, f.subject) for f in result.findings] == [("flow.stage.unapproved", "detail")]
+    assert (
+        result.reason == "the stage is past gate detail with no decision that approves its edge detail to bom"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_a_staged_decision_naming_its_own_edge_closes_its_gate_for_the_order_check(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    flow = _bom_edge_flow(flow_folder)
+    _approve_gates_before_bom(
+        lamp_arm, detail={"status": "provisional", "transition": {"from": "detail", "to": "bom"}}
+    )
+
+    result = transition(_state(lamp_arm, flow), to=Stage.analysis)
+
+    assert (result.status, result.stage) == (EnvelopeStatus.ok, Stage.analysis)
+    assert _stage_of(lamp_arm) == "analysis"
+
+
+def test_a_record_past_the_assembly_budget_is_an_error_with_one_too_large_finding_and_no_write(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    nest_a_deep_chain(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert result.status is EnvelopeStatus.error
+    assert [f.code for f in result.findings] == ["assembly.too_large"]
+    assert result.decision_id is None
+    assert _project(lamp_arm) == before
+
+
+def test_a_hand_edit_to_the_last_stage_reports_the_unapproved_gates_not_a_missing_edge(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "release")
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow))
+
+    _refused_with(result, stage="release")
+    assert (
+        result.reason
+        == "the stage is past gate intent with no decision that approves its edge intent to specify"
+    )
+    assert [f.subject for f in result.findings] == [
+        "intent",
+        "variant",
+        "layout_freeze",
+        "parts",
+        "detail",
+        "analysis",
+        "design_freeze",
+    ]
+    assert [(a.tool, a.arguments) for a in result.next_actions] == [("flow.transition", {"to": "specify"})]
+    assert _project(lamp_arm) == before
+
+
+def test_an_approval_with_no_version_is_refused_as_evidence_unavailable_and_the_stage_stays(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, request=_approval_request())
+
+    assert result.status.value == "refused"
+    assert [(f.code, f.pointer) for f in result.findings] == [("approval.evidence_unavailable", "/version")]
+    assert result.decision_id is None
+    assert _stage_of(lamp_arm) == "intent"
+    assert _project(lamp_arm) == before
+
+
+def test_a_step_the_profile_marks_agent_owned_moves_with_no_approval_and_records_the_profile(
+    lamp_arm: Path, hybrid_folder: Path
+) -> None:
+    # the hybrid profile's intent gate has `asks_user: false`; the lamp-arm record has no selection decision yet
+    hybrid = _edited_flow(
+        hybrid_folder, ("        - record.selection.decision.present\n", "        - 1 == 1\n")
+    )
+    (lamp_arm / POLICY_FILE).write_text(yaml.safe_dump({"policy_version": 1}), encoding="utf-8")
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+
+    result = transition(_state(lamp_arm, hybrid), to=Stage.specify, version="v1")
+
+    assert result.reason is None
+    assert (result.status, result.decision_id) == (EnvelopeStatus.ok, "DR-011")
+    assert _stage_of(lamp_arm) == "specify"
+    front = _decision(lamp_arm, "DR-011")
+    assert front.approval is not None
+    assert (front.approval.channel.value, front.approval.by) == (
+        "auto",
+        "the flow profile marks the step agent-owned",
+    )
 
 
 def test_no_step_function_takes_more_than_five_arguments() -> None:

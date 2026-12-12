@@ -229,6 +229,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_voided": {
         "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
+    "flow/transition.py:_unavailable": {
+        "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
     },
