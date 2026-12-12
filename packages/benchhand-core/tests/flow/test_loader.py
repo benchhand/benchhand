@@ -710,6 +710,36 @@ def test_a_value_that_breaks_the_flow_contract_is_located_without_its_text(flow_
     assert "nowhere" not in issue.message
 
 
+_LAYOUT = "  layout:\n    guides: {lead: guides/layout.md}\n"
+
+
+def test_a_stages_recheck_domains_load_as_listed(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT, _LAYOUT + "    recheck_domains: [geometry, interface]\n")
+    load = _load(flow_folder)
+    assert load.issues == ()
+    assert load.flow is not None
+    stages = load.flow.flow.stages
+    assert [domain.value for domain in stages.layout.recheck_domains or ()] == ["geometry", "interface"]
+    assert stages.parts.recheck_domains is None
+
+
+@pytest.mark.parametrize(
+    ("domains", "pointer"),
+    [
+        ("[geometry, colour]", "/stages/layout/recheck_domains/1"),
+        ("[geometry, geometry]", "/stages/layout/recheck_domains"),
+        ("[]", "/stages/layout/recheck_domains"),
+    ],
+    ids=["unknown-domain", "repeated-domain", "empty-list"],
+)
+def test_a_recheck_domains_list_the_contract_refuses_is_located(
+    flow_folder: Path, domains: str, pointer: str
+) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT, _LAYOUT + f"    recheck_domains: {domains}\n")
+    issue = _only(_load(flow_folder), loader.CONTRACT)
+    assert (issue.file, issue.pointer) == ("flow.yaml", pointer)
+
+
 # When spec 002's host adapter lands (bhn-fl87), this case drops its skip and swaps the syntax-only stand-in that
 # `_load` passes for the adapter: the skip alone isn't the whole change.
 @pytest.mark.skip(

@@ -156,6 +156,53 @@ export interface FlowStage {
    * @minItems 1
    */
   outputs?: [FlowRecordDocument, ...FlowRecordDocument[]];
+  /**
+   * The dependency domains whose change reopens the stage's checks (spec 013, D1 and FR-078), each a domain of spec 007's fingerprints. Each is listed once. Absent, the stage names no domain; a changed domain that no stage names reopens every stage up to the current one (spec 013, fail closed)
+   *
+   * @minItems 1
+   */
+  recheck_domains?: [
+    (
+      | "material"
+      | "lot"
+      | "condition"
+      | "process"
+      | "route"
+      | "orientation"
+      | "setup"
+      | "capability"
+      | "finish"
+      | "load"
+      | "environment"
+      | "interface"
+      | "occurrences"
+      | "criterion"
+      | "source"
+      | "geometry"
+      | "use_case"
+      | "appearance"
+    ),
+    ...(
+      | "material"
+      | "lot"
+      | "condition"
+      | "process"
+      | "route"
+      | "orientation"
+      | "setup"
+      | "capability"
+      | "finish"
+      | "load"
+      | "environment"
+      | "interface"
+      | "occurrences"
+      | "criterion"
+      | "source"
+      | "geometry"
+      | "use_case"
+      | "appearance"
+    )[]
+  ];
 }
 /**
  * The guide fragment for each role at this stage, by role: lead is the lead agent, any other key an agent profile such as cad-part-designer. flow.guide returns a role's own fragment, else the lead's

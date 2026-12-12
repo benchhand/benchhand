@@ -43,6 +43,9 @@
                 "assembly.yaml",
                 "bom.csv",
                 "parts/"
+              ],
+              "recheck_domains": [
+                "geometry"
               ]
             },
             "parts": {
@@ -182,6 +185,9 @@
                   "assembly.yaml",
                   "bom.csv",
                   "parts/"
+                ],
+                "recheck_domains": [
+                  "geometry"
                 ]
               },
               "parts": {
@@ -321,6 +327,9 @@
                   "assembly.yaml",
                   "bom.csv",
                   "parts/"
+                ],
+                "recheck_domains": [
+                  "geometry"
                 ]
               },
               "parts": {
@@ -461,6 +470,9 @@
                   "assembly.yaml",
                   "bom.csv",
                   "parts/"
+                ],
+                "recheck_domains": [
+                  "geometry"
                 ]
               },
               "parts": {
