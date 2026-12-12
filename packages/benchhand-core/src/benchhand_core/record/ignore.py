@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""OS and tool junk under design/ that no record service reads, rewrites or counts.
+"""OS and tool junk under design/ that no record service reads, rewrites, counts or hashes.
 
-TODO(benchhand-3fc): replace this fixed rule with the project ignore file mechanism once that bead lands.
+The rule set is fixed: it depends neither on git nor on the user's global excludes, so the same record gives the
+same snapshot in and outside git (spec 003, FR-017).
 """
 
 from __future__ import annotations
