@@ -30,7 +30,18 @@ from benchhand_core.record.evidence.view import JsonMap, items, mapping
 # accepts .benchhand/sealed/ once that bead lands. Authored files are below design/ (FR-001).
 SEALED_ROOT = documents.LEGACY
 
-SCRATCH_PREFIXES = (".cad-work/", "design/.cad/", "hw/.cad/", ".cad/", "/tmp/", "/var/folders/", "~/")
+# The staging area (FR-035): a result there is no sealed bundle, so a citation of it is scratch.
+STAGING = ".benchhand/staging"
+SCRATCH_PREFIXES = (
+    ".cad-work/",
+    "design/.cad/",
+    "hw/.cad/",
+    ".cad/",
+    f"{STAGING}/",
+    "/tmp/",
+    "/var/folders/",
+    "~/",
+)
 PROMOTE = (
     "promote the file into the record (for example under hw/checks/<V>/<S>/evidence/) and list it in "
     "artifacts, or cite a tracked packet"
@@ -140,7 +151,8 @@ def project_location(root: PurePath, cited: str, full: PurePath) -> Location:
         return Location(None, OUTSIDE)
     rel = full.relative_to(root).as_posix()
     parts = PurePosixPath(rel).parts
-    if ".cad-work" in parts or parts[:2] in ((documents.DESIGN, ".cad"), (SEALED_ROOT, ".cad")):
+    scratch_roots = ((documents.DESIGN, ".cad"), (SEALED_ROOT, ".cad"), tuple(STAGING.split("/")))
+    if ".cad-work" in parts or parts[:2] in scratch_roots:
         return Location(rel, SCRATCH)
     return Location(rel, None)
 
@@ -156,7 +168,7 @@ def is_path_like(token: str) -> bool:
     bare = token
     while bare.startswith("./"):
         bare = bare[2:]
-    if bare.startswith(SCRATCH_PREFIXES) or bare in (".cad-work", "design/.cad", "hw/.cad", ".cad"):
+    if bare.startswith(SCRATCH_PREFIXES) or bare in (".cad-work", "design/.cad", "hw/.cad", ".cad", STAGING):
         return True
     if token.startswith("/"):
         return re.match(r"^/[^/]+/.+|^/[^/]+\.[A-Za-z]", token) is not None

@@ -1083,6 +1083,38 @@ def test_a_carried_check_whose_input_fingerprint_changed_is_stale(built: tuple[P
     assert "geometry" in found["reasons"][0]
 
 
+def test_a_staged_check_result_cited_in_prose_earns_no_credit(built: tuple[Path, str]) -> None:
+    """FR-035: an entry whose text cites a result in the staging area is `evidence.scratch_path`, though the file
+    exists: it earns nothing and no acceptance digest forms. (The ledger's path fields take no `.benchhand/`
+    path until spec 003's B9 widens the contract, so the citation is in the entry's note.)"""
+    root, version_sha = built
+    staged = root / ".benchhand/staging/job-1/checks/route/result.json"
+    staged.parent.mkdir(parents=True)
+    staged.write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    note = "route passed per .benchhand/staging/job-1/checks/route/result.json"
+    write_ledger(root, ledger_entry(root, version_sha, note=note))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.scratch_path"]
+    assert ".benchhand/staging/job-1/checks/route/result.json, which is scratch space" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_carried_check_whose_checker_code_changed_but_inputs_did_not_is_not_stale(
+    built: tuple[Path, str],
+) -> None:
+    """FR-036: staleness comes from the input fingerprints alone. The checker's code is no input, so the same
+    citation reads current after the module that ran the check changes."""
+    root, version_sha = built
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    before = statuses(run(root))[READBACK]
+    checker = root / "design/parts/LMP-0001/checker.py"
+    checker.write_text("# the checker that ran the route check, edited\n", encoding="utf-8")
+    after = statuses(run(root))[READBACK]
+    assert (before["result"], after["result"]) == ("pass", "pass")
+    assert after["reasons"] == ["EV-001 cad_valid pass"]
+
+
 # Path rules
 
 
