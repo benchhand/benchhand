@@ -106,6 +106,7 @@ def _read(file: _File) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]
 @dataclass
 class _Scan:
     found: dict[str, GuidelineSet] = field(default_factory=dict)
+    shown: dict[str, str] = field(default_factory=dict)  # where each found set is shown
     blocked: set[str] = field(default_factory=set)
     refused: list[Refusal] = field(default_factory=list)
     shipped: bool = False
@@ -190,6 +191,7 @@ def _scan(layer: Layer) -> _Scan:
             scan.refused.append(Refusal(shown, problems))
             continue
         scan.found[guideline.id] = guideline
+        scan.shown[guideline.id] = shown
         scan.shipped = scan.shipped or layer.shipped or copy
     return scan
 
@@ -218,8 +220,9 @@ def _layer_scan(layer: Layer | ShippedGuidelines) -> tuple[bool, _Scan]:
 def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
     """The catalog of the layers, the first holding an id winning (guidelines.py:312). A shipped layer that
     holds a valid set counts as read even when other layers win all its ids; a version's copy counts only
-    when it wins."""
+    when it wins. A winner whose packet key an earlier id already has is refused at the file it was read from."""
     winners: dict[str, GuidelineSet] = {}
+    shown: dict[str, str] = {}
     blocked: set[str] = set()
     refused: list[Refusal] = []
     unlisted: list[str] = []
@@ -233,10 +236,11 @@ def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
         for ident, guideline in scan.found.items():
             if ident not in winners and ident not in blocked:
                 winners[ident] = guideline
+                shown[ident] = scan.shown[ident]
                 has_shipped = has_shipped or scan.shipped
     collisions = _refuse_key_collisions(winners)
     refused += [
-        Refusal(ident, (f"{ident} has the packet key of another set",)) for ident in sorted(collisions)
+        Refusal(shown[ident], (f"{ident} has the packet key of another set",)) for ident in sorted(collisions)
     ]
     return GuidelineCatalog(
         winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted)

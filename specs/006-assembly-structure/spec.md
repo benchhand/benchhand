@@ -639,6 +639,12 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   when joints form a parent/child cycle. The finding names the joint by id and points at the second parent joint,
   or the first joint of the cycle in record order. It quotes no other record value, and the inventory is not
   refused. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)
+- **FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`,
+  `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment
+  states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as
+  subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand
+  as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04
+  on the review of PR #191; bead bhn-iabc.)
 
 ### Key Entities
 

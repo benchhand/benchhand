@@ -1005,6 +1005,21 @@
       and the inventory is not refused.
   bound_sha256: 3413c0f563433d4d3d6985d77adf2bd382a89f99c3fc10aa2407876241e406e7
 
+- id: S006-FR-059
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A ledger entry that names an obligation the record
+      decides (an existing part's `existing.purchase`, `existing.route`,
+      `existing.process`, `existing.form` or `existing.manufacture`)
+      credits nothing. The assessment states `evidence.record_decided`
+      (warning) on the entry, pointing at its `obligation`, with
+      the entry's id as subject and a fixed message that quotes no
+      record value. The entry's own result is `unknown`, so it can't
+      stand as replacement evidence, and it doesn't count toward
+      its requirement.
+  bound_sha256: 6d3636fd9c78992db18b5ceabddaae8ed028095d8e26194f9ed02e2faeac230d
+
 - id: S006-SC-001
   kind: cited
   test: packages/benchhand-core/tests/record/evidence/test_joints.py

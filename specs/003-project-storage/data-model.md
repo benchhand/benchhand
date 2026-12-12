@@ -254,7 +254,6 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
 | `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
 | `version.git_unavailable` | error | a Git project whose `git` is missing, fails or times out; the project is not treated as outside git; next action install git or fix the repository | FR-023 |
-| `version.flow_unsettled` | error | a build's input hash or a seal's snapshot that finds a `*.flow-prev-*` file under `design/`; names it, with a flow call as next action | FR-070 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
 | `version.label_taken` | error | a seal or publish that found a claim, a version folder or any entry already at its label; only for a label already taken | FR-008, FR-060 |
 | `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
