@@ -205,7 +205,9 @@ def _digests(files: Mapping[str, bytes | None]) -> dict[str, str | None]:
 def _check_effects(state: ReadState, effects: Mapping[str, str]) -> None:
     for path in effects:
         if path not in FLOW_EFFECT_DOCUMENTS:
-            raise ValueError("a flow effect targets a flow effect document: product, policy or trials")
+            raise ValueError(
+                "a flow effect targets a flow effect document: product, policy, trials or selection"
+            )
         if path not in state.files:
             raise ValueError("every effect target is a file the call read")
 
