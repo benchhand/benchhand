@@ -22,6 +22,7 @@ runner's bounds, started again after a crash (R2)."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -303,6 +304,15 @@ class FuzzCell:
         except CapReached:
             return
         self.budget.exhausted = stops[-1:] == [EXHAUSTED]
+
+    def run_matrix(self, value: Any) -> None:
+        """Run a matrix cell's one example as its whole budget, unless the cap has passed, which leaves it unspent
+        (FR-028, FR-032)."""
+        if self.deadline is not None and self.deadline.passed:
+            self.budget.capped = True
+            return
+        with contextlib.suppress(CapReached):
+            self.run(value, ExampleSource.generated)
 
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's

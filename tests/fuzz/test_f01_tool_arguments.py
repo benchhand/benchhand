@@ -133,13 +133,6 @@ def case_id(tool: str, kind: str, surface: str = "debug") -> str:
 CASE_IDS = frozenset(case_id(tool, kind, surface) for tool in TOOLS for kind in KINDS for surface in SURFACES)
 
 
-@pytest.fixture(scope="session")
-def debug_view(debug_worker: DebugWorker, seed_project: Path) -> list[str]:
-    offered = debug_worker.offered(seed_project, 60.0)
-    assert offered is not None, "the debug-entry worker listed no tools"
-    return offered
-
-
 def require_offered(tool: str, debug_view: list[str]) -> None:
     """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag or a
     stub-list tool whose descriptor alone ships; fail any other missing tool."""

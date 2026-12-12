@@ -140,3 +140,11 @@ def debug_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
     )
     yield worker
     worker.close()
+
+
+@pytest.fixture(scope="session")
+def debug_view(debug_worker: DebugWorker, seed_project: Path) -> list[str]:
+    """The tool names the chain offers on surface ``debug`` for the seeded project."""
+    offered = debug_worker.offered(seed_project, 60.0)
+    assert offered is not None, "the debug-entry worker listed no tools"
+    return offered
