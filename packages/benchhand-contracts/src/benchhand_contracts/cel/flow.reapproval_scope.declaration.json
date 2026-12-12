@@ -1,0 +1,17 @@
+{
+  "name": "flow.reapproval_scope",
+  "slot": "approval_scope_selector",
+  "variables": [
+    {
+      "name": "item",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/ReapprovalScopeActivation/properties/item"
+    },
+    {
+      "name": "change",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/ReapprovalScopeActivation/properties/change"
+    }
+  ],
+  "omit": []
+}
