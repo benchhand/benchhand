@@ -27,7 +27,15 @@ direction: right
     "result": "evidence_result" { constraint: "req" }
     "sources": "string[]" { constraint: "req" }
     "reasons": "string[]" { constraint: "req" }
+    "causes": "status_cause[]"
     "waiver": "waiver"
+  }
+  "record_evidence_assessment__status_cause": {
+    class: owned
+    label: "status_cause  «type»"
+    shape: sql_table
+    "code": "finding_code" { constraint: "req" }
+    "subject": "text" { constraint: "req" }
   }
   "record_evidence_assessment__facets": {
     class: owned
@@ -90,6 +98,7 @@ direction: right
 "aggregate__record_evidence_assessment"."record_evidence_assessment__acceptance_formed" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__acceptance": { class: inheritance }
 "aggregate__record_evidence_assessment"."record_evidence_assessment__acceptance_refused" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__acceptance": { class: inheritance }
 "aggregate__record_evidence_assessment"."record_evidence_assessment__obligation_status"."obligation" -> "stub__record_common__obligation": "obligation [1]" { class: association }
+"aggregate__record_evidence_assessment"."record_evidence_assessment__obligation_status"."causes" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__status_cause": "causes [0..*]" { class: composition }
 "aggregate__record_evidence_assessment"."record_evidence_assessment__obligation_status"."waiver" -> "stub__record_common__waiver": "waiver [0..1]" { class: association }
 "aggregate__record_evidence_assessment"."record_evidence_assessment"."statuses" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__obligation_status": "statuses [0..*]" { class: composition }
 "aggregate__record_evidence_assessment"."record_evidence_assessment"."facets" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__facets": "facets [0..*]" { class: composition }
