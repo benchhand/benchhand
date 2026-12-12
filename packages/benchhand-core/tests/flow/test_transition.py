@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import schema_at, violations
 from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.flow.activation_schema import (
     ConceptHandoffFacts,
     CritiqueFacts,
@@ -30,6 +31,7 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionRequest
 from benchhand_contracts.models.record.decision_schema import GateDecision
+from benchhand_core.cel import CelHost
 from benchhand_core.flow import activation, facts
 from benchhand_core.flow.activation import (
     GateContext,
@@ -619,10 +621,85 @@ def test_the_default_fact_reader_gives_no_late_fact_and_a_requirement_on_one_fai
     reader = NoLateFacts()
     data = _valid("GateActivation", gate_activation(_context(lamp_arm, flow, reader), "variant"))
 
-    assert (reader.concept_handoff(), reader.light_reviews("v1"), reader.critique()) == (None, None, None)
+    assert (
+        reader.concept_handoff(),
+        reader.light_reviews("v1"),
+        reader.critique(),
+        reader.selection_current(),
+    ) == (
+        None,
+        None,
+        None,
+        None,
+    )
     assert "STUB(bhn-e3aj)" in inspect.getsource(facts.NoLateFacts)
     assert "handoff" not in data["record"]["concept"]  # type: ignore[index]
     assert not _passes(flow, "variant", "human", data, "record.concept.handoff.checked")
+
+
+def test_flow_activation_selection_facts_gains_an_optional_boolean_current() -> None:
+    """flow/activation 0.7.0: SelectionFacts.current is an optional boolean, not a Presence (spec 013, FR-074)."""
+    selection = schema_at(f"{ACTIVATION}#/$defs/SelectionFacts")
+
+    assert schema_at(ACTIVATION)["x-version"] == "0.7.0"
+    assert (selection["required"], selection["properties"]["current"]["type"]) == (["decision"], "boolean")
+    assert violations(f"{ACTIVATION}#/$defs/SelectionFacts", {"decision": {"present": True}}) == []
+    assert (
+        violations(f"{ACTIVATION}#/$defs/SelectionFacts", {"decision": {"present": True}, "current": True})
+        == []
+    )
+    assert (
+        violations(
+            f"{ACTIVATION}#/$defs/SelectionFacts",
+            {"decision": {"present": True}, "current": {"present": True}},
+        )
+        != []
+    )
+
+
+class _SelectionCurrency(NoLateFacts):
+    """A producer's selection-currency fact, as spec 013's B1 gives it."""
+
+    def __init__(self, current: bool) -> None:
+        self.current = current
+
+    def selection_current(self) -> bool | None:
+        return self.current
+
+
+# The has()-guarded read every rule on the currency fact makes (spec 001, FR-060; spec 013, FR-074).
+_CURRENT = "has(record.selection.current) && record.selection.current"
+
+
+@pytest.mark.parametrize(
+    ("reader", "holds"),
+    [(NoLateFacts(), False), (_SelectionCurrency(False), False), (_SelectionCurrency(True), True)],
+)
+def test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it(
+    lamp_arm: Path, flow: LoadedFlow, reader: FactReader, holds: bool
+) -> None:
+    """The fact is read through FactReader.selection_current(). Absent, it is left out of the gate and edge
+    activations, so a rule that reads it fails closed on both; only a producer's true passes it. The packaged
+    flow.gate and flow.edge scopes type the rule. The edge guard runs on the CEL host; a gate requirement runs on
+    the engine's evaluator, because the host's gate scope can't bind an absent optional variable yet
+    (bhn-fl87)."""
+    context = _context(lamp_arm, flow, reader)
+    gate = _valid("GateActivation", gate_activation(context, "layout_freeze"))
+    edge = _valid("EdgeActivation", edge_activation(context.record, reader))
+    host = CelHost({ScopeSlot.gate_requirement: "flow.gate", ScopeSlot.edge_guard: "flow.edge"})
+    gate_rule = host.check(ScopeSlot.gate_requirement, _CURRENT)
+    edge_rule = host.check(ScopeSlot.edge_guard, _CURRENT)
+    assert gate_rule.issues == edge_rule.issues == ()
+    assert edge_rule.program is not None
+
+    expected: dict[str, object] = {"decision": {"present": False}}
+    if reader.selection_current() is not None:
+        expected["current"] = holds
+    assert gate["record"]["selection"] == edge["record"]["selection"] == expected  # type: ignore[index]
+    assert host.eval(host.program("flow.edge", edge_rule.program), edge).value is holds
+    evaluator = SyntaxOnlyCel()
+    gate_program = evaluator.check(ScopeSlot.gate_requirement, _CURRENT).program
+    assert evaluator.eval(gate_program, gate) is holds
 
 
 def test_the_version_reader_carries_its_stub_marker() -> None:

@@ -61,6 +61,10 @@ LATE_FACTS = {
     "critique.findings": ("critique", "findings"),
     "record.concept.handoff": ("record", "concept", "handoff"),
 }
+# spec 013's selection-currency fact (FR-074). No shipped profile reads it yet (bhn-mol-g7o.15), so it isn't in
+# LATE_FACTS, whose test needs a reader; any read of it must be guarded all the same. Unguarded, a typed read of
+# the absent fact gives false, so a negated read would pass.
+SELECTION_CURRENT = "record.selection.current"
 
 
 class Shipped(NamedTuple):
@@ -646,7 +650,7 @@ def test_an_absent_late_fact_fails_each_condition_that_reads_it(shipped: Shipped
 
 def test_every_read_of_a_late_fact_is_guarded_with_has(shipped: Shipped) -> None:
     texts = [r.text for r in _requirements(shipped)] + [g.text for g in _guards(shipped)]
-    for fact in LATE_FACTS:
+    for fact in (*LATE_FACTS, SELECTION_CURRENT):
         for text in texts:
             if fact in text:
                 assert f"has({fact})" in text, (fact, text)
