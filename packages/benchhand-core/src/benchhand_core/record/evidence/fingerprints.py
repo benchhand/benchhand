@@ -121,7 +121,7 @@ FAMILY_DOMAINS: tuple[tuple[str, frozenset[str]], ...] = (
     ("policy.", _EVERYTHING),
 )
 # Obligations the record itself decides, recomputed on every read and never stale (impact.py:135).
-RECORD_FAMILIES = ("intent.", "assembly.joint")
+RECORD_FAMILIES = ("intent.", "assembly.joint", "existing.")
 # A part that records no model_frame is modelled in assembly zero (assembly_data.py:33).
 DEFAULT_FRAME = "assembly_zero"
 # The item subjects of spec 012's approval scope that are no obligation's subject (spec 012 FR-048): the record's one
@@ -313,10 +313,26 @@ class _Values:
         )
         values["source"] = {path: self._source(path, sha) for path, sha in sorted(sources.items())}
         values["source"].update(self._guideline_sources(pn))
+        self._existing_values(values, part)
         mounting = self.mounting_inputs(pn)
         if mounting is not None:
             values["occurrences"] = mounting
         return values
+
+    def _existing_values(self, values: dict[str, Any], part: JsonMap) -> None:
+        """An existing part's `existing.dimensions` joins its geometry values, without its cited sources, and those
+        sources join `source` (FR-006), each cited sha256 through `citations_as_read`: a cited file removed or
+        changed with no record edit then changes the part's `source` digest. A part without `existing` is left as
+        it was, so its digests don't move."""
+        dimensions = mapping(part.get("existing")).get("dimensions")
+        if dimensions is None:
+            return
+        values["geometry"]["existing"] = _without(dimensions, "sources")
+        sources = items(mapping(dimensions).get("sources"))
+        cited = self.record.cited_files
+        values["source"]["existing.dimensions"] = (
+            sources if cited is None else citations_as_read(sources, cited)
+        )
 
     def _source(self, path: str, named: Any) -> Any:
         """The `source` value of a cited file: the sha256 the record names, through `as_read` against the file
@@ -726,18 +742,34 @@ def _subject_keys(record: RecordView, view: _Values) -> list[str]:
     return keys + sorted(record.requirements)
 
 
+def _reaching(record: RecordView, view: _Values, parts: set[str]) -> frozenset[str]:
+    """`parts` and every subject one of them is a member of."""
+    return frozenset(
+        key
+        for key in _subject_keys(record, view)
+        if key in parts or (key not in record.parts and parts & set(view.members(key)))
+    )
+
+
 def guideline_subjects(
     record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
 ) -> frozenset[str]:
     """The subject keys whose `source` domain holds a guideline set: a part whose route's capability
     profile resolves one, and every subject that part is a member of."""
     view = _Values(record, inventory, geometry)
-    resolving = {pn for pn in record.parts if view._guideline_sources(pn)}
-    return frozenset(
-        key
-        for key in _subject_keys(record, view)
-        if key in resolving or (key not in record.parts and resolving & set(view.members(key)))
-    )
+    return _reaching(record, view, {pn for pn in record.parts if view._guideline_sources(pn)})
+
+
+def profile_subjects(
+    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+) -> frozenset[str]:
+    """The subject keys a guideline set may reach: each part whose route names a capability profile, whether or
+    not its `source` holds a set now, and every subject that part is a member of (spec 013 FR-070)."""
+    view = _Values(record, inventory, geometry)
+    on_profile = {
+        pn for pn in record.parts if any(isinstance(op.get("capability"), str) for op in view.route(pn))
+    }
+    return _reaching(record, view, on_profile)
 
 
 def subject_fingerprints(

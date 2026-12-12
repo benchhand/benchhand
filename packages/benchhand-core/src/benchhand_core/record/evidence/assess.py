@@ -47,6 +47,7 @@ from benchhand_core.record.evidence.paths import (
     dependents,
     disposition_problems,
 )
+from benchhand_core.record.evidence.record_decided import record_decided
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
@@ -99,6 +100,8 @@ class _State:
     findings: list[Finding] = field(default_factory=list)
     waivers: dict[str, JsonMap] = field(default_factory=dict)
     entry_results: dict[str, str] = field(default_factory=dict)
+    # evidence ids with a row the record decides (FR-059): never replacement evidence, whatever other rows share it
+    decided_ids: set[str] = field(default_factory=set)
     untargeted: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     critical: list[dict[str, Any]] = field(default_factory=list)
     accepted: list[Packet] = field(default_factory=list)
@@ -109,9 +112,12 @@ def _record_sources(state: _State) -> None:
     """intent.* and assembly.joint are decided by the record itself (evidence.py:739-750)."""
     joints = joint_results(state.record, _part_of(state.placed))
     use_case = assess_use_case(state.record)
+    decided = record_decided(state.record)
     for obligation in state.expected:
         found = state.candidates[obligation.id]
-        if obligation.family == "intent.use_case":
+        if obligation.id in decided:
+            found.append((decided[obligation.id].result, "record", decided[obligation.id].reason))
+        elif obligation.family == "intent.use_case":
             ready = ("pass", "record", "the use case is confirmed and supports a final choice")
             blocked = ("unknown", "record", "; ".join(use_case.blocking))
             found.append(ready if use_case.final_ready else blocked)
@@ -200,6 +206,42 @@ def _guideline_refusals(state: _State) -> None:
         state.findings.append(_finding("intent.guideline", "error", refusal.path, message))
 
 
+_REFUSED_MESSAGES = {
+    "evidence.record_decided": (
+        "this ledger entry names an obligation the record decides; it credits nothing and its result is unknown"
+    ),
+    "evidence.unexpected_obligation": (
+        "this ledger entry names an obligation the record does not expect; it credits nothing and its result "
+        "is unknown"
+    ),
+}
+
+
+def _refused_code(
+    entry: JsonMap, decided: Mapping[str, object], expected: Mapping[str, object]
+) -> str | None:
+    """The finding code for an entry whose named obligation it may not credit, else None: a row the record
+    decides (006 FR-059) or one the record does not expect (FR-060). One entry gets at most one code."""
+    named = entry.get("obligation")
+    if not named:
+        return None
+    if named in decided:
+        return "evidence.record_decided"
+    return None if named in expected else "evidence.unexpected_obligation"
+
+
+def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
+    """An entry naming a row it may not credit credits nothing and is unknown, so it settles nothing. The
+    message quotes no record value; the subject names the entry."""
+    pointer = f"/evidence/{index}/obligation"
+    state.findings.append(
+        _finding(code, "warning", EVIDENCE, _REFUSED_MESSAGES[code], pointer=pointer, subject=ident)
+    )
+    state.entry_results[ident] = "unknown"
+    # Either refusal bars the id as replacement evidence, whatever other rows share it (FR-059, FR-060).
+    state.decided_ids.add(ident)
+
+
 def _unread_inputs(state: _State) -> None:
     """An input beside the inventory that exists and does not read is reported; it refuses the acceptance."""
     state.findings.extend(state.built.unread_inputs)
@@ -213,11 +255,18 @@ def _ledger_sources(state: _State) -> None:
         index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
+    # the record decides these rows; a ledger entry naming one, or one the record does not expect, credits nothing
+    decided = record_decided(state.record)
+    open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
         judged = judgements[index]
         state.findings.extend(judged.findings)
-        targets = entry_targets(entry, state.expected)
+        refused = _refused_code(entry, decided, state.by_id)
+        if refused:
+            _refuse_entry(state, refused, index, ident)
+            continue
+        targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
@@ -256,7 +305,9 @@ def _dispose(
     if status == "resolved":
         replacements = items(disposition.get("replacement_evidence"))
         if replacements:
-            return all(state.entry_results.get(e) == "pass" for e in replacements)
+            return all(
+                e not in state.decided_ids and state.entry_results.get(e) == "pass" for e in replacements
+            )
         return state.record.approves(disposition.get("decision"))
     if status != "accepted_waiver":
         return False

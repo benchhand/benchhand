@@ -19,7 +19,7 @@ What the repo runs to keep code, config and workflows clean, where each check ru
 | CI `check` job | Needs `reuse`, `tests`, `shards`, `wheels`, `typescript`, `contracts` and `prose`, not `hooks`: it merges the shard coverage into the job summary and fails unless all of those passed, and fails if a shard's coverage file is missing. It is the job that was called `check` when CI was a single job, so requiring `check` keeps what it gated. `hooks` stays a required check of its own | See "CI run time" below. |
 | CI `security` workflow | osv-scanner on the three lockfiles | On pull requests that change a lockfile or `mise.toml`, and weekly. The audit covers `uv.lock`, `ui/pnpm-lock.yaml` and `contracts/pnpm-lock.yaml` only. The tools pinned in `mise.toml` and the `reuse` install are not audited: nothing here reads their advisories. |
 | CI `secrets` workflow | gitleaks over the whole history (`just secrets-history`) | Nightly on `main` and on demand. On a pull request, the `hooks` job scans only that pull request's commits instead. The CLI needs no licence key or secret. |
-| CI `codeql` workflow | CodeQL's default query suite (`build-mode: none`, Go `autobuild`) | On pull requests that change more than `reference/**`, `docs/**` or Markdown: actions, JavaScript/TypeScript and Python. Nightly on `main` and on demand (`workflow_dispatch`): those three plus Go and Rust, which live only under `research/`. Never on a push to `main`. It replaces GitHub's default setup, which can't skip push events. |
+| CI `codeql` workflow | CodeQL's default query suite (`build-mode: none`, Go `autobuild`) | Weekly (Wednesday) and on demand (`workflow_dispatch`): actions, Go, JavaScript/TypeScript, Python and Rust. Never on a push to `main`. It replaces GitHub's default setup, which can't skip push events. |
 | `license/cla` status check | Hosted cla-assistant.io, linked to the benchhand organisation: a pull request needs a signed CLA (`CLA.md`). No workflow in this repository | Not a CI job. cla-assistant.io sets the status when a pull request opens or changes. |
 | `just check`, pre-commit and the CI `check` job | `reuse lint`: every file has an SPDX licence and copyright, or a `REUSE.toml` entry | Seconds. The hook is the REUSE project's own, at a pinned rev. |
 
@@ -274,7 +274,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 ## Left for the owner
 
 - A `ci-gate` job, and branch protection that names it. See the `paths-ignore` note in the table.
-- ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, on pull requests and nightly.
+- ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, weekly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
 - An SBOM and OIDC publishing, with the Phase 7 publishing steps. Release candidates attest their build provenance already (`actions/attest` in `release-candidate.yml`, [docs/release/candidates.md](release/candidates.md)).

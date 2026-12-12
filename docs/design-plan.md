@@ -558,7 +558,7 @@ Every phase ends at a review gate, and each gate is a release candidate ([docs/r
     - the host's adapter over `cel-expr-python`, its bundle verification and its refusal of a missing or stale entry;
     - refusal fixtures for the cel-go tool and the host: a descriptor set whose bytes don't match the manifest's SHA-256 is refused before an environment is built;
     - the supported-profile gate in CI, per engine role.
-  - Version snapshots, seal and verify, used by the freeze and `--since-version` baselines. They honour the project ignore rules (bead `benchhand-3fc`). They seal under `.benchhand/sealed/versions/<V>/`, with the binaries in the object store, and land with the managed ignores and the state database ([Project storage layout](#project-storage-layout-2026-11-27)).
+  - Version snapshots, seal and verify, used by the freeze and `--since-version` baselines. They honour the fixed junk rule set. They seal under `.benchhand/sealed/versions/<V>/`, with the binaries in the object store, and land with the managed ignores and the state database ([Project storage layout](#project-storage-layout-2026-11-27)).
   - Decision records, VOID cascade, the result envelope and `next_actions`.
   - Scoped approvals (ADR-0019): the approval scope in the decision contract, `changed_since_approval`, and the gate packet's changed-since-approval section.
   - Cut `flow/guides/*.md` from the current SKILL.md and `flow.md` prose.
