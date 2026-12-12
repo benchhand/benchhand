@@ -205,11 +205,11 @@ def test_a_checkpoint_request_that_times_out_is_not_followed_by_a_second_group_s
 
     result = cycle(job_place, project, KillTarget.service, Checkpoint.before_commit, "sleep")
 
+    assert [target for kind, target in signals if kind == "killpg"] == result.groups[:1]
     assert result.flags == [True]
     assert [run.breach for run in result.runs] == [None, Breach.deadline]
     assert result.problems
     assert len(result.groups) == 1
-    assert [target for kind, target in signals if kind == "killpg"] == result.groups
     assert cycle_state(result, "no job").outcome is not Outcome.passed
 
 
