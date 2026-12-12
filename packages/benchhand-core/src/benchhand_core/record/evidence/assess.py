@@ -206,15 +206,39 @@ def _guideline_refusals(state: _State) -> None:
         state.findings.append(_finding("intent.guideline", "error", refusal.path, message))
 
 
-def _refuse_decided(state: _State, index: int, ident: str) -> None:
-    """An entry naming a row the record decides credits nothing and is unknown, so it settles nothing
-    (006 FR-059). The message quotes no record value; the subject names the entry."""
-    message = "this ledger entry names an obligation the record decides; it credits nothing and its result is unknown"
+_REFUSED_MESSAGES = {
+    "evidence.record_decided": (
+        "this ledger entry names an obligation the record decides; it credits nothing and its result is unknown"
+    ),
+    "evidence.unexpected_obligation": (
+        "this ledger entry names an obligation the record does not expect; it credits nothing and its result "
+        "is unknown"
+    ),
+}
+
+
+def _refused_code(
+    entry: JsonMap, decided: Mapping[str, object], expected: Mapping[str, object]
+) -> str | None:
+    """The finding code for an entry whose named obligation it may not credit, else None: a row the record
+    decides (006 FR-059) or one the record does not expect (FR-060). One entry gets at most one code."""
+    named = entry.get("obligation")
+    if not named:
+        return None
+    if named in decided:
+        return "evidence.record_decided"
+    return None if named in expected else "evidence.unexpected_obligation"
+
+
+def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
+    """An entry naming a row it may not credit credits nothing and is unknown, so it settles nothing. The
+    message quotes no record value; the subject names the entry."""
     pointer = f"/evidence/{index}/obligation"
     state.findings.append(
-        _finding("evidence.record_decided", "warning", EVIDENCE, message, pointer=pointer, subject=ident)
+        _finding(code, "warning", EVIDENCE, _REFUSED_MESSAGES[code], pointer=pointer, subject=ident)
     )
     state.entry_results[ident] = "unknown"
+    # Either refusal bars the id as replacement evidence, whatever other rows share it (FR-059, FR-060).
     state.decided_ids.add(ident)
 
 
@@ -231,15 +255,16 @@ def _ledger_sources(state: _State) -> None:
         index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
-    # the record decides these rows; a ledger entry naming one is treated as naming an unexpected obligation
+    # the record decides these rows; a ledger entry naming one, or one the record does not expect, credits nothing
     decided = record_decided(state.record)
     open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
         judged = judgements[index]
         state.findings.extend(judged.findings)
-        if entry.get("obligation") in decided:
-            _refuse_decided(state, index, ident)
+        refused = _refused_code(entry, decided, state.by_id)
+        if refused:
+            _refuse_entry(state, refused, index, ident)
             continue
         targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
