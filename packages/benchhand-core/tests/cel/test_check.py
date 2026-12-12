@@ -164,7 +164,9 @@ def test_a_selector_expression_that_reads_an_undeclared_field_fails_the_check(ho
     assert result.program is None
     (issue,) = result.issues
     assert (issue.code, issue.line, issue.column) == (CHECK_FAILED, 1, 5)
-    assert issue.message.endswith("has no field nope in this scope: the contract lacks it or the scope leaves it out")
+    assert issue.message.endswith(
+        "has no field nope in this scope: the contract lacks it or the scope leaves it out"
+    )
 
 
 def test_slot_output_types_agree_with_the_bundle_contract() -> None:
