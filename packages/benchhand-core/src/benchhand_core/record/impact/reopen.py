@@ -13,9 +13,11 @@ and gives three things:
   names a domain that changed on a subject of both sides or that a removed subject recorded. An addition reopens
   no stage;
 - the recheck window, which is the stages a gate treats as not passed. These are the reopened stages, and for an
-  incomplete comparison also the window of its unread inputs (FR-070, FR-076): the stages whose gate reads the
-  selection when the selection document alone is unread and the rest was compared, and otherwise every stage at
-  or before `flow.stage`. Each unread input gets one `recheck.comparison_incomplete` finding;
+  incomplete comparison also the window of its unread inputs (FR-070, FR-076). When both sides were read, the
+  selection document opens the stages whose gate reads the selection, a guideline file opens each stage at or
+  before `flow.stage` whose `recheck_domains` names `source` (none when no stage names it), and any other input every stage at or before
+  `flow.stage`; when a side was not read, every unread input opens every stage at or before `flow.stage`. Each
+  unread input gets one `recheck.comparison_incomplete` finding;
 - after design freeze, the affected parts (FR-028): the changed, added and removed parts, plus every part that a
   joint, an interface or an assembly step links to one of them, closed transitively over both sides.
 
@@ -25,8 +27,9 @@ list item 16 reads is the comparison's own `changed`, `additions` and `removals`
 
 It fails closed. A domain that no stage names reopens the first stage and widens the window to every stage at or
 before `flow.stage`, and a `flow.stage` that is no stage widens the window of any change to every stage. An
-incomplete comparison widens the window the same way, unless the selection alone is unread; a selection stage
-that is no stage widens that window too and keeps the known selection stages. A reference that doesn't resolve
+incomplete comparison widens the window the same way, unless both sides were read and only the selection or
+guideline files are unread; a selection stage that is no stage widens that window too and keeps the known
+selection stages. A reference that doesn't resolve
 makes every part of its side affected.
 """
 
@@ -41,11 +44,10 @@ from benchhand_contracts.models.record.common_schema import Pn, Stage
 from pydantic import ValidationError
 
 from benchhand_core.record import documents
-from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.view import items, mapping
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.impact.compare import Impact, UnreadInput
-from benchhand_core.record.impact.sides import NoSide, Side, is_version_label
+from benchhand_core.record.impact.sides import NoSide, Side, is_guideline_input, record_input
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
 from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
@@ -56,13 +58,12 @@ AFFECTED_PARTS_UNRESOLVED = "impact.affected_parts_unresolved"
 NAMED_SUBJECTS = 20
 # The stages in flow order, as the record's Common.stage lists them.
 STAGES: tuple[Stage, ...] = tuple(Stage)
-# The selection document's path components under a record root, and the path components of the record roots: the
-# current record's design/ and the record/ folder of a sealed version (record/impact/sides.py).
+# The selection document's path components under a record root (record/impact/sides.py `record_input`).
 _SELECTION_INPUT = (
     PurePosixPath(f"{documents.MANUFACTURING_DIR}/selection.yaml").relative_to(documents.DESIGN).parts
 )
-_CURRENT_ROOT = PurePosixPath(documents.DESIGN).parts
-_SEALED_VERSIONS = PurePosixPath(SEALED_ROOT, "versions").parts
+# The domains a guideline file feeds: its sets fold into `source` alone (FR-029, FR-070).
+GUIDELINE_DOMAINS = frozenset({"source"})
 
 
 @dataclass(frozen=True)
@@ -151,40 +152,10 @@ def proposed_recheck_from(
     return min(candidates, key=STAGES.index)
 
 
-def _under_record_root(path: str) -> tuple[str, ...] | None:
-    """The path components of `path` under the current record's root or a sealed version's record folder, or
-    None when it lies under neither. A path with an empty, `.` or `..` component, or whose version component is
-    no version label, lies under neither (fail closed)."""
-    parts = tuple(path.split("/"))
-    if any(part in ("", ".", "..") for part in parts):
-        return None
-    if parts[: len(_CURRENT_ROOT)] == _CURRENT_ROOT:
-        return parts[len(_CURRENT_ROOT) :]
-    versions = len(_SEALED_VERSIONS)
-    if (
-        parts[:versions] == _SEALED_VERSIONS
-        and parts[versions + 1 : versions + 2] == ("record",)
-        and is_version_label(parts[versions])
-    ):
-        return parts[versions + 2 :]
-    return None
-
-
 def _is_selection(path: str) -> bool:
     """Whether `path` is exactly the selection document of the current record or of a sealed version. Any other
     path matches no rule, so its window widens (fail closed)."""
-    return _under_record_root(path) == _SELECTION_INPUT
-
-
-def _selection_only(impact: Impact, before: Side | NoSide, after: Side | NoSide) -> bool:
-    """Whether the selection document is the only input left unread and both sides were read, so that every
-    fingerprint was compared and only the selection was not (FR-070, FR-076)."""
-    return (
-        isinstance(before, Side)
-        and isinstance(after, Side)
-        and bool(impact.incomplete)
-        and all(_is_selection(unread.input) for unread in impact.incomplete)
-    )
+    return record_input(path) == _SELECTION_INPUT
 
 
 def _selection_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
@@ -196,20 +167,43 @@ def _selection_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]
     return tuple(stage for stage in STAGES if stage in stages)
 
 
+def _guideline_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
+    """Each stage at or before `flow_stage` whose `recheck_domains` names `source`, which is none when no stage
+    names it: a guideline file feeds `source` alone, so it never opens the other stages (FR-070)."""
+    return tuple(
+        stage
+        for stage in _up_to(flow_stage)
+        if table.recheck_domains.get(stage, frozenset()) & GUIDELINE_DOMAINS
+    )
+
+
+def _input_window(path: str, flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
+    """The stages one unread input of two sides that were read opens: for the selection document every stage
+    whose gate reads the selection, for a guideline file each stage at or before `flow_stage` that names
+    `source` (`_guideline_window`), and for any other input every stage at or before `flow_stage` (fail closed)."""
+    if _is_selection(path):
+        return _selection_window(flow_stage, table)
+    if is_guideline_input(path):
+        return _guideline_window(flow_stage, table)
+    return _up_to(flow_stage)
+
+
 def _unread_window(
     impact: Impact, before: Side | NoSide, after: Side | NoSide, flow_stage: Stage, table: StageTable
 ) -> dict[str | None, tuple[Stage, ...]]:
-    """Each unread input with the stages it opens (FR-070, FR-076). When the selection document alone is unread
-    and the rest of both sides was compared, it opens every stage whose gate reads the selection. Any other
-    incomplete comparison, a whole side unread among them, proved nothing about the rest of the record, so each
-    unread input opens every stage at or before `flow_stage` (fail closed). An incomplete comparison that names
-    no input opens the same window under the key None, which gets no finding of its own."""
+    """Each unread input with the stages it opens (FR-070, FR-076). When both sides were read, each opens its own
+    window (`_input_window`). A side that was not read proved nothing about the rest of the record, so each
+    unread input then opens every stage at or before `flow_stage` (fail closed). An incomplete comparison that
+    names no input opens that window under the key None, which gets no finding of its own."""
     if impact.status != "incomplete":
         return {}
     stages = _up_to(flow_stage)
-    if _selection_only(impact, before, after):
-        stages = _selection_window(flow_stage, table)
-    return {unread.input: stages for unread in impact.incomplete} or {None: stages}
+    if not (isinstance(before, Side) and isinstance(after, Side)):
+        return {unread.input: stages for unread in impact.incomplete} or {None: stages}
+    found: dict[str | None, tuple[Stage, ...]] = {
+        unread.input: _input_window(unread.input, flow_stage, table) for unread in impact.incomplete
+    }
+    return found or {None: stages}
 
 
 def _named(subjects: Sequence[str]) -> str:
