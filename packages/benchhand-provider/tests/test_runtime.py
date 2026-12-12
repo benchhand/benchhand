@@ -10,15 +10,13 @@ drive a provider over pipes in this process, synchronised with events, not sleep
 
 from __future__ import annotations
 
-import contextlib
-import ctypes
-import errno
+import hashlib
+import io
+import json
 import os
 import queue
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import tomllib
@@ -27,12 +25,14 @@ from pathlib import Path
 from typing import IO, Any, ClassVar, cast
 
 import pytest
+from benchhand_contracts.models.provider.protocol_schema import Notification, SuccessResponse
 from benchhand_provider import (
     Artifact,
     Context,
     Coverage,
     HookParamsBase,
     HookResultBase,
+    InputUnsupported,
     Provider,
     ProviderOptions,
     RequestCancelled,
@@ -502,6 +502,68 @@ def test_an_envelope_with_no_method_never_settles_a_pending_shutdown(tmp_path: P
     assert [f.get("id") for f in rest] == [2, 3] and rest[-1]["result"] is None
 
 
+def test_a_hook_error_whose_detail_wont_serialise_still_answers_and_shutdown_still_answers(
+    tmp_path: Path,
+) -> None:
+    provider = Provider("unserialisable", "0")
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        raise InputUnsupported("cannot read this", detail=object())
+
+    wire = Wire(provider)
+    wire.ready()
+    wire.send(_call(2, tmp_path))
+    reply = wire.until_reply(2)[-1]
+    assert _code(reply) == "internal-error"
+    wire.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+    shutdown = wire.until_reply(3)[-1]
+    assert shutdown["result"] is None
+
+
+def test_a_known_hook_the_provider_didnt_register_is_method_not_found(tmp_path: Path) -> None:
+    provider = Provider("partial", "0")
+    provider.hook("store", "put")(lambda params, ctx: _pass())
+    wire = Wire(provider)
+    wire.ready()
+    wire.send(_call(2, tmp_path, "store/get"))
+    reply = wire.until_reply(2)[-1]
+    assert (reply["error"]["code"], _code(reply)) == (-32601, "method-not-found")
+    wire.send({"jsonrpc": "2.0", "id": 3, "method": "initialized"})  # known, and no request
+    assert _code(wire.until_reply(3)[-1]) == "invalid-request"
+
+
+def test_every_outgoing_message_validates_whole_and_keeps_its_explicit_nulls(tmp_path: Path) -> None:
+    provider = Provider("envelopes", "0")
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        ctx.progress(0.5)
+        ctx.log("info", "working")
+        return _pass()
+
+    wire = Wire(provider)
+    wire.ready()
+    wire.send(_call(2, tmp_path))
+    wire.send({"jsonrpc": "2.0"})  # an error that answers no request
+    wire.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+    frames = wire.until_reply(2) + wire.until_reply(3)
+    assert len(frames) == 5
+    assert [contract.check("", frame) for frame in frames] == [[]] * 5
+    uncorrelated = [f for f in frames if "error" in f]
+    assert len(uncorrelated) == 1 and "id" in uncorrelated[0] and uncorrelated[0]["id"] is None
+    assert "result" in frames[-1] and frames[-1]["result"] is None
+
+
+def test_an_envelope_keeps_a_field_set_to_none_and_leaves_an_unset_one_out() -> None:
+    success = contract.envelope(SuccessResponse, {"jsonrpc": "2.0", "id": 4, "result": None})
+    assert success == {"jsonrpc": "2.0", "id": 4, "result": None}
+    notification = contract.envelope(Notification, {"jsonrpc": "2.0", "method": "initialized"})
+    assert notification == {"jsonrpc": "2.0", "method": "initialized"}
+    with pytest.raises(ValueError, match="id"):
+        contract.envelope(SuccessResponse, {"jsonrpc": "2.0", "id": 0, "result": None})
+
+
 def _context(out_dir: Path) -> Context:
     return Context(
         Request(2, out_dir, frozenset({"artifacts"}), threading.Event()), lambda method, params: None
@@ -526,12 +588,11 @@ def _tree(folder: Path) -> list[str]:
     return sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
 
 
-def test_a_link_at_the_leaf_or_on_the_way_is_refused_wherever_it_points(tmp_path: Path) -> None:
+def test_a_name_that_resolves_outside_out_dir_through_a_link_is_refused(tmp_path: Path) -> None:
     out_dir, outside = tmp_path / "out", tmp_path / "outside.txt"
     out_dir.mkdir()
     (out_dir / "inside.txt").write_bytes(b"kept")
     (out_dir / "escapes").symlink_to(outside)
-    (out_dir / "stays").symlink_to(out_dir / "inside.txt")
     (out_dir / "folder").symlink_to(tmp_path)
     ctx = _context(out_dir)
     writes = (
@@ -539,26 +600,15 @@ def test_a_link_at_the_leaf_or_on_the_way_is_refused_wherever_it_points(tmp_path
         lambda name: _write_by_open_out(ctx, name),
     )
     for write in writes:
-        for name in ("escapes", "stays", "folder/outside.txt"):
+        for name in ("escapes", "folder/outside.txt"):
             refused = _refusal(lambda write=write, name=name: write(name))
             assert not outside.exists() and (out_dir / "inside.txt").read_bytes() == b"kept"
             assert isinstance(refused, RuleViolation), name
             assert str(tmp_path) not in str(refused)  # the message names the relative name only
-    assert (out_dir / "escapes").is_symlink() and (out_dir / "stays").is_symlink()
-    assert _tree(out_dir) == ["escapes", "folder", "inside.txt", "stays"]  # no temporary file is left
+    assert _tree(out_dir) == ["escapes", "folder", "inside.txt"]  # no temporary file is left
     _write_by_open_out(ctx, "inside.txt", b"new")  # a plain file under outDir is still writable
     _write_by_open_out(ctx, "made/fresh.txt", b"new")  # and a missing folder is made
     assert (out_dir / "made" / "fresh.txt").read_bytes() == b"new" == (out_dir / "inside.txt").read_bytes()
-
-
-def test_open_out_refuses_a_file_with_another_name_that_may_lie_outside(tmp_path: Path) -> None:
-    out_dir, outside = tmp_path / "out", tmp_path / "outside.txt"
-    out_dir.mkdir()
-    outside.write_bytes(b"secret")
-    (out_dir / "hard.txt").hardlink_to(outside)
-    refused = _refusal(lambda: _write_by_open_out(_context(out_dir), "hard.txt"))
-    assert outside.read_bytes() == b"secret"  # neither emptied nor written through the second name
-    assert isinstance(refused, RuleViolation)
 
 
 def test_a_folder_on_the_way_that_is_a_link_is_refused_by_every_route(tmp_path: Path) -> None:
@@ -578,55 +628,6 @@ def test_a_folder_on_the_way_that_is_a_link_is_refused_by_every_route(tmp_path: 
         assert _tree(outside) == ["read.txt"]
         assert isinstance(refused, RuleViolation)
         assert str(tmp_path) not in str(refused)
-
-
-def test_a_folder_swapped_for_a_link_after_the_name_was_checked_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out_dir, outside = tmp_path / "out", tmp_path / "outside"
-    (out_dir / "sub").mkdir(parents=True)
-    outside.mkdir()
-    real_open = os.open
-
-    def swap_then_open(*args: Any, **kwargs: Any) -> int:
-        if not (out_dir / "moved").exists():  # once, at the first open after the name was checked
-            (out_dir / "sub").rename(out_dir / "moved")
-            (out_dir / "sub").symlink_to(outside, target_is_directory=True)
-        return real_open(*args, **kwargs)
-
-    monkeypatch.setattr(os, "open", swap_then_open)
-    refused = _refusal(lambda: _context(out_dir).write_artifact("sub/file.txt", b"x", "text/plain", "report"))
-    monkeypatch.undo()
-    assert _tree(outside) == []  # nothing landed outside outDir
-    assert isinstance(refused, RuleViolation)
-
-
-def test_a_leaf_swapped_for_a_link_between_the_walk_and_the_open_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from benchhand_provider import _safe_open
-
-    out_dir, secret = tmp_path / "out", tmp_path / "secret.txt"
-    (out_dir / "sub").mkdir(parents=True)
-    (out_dir / "sub" / "read.txt").write_bytes(b"inside")
-    secret.write_bytes(b"secret")
-    real_open_leaf = _safe_open._open_leaf
-
-    def swap_then_open(folder: int, leaf: str, flags: int, mode: int) -> int:
-        target = out_dir / "sub" / leaf
-        if target.exists() and not target.is_symlink():
-            target.unlink()
-        if not target.is_symlink():
-            target.symlink_to(secret)
-        return real_open_leaf(folder, leaf, flags, mode)
-
-    monkeypatch.setattr(_safe_open, "_open_leaf", swap_then_open)
-    ctx = _context(out_dir)
-    wrote = _refusal(lambda: _write_by_open_out(ctx, "sub/out.txt"))
-    read = _refusal(lambda: ctx.artifact("sub/read.txt", "text/plain", "report"))
-    monkeypatch.undo()
-    assert secret.read_bytes() == b"secret"  # never written through the link
-    assert isinstance(wrote, RuleViolation) and isinstance(read, RuleViolation)  # nor read through it
 
 
 def test_write_artifact_renames_in_its_folder_and_a_failed_write_leaves_no_temporary_file(
@@ -656,445 +657,6 @@ def test_write_artifact_renames_in_its_folder_and_a_failed_write_leaves_no_tempo
     assert (out_dir / "sub" / "a.txt").read_bytes() == b"first"
 
 
-_ROOT_ROUTES: dict[str, Callable[[Context], object]] = {
-    "open_out": lambda ctx: _write_by_open_out(ctx, "a.txt"),
-    "write_artifact": lambda ctx: ctx.write_artifact("a.txt", b"x", "text/plain", "report"),
-    "artifact": lambda ctx: ctx.artifact("a.txt", "text/plain", "report"),
-}
-
-
-def _folder(path: Path, mode: int = 0o700) -> Path:
-    path.mkdir(parents=True)
-    path.chmod(mode)
-    return path
-
-
-def _root_refusal(out_dir: Path, route: str = "open_out") -> BaseException | None:
-    return _refusal(lambda: _ROOT_ROUTES[route](_context(out_dir)))
-
-
-def _assert_root_refused(refused: BaseException | None, tmp_path: Path) -> None:
-    assert isinstance(refused, RuleViolation)
-    assert "pass a fresh private outDir" in str(refused)  # the safe next step
-    assert str(tmp_path) not in str(refused)  # never the host path
-
-
-@pytest.mark.parametrize("route", sorted(_ROOT_ROUTES))
-def test_an_out_dir_that_is_a_link_is_refused_and_its_target_is_untouched(route: str, tmp_path: Path) -> None:
-    target = _folder(tmp_path / "parent" / "private")
-    (target / "a.txt").write_bytes(b"kept")
-    out_dir = tmp_path / "parent" / "out"
-    out_dir.symlink_to(target, target_is_directory=True)
-    refused = _root_refusal(out_dir, route)
-    assert _tree(target) == ["a.txt"] and (target / "a.txt").read_bytes() == b"kept"
-    _assert_root_refused(refused, tmp_path)
-
-
-def test_an_out_dir_owned_by_another_user_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from benchhand_provider import _safe_open
-
-    out_dir = _folder(tmp_path / "out")
-
-    def foreign(status: os.stat_result) -> tuple[int, int]:
-        return os.getuid() + 1, status.st_mode
-
-    # raising=False: a runtime without the seam fails the assertions below, not the patch
-    monkeypatch.setattr(_safe_open, "owner_and_mode", foreign, raising=False)
-    refused = _root_refusal(out_dir)
-    monkeypatch.undo()
-    assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
-
-
-@pytest.mark.parametrize("mode", [0o770, 0o703])
-def test_an_out_dir_its_group_or_others_can_write_is_refused(mode: int, tmp_path: Path) -> None:
-    out_dir = _folder(tmp_path / "out", mode)
-    refused = _root_refusal(out_dir)
-    assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX ACLs and their mask are Linux's")
-def test_an_acl_that_grants_another_user_write_is_refused_through_its_mask(tmp_path: Path) -> None:
-    setfacl = shutil.which("setfacl")
-    if setfacl is None:
-        pytest.skip("setfacl is not installed")
-    out_dir = _folder(tmp_path / "out")
-    grant = [setfacl, "-m", f"u:{os.getuid() + 1}:rwx", str(out_dir)]
-    if subprocess.run(grant, capture_output=True, timeout=WAIT, check=False).returncode != 0:
-        pytest.skip("this file system has no POSIX ACLs")
-    refused = _root_refusal(out_dir)
-    assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
-
-
-# Darwin's extended ACLs: the real calls on macOS, and the same check over a stand-in libSystem anywhere -------
-
-_DARWIN_ACL = pytest.mark.skipif(sys.platform != "darwin", reason="Darwin ACL")
-_OWNER, _OTHER_USER = "owner", "another user"
-"""Who an entry names, resolved to (id, ID_TYPE_UID) by the ``posix_ids`` fixture, not at import: native
-Windows has no ``os.getuid`` and must still collect this module (FR-069)."""
-_EVERYONE = (12, 1)  # the everyone group, as mbr_uuid_to_id reports it: (id, ID_TYPE_GID)
-_Who = tuple[int, int] | str | None
-
-
-@pytest.fixture
-def posix_ids() -> dict[str, tuple[int, int]]:
-    """This user's id and another one, for the stand-in libSystem. POSIX only: the check opens by ``dir_fd``."""
-    if sys.platform == "win32":
-        pytest.skip("the Darwin check needs POSIX ids and dir_fd opens")
-    return {_OWNER: (os.getuid(), 0), _OTHER_USER: (os.getuid() + 1, 0)}
-
-
-class _FakeLibSystem:
-    """libSystem's ACL calls over a list of entries, so the Darwin check runs on any platform. An entry is
-    ``(tag, perms, who)``; ``who`` is ``(id, id type)``, a name ``ids`` resolves, or None for a qualifier with
-    no member. ``faults`` names the calls that fail: ``"acl_valid"`` (with ``EINVAL``), and ``"free acl"``
-    or ``"free qualifier"`` for that handle's ``acl_free``. With ``only`` set, only that folder has an ACL."""
-
-    def __init__(
-        self,
-        entries: list[tuple[int, set[int], _Who]],
-        ids: dict[str, tuple[int, int]],
-        *,
-        lookup: int = 0,
-        faults: frozenset[str] = frozenset(),
-    ) -> None:
-        self.entries, self.ids, self.lookup, self.faults = entries, ids, lookup, faults
-        self.only: Path | None = None
-        self.made: list[int] = []
-        self.freed: list[int] = []
-        self.validated: list[int] = []
-        self._at = -1
-
-    def acl_get_fd_np(self, fd: int, kind: int) -> int | None:
-        if self.only is not None and os.fstat(fd).st_ino != self.only.stat().st_ino:
-            ctypes.set_errno(errno.ENOENT)  # this folder has no ACL
-            return None
-        if self.lookup:
-            ctypes.set_errno(self.lookup)
-            return None
-        self.made.append(1000)
-        return 1000
-
-    def acl_valid(self, acl: int) -> int:
-        self.validated.append(acl)
-        if "acl_valid" in self.faults:
-            ctypes.set_errno(errno.EINVAL)
-            return -1
-        return 0
-
-    def acl_get_entry(self, acl: int, which: int, out: Any) -> int:
-        self._at = 0 if which == 0 else self._at + 1
-        if self._at >= len(self.entries):
-            ctypes.set_errno(errno.EINVAL)  # the end of the list, and what an invalid ACL answers too
-            return -1
-        out[0] = 2000 + self._at
-        return 0
-
-    def _entry(self, handle: int) -> tuple[int, set[int], _Who]:
-        return self.entries[handle % 1000]
-
-    def acl_get_tag_type(self, entry: int, out: Any) -> int:
-        out[0] = self._entry(entry)[0]
-        return 0
-
-    def acl_get_permset(self, entry: int, out: Any) -> int:
-        out[0] = entry
-        return 0
-
-    def acl_get_perm_np(self, permset: int, perm: int) -> int:
-        return int(perm in self._entry(permset)[1])
-
-    def acl_get_qualifier(self, entry: int) -> int:
-        self.made.append(entry + 1000)
-        return entry + 1000
-
-    def mbr_uuid_to_id(self, qualifier: int, ident: Any, kind: Any) -> int:
-        who = self._entry(qualifier)[2]
-        if who is None:
-            return errno.ENOENT
-        ident[0], kind[0] = self.ids[who] if isinstance(who, str) else who
-        return 0
-
-    def acl_free(self, handle: int) -> int:
-        self.freed.append(handle)
-        return -1 if ("free acl" if handle == 1000 else "free qualifier") in self.faults else 0
-
-
-_ALLOW, _DENY, _WRITE, _READ, _CHOWN = 1, 2, 1 << 2, 1 << 1, 1 << 13
-_ACL_CASES: dict[str, tuple[list[tuple[int, set[int], _Who]], bool]] = {
-    "everyone may write": ([(_ALLOW, {_WRITE}, _EVERYONE)], True),
-    "another user may change the owner": ([(_ALLOW, {_READ, _CHOWN}, _OTHER_USER)], True),
-    "a member that can't be resolved may write": ([(_ALLOW, {_WRITE}, None)], True),
-    "a later entry grants write": ([(_ALLOW, {_READ}, _EVERYONE), (_ALLOW, {_WRITE}, _EVERYONE)], True),
-    "no entries": ([], False),
-    "only the owner may write": ([(_ALLOW, {_WRITE}, _OWNER)], False),
-    "another user is denied write": ([(_DENY, {_WRITE}, _OTHER_USER)], False),
-    "everyone may only read": ([(_ALLOW, {_READ}, _EVERYONE)], False),
-}
-
-
-def _assert_acl_refused(refused: BaseException | None, tmp_path: Path) -> None:
-    _assert_root_refused(refused, tmp_path)
-    assert "chmod -N" in str(refused)  # the next step that removes an extended ACL
-    assert "failed" not in str(refused) and "Errno" not in str(refused)  # never the OS error text
-
-
-def _darwin_check_with(
-    library: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, BaseException | None]:
-    """One write under a fresh outDir, with the platform taken as Darwin and, unless ``library`` is None, the
-    ACL calls taken from ``library()``."""
-    from benchhand_provider import _safe_open
-
-    out_dir = _folder(tmp_path / "out")
-    monkeypatch.setattr(sys, "platform", "darwin")
-    if library is not None:
-        # raising=False: a runtime without the loader fails the assertions below, not the patch
-        monkeypatch.setattr(_safe_open, "_acl_library", library, raising=False)
-    refused = _root_refusal(out_dir)
-    monkeypatch.undo()
-    return out_dir, refused
-
-
-def _assert_freed_once(library: _FakeLibSystem) -> None:
-    """Every ACL and qualifier the check got had exactly one ``acl_free`` attempt."""
-    assert len(library.made) >= 1 and sorted(library.freed) == sorted(library.made)
-
-
-@pytest.mark.parametrize("case", sorted(_ACL_CASES))
-def test_an_acl_that_lets_anyone_but_the_owner_write_is_refused_on_darwin(
-    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
-) -> None:
-    entries, refuses = _ACL_CASES[case]
-    library = _FakeLibSystem(entries, posix_ids)
-    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    if refuses:
-        assert _tree(out_dir) == []
-        _assert_acl_refused(refused, tmp_path)
-    else:
-        assert refused is None and _tree(out_dir) == ["a.txt"]
-    _assert_freed_once(library)
-
-
-@pytest.mark.parametrize("entries", [[], [(_ALLOW, {_READ}, _EVERYONE)]], ids=["no entries", "a read entry"])
-def test_an_acl_that_acl_valid_rejects_is_refused_even_when_its_walk_would_pass(
-    entries: list[tuple[int, set[int], _Who]],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    posix_ids: dict[str, tuple[int, int]],
-) -> None:
-    """An invalid ACL answers ``EINVAL`` from ``acl_get_entry``, the same as the end of the list: with no
-    entries this is an invalid handle that walks nothing."""
-    library = _FakeLibSystem(entries, posix_ids, faults=frozenset({"acl_valid"}))
-    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    assert _tree(out_dir) == []
-    _assert_acl_refused(refused, tmp_path)
-    assert library.validated == [
-        1000
-    ]  # the first ACL (the parent's) refused, before any walk    _assert_freed_once(library)
-
-
-def test_einval_after_a_valid_acl_ends_the_walk_and_the_write_goes_ahead(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
-) -> None:
-    library = _FakeLibSystem([(_ALLOW, {_READ}, _EVERYONE), (_DENY, {_WRITE}, _OTHER_USER)], posix_ids)
-    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    assert refused is None and _tree(out_dir) == ["a.txt"]
-    assert library.validated == [1000, 1000]  # the parent's ACL and outDir's, each before its walk
-    assert library._at == 2  # both entries walked, then EINVAL ended it
-    _assert_freed_once(library)
-
-
-@pytest.mark.parametrize("handle", ["acl", "qualifier"])
-def test_an_acl_free_that_fails_refuses_after_one_attempt(
-    handle: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
-) -> None:
-    """The ACL passes the walk (only its owner may write), so only the failed free refuses."""
-    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _OWNER)], posix_ids, faults=frozenset({f"free {handle}"}))
-    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    assert _tree(out_dir) == []
-    _assert_acl_refused(refused, tmp_path)
-    _assert_freed_once(library)
-    assert len(library.freed) == len(set(library.freed))  # no retry
-
-
-def test_a_failed_free_does_not_replace_the_grant_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
-) -> None:
-    fails = frozenset({"free acl", "free qualifier"})
-    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _OTHER_USER)], posix_ids, faults=fails)
-    _, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    _assert_acl_refused(refused, tmp_path)
-    assert "lets someone other than its owner write" in str(refused)
-    _assert_freed_once(library)
-
-
-class _Symbol:
-    """One resolved C function: a stand-in call that takes the ``argtypes`` and ``restype`` the loader sets."""
-
-    def __init__(self, call: Callable[..., Any]) -> None:
-        self.call, self.argtypes, self.restype = call, None, None
-
-    def __call__(self, *args: Any) -> Any:
-        return self.call(*args)
-
-
-class _LoadedLibSystem:
-    """What ``ctypes.CDLL`` gives for libSystem: each of the stand-in's calls, except ``missing``, which
-    doesn't resolve."""
-
-    def __init__(self, library: _FakeLibSystem, missing: str | None) -> None:
-        self._library, self._missing = library, missing
-
-    def __getattr__(self, name: str) -> _Symbol:
-        if name == self._missing or name.startswith("_"):
-            raise AttributeError(name)
-        return _Symbol(getattr(self._library, name))
-
-
-@pytest.mark.parametrize("missing", ["acl_valid", None], ids=["acl_valid unresolved", "every call resolved"])
-def test_an_acl_valid_that_cant_be_resolved_refuses_and_is_never_skipped(
-    missing: str | None,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    posix_ids: dict[str, tuple[int, int]],
-) -> None:
-    """The real loader over a libSystem whose other calls all work and whose ACL would pass the walk."""
-    from benchhand_provider import _safe_open
-
-    library = _FakeLibSystem([], posix_ids)
-    loader = cast(Any, _safe_open._acl_library)
-    loader.cache_clear()
-    monkeypatch.setattr(ctypes, "CDLL", lambda *_, **__: _LoadedLibSystem(library, missing))
-    try:
-        out_dir, refused = _darwin_check_with(None, tmp_path, monkeypatch)
-    finally:
-        loader.cache_clear()
-    if missing is None:
-        assert refused is None and _tree(out_dir) == ["a.txt"] and library.validated == [1000, 1000]
-    else:
-        assert _tree(out_dir) == []
-        _assert_acl_refused(refused, tmp_path)
-
-
-@pytest.mark.parametrize("folder", ["outDir", "its non-sticky parent"])
-def test_an_acl_on_the_out_dir_or_on_its_non_sticky_parent_alone_is_refused(
-    folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
-) -> None:
-    holder = tmp_path / "out" if folder == "outDir" else tmp_path
-    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _EVERYONE)], posix_ids)
-    library.only = holder
-    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    assert _tree(out_dir) == []
-    _assert_acl_refused(refused, tmp_path)
-
-
-@pytest.mark.parametrize("lookup", [errno.ENOENT, errno.EACCES, errno.ENOMEM])
-def test_an_acl_lookup_that_fails_refuses_except_where_there_is_no_acl(
-    lookup: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
-) -> None:
-    library = _FakeLibSystem([], posix_ids, lookup=lookup)
-    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
-    if lookup == errno.ENOENT:  # no extended ACL
-        assert refused is None
-    else:
-        _assert_acl_refused(refused, tmp_path)
-
-
-@pytest.mark.parametrize("failure", [OSError("no libSystem"), AttributeError("no acl_get_fd_np")])
-def test_an_acl_library_that_cant_load_refuses_and_leaves_a_retry_working(
-    failure: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def unloadable() -> Any:
-        raise failure
-
-    out_dir, refused = _darwin_check_with(unloadable, tmp_path, monkeypatch)
-    assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
-    assert _root_refusal(out_dir) is None  # with the library back, the same outDir works
-
-
-@contextlib.contextmanager
-def _granting(folder: Path, who: str) -> Iterator[None]:
-    """``folder`` with an extended ACL entry that lets ``who`` write, removed again on exit."""
-    grant = ["chmod", "+a", f"{who} allow write", str(folder)]
-    subprocess.run(grant, check=True, capture_output=True, timeout=WAIT)
-    try:
-        yield
-    finally:
-        subprocess.run(["chmod", "-N", str(folder)], check=False, capture_output=True, timeout=WAIT)
-
-
-@_DARWIN_ACL
-def test_darwin_an_out_dir_whose_acl_lets_everyone_write_is_refused(tmp_path: Path) -> None:
-    out_dir = _folder(tmp_path / "out")
-    with _granting(out_dir, "everyone"):
-        refused = _root_refusal(out_dir)
-        assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
-
-
-@_DARWIN_ACL
-def test_darwin_an_out_dir_in_a_non_sticky_parent_whose_acl_lets_everyone_write_is_refused(
-    tmp_path: Path,
-) -> None:
-    parent = _folder(tmp_path / "parent")
-    out_dir = _folder(parent / "out")
-    with _granting(parent, "everyone"):
-        refused = _root_refusal(out_dir)
-        assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
-
-
-@_DARWIN_ACL
-def test_darwin_an_acl_that_lets_only_the_owner_write_passes(tmp_path: Path) -> None:
-    import pwd
-
-    out_dir = _folder(tmp_path / "out")
-    with _granting(out_dir, f"user:{pwd.getpwuid(os.getuid()).pw_name}"):
-        assert _root_refusal(out_dir) is None
-    assert _tree(out_dir) == ["a.txt"]
-
-
-@_DARWIN_ACL
-def test_darwin_a_stock_mkdtemp_out_dir_passes() -> None:
-    out_dir = Path(tempfile.mkdtemp())
-    try:
-        _write_by_open_out(_context(out_dir), "a.txt", b"new")
-        assert (out_dir / "a.txt").read_bytes() == b"new"
-    finally:
-        shutil.rmtree(out_dir)
-
-
-def test_an_out_dir_whose_parent_others_can_write_and_is_not_sticky_is_refused(tmp_path: Path) -> None:
-    shared = _folder(tmp_path / "shared", 0o770)
-    refused = _root_refusal(_folder(shared / "out"))
-    assert _tree(shared) == ["out"]
-    _assert_root_refused(refused, tmp_path)
-
-
-def test_a_private_out_dir_in_a_sticky_world_writable_parent_works_as_under_tmp(tmp_path: Path) -> None:
-    out_dir = _folder(_folder(tmp_path / "tmp", 0o1777) / "out")
-    _write_by_open_out(_context(out_dir), "a.txt", b"new")
-    assert (out_dir / "a.txt").read_bytes() == b"new"
-
-
-def test_an_out_dir_reached_through_a_system_link_above_it_still_works(tmp_path: Path) -> None:
-    private = _folder(tmp_path / "private")  # macOS: /tmp -> /private/tmp, /var -> /private/var
-    _folder(private / "tmp", 0o1777)
-    _folder(private / "var" / "folders")
-    for name in ("tmp", "var"):
-        (tmp_path / name).symlink_to(private / name, target_is_directory=True)
-    for out_dir in (tmp_path / "tmp" / "out", tmp_path / "var" / "folders" / "out"):
-        ctx = _context(_folder(out_dir))
-        _write_by_open_out(ctx, "a.txt", b"new")
-        ctx.write_artifact("b.txt", b"art", "text/plain", "report")
-        assert ctx.artifact("a.txt", "text/plain", "report").bytes == 3
-        assert _tree(out_dir) == ["a.txt", "b.txt"] and (out_dir / "b.txt").read_bytes() == b"art"
-
-
 @pytest.mark.parametrize("name", ["../escape.txt", "a//b.txt", "a/", "", "./a.txt", "/abs.txt"])
 def test_a_name_that_isnt_plain_is_refused_before_any_open(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1114,42 +676,6 @@ def test_a_name_that_isnt_plain_is_refused_before_any_open(
     assert opened == [] and _tree(tmp_path) == ["out"]
     assert not any(str(tmp_path) in str(refused) for refused in refusals)  # the relative name only
     assert all(isinstance(refused, RuleViolation) for refused in refusals)
-
-
-def test_the_opener_refuses_native_windows_and_names_the_container(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ctx = _context(tmp_path)
-    monkeypatch.setattr(sys, "platform", "win32")
-    refused = _refusal(lambda: ctx.write_artifact("a.txt", b"x", "text/plain", "report"))
-    monkeypatch.undo()
-    assert _tree(tmp_path) == []
-    assert isinstance(refused, RuleViolation) and "benchhand mcp --container" in str(refused)
-
-
-def test_the_opener_imports_without_the_posix_flags_and_refuses_native_windows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import importlib
-    import types
-
-    import benchhand_provider
-
-    stub = types.ModuleType("os")  # native Windows' os: no O_DIRECTORY, no O_NOFOLLOW
-    stub.__dict__.update({k: v for k, v in vars(os).items() if k not in ("O_DIRECTORY", "O_NOFOLLOW")})
-    monkeypatch.setitem(sys.modules, "os", stub)
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.delitem(sys.modules, "benchhand_provider._safe_open")
-    monkeypatch.setattr(benchhand_provider, "_safe_open", None, raising=False)  # restored on undo
-    try:
-        fresh = importlib.import_module("benchhand_provider._safe_open")
-        refusals = [_refusal(lambda: fresh.opened_dir(tmp_path).__enter__())]
-        refusals.append(_refusal(lambda: fresh.parent_of(3, "a.txt", create=True).__enter__()))
-        assert fresh.os is stub
-    finally:
-        monkeypatch.undo()
-    assert _tree(tmp_path) == []
-    assert all(isinstance(r, RuleViolation) and "benchhand mcp --container" in str(r) for r in refusals)
 
 
 def test_a_write_outside_out_dir_is_refused(tmp_path: Path) -> None:
@@ -1186,6 +712,19 @@ def test_a_write_outside_out_dir_is_refused(tmp_path: Path) -> None:
     assert not (tmp_path / "escape.txt").exists()
     wire.send(_call(3, out_dir, "store/get"))
     assert _code(wire.until_reply(3)[-1]) == "internal-error"
+
+
+def test_an_artifact_is_hashed_in_chunks_and_a_file_over_the_byte_cap_is_refused(tmp_path: Path) -> None:
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    data = bytes(range(256)) * 10240  # 2.5 MiB: more than one read chunk
+    (out_dir / "a.bin").write_bytes(data)
+    described = _context(out_dir).artifact("a.bin", "application/octet-stream", "report")
+    assert (described.bytes, described.sha256) == (2621440, hashlib.sha256(data).hexdigest())
+    with (out_dir / "big.bin").open("wb") as big:
+        big.truncate((1 << 30) + 1)  # one byte over the 1 GiB cap, as a sparse file
+    refused = _refusal(lambda: _context(out_dir).artifact("big.bin", "application/octet-stream", "report"))
+    assert isinstance(refused, ValueError) and "larger than 1073741824 bytes" in str(refused)
 
 
 def test_request_cancelled_follows_the_hooks_that_stopped_and_shutdown_waits_for_them(tmp_path: Path) -> None:
@@ -1258,6 +797,33 @@ def test_invalid_params_are_answered_with_their_schema_path(tmp_path: Path) -> N
     reply = wire.until_reply(2)[-1]
     assert _code(reply) == "invalid-params"
     assert reply["error"]["data"]["detail"]["schemaPath"].startswith(contract.PROTOCOL_SCHEMA_ID)
+
+
+class _Trickle:
+    """A binary stream whose read gives at most three bytes, as a raw pipe may."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = io.BytesIO(data)
+
+    def read(self, size: int) -> bytes:
+        return self._data.read(min(size, 3))
+
+    def readline(self, size: int = -1) -> bytes:
+        return self._data.readline(size)
+
+
+def test_a_frame_body_split_across_reads_is_read_whole() -> None:
+    body = b'{"jsonrpc":"2.0","method":"initialized"}'
+    stream = cast(IO[bytes], _Trickle(framing.encode_frame(body) + framing.encode_frame(body)))
+    assert framing.read_frame(stream, lambda: 1024) == body
+    assert framing.read_frame(stream, lambda: 1024) == body
+    assert framing.read_frame(stream, lambda: 1024) is None
+
+
+def test_a_stream_that_ends_inside_a_split_body_is_a_framing_error() -> None:
+    stream = cast(IO[bytes], _Trickle(framing.encode_frame(b'{"jsonrpc":"2.0"}')[:-4]))
+    with pytest.raises(framing.FramingError, match="inside a body"):
+        framing.read_frame(stream, lambda: 1024)
 
 
 # Process rules ------------------------------------------------------------------------------------------
@@ -1381,6 +947,31 @@ def test_end_of_input_exits_although_the_writer_is_blocked_on_a_host_that_stoppe
         process.popen.kill()
 
 
+@pytest.mark.parametrize(
+    ("raw", "ends_input"),
+    [
+        (b"Content-Length: nope\r\n\r\n", False),
+        (b"Content-Length: 5\n\n", False),
+        (b"X-Other: 1\r\n\r\n", False),
+        (b"Content-Length: 50\r\n\r\n{}", True),
+    ],
+    ids=["length not a number", "header without CRLF", "no Content-Length", "input ends inside a body"],
+)
+def test_a_malformed_frame_ends_the_provider_within_its_deadline(raw: bytes, ends_input: bool) -> None:
+    process = Process("probe")
+    try:
+        process.send(_initialize())
+        assert process.reply()["id"] == 1
+        process.stdin.write(raw)
+        process.stdin.flush()
+        if ends_input:
+            process.stdin.close()
+        assert process.popen.wait(timeout=WAIT) == 1
+    finally:
+        process.popen.kill()
+        process.finish()
+
+
 def test_a_failed_initialize_never_lets_a_hook_run(tmp_path: Path) -> None:
     process = Process("huge-init")
     try:
@@ -1398,7 +989,10 @@ def test_a_cli_run_handler_receives_the_command_and_its_args(tmp_path: Path) -> 
         process.send(_initialize(), INITIALIZED, _cli(2, tmp_path, "probe", ["--verbose", "two words"]))
         assert process.reply()["id"] == 1
         reply = process.reply()
-        assert reply["id"] == 2 and reply["result"]["coverage"]["reason"] == "probe --verbose two words"
+        said = json.loads(reply["result"]["coverage"]["reason"])
+        assert reply["id"] == 2
+        assert said["command"] == "probe"
+        assert said["args"] == ["--verbose", "two words"]
         process.send(_cli(3, tmp_path, "missing", []))
         assert _code(process.reply()) == "invalid-params"
     finally:

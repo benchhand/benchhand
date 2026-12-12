@@ -104,10 +104,21 @@ def read_frame(stream: IO[bytes], limit: Callable[[], int]) -> bytes | None:
     max_body = limit()
     if length > max_body:
         raise FramingError(f"a body of {length} bytes exceeds the limit of {max_body}")
-    body = stream.read(length)
-    if len(body) < length:
-        raise FramingError("stream ended inside a body")
-    return body
+    return _read_exactly(stream, length)
+
+
+def _read_exactly(stream: IO[bytes], length: int) -> bytes:
+    """``length`` bytes. A raw pipe may hand back fewer than asked, so a short read is not the end: only an
+    empty read is."""
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining:
+        chunk = stream.read(remaining)
+        if not chunk:
+            raise FramingError("stream ended inside a body")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
 
 
 def encode_frame(body: bytes) -> bytes:

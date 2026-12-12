@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import IO, Any, NoReturn
 
 from benchhand_contracts.models.provider.protocol_schema import (
+    ErrorResponse,
     HookDecl,
     HookParamsBase,
     HookResultBase,
@@ -43,6 +44,8 @@ from benchhand_contracts.models.provider.protocol_schema import (
     InitializeResult,
     Limits,
     Needs,
+    Notification,
+    SuccessResponse,
 )
 
 from . import contract, framing
@@ -322,10 +325,10 @@ class Provider:
             route(message["id"], message.get("params"))
         elif method in self._hooks:
             self._start_call(message["id"], method, message.get("params"))
-        elif method in contract.METHODS:
+        elif method in contract.METHODS and method not in contract.HOOK_METHODS:
             raise ProtocolError("invalid-request", f"{method} is not a request")
         else:
-            raise ProtocolError("method-not-found", f"no hook {method}")
+            raise ProtocolError("method-not-found", f"no hook {method}")  # unknown, or a hook not registered
 
     def _gate(self, method: str) -> None:
         """Only ``initialize`` before ``initialize``, and nothing after ``shutdown`` (protocol section 2)."""
@@ -416,7 +419,7 @@ class Provider:
     def _finish_shutdown(self, request_id: int, pending: list[_Call]) -> None:
         for call in pending:
             call.settled.wait()
-        body = self._encode({"jsonrpc": "2.0", "id": request_id, "result": None})
+        body = self._encode(_success(request_id, None))
         with self._lock:
             self._put(_Frame(body))
 
@@ -474,15 +477,23 @@ class Provider:
             call.cancelled.set()
 
     def _answer(self, call: _Call, *, result: Any = None, error: ProtocolError | None = None) -> None:
-        """Queue the one reply to a hook request."""
-        if error is None:
-            message = self._checked_result(call.request_id, contract.result_definition(call.method), result)
-        else:
-            message = {"jsonrpc": "2.0", "id": call.request_id, "error": error.to_wire()}
-        body = self._encode(message)
+        """Queue the one reply to a hook request. A reply that can't be built or serialised, such as an error
+        whose ``detail`` isn't JSON, is answered with a plain ``internal-error`` for the same id: the request
+        must not stay pending."""
+        try:
+            body = self._encode(self._reply(call, result, error))
+        except Exception:
+            log.error("%s: its reply can't be serialised:\n%s", call.method, traceback.format_exc())
+            failed = ProtocolError("internal-error", f"{call.method} failed: its reply can't be serialised")
+            body = self._encode(_failure(call.request_id, failed))
         with self._lock:
             call.state = REPLYING
             self._put(_Frame(body, call))
+
+    def _reply(self, call: _Call, result: Any, error: ProtocolError | None) -> dict[str, Any]:
+        if error is None:
+            return self._checked_result(call.request_id, contract.result_definition(call.method), result)
+        return _failure(call.request_id, error)
 
     def _settle(self, call: _Call) -> None:
         """Called by the writer once a reply frame is written."""
@@ -497,8 +508,9 @@ class Provider:
         """Send a notification about a hook in flight, or raise :class:`RuleViolation` (FR-056): only after
         ``initialized``, and only while the request is in flight."""
         found = contract.check("ProgressParams" if method == "$/progress" else "LogParams", params)
-        message = {"jsonrpc": "2.0", "method": method, "params": params}
-        problem = str(found[0]) if found else framing.transport_problem(message)
+        message = contract.envelope(Notification, {"jsonrpc": "2.0", "method": method, "params": params})
+        whole = contract.check("", message)
+        problem = str(found[0]) if found else str(whole[0]) if whole else framing.transport_problem(message)
         body = framing.dumps(message)
         if problem is None and len(body) > self._limit:
             problem = f"it exceeds {self._limit} bytes"
@@ -519,8 +531,8 @@ class Provider:
         if problem is not None:
             log.error("refusing to send an invalid %s: %s", definition, problem)
             error = ProtocolError("internal-error", f"the provider produced an invalid {definition}")
-            return {"jsonrpc": "2.0", "id": request_id, "error": error.to_wire()}
-        return {"jsonrpc": "2.0", "id": request_id, "result": result}
+            return _failure(request_id, error)
+        return _success(request_id, result)
 
     def _send_error(self, request_id: int | None, error: ProtocolError) -> None:
         """An error that answers no hook. Its id is null when that id is in flight: the hook's reply is the
@@ -528,7 +540,7 @@ class Provider:
         with self._lock:
             if request_id in self._calls:
                 request_id = None
-            body = self._encode({"jsonrpc": "2.0", "id": request_id, "error": error.to_wire()})
+            body = self._encode(_failure(request_id, error))
             self._put(_Frame(body))
 
     def _encode(self, message: dict[str, Any]) -> bytes:
@@ -546,12 +558,11 @@ class Provider:
             unsendable = ProtocolError(
                 "internal-error", "the provider produced a reply that can't go on the wire"
             )
-            message = {"jsonrpc": "2.0", "id": _request_id(message), "error": unsendable.to_wire()}
+            message = _failure(_request_id(message), unsendable)
         body = framing.dumps(message)
         if len(body) > self._limit:
             too_large = ProtocolError("message-too-large", f"the reply exceeds {self._limit} bytes")
-            body = framing.dumps({"jsonrpc": "2.0", "id": message.get("id"), "error": too_large.to_wire()})
-            return body, False
+            return framing.dumps(_failure(message.get("id"), too_large)), False
         return body, problem is None
 
     def _put(self, frame: _Frame) -> None:
@@ -599,6 +610,16 @@ def claim_stdout() -> IO[bytes]:
             sys.stdout = sys.stderr
             _CLAIMED.append(os.fdopen(frames, "wb", buffering=0))
         return _CLAIMED[0]
+
+
+def _success(request_id: int, result: Any) -> dict[str, Any]:
+    """A success response through the generated model; a ``None`` result stays an explicit ``null``."""
+    return contract.envelope(SuccessResponse, {"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def _failure(request_id: int | None, error: ProtocolError) -> dict[str, Any]:
+    """An error response through the generated model; an id of ``None`` stays an explicit ``null``."""
+    return contract.envelope(ErrorResponse, {"jsonrpc": "2.0", "id": request_id, "error": error.to_wire()})
 
 
 def _is_response(message: dict[str, Any]) -> bool:

@@ -4,7 +4,7 @@
 
 """A provider process for the runtime's process-level tests: ``python runtime_provider.py <mode>``.
 
-- ``probe``: a ``cli/run`` entry ``probe`` that reports its command and args in ``coverage.reason``;
+- ``probe``: a ``cli/run`` entry ``probe`` that reports its command and args in ``coverage.reason``, as JSON;
 - ``stray``: claims standard output first, then writes to it at import time and from the hook;
 - ``floods``: the hook queues far more ``$/log`` frames than a pipe holds, then says so on stderr;
 - ``blocks``: the hook says ``entered`` on stderr, then blocks for good, ignoring cancels;
@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 
@@ -52,7 +53,7 @@ def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
     if MODE == "blocks":
         print("entered", file=sys.stderr, flush=True)
         threading.Event().wait()
-    said = " ".join([params.input.command, *params.input.args])
+    said = json.dumps({"command": params.input.command, "args": params.input.args})
     return HookResultBase(coverage=Coverage.model_validate({"status": "pass", "reason": said}), artifacts=[])
 
 

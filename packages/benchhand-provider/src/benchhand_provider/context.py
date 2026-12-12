@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,9 +17,13 @@ from typing import Any, BinaryIO
 
 from benchhand_contracts.models.provider.protocol_schema import Artifact, LogParams, ProgressParams
 
-from . import _safe_open
 from .contract import to_wire
 from .errors import RequestCancelled, RuleViolation
+
+MAX_ARTIFACT_BYTES = 1024**3
+"""The largest file :meth:`Context.artifact` describes: a fixed read cap (ADR-0026), not a setting, so a
+runaway file can't hang the provider's read. A file that grows while it is read is stopped at the same cap."""
+_CHUNK_BYTES = 1024 * 1024
 
 Notify = Callable[[str, dict[str, Any]], None]
 """Sends one notification about the request, or raises :class:`RuleViolation` (the runtime's check)."""
@@ -92,75 +97,97 @@ class Context:
         """``outDir/<name>``, the name of an artifact. It only returns the name: it never writes and doesn't
         look at the file system. Raises :class:`RuleViolation` for a name that isn't a plain relative path.
 
-        Writes go through the runtime's opener, which never follows a link (FR-056): :meth:`write_artifact`
-        where the bytes are at hand, :meth:`open_out` where the hook writes the file itself, and
-        :meth:`artifact` to describe a file written that way. These are the mediated routes. A hook that
-        opens the returned name by path itself is outside the runtime's mediated-write guarantee: nothing
-        checks a link at it, on the way to it, or at ``outDir``."""
-        return self.out_dir.joinpath(*_safe_open.parts_of(name))
+        Writes go through :meth:`write_artifact` where the bytes are at hand, :meth:`open_out` where the hook
+        writes the file itself, and :meth:`artifact` describes a file written that way. Each refuses a name
+        that resolves outside ``outDir``. A hook that opens the returned name by path itself is outside that
+        check."""
+        return self.out_dir.joinpath(*_plain_parts(name))
 
     def open_out(self, name: str) -> BinaryIO:
         """Open ``outDir/<name>`` for writing, emptied, making any missing folder on the way.
 
-        No part of the name may be a link, and the leaf must be a regular file with one name or missing: the
-        opener opens each part relative to the one before without following a link, so a link swapped in
-        after a check fails the open (FR-056). Raises :class:`RuleViolation` for a refused name or a link."""
-        self.out_path(name)  # the name is refused before any open
-        with _safe_open.opened_dir(self.out_dir) as root:
-            fd = _safe_open.open_under(root, name, os.O_WRONLY | os.O_CREAT)
-        try:
-            os.ftruncate(fd, 0)
-        except BaseException:
-            os.close(fd)
-            raise
-        return os.fdopen(fd, "wb")
+        Raises :class:`RuleViolation` for a refused name, or one that resolves outside ``outDir``."""
+        path = self._contained(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open("wb")
 
     def write_artifact(self, name: str, data: bytes, media_type: str, role: str) -> Artifact:
         """Write ``outDir/<name>`` and describe it (protocol section 6).
 
-        The bytes go to a new temporary file in the leaf's folder, renamed onto the name through the same
-        folder descriptor, so concurrent writers of one name never mix their bytes. A link at the name or
-        on the way to it is refused with :class:`RuleViolation`, never written through. Refused unless the
-        host offered ``artifacts``."""
+        The bytes go to a new temporary file in the leaf's folder, renamed onto the name, so concurrent
+        writers of one name never mix their bytes. A name that resolves outside ``outDir`` is refused with
+        :class:`RuleViolation`. Refused unless the host offered ``artifacts``."""
         self._need_artifacts()
-        path = self.out_path(name)
-        temporary = f".{path.name}.{self.request_id}.{threading.get_ident()}.tmp"
-        with _safe_open.opened_dir(self.out_dir) as root:
-            _safe_open.replace_under(root, name, data, temporary)
-        return self._describe(path, data, media_type, role)
+        path = self._contained(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.{self.request_id}.{threading.get_ident()}.tmp")
+        try:
+            temporary.write_bytes(data)
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        return self._describe(path, len(data), hashlib.sha256(data).hexdigest(), media_type, role)
 
     def artifact(self, path: Path | str, media_type: str, role: str) -> Artifact:
         """Describe a file the hook wrote under ``outDir``, with its size and sha256 (protocol section 6).
 
-        The file is read through the opener, so a link at it or on the way to it is refused with
-        :class:`RuleViolation` and never followed. Refused for a path outside ``outDir``, and when the host
-        didn't offer ``artifacts``. ``ValueError`` for a file that isn't a regular file."""
+        Refused for a path outside ``outDir`` (:class:`RuleViolation`), and when the host didn't offer
+        ``artifacts``. ``ValueError`` for a file that isn't a regular file, or is over
+        :data:`MAX_ARTIFACT_BYTES`."""
         self._need_artifacts()
         file = Path(path)
         if file.is_absolute():
             if not file.is_relative_to(self.out_dir):
                 raise RuleViolation("an artifact path is not under outDir")
             file = file.relative_to(self.out_dir)
-        name = file.as_posix()
+        found = self._contained(file.as_posix())
+        size, digest = _size_and_sha256(found)
+        return self._describe(found, size, digest, media_type, role)
+
+    def _contained(self, name: str) -> Path:
+        """``outDir/<name>``, refused when it resolves outside ``outDir``, as through a link."""
         path = self.out_path(name)
-        with _safe_open.opened_dir(self.out_dir) as root:
-            fd = _safe_open.open_under(root, name, os.O_RDONLY)
-        with os.fdopen(fd, "rb") as handle:
-            data = handle.read()
-        return self._describe(path, data, media_type, role)
+        if not path.resolve().is_relative_to(self.out_dir.resolve()):
+            raise RuleViolation(f"{name!r} resolves outside outDir")
+        return path
 
     def _need_artifacts(self) -> None:
         if not self.artifacts:
             raise RuleViolation("the host didn't offer the artifacts feature")
 
     @staticmethod
-    def _describe(path: Path, data: bytes, media_type: str, role: str) -> Artifact:
+    def _describe(path: Path, size: int, sha256: str, media_type: str, role: str) -> Artifact:
         return Artifact.model_validate(
-            {
-                "path": str(path),
-                "mediaType": media_type,
-                "role": role,
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
+            {"path": str(path), "mediaType": media_type, "role": role, "bytes": size, "sha256": sha256}
         )
+
+
+def _plain_parts(name: str) -> tuple[str, ...]:
+    """The parts of a plain relative name, split on ``/``.
+
+    Raises :class:`RuleViolation` for an absolute name, a ``..`` or ``.`` part, and an empty part. The
+    message names the relative name only, never a host path."""
+    if name.startswith(("/", "\\")) or Path(name).is_absolute():
+        raise RuleViolation("an absolute artifact name is refused: name a path relative to outDir")
+    parts = tuple(name.split("/"))
+    if any(part in ("", ".", "..") or "\\" in part or "\0" in part for part in parts):
+        raise RuleViolation(f"{name!r} is not a plain relative name under outDir")
+    return parts
+
+
+def _size_and_sha256(path: Path) -> tuple[int, str]:
+    """The size and sha256 of a regular file, read in chunks and refused past :data:`MAX_ARTIFACT_BYTES`."""
+    status = path.stat()
+    if not stat.S_ISREG(status.st_mode):
+        raise ValueError(f"artifact {path.name!r} is not a regular file")
+    if status.st_size > MAX_ARTIFACT_BYTES:
+        raise ValueError(f"artifact {path.name!r} is larger than {MAX_ARTIFACT_BYTES} bytes")
+    digest, size = hashlib.sha256(), 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(_CHUNK_BYTES):
+            size += len(chunk)
+            if size > MAX_ARTIFACT_BYTES:
+                raise ValueError(f"artifact {path.name!r} is larger than {MAX_ARTIFACT_BYTES} bytes")
+            digest.update(chunk)
+    return size, digest.hexdigest()

@@ -81,6 +81,13 @@ def to_wire(model: ContractModel) -> Any:
     return model.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
+def envelope(model: type[ContractModel], fields: dict[str, Any]) -> dict[str, Any]:
+    """An outgoing message built through its generated envelope model (``Notification``, ``SuccessResponse``
+    or ``ErrorResponse``), as its JSON value. Unlike :func:`to_wire`, a field set to ``None`` stays in: the
+    ``result`` of ``shutdown`` and the ``id`` of an error that answers no request are explicit nulls."""
+    return model.model_validate(fields).model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+
 @cache
 def protocol_version() -> int:
     """The protocol major version the packaged contract describes (``x-protocol-version``)."""
