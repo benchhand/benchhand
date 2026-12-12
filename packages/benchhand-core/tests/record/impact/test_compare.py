@@ -100,7 +100,7 @@ import yaml
 from benchhand_contracts.models.record.change_impact_schema import (
     BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
 )
-from benchhand_contracts.models.record.common_schema import Obligation
+from benchhand_contracts.models.record.common_schema import Obligation, Stage
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.obligations import required_checks
@@ -1091,6 +1091,8 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
             bought_geometry={"step": {"origin": "supplier", "artifact": STEP_ARTIFACT, "sha256": digest}}
         ),
     )
+    frozen = {"version": "v1", "manifest_sha256": "0" * 64, "decision": "DR-010"}
+    document(lamp_arm, "product.yaml", lambda data: data["flow"].update(frozen=frozen))
     side = read_current(lamp_arm)
     subject = {"assembly_operation": "press_head_pin"}
     write_ledger(
@@ -1112,7 +1114,8 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
     assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
     assert "assembly.order@op:press_head_pin" not in result.stale_obligations
     reopened = reopen(result, before, after, TEST_FLOW)
-    assert reopened.recheck_stages != ()
+    assert reopened.recheck_stages == (Stage.layout,)
+    assert reopened.affected_parts == tuple(f"LMP-{number:04d}" for number in range(1, 12))
 
 
 def test_an_in_process_comparison_has_no_carry_forward_candidate(lamp_arm: Path) -> None:
