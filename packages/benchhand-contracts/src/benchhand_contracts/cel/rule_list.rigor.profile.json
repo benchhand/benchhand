@@ -3,7 +3,7 @@
   "name": "rule_list.rigor",
   "descriptor_set": {
     "file": "rule_list.rigor.binpb",
-    "sha256": "e32fb184a3729a274ebce4154fec7ce9822ac58158fea7502cf6dd04c0152968"
+    "sha256": "e92aec46ebe269f4dcc6b23394a2f45934d8390ca4fcaddb8f34ba9c12b78b9a"
   },
   "variables": [
     {

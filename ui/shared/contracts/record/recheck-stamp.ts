@@ -33,7 +33,7 @@ export interface BenchhandRecheckStampRecheckJsonProvisional {
   /**
    * The transition the gate decision states, copied from it
    */
-  transition?: {
+  transition: {
     /**
      * A flow stage, in flow order
      */

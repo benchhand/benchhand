@@ -228,7 +228,8 @@ def plant_stamp(scratch_root: Path, root: Path) -> None:
         {
             "stage": stage,
             "gate": "fuzz",
-            "decision": "DR-001",
+            "decision": "DR-099",
+            "transition": {"from": "ground", "to": "intent"},
             "version": "v1",
             "manifest_sha256": "0" * 64,
             "manifest": manifest,
