@@ -110,7 +110,9 @@ SERVICE_CHILD = textwrap.dedent("""
 
 def running(pid: int) -> bool:
     """Whether `pid` runs: a zombie waiting to be reaped has ended."""
-    ps = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    ps = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False, timeout=10
+    )
     state = ps.stdout.strip()
     return bool(state) and not state.startswith("Z")
 

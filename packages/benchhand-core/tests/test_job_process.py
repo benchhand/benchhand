@@ -387,3 +387,19 @@ def test_a_reader_that_fails_closes_the_pipe_so_the_writer_is_not_blocked(
         for _ in range(64):
             os.write(write_fd, b"x" * 65536)
     os.close(write_fd)
+
+
+def test_a_supervisor_that_never_reports_fails_the_start_within_the_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-075: the start waits for the supervisor's report at most START_SECONDS, then stops it and raises."""
+    from benchhand_core.jobs import process as process_module
+
+    silent = tmp_path / "silent_supervisor.py"
+    silent.write_text("import time\ntime.sleep(600)\n")
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", silent)
+    monkeypatch.setattr(process_module, "START_SECONDS", 0.5)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="reported nothing"):
+        SupervisedProcess(python("pass"), cwd=tmp_path, env=os.environ, output=None)
+    assert time.monotonic() - started < STARTUP_SECONDS
