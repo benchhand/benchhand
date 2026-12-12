@@ -12,16 +12,20 @@ mode don't reach does."""
 from __future__ import annotations
 
 import copy
+import shutil
 from collections.abc import Iterator, Mapping
 from importlib.resources import files
+from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
+from benchhand_core import flow as flow_package
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.limits import file_bound
 from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
+from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 
@@ -679,13 +683,46 @@ def test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version(
 
 
 def test_every_guide_reference_matches_the_fragment_pattern(shipped: Shipped) -> None:
-    # STUB(bhn-51k4): spec 008 writes the guide files; until then only the name's pattern is checked.
     fragment = f"{FLOW_SCHEMA}#/$defs/FlowGuideFragment"
     references = [ref for entry in shipped.data["stages"].values() for ref in entry["guides"].values()]
     assert references
     for reference in references:
         assert violations(fragment, reference) == [], reference
     assert violations(fragment, "guides/Parts.md") != []
+
+
+def _missing_fragments(flow: Mapping[str, Any], package: GuidePackage) -> list[str]:
+    """Each guide fragment `flow` names that the package's guide reader can't resolve to a file and a heading,
+    as `stage.role: fragment`."""
+    reader = GuideReader(package, lambda _read: None)
+    missing: list[str] = []
+    for stage, entry in flow["stages"].items():
+        for role, fragment in entry["guides"].items():
+            try:
+                reader.fragment(fragment)
+            except FragmentInvalid:
+                missing.append(f"{stage}.{role}: {fragment}")
+    return missing
+
+
+def test_guide_fragments_resolve(shipped: Shipped) -> None:
+    """Spec 008 FR-021: every fragment the shipped flow names is a file and heading of the packaged guides."""
+    assert any(entry["guides"] for entry in shipped.data["stages"].values())
+    assert _missing_fragments(shipped.data, GuidePackage.shipped()) == []
+
+
+def test_a_guide_fragment_without_its_file_or_heading_is_named(shipped: Shipped, tmp_path: Path) -> None:
+    root = tmp_path / "package"
+    shutil.copytree(Path(flow_package.__file__).parent, root / "flow")
+    guides = root / "flow" / "data" / "guides"
+    (guides / "parts.md").unlink()
+    concept = guides / "concept.md"
+    concept.write_text("# Concept\n", encoding="utf-8")
+    missing = _missing_fragments(shipped.data, GuidePackage(root=root))
+    assert "parts.lead: guides/parts.md" in missing
+    assert "parts.cad-part-designer: guides/parts.md#part-unit" in missing
+    assert "concept.cad-concept-designer: guides/concept.md#variant-unit" in missing
+    assert not any(line.startswith("ground.") for line in missing)
 
 
 def test_the_stage_outputs_of_the_loaded_shipped_flow_are_the_shipped_map_and_no_engine_evaluation_runs() -> (

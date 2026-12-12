@@ -139,6 +139,27 @@ for name in ("flow.yaml", "hybrid.yaml"):
 """
 
 
+# Runs in the fresh venv: every guide fragment the packaged flow.yaml and hybrid.yaml name resolves to a packaged
+# guide file and heading (spec 001 B3, bhn-51k4; spec 008 FR-021).
+GUIDE_SCRIPT = """
+from importlib.resources import files
+
+import yaml
+from benchhand_core.guide.fragments import GuidePackage, GuideReader
+
+reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
+data = files("benchhand_core.flow") / "data"
+named = 0
+for name in ("flow.yaml", "hybrid.yaml"):
+    flow = yaml.safe_load((data / name).read_bytes())
+    for stage, entry in flow["stages"].items():
+        for role, fragment in entry["guides"].items():
+            reader.fragment(fragment)
+            named += 1
+assert named > 0
+"""
+
+
 # Runs in the fresh venv: the packaged record/evidence/data/service-scope.yaml loads with no finding and keys every
 # service class but unknown (spec 007, FR-032).
 SCOPE_SCRIPT = """
@@ -204,3 +225,11 @@ def test_the_installed_wheel_loads_the_shipped_service_class_table_without_a_che
     installed_python: Path, tmp_path: Path
 ) -> None:
     _run(tmp_path, installed_python, "-c", SCOPE_SCRIPT, PACKAGES.parent)
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_installed_wheel_resolves_every_guide_fragment_of_the_shipped_flow_without_a_checkout(
+    installed_python: Path, tmp_path: Path
+) -> None:
+    _run(tmp_path, installed_python, "-c", GUIDE_SCRIPT)
