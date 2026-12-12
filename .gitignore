@@ -34,3 +34,6 @@ specs/**/spec-status.md
 # Spec Kit's extension catalogue cache, and Playwright MCP page snapshots
 .specify/extensions/.cache/
 .playwright-mcp/
+
+# hypothesis's unicode and constants caches, which it writes even with `database=None` (`reuse lint` skips what git ignores)
+.hypothesis/
