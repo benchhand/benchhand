@@ -110,6 +110,8 @@ FAMILY_DOMAINS: tuple[tuple[str, frozenset[str]], ...] = (
         _JUDGED | {"geometry", "interface", "material", "condition", "finish", "load", "environment"},
     ),
     ("motion.", _JUDGED | {"geometry", "interface", "material", "finish", "load", "process"}),
+    # Installation order and closure read no geometry, so a change to a cited tool part (FR-053) leaves them fresh.
+    ("assembly.order", _JUDGED | {"interface"}),
     ("assembly.", _JUDGED | {"geometry", "interface"}),
     (
         "function.",
@@ -543,10 +545,7 @@ class _Values:
         if key in self.record.interfaces:
             return sorted(self._interface_ends(self.record.interfaces[key]))
         if key.startswith("op:"):
-            op = next((o for o in self.operations if o.get("id") == key[3:]), {})
-            return sorted(
-                {pn for pn in map(self._end_part, (op.get("part"), op.get("into"))) if pn is not None}
-            )
+            return sorted(self._step_members(key[3:]))
         if key.startswith(JOINT):
             ends = [end for joint in self.joints(key) for end in (joint.get("parent"), joint.get("child"))]
             return sorted({pn for pn in map(self._end_part, ends) if pn is not None})
@@ -554,6 +553,32 @@ class _Values:
             linked = sorted(pn for pn in parts if any(r.get("id") == key for r in self.requirements_for(pn)))
             return linked or sorted(parts)
         return sorted(parts)
+
+    def _step_named(self, ident: str) -> JsonMap | None:
+        return next((o for o in self.operations if o.get("id") == ident), None)
+
+    def _retaining(self, step: JsonMap) -> list[JsonMap]:
+        """The steps a `place` step's `retained_by` names, in the order it names them. An open fact, and an id
+        that names no step, give none (FR-020)."""
+        named = step.get("retained_by")
+        found = (
+            [self._step_named(ident) for ident in named if isinstance(ident, str)]
+            if isinstance(named, list)
+            else []
+        )
+        return [retainer for retainer in found if retainer is not None]
+
+    def _step_members(self, ident: str) -> set[str]:
+        """The parts of step `ident`: its `part` and `into`, those of each step its `retained_by` names (FR-020), and
+        each part its `tool_access` entries cite as `envelope_part` (FR-053)."""
+        step = self._step_named(ident) or {}
+        ends = [end for s in (step, *self._retaining(step)) for end in (s.get("part"), s.get("into"))]
+        members = {pn for pn in map(self._end_part, ends) if pn is not None}
+        for entry in items(step.get("tool_access")):
+            cited = mapping(entry).get("envelope_part")
+            if isinstance(cited, str) and cited in self.record.parts:
+                members.add(cited)
+        return members
 
     def values(self, key: str) -> dict[str, Any]:
         """impact.py:427."""
@@ -605,7 +630,10 @@ class _Values:
                 },
             }
         if key.startswith("op:"):
-            operation = next((o for o in self.operations if o.get("id") == key[3:]), None)
+            operation = self._step_named(key[3:])
+            retaining = None if operation is None else self._retaining(operation)
+            if retaining:
+                operation = {**operation, "retaining": retaining}
             return {"interface": {"operation": operation, "parts": combined["interface"]}}
         if key.startswith(JOINT):
             return {"interface": {"joint": self._joint_inputs(key), "parts": combined["interface"]}}
