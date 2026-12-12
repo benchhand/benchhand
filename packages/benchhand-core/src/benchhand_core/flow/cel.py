@@ -27,11 +27,13 @@ class CelIssue:
     """One issue the checker found in an expression, at a 1-based line and column of the expression's text.
 
     `message` names identifiers and types only and holds no source text (spec 002, FR-049), so the loader can
-    put it in a finding."""
+    put it in a finding. `code` is the checker's finding code when it has one, such as spec 002's
+    `cel.presence.unguarded` (FR-031), which the loader keeps."""
 
     line: int
     column: int
     message: str
+    code: str | None = None
 
 
 @dataclass(frozen=True)

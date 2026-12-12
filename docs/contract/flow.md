@@ -115,6 +115,7 @@ The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"
 ## Stage outputs and stage checks
 
 - A stage may list its `outputs`: the record documents it produces, relative to `design/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
+- A stage may list its `recheck_domains`: the dependency domains of spec 007's fingerprints whose change reopens the stage's checks (spec 013, D1). Spec 013's impact reads them. A changed domain that no stage names reopens every stage up to the current one. The pinned `flow.yaml` and the hybrid profile's revision 1 list none; the domains go in the new profile revision (spec 013, FR-078).
 - `stage_checks` says at which stages a tool of each stage-gate class may run. It has one condition for each of `seal`, `freeze` and `release`, and no other key. Class `none` is never checked. Each condition sees the current stage and the gate state, and holds where the class may run. A flow without `stage_checks` refuses every seal, freeze and release, and so does a condition that can't be evaluated.
 
 ## Hybrid profile
@@ -131,7 +132,7 @@ The flow loader checks what refers across the file. It refuses a stage in no pha
 
 ## Activations
 
-[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.6.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
+[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.7.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
 
 Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.yaml) point at these models. Each scope declares one CEL variable per top-level field of its model and omits no field:
 

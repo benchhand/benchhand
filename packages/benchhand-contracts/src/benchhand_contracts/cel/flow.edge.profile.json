@@ -3,7 +3,7 @@
   "name": "flow.edge",
   "descriptor_set": {
     "file": "flow.edge.binpb",
-    "sha256": "83eec651e14d4c2d7b951edb895f16d270cfdd29c1879c10981bc0158044768a"
+    "sha256": "2c19ca8957a40eb08c14025895e5ee871e3f6481510d399336bdc55862a9e469"
   },
   "variables": [
     {
