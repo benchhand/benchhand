@@ -16,11 +16,8 @@ from __future__ import annotations
 import csv
 import os
 import shutil
-import sys
-from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
@@ -86,24 +83,6 @@ def _sealed_hashes(root: Path) -> dict[str, str]:
             if path.is_file():
                 found[path.relative_to(root).as_posix()] = sha256(path)
     return found
-
-
-@pytest.fixture
-def hw_opens() -> Iterator[list[str]]:
-    """Every path the process opens or lists while the test runs, from the open, os.listdir and os.scandir audit
-    events. A handle (an int) is kept as its text, so a read relative to a held folder shows too."""
-    seen: list[str] = []
-    active = [True]
-
-    def hook(event: str, args: tuple[Any, ...]) -> None:
-        if active[0] and event in ("open", "os.listdir", "os.scandir") and args:
-            seen.append(
-                os.fsdecode(args[0]) if isinstance(args[0], (str, bytes, os.PathLike)) else str(args[0])
-            )
-
-    sys.addaudithook(hook)  # a hook can't be removed; `active` turns it off after the test
-    yield seen
-    active[0] = False
 
 
 def test_legacy_record_on_verifies_the_prototype_history_where_it_lies_and_changes_no_byte(

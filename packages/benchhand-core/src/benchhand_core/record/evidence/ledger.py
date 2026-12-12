@@ -187,7 +187,9 @@ def _fingerprinted(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgem
     fingerprint makes it stale (evidence.py:979-990)."""
     ident, subject, level = entry.get("id"), mapping(entry.get("subject")), entry.get("level")
     recorded = mapping(entry.get("fingerprints"))
-    current = fp.fingerprints(ctx.record, ctx.inventory, subject, ctx.built.current_geometry)
+    obligation = entry.get("obligation")
+    family = obligation.split("@", 1)[0] if isinstance(obligation, str) else None
+    current = fp.fingerprints(ctx.record, ctx.inventory, subject, ctx.built.current_geometry, family)
     required = REQUIRED_DOMAINS[subject_kind(ctx.record, subject)].get(str(level), frozenset())
     missing = sorted((required | set(fp.unrecorded_domains(entry, current))) - set(recorded))
     if missing:
