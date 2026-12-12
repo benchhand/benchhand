@@ -49,12 +49,12 @@ RESULT = "hw/checks/v1/cad/result.json"
 # version 3. The values were computed on origin/main before the seam (c543c4309), so they show no stored digest moved.
 EVIDENCE_SHA256 = "3e963fea0435a915338efcfc2dccac43cbd8f0d46435f824017eec9169c662a8"
 EXPECTED_SHA256 = "8266cfbe60bde1f0ade1df93a299799df533bd44b596a7af5226d5cf1682c42b"
-ASSESSMENT_SHA256 = "6e329704fdcd66fc9394b469dcb41405fa3e0a3b49a5468ca64f0b141b1ec301"
+ASSESSMENT_SHA256 = "479279ea6946d0dcb6b2259c9cdb57253bdb7bb0bec85967c950202b99c67ba7"
 MODEL_SHA256 = "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
 # The shipped guideline sets of the prototype, at release.toml reference_commit.
 SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
-# The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309).
-GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "6c22deb2e1b8624ca22a93487f863cb913186daaa42b2bf937dd8da0e424da39"
+# The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309), with joint texts fixed and the status causes added (bhn-mol-t0l.3).
+GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "73788d840f175d6209a90c227e25064fc1bfe42fa092aa7df88db82c21f0cbe0"
 
 
 @pytest.fixture

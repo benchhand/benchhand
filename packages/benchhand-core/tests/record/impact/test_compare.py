@@ -86,6 +86,7 @@ ports it or the reason it has none. "same name" is a test of this module under t
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import shutil
 import time
@@ -99,7 +100,7 @@ import yaml
 from benchhand_contracts.models.record.change_impact_schema import (
     BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
 )
-from benchhand_contracts.models.record.common_schema import Obligation
+from benchhand_contracts.models.record.common_schema import Obligation, Stage
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.obligations import required_checks
@@ -1024,6 +1025,97 @@ def test_changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forwar
     assert result.stale_evidence["EV-003"] == ("unrecorded",), "absent dependency metadata is never current"
     assert result.carry_forward == (CarryForward("EV-002"),)
     assert "candidate only" in result.carry_forward[0].note
+
+
+def test_a_cited_envelope_parts_geometry_stales_access_evidence_and_not_order_evidence(
+    lamp_arm: Path,
+) -> None:
+    """Spec 006 FR-053: the access projection of a step that cites an envelope part, in the comparison too."""
+
+    def cite(data: dict[str, Any]) -> None:
+        step = next(op for op in data["operations"] if op["id"] == "press_head_pin")
+        step["tool_access"] = [{"tool": "1.5 mm hex key", "approach": [1, 0, 0], "envelope_part": "LMP-0011"}]
+
+    assembly(lamp_arm, cite)
+    side = read_side(lamp_arm)
+    subject = {"assembly_operation": "press_head_pin"}
+    access = side.access_fingerprints()["op:press_head_pin"]
+    order = side.fingerprints()["op:press_head_pin"]
+    assert access["geometry"] != order["geometry"]
+    write_ledger(
+        lamp_arm,
+        ledger_entry(
+            side, "EV-001", "assembly.access@op:press_head_pin", subject, level="geometrically_manufacturable"
+        )
+        | {"fingerprints": dict(access)},
+        ledger_entry(side, "EV-002", "assembly.order@op:press_head_pin", subject, level="process_planned"),
+    )
+    result = impact_of(lamp_arm, geometry=moved_geometry(lamp_arm, "LMP-0011"))
+    assert result.stale_evidence == {"EV-001": ("geometry",)}
+    assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
+    assert "assembly.order@op:press_head_pin" not in result.stale_obligations
+    assert "op:press_head_pin" not in result.changed
+
+
+STEP_ARTIFACT = "parts/LMP-0011/sources/ring.step"
+
+
+def read_current(root: Path) -> Side:
+    """The record at `root` as the current side, which reads each cited file's bytes as they are now."""
+    found = current_side(root, load_record(root))
+    assert isinstance(found, Side), found
+    return found
+
+
+def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stales_access_evidence(
+    lamp_arm: Path,
+) -> None:
+    """Spec 006 FR-053: the bytes of a cited bought part's STEP change and no YAML does. Only the access
+    projection moves, and the verdict, the recheck domains and the stale access evidence all say so."""
+    step = lamp_arm / "design" / STEP_ARTIFACT
+    step.parent.mkdir(parents=True, exist_ok=True)
+    step.write_bytes(b"ISO-10303-21; ring v1")
+    digest = hashlib.sha256(step.read_bytes()).hexdigest()
+
+    def cite(data: dict[str, Any]) -> None:
+        operation = next(op for op in data["operations"] if op["id"] == "press_head_pin")
+        operation["tool_access"] = [
+            {"tool": "1.5 mm hex key", "approach": [1, 0, 0], "envelope_part": "LMP-0011"}
+        ]
+
+    assembly(lamp_arm, cite)
+    part(
+        lamp_arm,
+        "LMP-0011",
+        lambda data: data.update(
+            bought_geometry={"step": {"origin": "supplier", "artifact": STEP_ARTIFACT, "sha256": digest}}
+        ),
+    )
+    frozen = {"version": "v1", "manifest_sha256": "0" * 64, "decision": "DR-010"}
+    document(lamp_arm, "product.yaml", lambda data: data["flow"].update(frozen=frozen))
+    side = read_current(lamp_arm)
+    subject = {"assembly_operation": "press_head_pin"}
+    write_ledger(
+        lamp_arm,
+        ledger_entry(
+            side, "EV-001", "assembly.access@op:press_head_pin", subject, level="geometrically_manufacturable"
+        )
+        | {"fingerprints": dict(side.access_fingerprints()["op:press_head_pin"])},
+        ledger_entry(side, "EV-002", "assembly.order@op:press_head_pin", subject, level="process_planned"),
+    )
+    before = read_current(lamp_arm)
+    step.write_bytes(b"ISO-10303-21; ring v2")
+    after = read_current(lamp_arm)
+    result = compared(lamp_arm, before, after)
+    assert result.status == "impact"
+    assert result.changed == {}
+    assert result.access_changed == {"op:press_head_pin": ("geometry",)}
+    assert result.stale_evidence == {"EV-001": ("geometry",)}
+    assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
+    assert "assembly.order@op:press_head_pin" not in result.stale_obligations
+    reopened = reopen(result, before, after, TEST_FLOW)
+    assert reopened.recheck_stages == (Stage.layout,)
+    assert reopened.affected_parts == tuple(f"LMP-{number:04d}" for number in range(1, 12))
 
 
 def test_an_in_process_comparison_has_no_carry_forward_candidate(lamp_arm: Path) -> None:
