@@ -83,7 +83,7 @@ from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, comp
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.errors import RecordReadError
 from benchhand_core.record.finding import pointer as json_pointer
-from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
+from benchhand_core.record.formats import FormatError, TooLarge, line_column, parse_yaml
 
 FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -272,8 +272,9 @@ def _parse(file: str, schema_id: str, raw: bytes) -> tuple[_Document | None, lis
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         message = "this file isn't UTF-8 text, so nothing else in it is checked"
-        line = raw[: error.start].count(b"\n") + 1
-        return None, [_unreadable(file, RecordReadError(file, message, line=line, column=1), message)]
+        valid_prefix = raw[: error.start].decode("utf-8")
+        line, column = line_column(valid_prefix, len(valid_prefix))
+        return None, [_unreadable(file, RecordReadError(file, message, line=line, column=column), message)]
     try:
         data = parse_yaml(text)
     except TooLarge:

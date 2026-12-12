@@ -670,8 +670,24 @@ def test_a_flow_file_that_isnt_utf8_is_a_read_error_at_its_line(flow_folder: Pat
         "record.unreadable",
         "flow.yaml",
         14,
-        1,
+        3,
     )
+
+
+def test_a_flow_file_with_cr_only_line_ends_reports_the_bad_byte_at_its_own_line_and_column(
+    flow_folder: Path,
+) -> None:
+    load = _load_with(flow_folder, b"a: 1\rb: 2\r# \xff\r")
+    assert load.flow is None
+    [finding] = load.findings()
+    assert (finding.code, finding.path, finding.line, finding.column) == ("record.unreadable", "flow.yaml", 3, 3)
+
+
+def test_a_nul_byte_in_a_flow_file_is_reported_at_its_line_and_column(flow_folder: Path) -> None:
+    load = _load_with(flow_folder, b"a: 1\nb:\x00\n")
+    assert load.flow is None
+    [finding] = load.findings()
+    assert (finding.code, finding.path, finding.line, finding.column) == ("record.unreadable", "flow.yaml", 2, 3)
 
 
 def test_ir085_flow_file(flow_folder: Path) -> None:

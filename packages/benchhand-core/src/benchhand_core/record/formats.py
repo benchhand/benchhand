@@ -162,17 +162,26 @@ class _BoundedLoader(_StrictLoader):
             holder.aliases += aliases
 
 
-def _not_yaml(error: BaseException, line_offset: int = 0) -> FormatError:
-    """A fixed reason with the parser's line and column; the parser's own text quotes the file's line."""
-    mark = error.problem_mark if isinstance(error, yaml.MarkedYAMLError) else None
-    if mark is None:
+def line_column(text: str, offset: int) -> tuple[int, int]:
+    """The 1-based line and column of character `offset` in `text`, counting line breaks as the YAML reader does."""
+    line, start = 1, 0
+    for index, char in enumerate(text[:offset]):
+        if char in "\n\x85\u2028\u2029" or (char == "\r" and text[index + 1 : index + 2] != "\n"):
+            line, start = line + 1, index + 1
+    return line, offset - start + 1
+
+
+def _not_yaml(error: BaseException, text: str, line_offset: int = 0) -> FormatError:
+    """A fixed reason with the parser's line and column; the parser's own text quotes the file's line. A reader
+    error has a character offset in place of a mark."""
+    if isinstance(error, yaml.MarkedYAMLError) and error.problem_mark is not None:
+        line, column = error.problem_mark.line + 1, error.problem_mark.column + 1
+    elif isinstance(error, yaml.reader.ReaderError) and isinstance(error.position, int):
+        line, column = line_column(text, error.position)
+    else:
         return FormatError("is not valid YAML")
-    line = mark.line + 1 + line_offset
-    return FormatError(
-        f"line {line}: is not valid YAML, at column {mark.column + 1}",
-        line=line,
-        column=mark.column + 1,
-    )
+    line += line_offset
+    return FormatError(f"line {line}: is not valid YAML, at column {column}", line=line, column=column)
 
 
 def _bounded_loader(text: str, alias_occurrences: bool = False, line_offset: int = 0) -> _BoundedLoader:
@@ -183,7 +192,7 @@ def _bounded_loader(text: str, alias_occurrences: bool = False, line_offset: int
         # The loader reads the stream as it is built, so a forbidden character fails here already.
         loader = _BoundedLoader(text, alias_occurrences)
     except yaml.YAMLError as error:
-        raise _not_yaml(error, line_offset) from error
+        raise _not_yaml(error, text, line_offset) from error
     loader.line_offset = line_offset
     return loader
 
@@ -199,7 +208,7 @@ def parse_yaml(text: str, *, line_offset: int = 0) -> Any:
     except FormatError:
         raise
     except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:
-        raise _not_yaml(error, line_offset) from error
+        raise _not_yaml(error, text, line_offset) from error
     finally:
         loader.dispose()
 
@@ -222,7 +231,7 @@ def compose_yaml(text: str, *, alias_occurrences: bool = False) -> ComposedYaml:
     except FormatError:
         raise
     except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:
-        raise _not_yaml(error) from error
+        raise _not_yaml(error, text) from error
     finally:
         loader.dispose()
 
