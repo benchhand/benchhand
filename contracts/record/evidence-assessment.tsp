@@ -14,7 +14,7 @@ namespace Records.EvidenceAssessment;
 /** The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived */
 @summary("benchhand evidence assessment of one built version")
 @id("https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json")
-@extension("x-version", "1.0.1")
+@extension("x-version", "1.1.0")
 model EvidenceAssessment {
   version: Common.version;
 
@@ -64,8 +64,18 @@ model obligation_status {
 
   reasons: string[];
 
+  /** The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value */
+  causes?: status_cause[];
+
   /** the approved waiver, when the result is waived */
   waiver?: Common.waiver;
+}
+
+model status_cause {
+  code: Common.finding_code;
+
+  /** What the cause is about, such as the assembly operation id */
+  subject: Common.text;
 }
 
 union facet_result {

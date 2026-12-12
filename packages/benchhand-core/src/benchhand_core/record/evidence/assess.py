@@ -31,7 +31,7 @@ from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
 from benchhand_core.record.evidence.digest import acceptance_digest, acceptance_inventory, expected_digest
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
-from benchhand_core.record.evidence.joints import joint_results
+from benchhand_core.record.evidence.joints import JointFinding, joint_results
 from benchhand_core.record.evidence.ledger import (
     EntryContext,
     EntryJudgement,
@@ -102,6 +102,8 @@ class _State:
     entry_results: dict[str, str] = field(default_factory=dict)
     # evidence ids with a row the record decides (FR-059): never replacement evidence, whatever other rows share it
     decided_ids: set[str] = field(default_factory=set)
+    # the coded findings behind a record-decided joint's reasons, by obligation id
+    causes: dict[str, tuple[JointFinding, ...]] = field(default_factory=dict)
     untargeted: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     critical: list[dict[str, Any]] = field(default_factory=list)
     accepted: list[Packet] = field(default_factory=list)
@@ -122,8 +124,12 @@ def _record_sources(state: _State) -> None:
             blocked = ("unknown", "record", "; ".join(use_case.blocking))
             found.append(ready if use_case.final_ready else blocked)
         elif obligation.family == "assembly.joint":
-            result, reason = joints.get(obligation.id, ("unknown", obligation.basis))
-            found.append((result, "record", reason))
+            joint = joints.get(obligation.id)
+            if joint is None:
+                found.append(("unknown", "record", obligation.basis))
+                continue
+            found.append((joint.result, "record", joint.reason))
+            state.causes[obligation.id] = joint.findings
         elif obligation.family.startswith(fp.RECORD_FAMILIES):
             found.append(("unknown", "record", obligation.basis))
 
@@ -402,6 +408,8 @@ def _statuses(state: _State) -> list[dict[str, Any]]:
             "sources": list(dict.fromkeys(s for _, s, _ in found)),
             "reasons": reasons,
         }
+        if state.causes.get(obligation.id):
+            status["causes"] = [{"code": f.code, "subject": f.subject} for f in state.causes[obligation.id]]
         if result == "waived" and state.waivers.get(obligation.id):
             status["waiver"] = dict(state.waivers[obligation.id])
         statuses.append(status)

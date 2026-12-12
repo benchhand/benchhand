@@ -31,21 +31,18 @@ class EvidenceResult(Enum):
     unknown = "unknown"
 
 
-class ObligationStatus(ContractModel):
+class StatusCause(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    obligation: common_schema.Obligation
-    result: EvidenceResult
-    sources: list[str]
+    code: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)+$")]
     """
-    the packet bundles, ledger entry ids or `record` that decided it
+    A stable finding code, such as process.fdm.overhang
     """
-    reasons: list[str]
-    waiver: common_schema.Waiver1 | common_schema.Waiver2 | None = None
+    subject: Annotated[str, Field(min_length=1)]
     """
-    the approved waiver, when the result is waived
+    What the cause is about, such as the assembly operation id
     """
 
 
@@ -110,6 +107,28 @@ class AcceptanceRefused(ContractModel):
     reason: Annotated[str, Field(min_length=1)]
     """
     why the inventory cannot be formed: a missing, linked, escaping or refused path
+    """
+
+
+class ObligationStatus(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    obligation: common_schema.Obligation
+    result: EvidenceResult
+    sources: list[str]
+    """
+    the packet bundles, ledger entry ids or `record` that decided it
+    """
+    reasons: list[str]
+    causes: list[StatusCause] | None = None
+    """
+    The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value
+    """
+    waiver: common_schema.Waiver1 | common_schema.Waiver2 | None = None
+    """
+    the approved waiver, when the result is waived
     """
 
 

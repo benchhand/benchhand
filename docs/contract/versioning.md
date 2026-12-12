@@ -650,6 +650,8 @@ History: version `0.1.0` was the first version. It holds the inputs of the `benc
 
 The descriptors take the values of [spec 004's data model](../../specs/004-jobs/data-model.md#tool-descriptors). `jobs.start` is phase 4, with the first registered job kind, and sits behind the `jobs-start` feature flag, off by default (spec 014, FR-035). The other three tools are phase 3 and carry no flag (critique C10, lead decision LD2). Spec 004 declares the descriptors, and spec 011 owns their model. Spec 24 registers the tools, and until then each body is a stub. Migration note: none, because the contract is new.
 
+`record/evidence-assessment.schema.json` 1.1.0 adds the optional `causes` to an obligation status (bead `bhn-mol-t0l.3`, spec 005). A cause is a `code`, a `Common.finding_code`, and a `subject`, such as the assembly operation id. The status lists them for a joint the record judges, apart from its `reasons`, whose texts are fixed and quote no record value. The change is additive, so a 1.0.1 assessment still validates.
+
 ## The acceptance digest
 
 The v3 acceptance digest (`evidence_sha256` of `record/evidence-assessment`) covers every source artifact the record names. It also covers the files the prototype's digest covers: the ledgers, `verification.csv`, cited artifacts and bundle manifests, the sealed packet manifests, and every file under `hw/manufacturing/sources/`. The prototype's digest covers only the artifacts that its source readers collect, so a bought part's procurement specification falls outside it. A v3 digest is therefore not byte-compatible with a prototype digest. That is safe: migrate refuses a frozen record whose digest inputs change, and a v3 freeze records a new digest.

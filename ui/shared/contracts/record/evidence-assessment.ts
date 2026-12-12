@@ -215,6 +215,10 @@ export interface ObligationStatus {
    */
   sources: string[];
   reasons: string[];
+  /**
+   * The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value
+   */
+  causes?: StatusCause[];
   waiver?: Waiver;
 }
 /**
@@ -258,6 +262,16 @@ export interface Obligation {
   basis: string;
   requirement?: string;
   criterion?: string;
+}
+export interface StatusCause {
+  /**
+   * A stable finding code, such as process.fdm.overhang
+   */
+  code: string;
+  /**
+   * What the cause is about, such as the assembly operation id
+   */
+  subject: string;
 }
 export interface Facets {
   cad_valid: FacetResult;

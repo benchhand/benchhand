@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
   "title": "benchhand evidence assessment of one built version",
   "description": "The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived",
-  "x-version": "1.0.1",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -169,9 +169,33 @@
             "type": "string"
           }
         },
+        "causes": {
+          "description": "The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/status_cause"
+          }
+        },
         "waiver": {
           "description": "the approved waiver, when the result is waived",
           "$ref": "common.schema.json#/$defs/waiver"
+        }
+      }
+    },
+    "status_cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "subject"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "common.schema.json#/$defs/finding_code"
+        },
+        "subject": {
+          "description": "What the cause is about, such as the assembly operation id",
+          "$ref": "common.schema.json#/$defs/text"
         }
       }
     },

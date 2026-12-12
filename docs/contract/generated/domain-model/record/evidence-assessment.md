@@ -6,7 +6,7 @@ The evidence of one built record version: the status of every obligation the rec
 
 ## Diagrams
 
-7 types in 1 diagrams.
+8 types in 1 diagrams.
 
 ### 1. `evidence-assessment`
 
@@ -17,6 +17,7 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | obligation_status | association via `obligation` | obligation (record/common) | 1 |
+| obligation_status | composition via `causes` | status_cause | 0..* |
 | obligation_status | association via `waiver` | waiver (record/common) | 0..1 |
 | evidence-assessment | composition via `statuses` | obligation_status | 0..* |
 | evidence-assessment | composition via `facets` | facets | 0..* |
@@ -53,7 +54,15 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 | `result` | `evidence_result` | yes |  |
 | `sources` | `string[]` | yes | the packet bundles, ledger entry ids or `record` that decided it |
 | `reasons` | `string[]` | yes |  |
+| `causes` | `status_cause[]` | no | The findings behind the reasons of a joint the record judges, each by its stable code and the subject it is about, apart from the reason text, which quotes no record value |
 | `waiver` | `waiver` | no | the approved waiver, when the result is waived |
+
+### `status_cause`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `finding_code` | yes |  |
+| `subject` | `text` | yes | What the cause is about, such as the assembly operation id |
 
 ### `facets`
 
