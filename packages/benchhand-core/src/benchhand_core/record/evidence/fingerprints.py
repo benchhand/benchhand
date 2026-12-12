@@ -129,12 +129,20 @@ DEFAULT_FRAME = "assembly_zero"
 CONCEPT = "concept"
 ENVELOPE = "envelope"
 JOINT = "joint:"
+# The family whose evidence reads the access projection of a step: the parts its tool access cites as envelope join
+# the step's members (FR-053). Installation order and closure (assembly.order) read none of them.
+ACCESS = "assembly.access"
 
 
 def family_domains(family: str) -> frozenset[str]:
     """impact.py:138: an unlisted family depends on every domain but the opt-in ones."""
     best = max((prefix for prefix, _ in FAMILY_DOMAINS if family.startswith(prefix)), key=len, default=None)
     return dict(FAMILY_DOMAINS)[best] if best is not None else _EVERYTHING
+
+
+def is_access(family: str | None) -> bool:
+    """Whether `family` is assembly.access, the one family that reads a step's access projection (FR-053)."""
+    return family is not None and family.startswith(ACCESS)
 
 
 def subject_key(subject: Mapping[str, Any]) -> str:
@@ -543,10 +551,7 @@ class _Values:
         if key in self.record.interfaces:
             return sorted(self._interface_ends(self.record.interfaces[key]))
         if key.startswith("op:"):
-            op = next((o for o in self.operations if o.get("id") == key[3:]), {})
-            return sorted(
-                {pn for pn in map(self._end_part, (op.get("part"), op.get("into"))) if pn is not None}
-            )
+            return sorted(self._step_members(key[3:]))
         if key.startswith(JOINT):
             ends = [end for joint in self.joints(key) for end in (joint.get("parent"), joint.get("child"))]
             return sorted({pn for pn in map(self._end_part, ends) if pn is not None})
@@ -555,12 +560,48 @@ class _Values:
             return linked or sorted(parts)
         return sorted(parts)
 
-    def values(self, key: str) -> dict[str, Any]:
-        """impact.py:427."""
+    def _step_named(self, ident: str) -> JsonMap | None:
+        return next((o for o in self.operations if o.get("id") == ident), None)
+
+    def _retaining(self, step: JsonMap) -> list[JsonMap]:
+        """The steps a `place` step's `retained_by` names, in the order it names them. An open fact, and an id
+        that names no step, give none (FR-020)."""
+        named = step.get("retained_by")
+        found = (
+            [self._step_named(ident) for ident in named if isinstance(ident, str)]
+            if isinstance(named, list)
+            else []
+        )
+        return [retainer for retainer in found if retainer is not None]
+
+    def _step_members(self, ident: str) -> set[str]:
+        """The parts of step `ident`: its `part` and `into`, and those of each step its `retained_by` names (FR-020).
+        The parts its tool access cites are not among them: `envelope_parts` holds those for access evidence."""
+        step = self._step_named(ident) or {}
+        ends = [end for s in (step, *self._retaining(step)) for end in (s.get("part"), s.get("into"))]
+        return {pn for pn in map(self._end_part, ends) if pn is not None}
+
+    def envelope_parts(self, key: str) -> set[str]:
+        """The project parts the `tool_access` entries of step `key` (`op:<id>`) cite as `envelope_part` (FR-053).
+        Empty for any other subject."""
+        if not key.startswith("op:"):
+            return set()
+        cited = (
+            mapping(e).get("envelope_part")
+            for e in items((self._step_named(key[3:]) or {}).get("tool_access"))
+        )
+        return {pn for pn in cited if isinstance(pn, str) and pn in self.record.parts}
+
+    def values(self, key: str, *, access: bool = False) -> dict[str, Any]:
+        """impact.py:427. With `access`, the values of a step as its access evidence reads them: the parts its tool
+        access cites as envelope join its members, each with its geometry through `_envelope_geometry` (a bought
+        part's STEP with it). No other family reads that projection (FR-053)."""
         if key in self.record.parts:
             return self.part_values(key)
-        members = {pn: self.part_values(pn) for pn in self.members(key)}
+        envelope = self.envelope_parts(key) if access else set()
+        members = {pn: self.part_values(pn) for pn in sorted({*self.members(key), *envelope})}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
+        combined["geometry"].update({pn: self._envelope_geometry(pn) for pn in envelope})
         combined["use_case"] = _without(self.use_case, "status", "decision")
         own = self._subject_view(key, combined)
         # the subject's own criterion and operation cite files directly, not only through its member parts
@@ -605,7 +646,10 @@ class _Values:
                 },
             }
         if key.startswith("op:"):
-            operation = next((o for o in self.operations if o.get("id") == key[3:]), None)
+            operation = self._step_named(key[3:])
+            retaining = self._retaining(operation) if operation is not None else []
+            if operation is not None and retaining:
+                operation = {**operation, "retaining": retaining}
             return {"interface": {"operation": operation, "parts": combined["interface"]}}
         if key.startswith(JOINT):
             return {"interface": {"joint": self._joint_inputs(key), "parts": combined["interface"]}}
@@ -729,10 +773,12 @@ def fingerprints(
     inventory: Inventory | None,
     subject: Mapping[str, Any],
     geometry: Mapping[str, str | None],
+    family: str | None = None,
 ) -> dict[str, str]:
     """sha256 per dependency domain of `subject` (impact.py:463). `geometry` maps a PN to the sha256 of
-    its model source; the lot is a property of physical evidence, never fingerprinted here."""
-    values = _Values(record, inventory, geometry).values(subject_key(subject))
+    its model source; the lot is a property of physical evidence, never fingerprinted here. For evidence of the
+    family `assembly.access`, a step's fingerprints are those of its access projection (`access_fingerprints`)."""
+    values = _Values(record, inventory, geometry).values(subject_key(subject), access=is_access(family))
     return {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
 
 
@@ -782,6 +828,22 @@ def subject_fingerprints(
     for key in _subject_keys(record, view):
         values = view.values(key)
         found[key] = {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
+    return found
+
+
+def access_fingerprints(
+    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+) -> dict[str, dict[str, str]]:
+    """The fingerprints of each step that cites an envelope part, as its access evidence reads them (FR-053): the
+    step's own, with each cited part's geometry (and a bought part's STEP) joining it. Kept apart from
+    `subject_fingerprints`, so no change-impact report or other family's staleness rule reads them; a step that cites
+    none has no entry, and its access evidence reads the step's own fingerprints."""
+    view = _Values(record, inventory, geometry)
+    found = {}
+    for key in _subject_keys(record, view):
+        if view.envelope_parts(key):
+            values = view.values(key, access=True)
+            found[key] = {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
     return found
 
 
@@ -835,16 +897,22 @@ class SubjectOf:
 
 
 def stale_obligations(
-    obligations: Iterable[SubjectOf], changed: Mapping[str, Iterable[str]]
+    obligations: Iterable[SubjectOf],
+    changed: Mapping[str, Iterable[str]],
+    access: Mapping[str, Iterable[str]] | None = None,
 ) -> dict[str, tuple[str, ...]]:
     """The obligations whose subject changed in a domain their family depends on; record-derived
-    obligations are recomputed, never stale (impact.py:535)."""
+    obligations are recomputed, never stale (impact.py:535). `access` holds the domains that changed in a step's
+    access projection (`access_fingerprints`), which an assembly.access obligation reads besides the step's own."""
     stale = {}
     for item in obligations:
         family = item.obligation.family
         if family.startswith(RECORD_FAMILIES):
             continue
-        hit = set(changed.get(subject_key(item.subject), ()))
+        key = subject_key(item.subject)
+        hit = set(changed.get(key, ()))
+        if is_access(family):
+            hit |= set((access or {}).get(key, ()))
         domains = tuple(d for d in DOMAINS if d in hit and d in family_domains(family))
         if domains:
             stale[item.obligation.id] = domains
@@ -862,6 +930,20 @@ def unrecorded_domains(entry: Mapping[str, Any], current: Mapping[str, str]) -> 
     (impact.py:556)."""
     recorded, declared = mapping(entry.get("fingerprints")), declared_domains(entry)
     return tuple(d for d in DOMAINS if d in declared and d in current and d not in recorded)
+
+
+def current_of(
+    entry: Mapping[str, Any],
+    current: Mapping[str, Mapping[str, str]],
+    access: Mapping[str, Mapping[str, str]],
+) -> Mapping[str, str]:
+    """The current fingerprints an evidence entry is judged against: its subject's, or for assembly.access
+    evidence of a step that cites an envelope part, the step's access projection (`access_fingerprints`)."""
+    key = subject_key(mapping(entry.get("subject")))
+    obligation = entry.get("obligation")
+    if isinstance(obligation, str) and is_access(obligation.split("@", 1)[0]) and key in access:
+        return access[key]
+    return current.get(key, {})
 
 
 def evidence_staleness(entry: Mapping[str, Any], current: Mapping[str, str]) -> tuple[str, ...]:

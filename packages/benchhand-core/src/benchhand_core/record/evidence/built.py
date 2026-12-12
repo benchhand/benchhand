@@ -37,6 +37,8 @@ class ChangedSinceBuild:
     """The dependency domains that changed per subject key between the built record and the current one."""
 
     changed: Mapping[str, tuple[str, ...]]
+    # the domains that changed in the access projection of each step that cites an envelope part (FR-053)
+    access: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,8 @@ class BuiltVersion:
     guidelines: GuidelineCatalog = field(default_factory=GuidelineCatalog)
     guideline_catalog_missing: bool = False
     catalog_missing_subjects: frozenset[str] = frozenset()
+    # the record is the prototype's under hw/ with no design/, so the acceptance inventory names its files there
+    from_legacy: bool = False
 
 
 class DigestRefusal(StrEnum):

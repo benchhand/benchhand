@@ -378,17 +378,36 @@ def _closure(seeds: set[str], groups: Sequence[set[str]]) -> set[str]:
     return affected
 
 
+def _access_seeds(impact: Impact, sides: Sequence[Side]) -> set[str]:
+    """For each step in `access_changed`, the envelope parts its `tool_access` cites and the parts the step
+    places, on either side: its access projection moved, so those parts and their dependents are affected."""
+    seeds: set[str] = set()
+    for side in sides:
+        for operation in items(as_json(side.record.assembly).get("operations")):
+            step = mapping(operation)
+            if f"op:{step.get('id')}" not in impact.access_changed:
+                continue
+            seeds.update(value for value in (step.get("part"), step.get("into")) if isinstance(value, str))
+            seeds.update(
+                cited
+                for access in items(step.get("tool_access"))
+                if isinstance(cited := mapping(access).get("envelope_part"), str)
+            )
+    return seeds
+
+
 def _affected_parts(
     impact: Impact, sides: Sequence[Side], after: Side
 ) -> tuple[tuple[str, ...], tuple[Finding, ...]]:
-    """After design freeze, the changed, added and removed parts and every part a joint, an interface or an
+    """After design freeze, the changed, added and removed parts, the parts behind an access change and every part a joint, an interface or an
     assembly step links to one of them, closed transitively over the sides that were read (FR-028). A side with a
     reference that names no part adds every part it has and one finding (fail closed), even when no part changed;
     a reference both sides name at the same place gives one finding. Before freeze, none."""
     if after.record.product.flow.frozen is None:
         return (), ()
     parts = set().union(*(_side_parts(side) for side in sides))
-    affected = {key for key in (*impact.changed, *impact.additions, *impact.removals) if key in parts}
+    seeds = {*impact.changed, *impact.additions, *impact.removals, *_access_seeds(impact, sides)}
+    affected = {key for key in seeds if key in parts}
     groups: list[set[str]] = []
     findings: dict[tuple[str | None, str | None, str | None], Finding] = {}
     for side in sides:
@@ -412,7 +431,7 @@ def reopen(impact: Impact, before: Side | NoSide, after: Side | NoSide, table: S
     flow_stage = STAGES[-1] if flow is None else flow.stage
     domains = {
         domain
-        for changed in (impact.changed, impact.removed_domains)
+        for changed in (impact.changed, impact.removed_domains, impact.access_changed)
         for subject_domains in changed.values()
         for domain in subject_domains
     }

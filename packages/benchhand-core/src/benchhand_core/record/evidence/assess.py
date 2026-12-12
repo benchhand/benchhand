@@ -171,7 +171,7 @@ def _stale_since_build(state: _State) -> dict[str, tuple[str, ...]]:
         )
         return {}
     subjects = [fp.SubjectOf(o, subject_of(o)) for o in state.expected]
-    return fp.stale_obligations(subjects, staleness.changed)
+    return fp.stale_obligations(subjects, staleness.changed, staleness.access)
 
 
 def _packet_sources(state: _State) -> None:
@@ -526,7 +526,9 @@ def _acceptance(state: _State) -> dict[str, Any]:
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
-    found, reason = acceptance_inventory(state.record, state.built.bound_bundles, state.built.files)
+    found, reason = acceptance_inventory(
+        state.record, state.built.bound_bundles, state.built.files, from_legacy=state.built.from_legacy
+    )
     if found is None:
         return {"status": "refused", "reason": reason}
     return {"status": "formed", "evidence_sha256": acceptance_digest(found), "inventory": found}

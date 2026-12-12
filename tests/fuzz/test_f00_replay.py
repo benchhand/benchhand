@@ -17,6 +17,8 @@ from release_eval.budget import BudgetCounter
 from release_eval.fuzz import DebugWorker, replay_roots, replay_targets
 from test_f01_tool_arguments import SPEC_014, CellContext, build_f01_run, stdio_caller
 from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
+from test_f06_tree_damage import FAMILIES, Families, TreeContext, build_f06_run
+from test_f07_git_states import GIT_FAMILIES, build_f07_run
 
 pytestmark = pytest.mark.fuzz
 
@@ -36,6 +38,10 @@ def test_every_target_s_corpus_replays_before_any_generation(
         else None
     )
     context = CellContext(volatile, counter, seed, request.getfixturevalue("round_dir"))
+    offered = debug_worker.offered(seed_project, 60.0)
+    assert offered is not None, "the debug-entry worker listed no tools"
+    f06 = TreeContext(Families.of(offered, FAMILIES), volatile, counter, seed, debug_worker)
+    f07 = TreeContext(Families.of(offered, GIT_FAMILIES), volatile, counter, seed, debug_worker)
     runs = [
         build_f01_run(context, debug_worker, seed_project, tmp_path_factory, stdio),
         build_f02_run(
@@ -44,6 +50,8 @@ def test_every_target_s_corpus_replays_before_any_generation(
             tmp_path_factory,
             RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
         ),
+        build_f06_run(debug_worker, seed_project, tmp_path_factory, f06),
+        build_f07_run(seed_project, tmp_path_factory, f07),
     ]
     try:
         problems = replay_targets(runs, replay_roots(os.environ))

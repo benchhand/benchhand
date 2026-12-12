@@ -14,14 +14,20 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import acceptance_digest, expected_digest
 from benchhand_core.record.evidence.fingerprints import digest
 from benchhand_core.record.evidence.ledger import BUNDLE_ROOTS
-from benchhand_core.record.evidence.reader import read_built_version
-from benchhand_core.record.store import load_record
+from benchhand_core.record.evidence.reader import (
+    read_built_version,
+    read_legacy_built_version,
+    version_digest,
+)
+from benchhand_core.record.store import load_record, read_record
 
 from ..conftest import LAMP_ARM_HW, migrated
+from .conftest import write_yaml
 from .digest_case import write_case
 
 # Files the v3 inventory holds beyond the prototype's, each with its reason.
@@ -131,7 +137,6 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
     expected = {**placed(golden["inventory"]), **EXTRAS, LEDGER: hashlib.sha256(ledger).hexdigest()}
     assert acceptance["inventory"] == expected
     assert acceptance["evidence_sha256"] == acceptance_digest(expected)
-    assert acceptance_digest(golden["inventory"]) == golden["evidence_sha256"]
     # the expected obligations differ only by v3's heat-set key rename in the basis text (see
     # test_lamp_arm_obligations_match_the_prototype)
     theirs = json.loads((Path(__file__).parent / "lamp_arm_obligations.412b5d9.json").read_text())
@@ -141,3 +146,31 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
         for o in theirs["obligations"]
     ]
     assert dumped["expected_sha256"] == expected_digest(renamed)
+
+
+def test_lamp_arm_acceptance_digest_of_the_prototype_hw_record_equals_the_captured_digest(
+    tmp_path: Path,
+) -> None:
+    """The captured inventory, unchanged with its hw/ keys, is the inventory the legacy evidence reader forms
+    over the prototype's own layout: the lamp-arm record under hw/ with no design/, the case laid out there as the
+    capture read it (digest_case.main). Its digest is the captured one. The part's specification artifact, which
+    only v3's inventory covers (EXTRAS), is a URL here, so the inventory is the prototype's."""
+    golden = json.loads((Path(__file__).parent / "lamp_arm_acceptance.412b5d9.json").read_text())
+    root = tmp_path / "case"
+    migrated(LAMP_ARM_HW, root).rename(root / "hw")
+    write_case(root, "hw")
+    part = root / "hw/parts/LMP-0010/part.yaml"
+    data = yaml.safe_load(part.read_text(encoding="utf-8"))
+    del data["procurement"]["specification"]["artifact"]
+    data["procurement"]["specification"]["url"] = "https://example.com/lmp-0010-insert-requirement.pdf"
+    write_yaml(part, data)
+    read = read_record(root, from_legacy=True)
+    assert read.errors == []
+    built = read_legacy_built_version(root, read.record(), "v1", shipped_guidelines=None)
+    acceptance = assess(read.record(), built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
+    assert acceptance["inventory"] == golden["inventory"]
+    assert acceptance["evidence_sha256"] == golden["evidence_sha256"]
+    assert (
+        version_digest(root, read.record(), "v1", legacy_record=True, from_legacy=True).digest
+        == (golden["evidence_sha256"])
+    )

@@ -110,10 +110,12 @@ def mismatched_citations(record: RecordView, files: Mapping[str, FileState]) -> 
 
 
 def acceptance_inventory(
-    record: RecordView, bundles: Iterable[str], files: Mapping[str, FileState]
+    record: RecordView, bundles: Iterable[str], files: Mapping[str, FileState], *, from_legacy: bool = False
 ) -> tuple[dict[str, str] | None, str | None]:
     """(inventory, None), or (None, why it cannot be formed): a path the reader could not read, or a ledger
-    citation of a bundle manifest that read with another sha256 (`mismatched_citations`).
+    citation of a bundle manifest that read with another sha256 (`mismatched_citations`). The files of a
+    `from_legacy` record were read at their place under hw/, and the inventory names them there, as the
+    prototype's does.
     AssemblyTooLargeError, before any citation is scanned, for a record past the size budget (FR-055)."""
     refuse_too_large(record.assembly)
     inventory, problems = {}, []
@@ -126,4 +128,6 @@ def acceptance_inventory(
         else:
             inventory[path] = state.sha256
     problems += mismatched_citations(record, files)
+    if from_legacy:
+        inventory = {documents.legacy(path): sha for path, sha in inventory.items()}
     return (None, "; ".join(problems)) if problems else (inventory, None)
