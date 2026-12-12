@@ -20,7 +20,7 @@ import pytest
 import yaml
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version, version_digest
+from benchhand_core.record.evidence.reader import BuiltVersionError, read_legacy_built_version, version_digest
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.rules.evidence_anchor import CHANGED, EVIDENCE_ANCHOR
 from benchhand_core.record.store import read_record
@@ -103,9 +103,7 @@ def _frozen_hw_only(lamp_arm: Path, target: Path) -> Path:
     write_case(target, "hw", built_as=3)
     read = read_record(target, from_legacy=True)
     assert read.errors == []
-    built = read_built_version(
-        target, read.record(), "v1", shipped_guidelines=None, legacy_record=True, from_legacy=True
-    )
+    built = read_legacy_built_version(target, read.record(), "v1", shipped_guidelines=None)
     acceptance = assess(read.record(), built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
     assert acceptance["status"] == "formed"
     product = target / "hw" / "product.yaml"
@@ -143,9 +141,7 @@ def test_validate_legacy_record_frozen_hw_only_record_digest_names_its_files_und
     """The inventory behind the anchor holds the ledger files, sources and cited bundles at their hw/ paths."""
     legacy_project = _frozen_hw_only(lamp_arm, tmp_path / "legacy")
     read = read_record(legacy_project, from_legacy=True)
-    built = read_built_version(
-        legacy_project, read.record(), "v1", shipped_guidelines=None, legacy_record=True, from_legacy=True
-    )
+    built = read_legacy_built_version(legacy_project, read.record(), "v1", shipped_guidelines=None)
     inventory = assess(read.record(), built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"][
         "inventory"
     ]

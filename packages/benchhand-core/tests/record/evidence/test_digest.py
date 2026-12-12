@@ -19,7 +19,11 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import acceptance_digest, expected_digest
 from benchhand_core.record.evidence.fingerprints import digest
 from benchhand_core.record.evidence.ledger import BUNDLE_ROOTS
-from benchhand_core.record.evidence.reader import read_built_version, version_digest
+from benchhand_core.record.evidence.reader import (
+    read_built_version,
+    read_legacy_built_version,
+    version_digest,
+)
 from benchhand_core.record.store import load_record, read_record
 
 from ..conftest import LAMP_ARM_HW, migrated
@@ -162,9 +166,7 @@ def test_lamp_arm_acceptance_digest_of_the_prototype_hw_record_equals_the_captur
     write_yaml(part, data)
     read = read_record(root, from_legacy=True)
     assert read.errors == []
-    built = read_built_version(
-        root, read.record(), "v1", shipped_guidelines=None, legacy_record=True, from_legacy=True
-    )
+    built = read_legacy_built_version(root, read.record(), "v1", shipped_guidelines=None)
     acceptance = assess(read.record(), built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
     assert acceptance["inventory"] == golden["inventory"]
     assert acceptance["evidence_sha256"] == golden["evidence_sha256"]

@@ -808,29 +808,39 @@ def _built_version(
     )
 
 
+def _read_built(
+    files: WorkingTree, record: Record, version: str, shipped_guidelines: Path | None, *, from_legacy: bool
+) -> BuiltVersion:
+    refuse_too_large(as_json(record.assembly))
+    shipped = load_shipped(shipped_guidelines) if shipped_guidelines is not None else None
+    return _built_version(files, record, version, shipped, from_legacy=from_legacy)
+
+
 def read_built_version(
-    root: Path,
-    record: Record,
-    version: str,
-    *,
-    shipped_guidelines: Path | None,
-    legacy_record: bool = False,
-    from_legacy: bool = False,
+    root: Path, record: Record, version: str, *, shipped_guidelines: Path | None, legacy_record: bool = False
 ) -> BuiltVersion:
     """`read_built_version_from` the working tree at `root`, the current record's project, whose sealed history
     lies under hw/ and is read only with `legacy_record`, the record-migration flag the edge decided: with it
-    off, nothing under hw/ is opened and every version is not built. With `from_legacy`, the record is the
-    prototype's under hw/ with no design/: its models, sources, ledgers and guideline sets are read at their place
-    there, the path rules judge them there, and the acceptance inventory names them there. BuiltVersionError as
-    there.
+    off, nothing under hw/ is opened and every version is not built. BuiltVersionError as there.
 
     `shipped_guidelines` is the directory of the shipped guideline sets, read from disk (`load_shipped`); None
     reads the project's sets only. TODO: the shipped sets become a benchhand package asset when the guideline
     catalog is ported (docs/design-plan.md, open items); until then the caller names the directory."""
     refuse_too_large(as_json(record.assembly))
-    with _working_tree(root, version, legacy_record=legacy_record, from_legacy=from_legacy) as files:
-        shipped = load_shipped(shipped_guidelines) if shipped_guidelines is not None else None
-        return _built_version(files, record, version, shipped, from_legacy=from_legacy)
+    with _working_tree(root, version, legacy_record=legacy_record) as files:
+        return _read_built(files, record, version, shipped_guidelines, from_legacy=False)
+
+
+def read_legacy_built_version(
+    root: Path, record: Record, version: str, *, shipped_guidelines: Path | None
+) -> BuiltVersion:
+    """`read_built_version` for the prototype record under hw/ with no design/, read with the record-migration
+    flag on: its models, sources, ledgers and guideline sets are read at their place under hw/, the path rules
+    judge them there, and the acceptance inventory names them there. The caller decided the flag; with it off
+    nothing under hw/ is read, so it does not call this."""
+    refuse_too_large(as_json(record.assembly))
+    with _working_tree(root, version, legacy_record=True, from_legacy=True) as files:
+        return _read_built(files, record, version, shipped_guidelines, from_legacy=True)
 
 
 def read_built_version_from(

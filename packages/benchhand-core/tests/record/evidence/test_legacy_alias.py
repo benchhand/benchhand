@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
-from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.reader import read_legacy_built_version
 from benchhand_core.record.evidence.source import SealedNotReadError, WorkingTree
 from benchhand_core.record.store import read_record
 from benchhand_core.storage.layout import ProjectLayout
@@ -55,18 +55,14 @@ def test_the_guideline_layer_reads_the_sets_under_hw(hw_only: Path) -> None:
     folder.mkdir(parents=True)
     shutil.copyfile(SHIPPED / "fdm.generic.yaml", folder / "fdm.generic.yaml")
     read = read_record(hw_only, from_legacy=True)
-    built = read_built_version(
-        hw_only, read.record(), "v1", shipped_guidelines=None, legacy_record=True, from_legacy=True
-    )
+    built = read_legacy_built_version(hw_only, read.record(), "v1", shipped_guidelines=None)
     assert sorted(built.guidelines.sets) == ["fdm.generic"]
     assert built.guidelines.refused == ()
 
 
 def test_the_model_sources_are_read_under_hw(hw_only: Path) -> None:
     read = read_record(hw_only, from_legacy=True)
-    built = read_built_version(
-        hw_only, read.record(), "v1", shipped_guidelines=None, legacy_record=True, from_legacy=True
-    )
+    built = read_legacy_built_version(hw_only, read.record(), "v1", shipped_guidelines=None)
     assert len(built.current_geometry) == 11
     assert built.current_geometry["LMP-0001"] == (
         "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
