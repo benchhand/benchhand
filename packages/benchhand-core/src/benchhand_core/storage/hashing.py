@@ -91,13 +91,11 @@ def _root(project: Path, tree: str) -> Path:
 
 
 def _kept(top: Path, tree: str, relative: Path) -> bool:
-    """Whether the entry `relative` below the tree root `top` is record; False for junk. A link is refused."""
-    named = f"{tree}/{relative.as_posix()}"
-    if is_junk(relative):
-        return False
+    """Whether the entry `relative` below the tree root `top` is record; False for junk. A link is refused, a
+    junk-named one too."""
     if (top / relative).is_symlink():
-        raise _refused(named, "is a link")
-    return True
+        raise _refused(f"{tree}/{relative.as_posix()}", "is a link")
+    return not is_junk(relative)
 
 
 def _digest(top: Path, tree: str, relative: Path) -> str:

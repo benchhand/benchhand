@@ -88,6 +88,7 @@ def test_junk_of_every_pattern_enters_no_snapshot_and_changes_no_tree_hash(
         ("design/parts/out.yaml", "../outside.yaml", "design/parts/out.yaml"),
         ("design/parts/TST-0002", "design/parts/TST-0001", "design/parts/TST-0002"),
         ("design/parts/TST-0001/dangling.py", "design/gone.py", "design/parts/TST-0001/dangling.py"),
+        ("design/.DS_Store", "design/product.yaml", "design/.DS_Store"),
     ],
 )
 def test_a_link_in_the_record_tree_is_refused(project: Path, link: str, target: str, refused: str) -> None:
