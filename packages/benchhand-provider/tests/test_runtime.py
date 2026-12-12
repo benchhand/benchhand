@@ -315,6 +315,8 @@ def test_a_wire_whose_provider_doesnt_stop_still_closes_its_pipes_and_threads() 
     with pytest.raises(pytest.fail.Exception, match="the provider didn't stop"):
         wire.close()
     wire._serving = serving  # the real loop did stop: the fixture's second close finds nothing left
+    serving.join(5)  # close() waited on the stand-in, so the real loop may still be finishing
+    assert not serving.is_alive()
     assert wire._from.closed and wire._stdin.closed and wire._to.closed
     assert _started_since(before) == []  # the reader and the writer stopped too
 
