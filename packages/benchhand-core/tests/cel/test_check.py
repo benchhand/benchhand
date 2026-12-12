@@ -46,7 +46,12 @@ from .conftest import GATE, TEST_PART, generated_host, rewrite_manifest
 CHECKS = "rule_list.checks_by_iteration"
 GATE_TYPE = "benchhand.contracts.flow.activation.GateFacts"
 PART_TYPE = "benchhand.contracts.record.part.Part"
-SCOPES = {ScopeSlot.gate_requirement: GATE, ScopeSlot.checks_by_iteration: CHECKS}
+SELECTOR = "flow.reapproval_scope"
+SCOPES = {
+    ScopeSlot.gate_requirement: GATE,
+    ScopeSlot.checks_by_iteration: CHECKS,
+    ScopeSlot.approval_scope_selector: SELECTOR,
+}
 
 
 @pytest.fixture(scope="module")
@@ -142,6 +147,26 @@ def test_a_rule_list_slot_takes_its_kinds_output_type(host: CelHost) -> None:
     listed = host.check(ScopeSlot.checks_by_iteration, "stale.items.map(s, s.family)")
     assert listed.output_type == "list(string)"
     assert host.check(ScopeSlot.checks_by_iteration, "iteration").issues[0].code == CHECK_OUTPUT_TYPE
+
+
+def test_a_selector_expression_over_the_declared_fields_checks_with_output_type_bool(host: CelHost) -> None:
+    result = host.check(
+        ScopeSlot.approval_scope_selector,
+        "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
+    )
+    assert (result.issues, result.output_type) == ((), "bool")
+    assert result.program is not None
+    assert result.program.scope == SELECTOR
+
+
+def test_a_selector_expression_that_reads_an_undeclared_field_fails_the_check(host: CelHost) -> None:
+    result = host.check(ScopeSlot.approval_scope_selector, 'item.nope == "x"')
+    assert result.program is None
+    (issue,) = result.issues
+    assert (issue.code, issue.line, issue.column) == (CHECK_FAILED, 1, 5)
+    assert issue.message.endswith(
+        "has no field nope in this scope: the contract lacks it or the scope leaves it out"
+    )
 
 
 def test_slot_output_types_agree_with_the_bundle_contract() -> None:

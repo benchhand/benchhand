@@ -1781,6 +1781,7 @@ _SLOT_ACTIVATIONS = {
     "edge_guard": "EdgeActivation",
     "void_scope": "VoidScopeActivation",
     "stage_check": "StageCheckActivation",
+    "approval_scope_selector": "ReapprovalScopeActivation",
     "checks_by_iteration": "ChecksByIterationActivation",
     "dispatch": "DispatchActivation",
     "fidelity": "FidelityActivation",
@@ -1789,9 +1790,8 @@ _SLOT_ACTIVATIONS = {
 
 
 def test_each_shipped_scope_reads_every_field_of_its_slots_flow_activation_model() -> None:
-    """``contracts/cel/scopes.yaml`` types each slot of ``ScopeSlot`` once, but the approval-scope selector and the
-    design parameters (FR-002). Each scope's variables are the top-level fields of its slot's ``Flow.Activation``
-    model, in order, each pointing at that field's node of the published activation schema, and nothing is
+    """``contracts/cel/scopes.yaml`` types each slot of ``ScopeSlot`` once, but the design parameters (FR-002).
+    Each scope's variables are the top-level fields of its slot's ``Flow.Activation`` model, in order, each pointing at that field's node of the published activation schema, and nothing is
     omitted."""
     activation_id = f"{CONTRACTS}flow/activation.schema.json"
     schemas = REPO_ROOT / SCHEMAS_OUT
@@ -1799,7 +1799,7 @@ def test_each_shipped_scope_reads_every_field_of_its_slots_flow_activation_model
     scope_contract = json.loads((schemas / "cel" / "scope.schema.json").read_text(encoding="utf-8"))
     declarations = _shipped_declarations()
     slots = set(scope_contract["$defs"]["ScopeSlot"]["enum"])
-    assert slots - set(_SLOT_ACTIVATIONS) == {"approval_scope_selector", "design_parameters"}
+    assert slots - set(_SLOT_ACTIVATIONS) == {"design_parameters"}
     assert sorted(declaration["slot"] for declaration in declarations) == sorted(_SLOT_ACTIVATIONS)
     for declaration in declarations:
         model = _SLOT_ACTIVATIONS[declaration["slot"]]
