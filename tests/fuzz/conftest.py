@@ -21,7 +21,6 @@ import importlib.util
 import os
 import secrets
 import shutil
-import subprocess
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -36,6 +35,7 @@ from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
 from release_eval.oracles import volatile_fields
 from release_eval.runner import ChildLimits, Lane, Placement
+from release_eval.tree_states import git
 
 register_profiles(settings)
 PROFILE = load_profile(settings, os.environ)
@@ -117,15 +117,14 @@ def _convert(source_hw: Path, root: Path) -> None:
 @pytest.fixture(scope="session")
 def seed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The legal seeded fixture project of every F1 tool and F2 record kind: the lamp-arm record under
-    ``design/``, committed in its own git repository."""
+    ``design/``, committed in its own git repository, each git call bounded."""
     if not LAMP_ARM_HW.is_dir() or not RECORD_SUPPORT.is_file() or shutil.which("git") is None:
         pytest.fail("the seeded project needs the checkout's reference lamp-arm record and git")
     root = tmp_path_factory.mktemp("seed") / "lamp-arm"
     root.mkdir()
     _convert(LAMP_ARM_HW, root)
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    for argv in (["init", "-q"], ["add", "-A"], [*GIT_IDENTITY, "commit", "-q", "-m", "seed"]):
-        subprocess.run(["git", *argv], cwd=root, env=environment, check=True, capture_output=True)
+    for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "seed"]):
+        git(root, *argv)
     return root
 
 
@@ -172,3 +171,11 @@ def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         recheck_support.TEMPLATE_HW, tmp_path_factory.mktemp("f08-template")
     )
     return recheck_support.make_sealed_project(tmp_path_factory.mktemp("f08-seed"), template)
+
+
+@pytest.fixture(scope="session")
+def debug_view(debug_worker: DebugWorker, seed_project: Path) -> list[str]:
+    """The tool names the chain offers on surface ``debug`` for the seeded project."""
+    offered = debug_worker.offered(seed_project, 60.0)
+    assert offered is not None, "the debug-entry worker listed no tools"
+    return offered

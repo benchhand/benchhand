@@ -25,9 +25,19 @@ from release_eval.oracles import OracleId, OracleResult, Outcome
 
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "ci"
-CAP_SECONDS = {"F1": 30 * 60, "F2": 60 * 60, "F8": 60 * 60, "F9": 60 * 60, "F10": 30 * 60}
+CAP_SECONDS = {
+    "F1": 30 * 60,
+    "F2": 60 * 60,
+    "F6": 60 * 60,
+    "F7": 30 * 60,
+    "F8": 60 * 60,
+    "F9": 60 * 60,
+    "F10": 30 * 60,
+}
 """The wall-clock cap of the spec's Fuzz budgets: F1's per tool, the others' for the whole target, starting values
 the dry run freezes (FR-028)."""
+MATRIX_BUDGET = 1
+"""The examples of one matrix cell of F6 or F7: the full matrix runs once (Fuzz budgets)."""
 PROFILE_EXAMPLES = {"ci": 25, "nightly": 200}
 ROUND_BUDGETS: dict[tuple[str, str], int] = {
     ("F1", "valid"): 1000,
