@@ -30,9 +30,7 @@ def tree(root: Path) -> dict[str, bytes]:
     return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
-FLOW_LOCK = ".benchhand/flow/.lock"  # a save that checks live files holds the flow write boundary's flock
-TXN_LOCK = ".benchhand/record-txn/lock"  # and, after it, the record transaction lock (005 FR-081)
-LOCKS = {FLOW_LOCK: b"", TXN_LOCK: b""}
+LOCKS = {".benchhand/lock": b""}  # a save that checks live files holds the project lock (005 FR-081)
 
 
 def write_yaml(path: Path, document: object) -> None:
@@ -59,7 +57,7 @@ def test_the_lamp_arm_record_round_trips_through_save_and_load(lamp_arm: Path, t
 def test_saving_what_was_loaded_leaves_every_file_as_it_was(lamp_arm: Path) -> None:
     before = tree(lamp_arm)
     store.save_record(lamp_arm, store.load_record(lamp_arm))
-    assert tree(lamp_arm) == before | LOCKS  # the locks its checks of the live files held
+    assert tree(lamp_arm) == before | LOCKS  # the lock its checks of the live files held
 
 
 def test_a_saved_change_keeps_the_file_key_order_and_adds_new_keys_after_it(lamp_arm: Path) -> None:
@@ -170,8 +168,12 @@ def test_a_bom_with_columns_out_of_order_is_unreadable(lamp_arm: Path) -> None:
     level, pn, *rest = lines[0].split(",")
     lines[0] = ",".join([pn, level, *rest])
     bom_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    with pytest.raises(RecordReadError, match="expected CSV columns in order"):
+    with pytest.raises(RecordReadError, match="expected CSV columns in order") as raised:
         store.load_record(lamp_arm)
+    assert raised.value.path == "design/bom.csv"
+    assert raised.value.line == 1
+    [finding] = raised.value.findings()
+    assert finding.line == 1
 
 
 def test_a_yaml_key_given_twice_is_unreadable(lamp_arm: Path) -> None:
@@ -371,7 +373,7 @@ def test_a_decision_saved_under_a_new_slug_beside_its_old_file_touches_no_file(l
     record.decisions["DR-001"] = renamed
     with pytest.raises(RecordError, match="DR-001 is also the id of DR-001-"):
         store.save_record(lamp_arm, record)
-    assert tree(lamp_arm) == before | LOCKS  # the id check reads the live folder under the locks
+    assert tree(lamp_arm) == before | LOCKS  # the id check reads the live folder under the lock
 
 
 def test_save_document_and_save_decision_check_the_file_identity_first(lamp_arm: Path) -> None:
@@ -420,13 +422,25 @@ def test_a_guideline_key_is_one_file_name(stem: str) -> None:
         documents.guideline(stem)
 
 
-def test_a_gate_title_that_is_one_line_with_a_visible_character_loads(lamp_arm: Path) -> None:
-    # U+0085 is whitespace to Python's re but not to ECMAScript; the contract's class is ECMAScript's.
-    gate = 'kind: gate\nstatus: provisional\ngate: layout_freeze\nstage: layout\ntitle: "\\N"\n'
-    (lamp_arm / "design/decisions/DR-021-nel.md").write_text(
+def _gate_titled(lamp_arm: Path, escaped: str) -> None:
+    gate = f'kind: gate\nstatus: provisional\ngate: layout_freeze\nstage: layout\ntitle: "{escaped}"\n'
+    (lamp_arm / "design/decisions/DR-021-title.md").write_text(
         f"---\nid: DR-021\ndate: '2026-11-21'\n{gate}---\n", encoding="utf-8"
     )
-    assert store.load_record(lamp_arm).decisions["DR-021"].front.title == "\x85"
+
+
+def test_a_gate_title_that_is_one_line_with_a_visible_character_loads(lamp_arm: Path) -> None:
+    # U+001F is whitespace to Python's re but not to ECMAScript, and isn't a line break; the class is ECMAScript's.
+    _gate_titled(lamp_arm, "\\x1f")
+    assert store.load_record(lamp_arm).decisions["DR-021"].front.title == "\x1f"
+
+
+def test_a_gate_title_holding_a_next_line_is_refused(lamp_arm: Path) -> None:
+    # U+0085 (NEL) is a line break to str.splitlines, so a one-line title refuses it (record/decision 2.0.0).
+    _gate_titled(lamp_arm, "\\N")
+    with pytest.raises(RecordSchemaError) as raised:
+        store.load_record(lamp_arm)
+    assert {finding.code for finding in raised.value.findings()} == {"record.schema"}
 
 
 # --- the verification matrix's reason and decision columns ---------------------------------------------------
@@ -502,7 +516,7 @@ def test_saving_an_unchanged_matrix_in_another_column_order_with_a_byte_order_ma
         lamp_arm, documents.VERIFICATION, store.read_document(lamp_arm, documents.VERIFICATION)
     )
 
-    assert tree(lamp_arm) == before | LOCKS  # save_record's checks of the live files held them
+    assert tree(lamp_arm) == before | LOCKS  # save_record's checks of the live files held it
 
 
 def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_saved(tmp_path: Path) -> None:
@@ -534,3 +548,35 @@ def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_sav
     with pytest.raises(RecordError, match="every row states the optional columns") as raised:
         store.save_document(tmp_path, documents.BOM, rows)
     assert raised.value.code == "record.csv_columns"
+
+
+# --- a read sees one committed state (spec 005, FR-081) --------------------------------------------------------
+
+
+def test_a_whole_save_between_the_first_and_last_file_of_a_read_is_detected_and_the_read_retried(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read takes no lock. A whole save_record, a new part and a changed product, lands after the read's first
+    file: the closing check sees the generation changed, the read runs once more and gives the saved record, both
+    files of it, never the product of before the save with the part of after it."""
+    record = store.load_record(lamp_arm)
+    record.product = record.product.model_copy(update={"general_tolerance": "ISO 2768-f"})
+    record.parts["LMP-0099"] = record.parts["LMP-0001"].model_copy(update={"pn": "LMP-0099"})
+    read_document, passes = store.read_document, []
+
+    def read_then_save(root: Path, spec: documents.DocumentSpec) -> Any:
+        document = read_document(root, spec)
+        if spec == documents.PRODUCT:
+            passes.append(spec.path)
+            if len(passes) == 1:
+                store.save_record(lamp_arm, record)
+        return document
+
+    monkeypatch.setattr(store, "read_document", read_then_save)
+
+    read = store.read_record(lamp_arm)
+
+    assert read.errors == []
+    assert len(passes) == 2
+    assert read.product is not None and as_json(read.product)["general_tolerance"] == "ISO 2768-f"
+    assert "LMP-0099" in read.parts

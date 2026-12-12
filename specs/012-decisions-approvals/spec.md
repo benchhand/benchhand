@@ -20,6 +20,11 @@ holds the decision and the Clarifications section says why.
 
 What `origin/main` has at `824286ce`, the baseline of this spec.
 
+Superseded by analyze 2026-12-10 (critique C7, bead `bhn-px53.speckit.analyze`): B1 bumps from the versions on
+`main` at the analyze step, `record/decision` 2.0.0 and `flow/flow` 0.4.0. `record/decision` 2.0.0 already holds spec
+005's `approval.manifest_sha256` and spec 001's `migrated_gate` trace (bead `bhn-snsr`), and B1 reuses both.
+History: the rest of this section describes `824286ce`, with `record/decision` 1.1.0 and `flow/flow` 0.3.1.
+
 **Decision contract** (`record/decision` 1.1.0, `contracts/record/decision.tsp`). A decision is a `gate_decision` or
 a `design_decision`, keyed by `kind`.
 
@@ -47,7 +52,7 @@ with its input `not yet defined`.
 **Reading and saving decisions.** The record store reads every `hw/decisions/DR-###-<slug>.md` file, checks the
 name against the front matter, keeps the ids of files that don't read, and refuses an oversized one with one
 `record.too_large` finding (`record/store.py:541`, `:677-679`). `save_decision` checks the file name, front matter
-and id, then, under the flow lock, that no other file holds the id, and replaces the file (`record/store.py:1224`).
+and id, then, under the flow lock, that no other file holds the id, and replaces the file (`record/store.py:1224`). This is the code before ADR-0026, which replaces the flow lock with the project lock.
 Nothing numbers a new decision, regenerates `hw/decisions/index.md`, renames a retitled file or rewrites a link.
 
 **Validate's decision rules** (`record/rules/decisions.py`). Validate reports a citation of an unknown decision, a
@@ -86,6 +91,8 @@ The owner answered the five clarify questions, each with the recommended option 
   in the record at the approved version; the user approves the gate as a whole. Each item gets one sha256 over its
   per-domain fingerprints. Concept, envelope and joint become new subjects of the evidence service in spec 007, and
   every existing fingerprint stays as it is (FR-024, FR-025, FR-048).
+  Superseded by plan ruling D6 (lead, 2026-12-03; FR-058): the approval covers nine kinds, the five above and
+  `requirement`, `verification`, `variant` and `scores`. History: the answer above, as the owner gave it.
 - Q: How do approval scopes relate to spec 001's hybrid-profile commitments? → A: One mechanism. This spec owns the
   item fingerprint, the item states and the unconfirmed-items service. Spec 001's commitment staleness reads them, and
   under the hybrid profile a commitment's basis is its gate decision's approval scope. Spec 001's re-confirmation act
@@ -122,13 +129,13 @@ refused request leaves the directory byte-identical.
 5. **Given** a provisional decision, **When** the user names a VOID with `approval {channel: chat, by, quote}`,
    **Then** the `void` decision keeps that approval and cites the provisional; an engine VOID after a failing full
    check carries no approval.
-5. **Given** a flow with two edges through one gate, **When** a decision approves one edge, **Then** it doesn't
+6. **Given** a flow with two edges through one gate, **When** a decision approves one edge, **Then** it doesn't
    authorise the other.
-6. **Given** a decision in the record for a backward gate the flow doesn't declare, **When** validate runs, **Then**
+7. **Given** a decision in the record for a backward gate the flow doesn't declare, **When** validate runs, **Then**
    one finding names the decision and its transition; the same decision sent to the writer is refused.
-7. **Given** a hand edit of `hw/decisions/index.md`, **When** the next decision is written, **Then** the index is
+8. **Given** a hand edit of `hw/decisions/index.md`, **When** the next decision is written, **Then** the index is
    regenerated from the decisions.
-8. **Given** a frozen version at stage `release`, **When** the user approves the release gate, **Then** the writer
+9. **Given** a frozen version at stage `release`, **When** the user approves the release gate, **Then** the writer
    records a gate decision with no `transition` and validate reports nothing; the same decision without a transition
    for any other gate is refused by the writer and reported by validate (FR-054).
 
@@ -172,9 +179,9 @@ unchanged.
 
 **Acceptance Scenarios**:
 
-1. **Given** a record whose approved version holds two interfaces and one part, and no concept, envelope or joint,
-   **When** the gate is approved, **Then** the decision lists exactly those three items with their kinds, ids and
-   fingerprints; the request names no items.
+1. **Given** a record whose approved version holds two interfaces and one part, and no item of the other six kinds
+   of FR-058, **When** the gate is approved, **Then** the decision lists exactly those three items with their kinds,
+   ids and fingerprints; the request names no items.
 2. **Given** an approved item, **When** one byte of a file it relies on changes, **Then** its fingerprint changes; a
    touched modification time with the same bytes keeps it.
 3. **Given** an approval, **When** an evidence file it relied on changes and the record is reloaded, **Then** the
@@ -302,7 +309,9 @@ equal, and run the migrate reference test.
 - A decision edited by hand in a way the contract refuses: validate reports it; the writer refuses to update it until
   it reads.
 - A retitle whose new slug is the old slug: no rename, the title is rewritten.
-- A link in a code block or a fenced example: rewritten only where the record's link syntax is used (assumption A-6).
+- A link in a code span or a fenced block: left alone (assumption A-6, research R7).
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, checklist data CHK005). History: "A link in a code block or a fenced example:
+  rewritten only where the record's link syntax is used (assumption A-6)."
 
 ## Requirements *(mandatory)*
 
@@ -310,15 +319,23 @@ equal, and run the migrate reference test.
 
 **The transition request (AP-9)**
 
-- **FR-001**: The flow contract MUST publish `TransitionRequest`, `{to?, version?, decision?, approval?}`, as the
-  request of `flow.transition`, and MUST remove `GateDecisionRequest`. `to` names the stage, `version` the built
-  version, `decision` a `void`, and `approval` the human channel, who decided and their words. The generated files
-  and the reference pages MUST follow.
+- **FR-001**: The flow contract MUST publish `TransitionRequest`, `{to?, version?, decision?, approval?,
+  listing_sha256?}`, as the request of `flow.transition`, and MUST remove `GateDecisionRequest`. `to` names the stage,
+  `version` the built version, `decision` a `void` or spec 001's release marker (FR-062), `approval` the human
+  channel, who decided and their words, and
+  `listing_sha256` the gate listing the user saw (FR-065). The generated files and the reference pages MUST follow.
+  Superseded by FR-062 (bead `bhn-px53.speckit.analyze`, review r2 of PR #330): `decision` also takes spec 001's
+  release marker `{gate: release, status: approved}`. History: "`decision` a `void`".
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-001): the request gains `listing_sha256`. History: the
+  request was `{to?, version?, decision?, approval?}`.
   The removal is breaking, so the breaking-change check reports it and `docs/contract/versioning.md` announces it
   under the pre-release rule, at the next minor of the provisional `0.x`.
   Source: REQ-20, owner 2026-11-27 (`docs/contract/flow.md:62`), ADR-0017, lead ruling D2 2026-12-03.
-- **FR-002**: The request MUST refuse channel `form`, and a `by` or `quote` that is empty or only `White_Space`. The
-  record contract still accepts `form` for existing records. Source: REQ-2, ADR-0018.
+- **FR-002**: The request's approval MUST accept only channel `chat` or `app`. It MUST refuse channel `form` and
+  channel `auto`, and a `by` or `quote` that is empty or only `White_Space`. Only the engine records `auto` (FR-009,
+  FR-022). The record contract still accepts `form` for existing records. Source: REQ-2, ADR-0018.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C2, checklist API CHK003): the request refuses `auto` too. History:
+  "The request MUST refuse channel `form`, and a `by` or `quote` that is empty or only `White_Space`."
 - **FR-003**: The envelope contract's example that names `flow.record_provisional` MUST name `flow.transition`, and
   the catalogue's `flow.transition` entry MUST name FR-001's request as its input. `flow.record_decision` and
   `flow.record_provisional` MUST stay dropped. Source: `docs/specs/approvals.md`
@@ -331,9 +348,9 @@ equal, and run the migrate reference test.
 - **FR-005**: One decision writer MUST write every decision as `hw/decisions/DR-###-<slug>.md` in the record version
   3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`. It MUST reuse the record store's
   decision checks and rendering (the file name, front matter and id checks behind `render_new_decision`), and MUST NOT
-  call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, spec 001's
-  `.benchhand/flow/.lock` (spec 001 FR-061), and each caller publishes through its own single transaction under
-  it, with no nested lock: spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and
+  call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, the project lock
+  on `.benchhand/lock` (spec 003 FR-069; spec 001 FR-061). Each caller publishes through its own single transaction under
+  it, with no nested lock. The callers are spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and
   provisional decisions and spec 001's policy service (plan D1, research R1); and spec 005's `RecordTransaction`,
   for the profile recorder's decision with its profile, which takes that same lock whenever it writes `decisions/`
   (spec 005 task `bhn-6rao`). A contention test MUST run the profile-recorder path and a spec 001 boundary
@@ -386,13 +403,23 @@ equal, and run the migrate reference test.
   backward gate, naming the gate and the transition. It MUST also refuse a gate decision without a transition for any
   gate other than the edgeless release gate (FR-054). Source: REQ-5, IR-081.
 - **FR-017**: Validate MUST report, as one error finding, a gate decision in the record whose transition the flow
-  doesn't declare, or a gate decision without a transition for a gate on an edge. A decision for one edge through a
-  gate MUST NOT authorise another edge through it. Source: REQ-5, RULE-35, IR-081.
+  doesn't declare. It MUST report a gate decision without a transition for a gate on an edge as FR-063 says. A
+  decision for one edge through a gate MUST NOT authorise another edge through it. Source: REQ-5, RULE-35, IR-081.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C3): a missing transition is FR-063's warning, not an error. History:
+  "Validate MUST report, as one error finding, a gate decision in the record whose transition the flow doesn't
+  declare, or a gate decision without a transition for a gate on an edge."
 
 **Several chosen options and a carry-forward disposition (AP-3)**
 
-- **FR-018**: `design_decision` MUST hold several chosen options and a carry-forward disposition, with field names
-  this spec's plan picks, as optional fields: a minor bump. Source: REQ-6, IR-084, owner 2026-11-28.
+- **FR-018**: `design_decision` MUST gain two optional fields, a minor bump. `chosen_options` lists the options the
+  decision chose, each a non-blank name, at least one and each once. `carry_forward` is the carry-forward
+  disposition, `{version, evidence}`: the version the decision carries evidence onto and the evidence ids it
+  carries, at least one and each once. Evidence the decision doesn't list isn't carried. Release packaging reads
+  it in Phase 4 (IR-053), and spec 013's carry-forward candidates are what a user picks from. Source: REQ-6,
+  IR-084, owner 2026-11-28.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C7, checklist API CHK004): the names and the disposition's content are
+  set here. History: "`design_decision` MUST hold several chosen options and a carry-forward disposition, with field
+  names this spec's plan picks, as optional fields: a minor bump."
 - **FR-019**: The writer and the reader MUST keep both through a write and a read, and the migrate reference test
   MUST still pass. Source: REQ-6, IR-084.
 
@@ -401,12 +428,14 @@ equal, and run the migrate reference test.
 - **FR-020**: The provisional step of a staged gate MUST be `flow.transition` with a `version` and no `approval`. It
   MUST be refused without `version` and refused with an `approval`. Source: REQ-7, spec 001 FR-014.
 - **FR-021**: The step MUST be refused unless every fast check for that version passed and is current, their input
-  fingerprints matching. The refusal MUST name the check to run in `next_actions`. Source: REQ-7,
-  `docs/design-plan.md:621`, RULE-05.
+  fingerprints matching. The refusal MUST name the check to run in `next_actions`. FR-070 defines the set of checks,
+  its empty case and a missing result. Source: REQ-7, `docs/design-plan.md:621`, RULE-05.
 - **FR-022**: On success the engine MUST write one provisional decision with `channel: auto` that cites the evidence
   it relied on. Source: REQ-7, `docs/contract/flow.md:65`.
 - **FR-023**: The step MUST be idempotent per gate and version: a repeat writes nothing and returns the existing
-  decision. Source: REQ-7.
+  decision while FR-070 still allows it. Source: REQ-7.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-004): a repeat returns the existing decision only under
+  FR-070. History: "a repeat writes nothing and returns the existing decision."
 
 **The approval scope (AP-5)**
 
@@ -433,18 +462,32 @@ equal, and run the migrate reference test.
   `approved` while its fingerprint matches the one recorded at approval, `changed_since_approval` otherwise, and
   `removed` when the item is no longer in the record (FR-056). A restored fingerprint returns an approval item to
   `approved`; that holds for approval scopes only, and spec 001's commitments keep their own sticky invalidation
-  (FR-055). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md:82`, review round 1.
+  (FR-055). The fingerprint recorded at approval is the one in the item's baseline (FR-066), and an item that can't
+  be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md:82`, review round 1.
+  Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): `approved` while the fingerprint
+  matches holds only when the selector adds nothing; an item the selector picks is `changed_since_approval`. History:
+  the state followed the item's own fingerprint alone.
 - **FR-029**: A change MUST NOT move the stage or `flow.stage`, and MUST NOT change the state of the other approved
   items or the validity of their evidence. Source: REQ-10, ADR-0019 §2.
+  Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the other items keep their state
+  only when the selector added none of them. History: "MUST NOT change the state of the other approved items" held
+  without that condition.
 - **FR-030**: `reapproval_scope`, a CEL expression in `flow.yaml`, MUST select the approved items a change affects,
   and the flow loader MUST check it at start. Source: REQ-11, ADR-0014, ADR-0019, D14.
-- **FR-031**: A new part, joint or interface MUST NOT be a change to an approval. It MUST go through the current
-  stage's checks and show at the next gate as an addition, and no earlier stage reopens. Source: REQ-12, ADR-0019 §4.
+- **FR-031**: An item of any of the nine kinds of FR-058 that the record holds now and its baseline's scope doesn't
+  list, such as a new requirement or a first chosen `variant`, MUST NOT be a change to an approval. It MUST go
+  through the current stage's checks and show at the next gate as an addition, and no earlier stage reopens. No kind
+  is an exception. Source: REQ-12, ADR-0019 §4.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C6, checklist approvals CHK007): additions cover all nine kinds.
+  History: "A new part, joint or interface MUST NOT be a change to an approval."
 - **FR-032**: `gate_decision` MUST gain `evidence_sha256`, the evidence assessment's canonical digest at the
   decision, optional in the contract and always filled by the writer: a minor bump. Source: REQ-19, owner 2026-11-28.
 - **FR-033**: An approval MUST bind to its gate, transition, version and `evidence_sha256`. An approval whose evidence
-  digest no longer matches, after a reread from disk, MUST NOT authorise the advance, and the affected items MUST show
-  as changed since approval. Source: REQ-13, IR-060.
+  digest no longer matches, after a reread from disk, MUST NOT authorise the advance, and FR-068 says what the
+  unconfirmed list and the items show. Source: REQ-13, IR-060.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-002, checklist approvals CHK008): the digest governs the
+  advance and the fingerprints govern the item states. History: "and the affected items MUST show as changed since
+  approval."
 
 **Confirmation at the next human gate (AP-7)**
 
@@ -453,10 +496,18 @@ equal, and run the migrate reference test.
   `gate-packet` capability's; this spec supplies the items and the diffs. Source: REQ-14, ADR-0019 §3,
   `docs/design-plan.md:563`.
 - **FR-035**: Approving that gate MUST re-approve the listed items with their current fingerprints in the new
-  decision, which MUST cite the decision that first approved them. Source: REQ-14, ADR-0019 §3.
-- **FR-036**: A freeze MUST be refused while any approved item is `changed_since_approval` or an unconfirmed
-  `removed`, after the removals its own decision confirms (this spec's FR-061), and the refusal MUST name each such
-  item. Source: REQ-15, ADR-0019 §3, spec 001 FR-024 (removed there, owned here).
+  decision, and each re-approved item MUST name its baseline decision in `reapproves` (FR-066). Source: REQ-14,
+  ADR-0019 §3.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C5, checklist approvals CHK012): the citation is per item, of its
+  baseline. History: "in the new decision, which MUST cite the decision that first approved them."
+- **FR-036**: A freeze MUST be refused while any approved item is `changed_since_approval`, `unreadable` or an
+  unconfirmed `removed`, or an evidence blocker (FR-068) is listed, after the entries its own decision confirms (this
+  spec's FR-061), and the refusal MUST name each such item with `approval.unconfirmed`. Source: REQ-15, ADR-0019 §3,
+  spec 001 FR-024 (removed there, owned here).
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, security review SEC-002 and SEC-003): unreadable items and evidence
+  blockers refuse too, and the freeze decision confirms more than removals. History: "A freeze MUST be refused while
+  any approved item is `changed_since_approval` or an unconfirmed `removed`, after the removals its own decision
+  confirms (this spec's FR-061), and the refusal MUST name each such item."
 - **FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4.
   Source: REQ-15, `docs/specs/approvals.md` Non-goals.
 - **FR-038**: A flow test MUST show that a change to one approved item reopens only that item's approval, and that
@@ -468,8 +519,11 @@ equal, and run the migrate reference test.
   trace of FR-053, from the record alone, and MUST treat each as covering no items.
   It MUST NOT treat one as covering the whole stage. Source: REQ-17, ADR-0019 amendment 2026-11-27,
   `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated), lead ruling D5.
-- **FR-040**: The next human gate's gate card MUST list those decisions, and only those. Source: REQ-17, owner
-  2026-11-28 (`docs/contract/flow.md:88`).
+- **FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its "migrated decisions"
+  section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md:88`).
+  Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): "only those" covers the migrated
+  decisions section, not the whole card. History: "The next human gate's gate card MUST list those decisions, and
+  only those."
 - **FR-041**: The user's approval at that gate through `flow.transition` MUST confirm them, and the decision it writes
   MUST list the migrated decisions it confirmed in its `confirms` field (FR-046). Source: REQ-17, owner 2026-11-28,
   owner 2026-12-03 (Q1).
@@ -484,8 +538,8 @@ equal, and run the migrate reference test.
   audit, provenance, cache and telemetry are spec 011's. FR-013's update is a library service of the writer. Source:
   spec 001 FR-052, spec 011, brief (owner 2026-11-28), owner 2026-12-03 (Q5).
 - **FR-044**: Every refusal of the writer and the engine steps in this spec MUST be a finding with a stable code, the
-  path and field it concerns, and a `next_actions` entry where a step can fix it, in spec 008's envelope. Source:
-  RULE-05, constitution I and V, spec 008.
+  path and field it concerns, and a `next_actions` entry where a step can fix it, in spec 008's envelope. FR-072
+  names the codes. Source: RULE-05, constitution I and V, spec 008.
 - **FR-045**: The engine MUST NOT sign decisions or prevent a direct edit of `hw/decisions/`; validate reports a hand
   edit the contract or these rules refuse. Source: `docs/design-plan.md:176` (guidance, not security), D3, spec 001
   FR-018.
@@ -526,18 +580,28 @@ equal, and run the migrate reference test.
   policy file's sha256 before and after the change. It follows the pattern of `commits` and `accepts`: only a
   decision with this scope authorises a policy change, and only the one it names. It is a minor bump. Source:
   spec 001 FR-030, lead ruling D4.
-- **FR-053**: `design_decision` MUST gain an optional trace of the prototype gate key, `{from, to}`, which keeps a
-  migrated gate approval findable after a reload (FR-039). Only `record migrate` writes it, an exception to spec 001
-  FR-018 and FR-061 (the engine as the normal writer, through the write boundary) that
-  `docs/contract/record-migration.md` documents. The engine only reads it, and the writer refuses it on
-  any other write. It is a minor bump. Source: REQ-17, ADR-0019 amendment 2026-11-27, lead ruling D5.
+- **FR-053**: `design_decision` MUST gain an optional trace of the prototype gate key, `migrated_gate {from, to}`,
+  which keeps a migrated gate approval findable after a reload (FR-039). Only `record migrate` writes it, an
+  exception to spec 001 FR-018 and FR-061 (the engine as the normal writer, through the write boundary) that
+  `docs/contract/record-migration.md` documents. The engine only reads it. Any other write that adds, changes or
+  removes the trace MUST be refused: a new decision or an update through the boundary with `flow.write.migrated_gate`,
+  and a record-store save with `decision.migrated_gate`. A write that keeps the trace unchanged, such as a retitle,
+  MUST succeed, and the decision stays unconfirmed until a decision confirms it (FR-041). It is a minor bump. Source:
+  REQ-17, ADR-0019 amendment 2026-11-27, lead ruling D5, lead ruling on `bhn-snsr` Q4 (2026-12-03).
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-007, checklist data CHK006): an update that keeps the trace
+  is allowed. History: "The engine only reads it, and the writer refuses it on any other write."
 
 **Review round 1 (2026-12-03)**
 
 - **FR-054**: The release gate, which sits on no edge (spec 001 FR-057), MUST be recorded as a gate decision with
-  `gate: release`, `stage: release` and no `transition`. The writer MUST accept it, and validate MUST accept it, only
-  for that gate; a gate decision without a transition for any other gate is refused by the writer (FR-016) and
-  reported by validate (FR-017). Source: spec 001 FR-057, RULE-35, review round 1.
+  `gate: release`, `stage: release` and no `transition`. The writer MUST accept a new gate decision without a
+  transition only for that gate, and refuses one for any other gate (FR-016). Validate MUST accept the release
+  decision. A stored gate decision without a transition for another gate, a legacy one in the 2.0.0 shape, loads with
+  FR-063's warning and never authorises an edge. Source: spec 001 FR-057, RULE-35, review round 1.
+  Superseded by FR-063 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): validate warns on a legacy decision
+  without a transition, and only new writes are refused. History: "The writer MUST accept it, and validate MUST
+  accept it, only for that gate; a gate decision without a transition for any other gate is refused by the writer
+  (FR-016) and reported by validate (FR-017)."
 - **FR-055**: Each spec MUST keep its own staleness rule. An approval item returns to `approved` when its
   fingerprint matches again (FR-028). A spec 001 commitment stays invalidated after a byte restore until the owner
   re-confirms (spec 001 FR-069), which is deliberate. This spec MUST NOT change that rule. Until spec 001's task
@@ -546,9 +610,13 @@ equal, and run the migrate reference test.
 - **FR-056**: An approved item that is no longer in the record MUST have state `removed`, with no current
   fingerprint. It MUST count as unconfirmed (FR-037) and block a freeze (FR-036). The next human gate MUST list it as
   a removal, and approving that gate MUST confirm the removal explicitly in the new decision, which cites the original.
-  The confirmed removal MUST clear the freeze blocker. A removal that no approving decision lists in `removes`
-  (FR-059) is unconfirmed, and the next gate's step is refused like any unconfirmed item. When that next human gate
-  is a freeze, this spec's FR-061 orders it. Migration never produces `removed`. Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7.
+  The confirmed removal MUST clear the freeze blocker. A removal that no effective decision later than the item's
+  baseline lists in `removes` (FR-059, FR-066) is unconfirmed, and the next human gate lists it and confirms it
+  (FR-064). When that next human gate is a freeze, this spec's FR-061 orders it. Migration never produces `removed`.
+  Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, checklist approvals CHK013): an ordinary gate lists and confirms,
+  and doesn't refuse. History: "A removal that no approving decision lists in `removes` (FR-059) is unconfirmed, and
+  the next gate's step is refused like any unconfirmed item."
 - **FR-057**: `ApprovalScope.items` MUST accept an empty list, which loosens `@minItems(1)`
   (`contracts/flow/flow.tsp:314`): a minor bump of `flow/flow`. A human-gate approval whose approved version holds no
   item of the kinds of FR-058 MUST record `scope` with an empty `items` list. A decision with an empty scope covers no items
@@ -563,10 +631,14 @@ equal, and run the migrate reference test.
   `requirement` and `verification`, `chosen` for `variant`, and a candidate id for `scores`. Their fingerprint is
   `digest()` over the item's value as spec 001's basis gives it. The change rides B1's single bump; there is no
   second bump. Source: owner 2026-12-03 (Q4), spec 001 FR-068 and FR-069, lead ruling D6.
-- **FR-059**: `ApprovedItemStatus` MUST gain `removed`, and `ApprovedItemState.fingerprint` MUST be required
-  except when the status is `removed`, which has none. `gate_decision` MUST gain an optional `removes`, the
-  `{kind, id}` of each removal the approval confirms. Both ride B1's single bump of their file. Source: FR-056,
+- **FR-059**: `ApprovedItemStatus` MUST gain `removed` and `unreadable` (FR-069), and `ApprovedItemState.fingerprint`
+  MUST be required except when the status is `removed` or `unreadable`, which have none. `ApprovedItem` MUST gain an
+  optional `reapproves`, its baseline decision (FR-066). `gate_decision` MUST gain an optional `removes`, the
+  `{kind, id}` of each removal the approval confirms. All ride B1's single bump of their file. Source: FR-056,
   lead ruling D7.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-003, critique C5): `unreadable` and `reapproves` added.
+  History: "`ApprovedItemStatus` MUST gain `removed`, and `ApprovedItemState.fingerprint` MUST be required except
+  when the status is `removed`, which has none."
 
 **Review round 2 (2026-12-03)**
 
@@ -576,32 +648,259 @@ equal, and run the migrate reference test.
   commitment's subset, such as an interface edit, MUST NOT invalidate it; it still changes that item's state in
   the scope (FR-028). Freeze and issue keep their sealed-file bindings (spec 001 FR-069), which the scope doesn't
   replace. Source: spec 001 FR-068 and FR-069, lead ruling D6, review round 2.
-- **FR-061**: A freeze step MUST list every unconfirmed item, removals included, and the approving freeze decision
-  MAY confirm the removals it listed, in its `removes`, in the same transaction as the freeze. The freeze check MUST
-  run after those confirmations, on what remains: a confirmed removal no longer blocks it, and any other change,
-  any removal the decision doesn't list and any unconfirmed migrated decision still refuses it (FR-036, FR-042).
-  A removal the owner wasn't shown MUST NOT be confirmed. A test MUST cover the order: an item approved at
-  analysis and deleted before design freeze is confirmed by the freeze decision and the freeze goes through, while
-  a second, changed item still refuses it. Source: ADR-0019 §3, REQ-15, review round 2.
+- **FR-061**: A freeze step MUST list every unconfirmed entry of FR-064, and the approving freeze decision MUST
+  confirm every entry it listed, as FR-064 requires, in the same transaction as the freeze: changed items
+  re-approved in its `scope`, removals in its `removes`, migrated decisions in its `confirms`, and an evidence
+  blocker by its own `evidence_sha256`. Before the freeze check looks at what remains unconfirmed, it MUST apply the
+  confirmations of the draft approval, the decision the step is about to write. It then checks what remains: any
+  entry the decision doesn't confirm, and any `unreadable` item, still refuses it (FR-036, FR-042, FR-069). An entry
+  the owner wasn't shown MUST NOT be confirmed (FR-065). One test MUST cover the order: an item approved at analysis
+  and deleted before design freeze, a second, changed item, and a migrated decision are all confirmed by the same
+  freeze decision, and the freeze goes through, with no human gate between. An entry that appeared after the listing
+  refuses it with `approval.view_stale`. Source: ADR-0019 §3, REQ-15, review round 2, review r1 of PR #330.
+  Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, checklist approvals CHK014): the freeze confirms what it listed,
+  not only removals, so a freeze that is the next human gate can pass. Review r1 of PR #330 made its "MAY confirm" a
+  MUST, matching FR-064, and put the three entries in one test. History: "A freeze step MUST list every
+  unconfirmed item, removals included, and the approving freeze decision MAY confirm the removals it listed, in its
+  `removes`, in the same transaction as the freeze. The freeze check MUST run after those confirmations, on what
+  remains: a confirmed removal no longer blocks it, and any other change, any removal the decision doesn't list and
+  any unconfirmed migrated decision still refuses it (FR-036, FR-042). A removal the owner wasn't shown MUST NOT be
+  confirmed. A test MUST cover the order: an item approved at analysis and deleted before design freeze is confirmed
+  by the freeze decision and the freeze goes through, while a second, changed item still refuses it."
+
+**Analyze 2026-12-10**
+
+- **FR-062**: The engine MUST resolve a request's target in this order. Source: critique C2, checklist API CHK002,
+  reviews r1 and r2 of PR #330.
+  1. **The release gate.** The edgeless release gate (FR-054) is the one target that sits on no edge, and the one
+     exception to edge selection. A request with `to: release` at stage `release` MUST run as spec 001's release step
+     (spec 001 FR-057) and never go through edge selection. The request MUST accept spec 001's release marker,
+     `decision: {gate: release, status: approved}`, the one `decision` value besides `void`, so spec 001's release
+     next action passes request validation unchanged (`specs/001-flow-engine-gate-policy/spec.md:215`, `:519`).
+     FR-062 keeps the release target, not the old one-call approval: the release approval needs `listing_sha256`
+     like every human-gate approval (FR-065). A release approval without it MUST be refused with
+     `approval.view_stale` and the fresh `gate_view`, so the caller replays once (FR-073). A test MUST send the exact
+     action of spec 001: it passes request validation, is refused with the fresh view, and its replay with the fresh
+     digest passes.
+  2. **A recorded step.** An approval of a staged gate's human step, a repeat of its provisional step (FR-023) and
+     a user-named VOID (FR-010) MUST resolve against the recorded gate, transition and version first, when the gate's
+     provisional decision on the request's `version` is recorded and has already advanced the stage. A request whose
+     `to` equals the recorded transition's `to` resolves to that step. A request whose `to` names another stage has
+     no recorded step and goes to step 3. In the hybrid fixture, once `layout_freeze`'s provisional step has moved
+     `layout → parts`, its approval, its repeat and its VOID resolve to `layout_freeze` and `layout → parts`, not to
+     the edge that leaves `parts`, which belongs to another gate.
+
+     A provisional request without `to` is ambiguous when at least one recorded step matches it and more than one
+     candidate matches in all. A candidate is either a
+     repeat of a step already recorded on this version, or the first call for a gate on an edge that leaves the
+     current stage, and a version that has advanced through several staged edges has one recorded candidate per
+     step. An ambiguous request MUST carry `to`. Without it, the request MUST be refused with
+     `flow.transition.target_ambiguous`, naming every candidate edge and writing nothing. A request that matches no
+     recorded step is not covered here: step 3 selects among outgoing edges and gives its own refusal. Once `to` is given, the
+     recorded step comes first as above. In the hybrid fixture, after `layout → parts` on version `v3`, a provisional
+     request for `v3` with `to: parts` returns the existing `layout_freeze` decision and writes nothing. One with
+     `to: detail` starts the `parts` gate's step on `parts → detail`, and one without `to` is refused. After `v3` has
+     also moved `parts → detail`, a provisional request for `v3` without `to` is refused naming `layout → parts`,
+     `parts → detail` and `detail → bom`. With `to: detail` it returns the recorded `parts → detail` decision, and
+     with `to: bom` it starts the `detail` gate's step. B5 tests these requests.
+  3. **Outgoing-edge selection**, only for a request with no recorded step. The candidates are the flow's declared
+     edges that leave the current stage. With one candidate, `to` MAY be omitted and selects it. With two or more,
+     `to` MUST name one, and a request without it MUST be refused with `decision.target_ambiguous`, writing nothing,
+     with one `next_actions` entry per candidate stage. A `to` that names neither the recorded step nor a candidate
+     MUST be refused with `decision.transition_undeclared` (FR-016).
+
+  A test MUST cover each recorded-step call after the stage advanced, on the hybrid fixture's `layout_freeze`: the
+  approval (B9), the repeat (B5) and the VOID (B2).
+- **FR-063**: A gate decision for a gate on an edge that has no `transition`, as every gate decision written in the
+  `record/decision` 2.0.0 shape has, MUST still load. Validate MUST report it as one warning,
+  `decision.transition_missing`, naming the decision and its gate. It keeps its status in the gate's history and
+  MUST authorise no transition: the engine MUST NOT infer its edge from its gate name, and an advance that needs that
+  gate's approval needs a new decision with its transition. The writer still refuses a new gate decision without a
+  transition (FR-016). Source: critique C3.
+- **FR-064**: Every human gate MUST list every unconfirmed entry of FR-037: each `changed_since_approval` and
+  `unreadable` item, each unconfirmed removal, each unconfirmed migrated decision and each evidence blocker
+  (FR-068). A person's approval of that gate MUST confirm every entry it listed in its own decision: changed items
+  re-approved in `scope` (FR-035), removals in `removes`, migrated decisions in `confirms`, and an evidence blocker
+  by its own `evidence_sha256`. A human gate MUST NOT refuse because an entry is unconfirmed, except that a freeze
+  checks what remains (FR-061), the release refusal reads the list (FR-037), and an `unreadable` item or an
+  `incomplete_scope` entry refuses an approval (FR-069). It refuses a stale view (FR-065) and a missing evidence digest
+  (FR-068). The gate card's "migrated decisions" section holds the migrated decisions alone (FR-040). A decision
+  through channel `auto` confirms nothing, and every entry stays listed for the next gate with a person's approval. Source: critique C1, checklist approvals CHK013
+  and CHK014.
+- **FR-065**: The gate listing of FR-034, published as a `GateView` (FR-073), MUST carry `listing_sha256`, the
+  sha256 of the canonical JSON (FR-025's `digest()`) of the whole view the user sees, every section included, with
+  only `listing_sha256` itself left out. The view holds the gate id, the resolved transition `{from, to}` (none on
+  the edgeless release gate), the version, the evidence digest (FR-068) and four typed sections that match the card:
+  - `items`: each item `{kind, id, status, baseline?, fingerprint?, diff, truncated}`, with status `changed`,
+    `added`, `removed` or `unreadable`. `baseline` is `{decision, version, fingerprint}`, the item's baseline
+    decision (FR-066) with its version and fingerprint. It is present on a `changed`, `removed` and `unreadable`
+    item and absent on an `added` one, which has no baseline, and no value is ever made up for it. `fingerprint` is
+    the current fingerprint, absent on a `removed` or `unreadable` item. `diff` is the item's rendered diff as text,
+    inline, so the caller needs no other source: baseline values against current values, an added or removed item
+    against nothing, and for an `unreadable` item the file that doesn't read. Each `diff` is cut at a per-item cap
+    that is a constant, so one record gives one view and one digest, and `truncated` is true when it was cut.
+  - `migrated_decisions`: each unconfirmed migrated decision (FR-040, FR-042), by its id and its gate-key trace.
+  - `evidence_blockers`: each evidence blocker (FR-068), by the decision it names and that decision's stored
+    `evidence_sha256`.
+  - `incomplete_scope`: each never-approved item that can't be fingerprinted (FR-069).
+
+  A request that approves a human gate MUST carry the `listing_sha256` of the
+  view the user saw. Inside the write boundary's lock span the engine MUST rebuild the view from the record as read
+  there and compare the two digests. A request without it, or with one that differs, MUST be refused with
+  `approval.view_stale`, writing nothing, and the refusal carries the fresh view and its digest (FR-073). Tests MUST
+  cover an edit of an approved item after the view and before the request, a newly removed item, a newly listed
+  migrated decision, a request for another edge through the same gate, a baseline that changed while the item's
+  current fingerprint stayed the same, an `added` item that hashes with no baseline, and a change to the
+  `migrated_decisions` list alone that changes the digest. Source: security review SEC-001, reviews r1 and r2 of
+  PR #330.
+- **FR-066**: An effective decision is a gate decision with status `approved` that no `void` withdraws, or a design
+  decision with status `accepted`. Only an effective gate decision with a person's approval (channel `chat` or
+  `app`), or an accepted design decision, confirms anything. Its `scope`, `removes` and `confirms` count. Those of a
+  provisional, void, rejected, superseded or `auto` decision don't. An approved item's baseline is the
+  highest-numbered such decision whose scope lists it: its state (FR-028) compares with that scope's fingerprint,
+  and its diff (FR-034) with that decision's version. Each item a decision re-approves MUST name its baseline in
+  `reapproves`, and an item approved for the first time has none. A `removes` entry confirms a removal only when its
+  decision is later than the item's baseline, so an item that came back and was re-approved needs its next removal
+  confirmed again. Source: critique C5, security review SEC-005, checklist approvals CHK012.
+- **FR-067**: `reapproval_scope` MUST be checked and evaluated over the activation model that B1 adds to
+  `contracts/flow/activation.tsp` (lead ruling 002-M11, bead `bhn-8pg19`). It has two variables: `item`, one
+  approved item `{kind, id, fingerprint}` of the nine kinds, and `change`, a message whose `items` holds the
+  `{kind, id}` of each item whose fingerprint differs from its baseline. It gives a `bool`, true when the change
+  affects the item. An item's own fingerprint governs its state: an item whose fingerprint differs is
+  `changed_since_approval` whatever the selector gives. The selector only adds: an item whose fingerprint matches is
+  `changed_since_approval` when the selector gives true for it. An evaluation error for an item MUST make that item
+  `changed_since_approval`, with the finding `approval.selector_failed` naming the expression and the item. Without
+  a `reapproval_scope`, only the item's own fingerprint counts. The selector MUST run once per approval and once per
+  gate view, over every approved item in scope, also when `change.items` is empty. An item it picked returns to
+  `approved` once it gives false for the item and the item's fingerprint matches, as when the change that set it is
+  undone. FR-028's fingerprint-only state, FR-029's "the other approved items keep their state" and SC-005's "exactly
+  1 item" hold only when the selector added no item. Tests MUST cover that restore and an evaluation error with an
+  empty `change.items`. Source: critique C4, security review SEC-002, checklists API CHK005 and approvals CHK006,
+  review r1 of PR #330.
+- **FR-068**: The evidence digest governs the advance and the item fingerprints govern the item states. When the
+  `evidence_sha256` of the highest-numbered effective decision with a person's approval no longer matches the
+  assessment's canonical digest after a reread, FR-033 applies, and the unconfirmed-items service MUST list an
+  evidence blocker, `approval.evidence_changed`, naming the decision, whether or not an item's fingerprint changed.
+  Items whose fingerprints changed are `changed_since_approval` by FR-028, and the stage stays (FR-029). The evidence
+  mismatch itself changes no item's state. FR-067 still governs the selector's additions, and both can come from the
+  same reread: an item the selector picks on that reread is `changed_since_approval` by FR-067, and the blocker is
+  listed by this FR. A test MUST cover both on one reread. A freeze and the release refusal MUST refuse while the
+  blocker is listed. The next human gate lists
+  it, and that gate's approval, which records the current digest, clears it (FR-064). When spec 007 gives no current
+  digest, as for a failed read (spec 007 FR-041 and FR-044: no partial digest), an approval MUST be refused with
+  `approval.evidence_unavailable`, writing nothing, and the gate view has no `evidence_sha256`. Two cases stay apart:
+  a decision with no stored `evidence_sha256`, a legacy one in the 2.0.0 shape, is accepted with FR-063's warning and
+  gives no blocker; a decision whose stored digest was checked and matched gives no blocker and no warning. Source:
+  security review SEC-002, checklist approvals CHK008, reviews r1 and r2 of PR #330.
+- **FR-069**: An item the record holds whose fingerprint can't be computed, because a file it relies on doesn't
+  read or its kind has no evidence subject yet (FR-048, bead `bhn-og48l`), MUST NOT be left out, or read as
+  `approved` or as `removed`, and it gets the finding `approval.item_unreadable` naming the item and the path. An
+  item with a baseline (FR-066) has state `unreadable`, with no fingerprint, and counts as unconfirmed (FR-037). An
+  item that was never approved has no baseline, so it MUST NOT appear in `ApprovedItemState` with a made-up one. It
+  goes in the gate view's separate `incomplete_scope` list, `{kind, id, path?}`. A human-gate approval MUST be
+  refused with `approval.scope_incomplete`, naming each item and writing nothing, while an approved item is
+  `unreadable` or `incomplete_scope` isn't empty. Once the file reads again, or its producer is available, the item's
+  state follows FR-028 or it becomes an addition (FR-031), and the approval can be written. Tests MUST cover a
+  refused first approval with an item in `incomplete_scope`, and its recovery once the producer is available. Source:
+  security review SEC-003, checklist approvals CHK003, review r1 of PR #330.
+- **FR-070**: The fast checks of FR-021 are the set `version.provisional_checks` of spec 001's activation (spec 001
+  FR-014): the checks the pinned `checks_by_iteration` list selects for the staged gate. While that set isn't
+  derived, the step MUST be refused with `approval.provisional_checks_unknown`. An empty set requires no check. Each
+  check of the set MUST have a result in `version.fast_checks` that passed and is current. A check with no result,
+  a failed one or a stale one MUST be refused with `approval.provisional_check`, naming it in `next_actions`. A
+  repeat returns the existing provisional decision only while no `void` withdraws it and its set still passes and
+  is current. A repeat after an input changed is refused as above. A repeat after a `void` on the same gate and
+  version MUST be refused with `approval.provisional_voided`, naming the VOID. Source: security review SEC-004,
+  checklist approvals CHK018.
+- **FR-071**: A retitle's link rewrites outside `hw/decisions/` MUST publish in the decision's record transaction
+  (plan D1). A refused retitle MUST leave every document it would rewrite byte-identical. After an interrupted
+  publish, the transaction's recovery MUST give one of three outcomes. It gives matching file names, links and index,
+  with the whole retitle or none of it. If a linked document was edited after the partial publish,
+  recovery MUST instead leave the journal and every file untouched and refuse writes with `record.recovery_conflict`,
+  naming the paths (spec 005 FR-081, `specs/005-record-model-extensions/spec.md:813-818`). A linked document
+  edited after the retitle read it, and caught before publication, MUST give `flow.write.conflict` and keep the
+  editor's change. No second journal or lock is added. Source: security review SEC-006, checklist data CHK008,
+  review r1 of PR #330.
+- **FR-072**: The new refusals and findings MUST use these codes, and the list holds only the codes the writer, validate
+  and the engine steps produce. Input-shape errors are caught before the writer runs: an invalid request channel
+  (`form` or `auto`) and a blank `by` or `quote` (FR-002) break the request contract, and spec 011's validation step
+  refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer
+  and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062),
+  `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063),
+  `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032),
+  `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051),
+  `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update
+  that turns a decision into another kind). The existing `decision.approval_missing`,
+  `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and
+  `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and
+  `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`,
+  `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and
+  `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042),
+  `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and
+  `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request).
+  Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors
+  against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test
+  of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each
+  writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of
+  PR #330.
+  Superseded by bead `bhn-xuc` (AP-4, lead ruling 2026-12-12): FR-020's two refusals, a provisional step without
+  `version` and one with an `approval`, get the codes `approval.provisional_version_missing` and
+  `approval.provisional_approval_given`. History: the engine-step list began "`approval.provisional_checks_unknown`,
+  `approval.provisional_check` and `approval.provisional_voided` (FR-070)" and named no code for FR-020.
+- **FR-073**: The gate view MUST reach the caller through named contract surfaces. B1 adds `GateView` to `flow/flow`,
+  `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope, evidence_sha256?,
+  listing_sha256}` (FR-065), and spec 001's `TransitionPayload` gains an optional `gate_view`, a `GateView`. That
+  field is spec 001's, in bead `bhn-mol-g7o.16`, and `common/finding` doesn't change. Spec 001's human-gate next
+  action, the `flow.transition` call with `needs_user` true that already names the transition to replay, MUST carry
+  the view's `listing_sha256` in its `arguments`. The `flow.transition` result that offers it MUST carry the view in
+  `gate_view`. The `approval.view_stale` refusal MUST carry the fresh view in `gate_view` and a replay next action
+  whose `arguments` hold the fresh `listing_sha256`, so a chat caller can show the view again and replay it in one
+  more call. This is a 0.x break of the provisional `flow/flow` request, which `docs/contract/versioning.md`
+  announces with B1's bump. An approval that omits the digest is refused, and the refusal gives the digest. So a
+  caller that sends only the approval, as spec 001's callers do today (spec 001 FR-013, FR-057), needs one replay.
+  That includes the release next action of the stage check, which carries no view (FR-062 step 1). B9's service
+  test MUST show the view, an edit after it, the refusal with the fresh view, the replay with the fresh digest, and
+  the approval passing. The same sequence through the real `flow.transition` tool, with the view in
+  `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test.
+
+  A `GateView` can outgrow the chat surface even with each `diff` capped. Under spec 008's ordinary cut, next
+  actions stay whole and only lists that a contract marks for slicing are cut (spec 008 FR-037, FR-039). On
+  retrieval, an item or unmarked field that can't fit even in an empty part is replaced in that retrieved part with
+  `envelope.part_unshowable`, and the part is lossy (spec 008 FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and
+  `incomplete_scope` MUST be marked for bounded retrieval under spec 008. Each item keeps its inline `diff`. A caller
+  MUST assemble the whole view before it asks the user to approve, and MUST NOT offer the approval replay from a
+  partial view. When a section can't be retrieved whole, the caller shows what it has and offers no approval. The
+  engine can't see what the caller displayed. It returns `approval.view_stale` when the digest is missing or doesn't
+  match the view it rebuilds (FR-065), and its other refusals, such as FR-069's, still apply, so the no-replay rule
+  binds the caller. The chain case of
+  a view that is too large, cut on the first call and then fetched whole before the approval, is bead
+  `bhn-mol-g7o.16`'s test. Source: reviews r1, r2 and r3 of PR #330.
 
 ### Key Entities
 
 - **Decision record**: one `hw/decisions/DR-###-<slug>.md` file; a gate decision or a design decision. Its number is
   its identity and never changes; its slug follows its title.
 - **Decision index**: `hw/decisions/index.md`, derived from the decisions on every write; never read as a decision.
-- **Transition request**: what `flow.transition` takes: target stage, version, an optional `void`, and the approval.
+- **Transition request**: what `flow.transition` takes: target stage, version, an optional `void` or spec 001's
+  release marker (FR-062), the approval and the listing digest (FR-065).
 - **Approval**: channel (`chat`, `app` or `auto`), who decided and the quoted words.
 - **Transition**: the `from` and `to` stages of a declared flow edge that a gate decision approves.
 - **Approval scope**: the approved items of a human-gate decision, each with kind, id and fingerprint: every item of
   the nine kinds of FR-058 in the record at the approved version. A hybrid-profile commitment's basis is its named
   subset of this scope (FR-060).
-- **Approved item state**: an approved item now: `approved`, `changed_since_approval` or `removed`, with its current
-  fingerprint (none when removed) and the decision that approved it.
+- **Approved item state**: an approved item now: `approved`, `changed_since_approval`, `removed` or `unreadable`,
+  with its current fingerprint (none when removed or unreadable) and its baseline decision (FR-066).
 - **Addition**: an item that didn't exist at the approval; shown at the next gate, not a change.
 - **Evidence digest**: `evidence_sha256`, the assessment's canonical digest at the decision.
 - **Migrated gate approval**: a prototype gate decision that migrate turned into a design decision; covers no items
   until a later decision lists it in `confirms`.
-- **Unconfirmed items**: the changed items and migrated gate approvals that no later human gate has confirmed.
+- **Unconfirmed items**: the changed and unreadable items, the unconfirmed removals, the migrated gate approvals and
+  the evidence blockers that no later human gate has confirmed (FR-064).
+- **Gate listing**: what a human gate shows, published as a `GateView` with its `listing_sha256`. The human-gate
+  next action and the request that approves the gate carry that digest, and a stale one is refused with the fresh
+  view (FR-065, FR-073).
+- **Incomplete scope**: the never-approved items that can't be fingerprinted, listed in the gate view apart from the
+  item states. While it isn't empty, an approval is refused (FR-069).
 
 ## Success Criteria *(mandatory)*
 
@@ -615,8 +914,10 @@ equal, and run the migrate reference test.
   (FR-054) carries its transition, and every human-gate approval carries its approval scope.
 - **SC-004**: 0 provisional decisions are written for a version with a failing or stale fast check, and a repeated
   step writes 0 files.
-- **SC-005**: In the REQ-16 flow test, changing 1 of N approved items marks exactly 1 item `changed_since_approval`,
-  and `flow.stage` is unchanged.
+- **SC-005**: In the REQ-16 flow test, with no `reapproval_scope` adding items, changing 1 of N approved items marks
+  exactly 1 item `changed_since_approval`, and `flow.stage` is unchanged. Superseded by FR-067 (bead
+  `bhn-px53.speckit.analyze`, review r1 of PR #330): the count holds only when the selector adds nothing. History:
+  the criterion had no selector condition.
 - **SC-006**: 0 freezes go through while an item or a migrated gate approval is unconfirmed, and every refusal names
   each unconfirmed item.
 - **SC-007**: After a retitle, 0 links in the record or the index point at the old file name, and after a rewrite the

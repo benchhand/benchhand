@@ -17,6 +17,8 @@ extend-exclude = [
   # Written by tools/inventory from the prototype's docstrings, kept verbatim; a fix belongs in the prototype.
   "docs/architecture/prototype-inventory.md",
   "docs/architecture/prototype-inventory.json",
+  # Written by `just eval-inventory` from the specs, the register and reference/; its edge-case ids end in hash digits.
+  "tools/eval/inventory/sources.json",
   # Lockfiles and recorded agent transcripts.
   "uv.lock",
   "mise.lock",
@@ -30,11 +32,13 @@ extend-exclude = [
 [default]
 # Ledger bead ids (benchhand-<random> and bhn-<random>) and the heading hashes in docs/migration/issue-register.yaml.
 # `sweep.ful` is the flow loader test's misspelt check id, which the loader must refuse.
+# The eval inventory's edge-case ids, S<spec>-EDGE-<n>-<6 hex digits>, in tools/eval/inventory/bindings/.
 extend-ignore-re = [
   "benchhand-[a-z0-9]+(\\.[0-9]+)*",
   "\\bbhn-[a-z0-9]+(\\.[0-9]+)*",
   "\\b[0-9a-f]{16}\\b",
   "\\bsweep\\.ful\\b",
+  "\\bS[0-9]{3}-EDGE-[0-9]+-[0-9a-f]{6}\\b",
 ]
 
 [default.extend-words]

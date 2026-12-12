@@ -15,6 +15,7 @@ on:
       - uv.lock
       - ui/pnpm-lock.yaml
       - contracts/pnpm-lock.yaml
+      - contracts/osv-scanner.toml
       - mise.toml
       - mise.lock
       - .github/workflows/security.yml
@@ -42,9 +43,9 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.6
+          version: 2026.12.2
           install: false
           cache: false
       - uses: ./.github/actions/mise-install-locked

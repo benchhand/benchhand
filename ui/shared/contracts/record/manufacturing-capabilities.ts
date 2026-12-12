@@ -150,7 +150,7 @@ export type Quantity = {
   [k: string]: unknown;
 };
 /**
- * One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence
+ * One demonstrated capability: the characteristic, its exact scope and the limits with their uncertainty and evidence. A measured calibration states its sample count. A supplier calibration may leave out the sample count and the uncertainty and cite the supplier's published figure. A calibration without a sample count names the document's revision (source.revision). A supplier calibration with a sample count may still leave out the revision
  */
 export type Calibration = {
   id: string;
@@ -176,7 +176,10 @@ export type Calibration = {
     limits: Quantity1;
     distribution?: string;
     uncertainty?: Quantity2;
-    samples: number;
+    /**
+     * the number of measured samples: required unless the source kind is supplier
+     */
+    samples?: number;
   };
   source: Source;
   date: string;

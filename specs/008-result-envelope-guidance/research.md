@@ -31,8 +31,9 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   `docs/contract/versioning.md` (FR-001).
   - `common/finding` is at `1.0.0`. B1 takes it to `1.1.0`, and B8 to `1.2.0`. Both changes widen the schema.
   - `envelope/envelope` is provisional at `0.1.0`. A breaking change before `1.0.0` raises the minor version,
-    as Semantic Versioning item 4 allows. B2 takes it to `0.2.0`, B3 to `0.3.0` and B6 to `0.4.0`. It goes to
-    `1.0.0` when spec 24 registers the first tools in Phase 3, as `docs/contract/versioning.md` says.
+    as Semantic Versioning item 4 allows. B2 takes it to `0.2.0`, B3 to `0.3.0` and B6 to `0.4.0`. It stays
+    at 0.x while benchhand is pre-release (ADR-0026, cut 13). *Superseded: the earlier plan moved it to `1.0.0` when
+    spec 24 registered the first tools in Phase 3, as `docs/contract/versioning.md` says.*
   - The two new contracts, `flow/guide` and `envelope/retrieve`, start provisional at `0.1.0`.
 - **Rationale**: the versioning doc lets a narrowing keep its version before the first release, but this spec
   asks for a bump on every change. A bump per block lets a reader of the version tell which parts exist.
@@ -125,14 +126,17 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
     `FormatError`. PyYAML gives both in the error's problem mark.
   - `RecordReadError` passes them on.
   - `benchhand_core.envelope.conventions.read_error_finding` turns that error into a finding with the file's
-    project path, a 1-based `line` and a message that quotes the offending value. Its code is
+    project path, a 1-based `line` and a message that quotes the offending value when it is a scalar. Its code is
     `record.unreadable`, the existing code (`packages/benchhand-core/src/benchhand_core/record/errors.py:45`).
   - A result that holds such a finding has status `error`.
-  - The quoted value is one line of at most 200 characters. A value whose key or text matches the sensitive
+  - The quoted value is one line, cut to the quote bound of 005 FR-082, and only a rejected scalar is quoted:
+    never a whole object or array (FR-035). Neither the value nor PyYAML's raw message is logged (spec 001
+    FR-064, which routes its read errors here).
+  - Superseded by ADR-0026; see FR-035 (the sentence below is kept as history): the quoted value is one line of
+    at most 200 characters. A value whose key or text matches the sensitive
     pattern, `SENSITIVE_PATTERN` in `conventions.py` (keys such as `password`, `secret`, `token`, `api_key` or
     `credential`, and values shaped like a bearer token or a private key header), is replaced by
-    `<redacted>` before it reaches the finding. Neither the value nor PyYAML's raw message is logged (FR-035;
-    security review S2; spec 001 FR-064, which routes its read errors here).
+    `<redacted>` before it reaches the finding (security review S2).
 - **Rationale**: FR-035, IR-085 and RULE-08. Spec 001 FR-042 reports the engine's parse errors through the same
   function. The record service is the one YAML reader, so the change sits there.
 - **Oracle**:
@@ -234,12 +238,13 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
     The refusal state is therefore bounded (analyze check S4).
   - When a project is open, the store also writes one row per cut result to a `result_handles` table in
     `.benchhand/state.sqlite`: the project id, the session token, the handle, the original tool, the allowed
-    arguments and the time. The arguments are kept only for a `read` tool whose arguments hold no value that
-    matches FR-035's sensitive pattern (security review S2). Rows older than 14 days, or past the newest 1,000,
+    arguments and the time. The arguments are kept only for a `read` tool, and aren't scanned for values.
+    Rows older than 14 days, or past the newest 1,000,
     are removed at each write, and a lookup treats such a row as no row, so an idle project can't replay an older
-    one (analyze check S2). The database and its `-wal` and `-shm` files are private to the user, through
-    spec 003's state database. Spec 003 FR-043 lets a later table land with the capability that fills it, and
-    losing the table only weakens a refusal (spec 003 FR-040).
+    one (analyze check S2). Spec 003 FR-043 lets a later table land with the capability that fills it, and
+    losing the table only weakens a refusal (spec 003 FR-040). Superseded by ADR-0026; see FR-040 (kept as
+    history): the arguments were kept only when they held no value that matches FR-035's sensitive pattern
+    (security review S2), and the database and its `-wal` and `-shm` files were private to the user.
   - Refusals:
     - a handle of an ended session is refused with `envelope.handle_expired`, and so is one from another session
       in the same project or of a result dropped at the limits. Its next action runs the original call with its
@@ -333,8 +338,8 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
     The record service says whether the unit exists, and a unit that names two items is refused with
     `guide.unit_ambiguous`.
-  - Fragments and `tools.md` are opened only inside the shipped guide folder, after resolving symbolic links,
-    with the file and the heading resolved separately (FR-050; security review S3).
+  - Fragments and `tools.md` are read by name from the shipped guide resources, after the relative-name check, with
+    the file and the heading resolved separately (FR-050; ADR-0026).
   - The service reports each package file it reads, the shipped flow, the fragment and `tools.md`, to spec 011's
     input reporting under the root `package` (FR-052; critique C7).
 - **Rationale**: FR-014 to FR-018. One source for each part.
@@ -384,11 +389,14 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
 ## R19. Tunable limits (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `envelope` table in `benchhand.toml`. Its
   default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
   depth, unless the table gives another value and its reason. A project's file may lower each one, and may raise
-  only the ones the table marks (009 FR-074).
+  only the ones the table marks (009 FR-074). Superseded by ADR-0026 and the amendment of ADR-0024; see 009
+  FR-074: precedence is plain within the ceiling, and the "Project may raise" column is history.
 
   | Name | Default | Ceiling | Project may raise | Source |
   | --- | --- | --- | --- | --- |
@@ -398,8 +406,9 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   | `envelope.store_max_session_results` | 256 | 4,096 | no | FR-048, R12 |
   | `envelope.handle_retention_days` | 14 | 224 | yes | R12 |
   | `envelope.handle_max_rows` | 1,000 | 16,000 | yes | R12 |
-  | `envelope.quote_max_chars` | 200 | 3,200 | yes | FR-035, FR-051 |
+  | `envelope.quote_max_chars` (the guidance bound of FR-051; FR-035's quote of a YAML scalar uses 005 FR-082's bound). | 200 | 3,200 | yes | FR-051 |
 
+- **`envelope.quote_max_chars`**: Superseded by security cut (owner item 62; bead bhn-9l9; S23 retired settings-tunable limits). FR-051's quote bound is a fixed constant of 200 characters, and no registry entry or ceiling exists. The key was planned only: no config contract carried it, so it is not a retired key (ADR-0024 amendment). History: the table's last row, with default 200, ceiling 3,200 and "project may raise" yes.
 - **The bound's minimum**: spec 011's largest fallback plus its reserve must fit, about 15,750 bytes (011
   research R17), so the minimum is 16,384. Spec 011's T025 measures it.
 - **Not tunable**: `warm_reason`'s 200 characters, a contract bound that the fallback counts (FR-003); the first

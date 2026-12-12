@@ -2,7 +2,7 @@
 // Source: contracts/tool/audit.tsp
 
 /**
- * Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also names the tool only by tool_sha256 and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
+ * Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
  */
 export type BenchhandAuditEntryProvisional = BenchhandAuditEntryProvisional1 & BenchhandAuditEntryProvisional2;
 export type BenchhandAuditEntryProvisional1 = {
@@ -17,9 +17,9 @@ export type BenchhandProvenanceStampProvisional = {
    */
   tool?: string;
   /**
-   * The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+   * True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it
    */
-  tool_sha256?: string;
+  unknown_tool?: true;
   /**
    * The running benchhand version
    */
@@ -59,9 +59,9 @@ export interface BenchhandAuditEntryProvisional2 {
    */
   tool?: string;
   /**
-   * The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+   * True for an unknown tool name, in place of the name. The entry holds neither the name nor a hash of it
    */
-  tool_sha256?: string;
+  unknown_tool?: true;
   /**
    * The tool's access, copied from its descriptor; absent on a dispatch refusal
    */
@@ -156,7 +156,7 @@ export interface ProvenanceProvider {
   code_sha256?: string;
 }
 /**
- * Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. rotate_bytes is at most budget_bytes; the registry checks that order on the merged layers. A project's benchhand.toml may lower each one, and may raise only retention_days
+ * Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. A project's benchhand.toml may lower each one
  */
 export interface AuditSettings {
   /**
@@ -164,15 +164,7 @@ export interface AuditSettings {
    */
   retention_days?: number;
   /**
-   * Bytes all audit files may hold together. The oldest files are removed to meet it; when it can't be met, the audit stops writing and adds chain.audit.not_written
-   */
-  budget_bytes?: number;
-  /**
    * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
    */
   rotate_bytes?: number;
-  /**
-   * Milliseconds an append waits for the file's lock. Past it the entry isn't written, and the audit adds chain.audit.not_written
-   */
-  lock_wait_ms?: number;
 }

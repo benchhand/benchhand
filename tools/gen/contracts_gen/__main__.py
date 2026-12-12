@@ -2,14 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Command line: ``python -m contracts_gen {generate,check,breaking,lint-allowed}`` (`just contracts`)."""
+"""Command line: ``python -m contracts_gen {generate,check,breaking,bump,lint-allowed}`` (`just contracts`)."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 
-from .breaking import check_against, last_release_tag
+from .breaking import GitError, check_against, last_release_tag
+from .bump import BumpGateError, check_bumps, default_base
 from .generate import drift, generate
 from .lint import unexpected
 from .sources import REPO_ROOT
@@ -42,7 +43,7 @@ def _breaking(args: argparse.Namespace) -> int:
             continue
         failed = True
         print(
-            f"{report.rel_path}: breaking change since {base} without a major x-version bump "
+            f"{report.rel_path}: breaking change since {base} without an x-version bump that announces it "
             f"({report.old_version} -> {report.new_version}):",
             file=sys.stderr,
         )
@@ -51,6 +52,22 @@ def _breaking(args: argparse.Namespace) -> int:
     if not failed:
         print(f"contracts: no unannounced breaking change since {base}")
     return 1 if failed else 0
+
+
+def _bump(args: argparse.Namespace) -> int:
+    try:
+        base = args.base or default_base(REPO_ROOT)
+        problems = check_bumps(REPO_ROOT, base)
+    except (BumpGateError, GitError) as error:
+        print(f"contracts: version-bump gate can't run: {error}", file=sys.stderr)
+        return 1
+    for problem in problems:
+        print(f"contracts: {problem}", file=sys.stderr)
+    if not problems:
+        print(
+            f"contracts: every changed contract has the version bump and history sentence it needs ({base})"
+        )
+    return 1 if problems else 0
 
 
 def _lint_allowed(_args: argparse.Namespace) -> int:
@@ -75,10 +92,17 @@ def main(argv: list[str] | None = None) -> int:
         run=_check
     )
     breaking = commands.add_parser(
-        "breaking", help="fail on a breaking change without a major x-version bump"
+        "breaking", help="fail on a breaking change without a major x-version bump (a minor one on 0.x)"
     )
     breaking.add_argument("--base", help="git revision to compare with (default: the last v* tag)")
     breaking.set_defaults(run=_breaking)
+    bump = commands.add_parser(
+        "bump", help="fail on a changed contract without the x-version bump and history sentence it needs"
+    )
+    bump.add_argument(
+        "--base", help="git revision to compare with (default: origin/$GITHUB_BASE_REF or origin/main)"
+    )
+    bump.set_defaults(run=_bump)
     commands.add_parser(
         "lint-allowed", help="compare a `jsonschema lint --json` report on stdin with the kept findings"
     ).set_defaults(run=_lint_allowed)

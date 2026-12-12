@@ -27,7 +27,7 @@ Source: `contracts/common/finding.tsp`, namespace `Common.Finding`, model `Findi
 | `pointer` | JSON Pointer into the document at `path` | unchanged pattern; needs `path` | FR-043 | B1 |
 | `line` | 1-based line in the file at `path` | optional integer of at least 1; needs `path` | FR-007, FR-011, FR-035 | B1 |
 | `column` | 1-based column on `line` | optional integer of at least 1; needs `line` | FR-047 | B1 |
-| `host_path` | a file outside the project, with `~` for the home folder | optional, non-empty; never with `path` | FR-047 | B1 |
+| `host_path` | a file outside the project, shown as the service read it. Superseded by security cut (owner item 62; bead bhn-9l9). History: "with `~` for the home folder" | optional, non-empty; never with `path` | FR-047 | B1 |
 | `message` | text for people, naming subject, value and limit for a measurement | unchanged | FR-010 to FR-012 | |
 | `action` | what fixes it | unchanged | | |
 | `subject` | a part number, a document id, or the machine or tool a host diagnostic is about | unchanged; required when neither `path` nor `argument` is present | FR-010, FR-011, FR-036, FR-043 | B1 |
@@ -181,6 +181,11 @@ The request is a closed object. It holds no pattern for `role`, because the flow
 | `tools` | the tools relevant now, each with its note | list of `GuideTool` | FR-014, FR-018, FR-032 |
 | `open_gates` | the open gates and what each needs | spec 001's `GateState`, by reference, read through its gate-state reader | FR-014, FR-017 |
 
+Lead decision (bhn-c1dt): `GuidePayload` is a `oneOf` of two closed objects. `GuideProjectPayload`, with a
+project open, holds every field in the table. `GuideNoProjectPayload`, with no open project (FR-020), holds
+`goal`, `role`, `fragment` (such as `guides/open-project.md`), `steps` and `tools`, and no `stage`, `unit` or
+`open_gates`. A payload with no stage is valid only as the no-project object.
+
 `GuideTool`: `tool`, a `Tool.Descriptor.ToolName`, and `note`, the non-empty note from `guides/tools.md`.
 
 The payload holds no next action. The guide's next action is the first entry of the envelope's `next_actions`
@@ -223,6 +228,7 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | `guide.fragment_invalid` | error, on an `error` result | a fragment or tool-notes path outside the guide folder, or a heading the file lacks | FR-050 |
 | `guide.role_unknown` | error, on a `refused` result | a role that the flow doesn't name | FR-015 |
 | `guide.unit_unknown` | error, on a `refused` result | a unit that the record doesn't hold | FR-016 |
+| `guide.unit_nothing_open` | info, on an `ok` result | no open gate or next action concerns the unit's item; `subject` is the unit | FR-016 |
 
 Each refusal also carries its `reason` and the next action that its FR names. When the parts the cut keeps whole
 don't fit, or an `error` result's first finding doesn't fit beside them, spec 011's chain sends its fallback with
@@ -239,7 +245,7 @@ so ADR-0017 doesn't apply to them. What reaches the wire goes through a contract
 | `EnvelopeBuilder` / `build()` / `refresh_guidance()` | status, findings, payload, artifacts, next actions, job, provider uses | makes every tool's envelope; applies the order, verdict, warm and guidance rules; doesn't cut. `refresh_guidance()` re-derives the order and the guidance from the findings present; `bound()` calls it on `mcp`, and spec 011's chain on `cli` (FR-036) |
 | `bound(envelope, context, budget)` | the whole envelope, spec 011's call context and the budget the chain passes | the one cut. Spec 011's chain calls it after the outbound provenance step, on the `mcp` surface only (lead 008-Q2, owner 008-Q3, spec 011 FR-063). It cuts when the envelope is over `budget`, not over the bound. It says when the result doesn't fit, so the chain sends its fallback (FR-053) |
 | `ResultStore` | the session's saved whole results, by handle, each with its project and session, and a marker for each handle whose result wasn't kept | in memory for the server session. Limits: `STORE_RESULT_MAX_BYTES` (16 MiB), `STORE_SESSION_MAX_BYTES` (64 MiB) and `STORE_SESSION_MAX_RESULTS` (256), oldest dropped first. A save is whole or nothing. A marker holds only the handle, project and session, and counts toward both session limits at a fixed size (FR-048, research R12) |
-| `result_handles` row | project id, session token, handle, tool, allowed arguments or none, time written | in `.benchhand/state.sqlite` when a project is open. Disposable and private. Rows older than 14 days, or past the newest 1,000, are removed at each write, and a lookup treats such a row as no row. Used only for the re-run call of FR-040. |
+| `result_handles` row | project id, session token, handle, tool, allowed arguments or none, time written | in `.benchhand/state.sqlite` when a project is open. Disposable. Rows older than 14 days, or past the newest 1,000, are removed at each write, and a lookup treats such a row as no row. Used only for the re-run call of FR-040. |
 | `GuideService` | the flow, the guide content, spec 001's engine, the record service | builds the guide payload and its next actions |
 | Guide fragment | a Markdown file under `guides/`, or the section under one of its headings | resolved from `FlowGuides`; the anchor is the heading's slug |
 | Tool notes | `guides/tools.md`, one heading per tool name | the note of FR-032 |

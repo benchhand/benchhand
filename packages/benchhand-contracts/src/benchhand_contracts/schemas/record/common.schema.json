@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
   "title": "Definitions shared by every benchhand record document",
   "description": "Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references.",
-  "x-version": "1.5.0",
+  "x-version": "1.6.0",
   "examples": [
     {
       "status": "unknown",
@@ -129,6 +129,14 @@
       "type": "string",
       "minLength": 1,
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "line": {
+      "description": "One line of text with at least one character that isn't whitespace: no line break of any kind (LF, VT, FF, CR, U+001C to U+001E, NEL, LS or PS: the set str.splitlines splits on), and not blank. The pattern and a not-pattern both refuse the set. Records.Decision.title (contracts/record/decision.tsp) shares this break set (spec 005, FR-025)",
+      "type": "string",
+      "pattern": "^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$",
+      "not": {
+        "pattern": "[\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]"
+      }
     },
     "texts": {
       "type": "array",
@@ -1156,6 +1164,10 @@
         },
         "magnitude": {
           "description": "a force (N, kN) or torque (N_mm, N_m)",
+          "x-dimension": [
+            "force",
+            "torque"
+          ],
           "$ref": "#/$defs/quantity_fact"
         },
         "direction": {
@@ -1171,12 +1183,15 @@
           "$ref": "#/$defs/subject"
         },
         "duration": {
+          "x-dimension": "time",
           "$ref": "#/$defs/quantity_fact"
         },
         "frequency": {
+          "x-dimension": "frequency",
           "$ref": "#/$defs/quantity_fact"
         },
         "cycles": {
+          "x-dimension": "cycle_count",
           "$ref": "#/$defs/quantity_fact"
         },
         "requirements": {
@@ -1300,6 +1315,7 @@
           "$ref": "#/$defs/not_assessed_reason"
         },
         "measured": {
+          "x-dimension": "any",
           "oneOf": [
             {
               "$ref": "#/$defs/quantity"

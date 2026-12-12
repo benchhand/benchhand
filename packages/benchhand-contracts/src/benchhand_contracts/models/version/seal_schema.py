@@ -6,19 +6,25 @@ from __future__ import annotations
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
 from enum import Enum
-from ..record import bundle_manifest_schema
 from typing import Annotated
+from ..record import bundle_manifest_schema
 
 
 class VersionSealArgumentsProvisional(ContractModel):
     """
-    Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload. The idempotency key and the tool descriptor join together once spec 004's IdempotencyKey scalar lands (analyze C6)
+    Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
+    idempotency_key: Annotated[
+        str | None, Field(max_length=128, pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    ] = None
+    """
+    The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026)
+    """
 
 
 class NotCarriedReason(Enum):
@@ -41,19 +47,15 @@ class ManagedFile(Enum):
     field_benchhand__gitattributes = ".benchhand/.gitattributes"
 
 
-class RecoveredSeal(ContractModel):
+class RecoveryStep(Enum):
     """
-    An interrupted seal that this seal completed before its own (FR-060)
+    A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it completed the staging cleanup, which removes the intent (a cleanup that failed with a warning is not listed)
     """
 
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
-    """
-    The interrupted seal's version label
-    """
+    claim = "claim"
+    carried_checks = "carried_checks"
+    managed_files = "managed_files"
+    staging_cleanup = "staging_cleanup"
 
 
 class CarriedEntry(ContractModel):
@@ -111,6 +113,25 @@ class NotCarriedEntry(ContractModel):
     ] = None
     """
     The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot; none holds a NUL
+    """
+
+
+class RecoveredSeal(ContractModel):
+    """
+    An interrupted seal that this seal completed before its own (FR-060). That completed lists the steps in the order of recovery_step is a tool rule, not a schema rule
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    The interrupted seal's version label
+    """
+    completed: list[RecoveryStep]
+    """
+    Each recovery step this seal performed on the interrupted seal; a step the interrupted seal had already finished is not listed, so it is empty when recovery found every step done
     """
 
 

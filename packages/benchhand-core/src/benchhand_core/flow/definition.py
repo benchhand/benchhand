@@ -49,7 +49,8 @@ class LoadIssue:
     """One reason a flow doesn't load (FR-003, FR-004).
 
     `file` is relative to the folder of flow.yaml. `pointer` is the JSON pointer of the value in that file, with
-    each key that no contract declares written as `*`. `line` and `column` are 1-based, and None only for an issue
+    each key written as the file spells it, and a key that can't be written as I-JSON ending the pointer at its
+    object. `line` and `column` are 1-based, and None only for an issue
     about the whole load. `excerpt` is the one source line of a standalone expression, showing only the
     expression's own text with the content of each string and bytes literal elided; every other character is a
     space, and it is None for any other value, whose text a finding never carries (FR-064). `caret` marks the

@@ -32,7 +32,7 @@ const envSetupTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad without consent, are refused by the body with setup.consent_missing, not by this contract */
 @summary("benchhand setup arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/env/setup.schema.json")
-@extension("x-version", "0.1.2")
+@extension("x-version", "0.1.3")
 @extension("x-status", "provisional")
 @extension("x-tool", envSetupTool)
 @extension("x-tool-payload", SetupResult)
@@ -55,7 +55,7 @@ model SetupInput {
   plan_sha256?: Provider.Protocol.Sha256;
 }
 
-/** The plan, or the run of it. plan_sha256 binds what the user reviewed: spec 011's canonical digest of the project root, by its resolved path and its file-system identity, each step's id, kind, destination and branch, and each download's URL and SHA-256. Everything it binds is shown before approval except the file-system identity (FR-067) */
+/** The plan, or the run of it. plan_sha256 binds what the user reviewed: spec 011's canonical digest of the project root's resolved path, each step's id, kind, destination and branch, and each download's URL and SHA-256. Everything it binds is shown before approval (FR-067) */
 model SetupResult {
   /** Whether any step ran */
   applied: boolean;

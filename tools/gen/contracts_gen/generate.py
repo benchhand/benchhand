@@ -10,14 +10,16 @@ the descriptor set, manifest and cel-go env YAML of each rule scope from them an
 
 from __future__ import annotations
 
+import fcntl
 import filecmp
+import os
 import shutil
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
 from .cel_profile import write_declarations, write_profiles
-from .cel_proto import artifact_limit, write_descriptor_sets
+from .cel_proto import write_descriptor_sets
 from .cel_scopes import SCOPE_FILE_NAME, load_scope_file
 from .docs import write_docs
 from .emit import write_published_schemas
@@ -51,10 +53,25 @@ def generate(out_root: Path, contracts_dir: Path = REPO_ROOT / CONTRACTS_DIR) ->
     with tempfile.TemporaryDirectory(prefix="contracts-gen-") as scratch:
         fresh_root = Path(scratch)
         _generate_into(fresh_root, contracts_dir)
+        publish(fresh_root, out_root)
+
+
+def publish(fresh_root: Path, out_root: Path) -> None:
+    """Replace each output directory under ``out_root`` with its fresh copy from ``fresh_root``.
+
+    One exclusive ``flock`` on ``out_root`` serialises two regenerations of the same worktree. A directory that
+    can't be deleted raises its ``OSError`` instead of being copied over."""
+    out_root.mkdir(parents=True, exist_ok=True)
+    folder = os.open(out_root, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
         for rel_dir in OUTPUT_DIRS:
-            shutil.rmtree(out_root / rel_dir, ignore_errors=True)
+            if (out_root / rel_dir).exists():
+                shutil.rmtree(out_root / rel_dir)
             if (fresh_root / rel_dir).is_dir():
                 shutil.copytree(fresh_root / rel_dir, out_root / rel_dir)
+    finally:
+        os.close(folder)
 
 
 def _generate_into(out_root: Path, contracts_dir: Path) -> None:
@@ -62,11 +79,9 @@ def _generate_into(out_root: Path, contracts_dir: Path) -> None:
     tools = write_published_schemas(contracts_dir, schemas_dir)
     scope_file = load_scope_file(contracts_dir / SCOPE_FILE_NAME, load_contracts(schemas_dir))
     generate_from_schemas(schemas_dir, out_root, tools)
-    # The bound comes from the schema this run emitted, never from the models a previous run generated.
-    bound = artifact_limit(schemas_dir)
-    write_descriptor_sets(scope_file.scopes, out_root / CEL_OUT, max_artifact_bytes=bound)
-    write_profiles(scope_file.scopes, scope_file.profile, out_root / CEL_OUT, max_artifact_bytes=bound)
-    write_declarations(scope_file.declarations, out_root / CEL_OUT, max_artifact_bytes=bound)
+    write_descriptor_sets(scope_file.scopes, out_root / CEL_OUT)
+    write_profiles(scope_file.scopes, scope_file.profile, out_root / CEL_OUT)
+    write_declarations(scope_file.declarations, out_root / CEL_OUT)
 
 
 def generate_from_schemas(schemas_dir: Path, out_root: Path, tools: Sequence[LiftedTool] = ()) -> None:

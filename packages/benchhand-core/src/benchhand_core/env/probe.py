@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
-from benchhand_core.env.limits import ENTRIES
+from benchhand_core.env.limits import PROBE_MAX_OUTPUT_BYTES, PROBE_TIMEOUT_S
 
 __all__ = [
     "DEFAULT_PROBE_LIMITS",
@@ -38,11 +38,6 @@ __all__ = [
     "run_probe",
 ]
 
-PROBE_TIMEOUT_S = float(ENTRIES["doctor.probe_timeout_s"].default)
-"""A probe's time limit, in seconds: the default of the registry's entry ``doctor.probe_timeout_s``."""
-PROBE_MAX_OUTPUT_BYTES = ENTRIES["doctor.probe_max_output_bytes"].default
-"""A probe's output cap, in bytes: the default of the registry's entry ``doctor.probe_max_output_bytes``."""
-
 _READ_CHUNK = 8192
 _REAP_S = 1.0
 """How long the runner waits for a killed probe and its reader to end."""
@@ -52,13 +47,17 @@ _ENVIRONMENT_NAMES = ("HOME",)
 
 @dataclass(frozen=True)
 class ProbeLimits:
-    """A probe's time limit and output cap (FR-066)."""
+    """A probe's time limit and output cap (FR-066). ``max_stdout_entries``, when set, also ends the probe once
+    its stdout holds that many NUL-terminated entries, however short they are."""
 
     timeout_s: float
     max_output_bytes: int
+    max_stdout_entries: int | None = None
 
     def __post_init__(self) -> None:
         if not self.timeout_s > 0 or self.max_output_bytes < 1:
+            raise ValueError("a probe limit must be positive")
+        if self.max_stdout_entries is not None and self.max_stdout_entries < 1:
             raise ValueError("a probe limit must be positive")
 
     def within(self, budget: ProbeLimits) -> ProbeLimits:
@@ -66,7 +65,15 @@ class ProbeLimits:
         return ProbeLimits(
             timeout_s=min(self.timeout_s, budget.timeout_s),
             max_output_bytes=min(self.max_output_bytes, budget.max_output_bytes),
+            max_stdout_entries=_stricter(self.max_stdout_entries, budget.max_stdout_entries),
         )
+
+
+def _stricter(first: int | None, second: int | None) -> int | None:
+    """The smaller of two entry limits where both are set, else the one that is."""
+    if first is None or second is None:
+        return first if second is None else second
+    return min(first, second)
 
 
 DEFAULT_PROBE_LIMITS = ProbeLimits(timeout_s=PROBE_TIMEOUT_S, max_output_bytes=PROBE_MAX_OUTPUT_BYTES)
@@ -91,7 +98,8 @@ class ProbeOutcome(Enum):
     timeout = "timeout"
     """The probe didn't end within its time limit."""
     output = "output"
-    """The probe wrote more than its output cap, on stdout and stderr together."""
+    """The probe wrote more than its output cap, on stdout and stderr together, or its stdout reached its
+    entry limit."""
 
 
 @dataclass(frozen=True)
@@ -135,18 +143,18 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
     )
     assert process.stdout is not None and process.stderr is not None
     deadline = time.monotonic() + limits.timeout_s
-    output = _Output()
+    output = _Output(max_entries=limits.max_stdout_entries)
     reader = threading.Thread(
         target=_read_capped,
         args=(process.stdout.fileno(), process.stderr.fileno(), limits.max_output_bytes + 1, output),
         daemon=True,
     )
-    reader.start()
     try:
+        reader.start()  # inside the try: a thread that can't start still ends the child
         reader.join(limits.timeout_s)
         if reader.is_alive():
             return ProbeResult(ProbeOutcome.timeout)
-        if output.total > limits.max_output_bytes:
+        if output.total > limits.max_output_bytes or output.entries_full:
             return ProbeResult(ProbeOutcome.output)
         try:
             returncode = process.wait(max(0.0, deadline - time.monotonic()))
@@ -159,21 +167,25 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
 
 @dataclass
 class _Output:
-    """What the reader has read: the probe's stdout, and the bytes of both pipes together."""
+    """What the reader has read: the probe's stdout, and the bytes of both pipes together. ``entries`` counts
+    the NUL bytes of stdout, and ``entries_full`` is set when they reach ``max_entries``."""
 
     stdout: bytearray = field(default_factory=bytearray)
     total: int = 0
+    max_entries: int | None = None
+    entries: int = 0
+    entries_full: bool = False
 
 
 def _read_capped(stdout: int, stderr: int, cap: int, into: _Output) -> None:
     """Read both pipes as either fills, so a probe never blocks on one while the other is read, until both end or
-    ``cap`` bytes between them, whichever comes first. Only stdout is kept."""
+    ``cap`` bytes between them or stdout reaches its entry limit, whichever comes first. Only stdout is kept."""
     with selectors.DefaultSelector() as selector:
         selector.register(stdout, selectors.EVENT_READ, into.stdout)
         selector.register(stderr, selectors.EVENT_READ, None)
-        while selector.get_map() and into.total < cap:
+        while selector.get_map() and into.total < cap and not into.entries_full:
             for key, _ in selector.select():
-                if into.total >= cap:
+                if into.total >= cap or into.entries_full:
                     break
                 chunk = os.read(key.fd, min(_READ_CHUNK, cap - into.total))
                 if not chunk:
@@ -182,6 +194,14 @@ def _read_capped(stdout: int, stderr: int, cap: int, into: _Output) -> None:
                 into.total += len(chunk)
                 if key.data is not None:
                     key.data.extend(chunk)
+                    _count_entries(chunk, into)
+
+
+def _count_entries(chunk: bytes, into: _Output) -> None:
+    if into.max_entries is None:
+        return
+    into.entries += chunk.count(b"\0")
+    into.entries_full = into.entries >= into.max_entries
 
 
 def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
@@ -198,7 +218,8 @@ def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
         process.wait(_REAP_S)
     except subprocess.TimeoutExpired:
         process.kill()
-    reader.join(_REAP_S)
+    if reader.ident is not None:  # a reader that never started has nothing to join
+        reader.join(_REAP_S)
     if not reader.is_alive():
         for pipe in (process.stdout, process.stderr):
             if pipe is not None:

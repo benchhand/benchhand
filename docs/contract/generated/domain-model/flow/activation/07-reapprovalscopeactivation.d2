@@ -1,0 +1,39 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_activation__ReapprovalScopeActivation": {
+  class: aggregate
+  label: "ReapprovalScopeActivation"
+  "flow_activation__ReapprovalScopeActivation": {
+    class: owned
+    label: "ReapprovalScopeActivation  «type»"
+    shape: sql_table
+    "item": "ReapprovalItem" { constraint: "req" }
+    "change": "ReapprovalChange" { constraint: "req" }
+  }
+  "flow_activation__ReapprovalItem": {
+    class: owned
+    label: "ReapprovalItem  «type»"
+    shape: sql_table
+    "kind": "ApprovedItemKind" { constraint: "req" }
+    "id": "string" { constraint: "req" }
+    "fingerprint": "sha256" { constraint: "req" }
+  }
+  "flow_activation__ReapprovalChange": {
+    class: owned
+    label: "ReapprovalChange  «type»"
+    shape: sql_table
+    "items": "ReapprovalChangedItem[]" { constraint: "req" }
+  }
+  "flow_activation__ReapprovalChangedItem": {
+    class: owned
+    label: "ReapprovalChangedItem  «type»"
+    shape: sql_table
+    "kind": "ApprovedItemKind" { constraint: "req" }
+    "id": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__flow_activation__ReapprovalScopeActivation"."flow_activation__ReapprovalScopeActivation"."item" -> "aggregate__flow_activation__ReapprovalScopeActivation"."flow_activation__ReapprovalItem": "item [1]" { class: composition }
+"aggregate__flow_activation__ReapprovalScopeActivation"."flow_activation__ReapprovalChange"."items" -> "aggregate__flow_activation__ReapprovalScopeActivation"."flow_activation__ReapprovalChangedItem": "items [0..*]" { class: composition }
+"aggregate__flow_activation__ReapprovalScopeActivation"."flow_activation__ReapprovalScopeActivation"."change" -> "aggregate__flow_activation__ReapprovalScopeActivation"."flow_activation__ReapprovalChange": "change [1]" { class: composition }

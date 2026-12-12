@@ -64,6 +64,8 @@ Each command item runs one trusted argv. The `run` array of its entry in `releas
 | Item id | Command | What it runs |
 | --- | --- | --- |
 | `acceptance-rc1` | `uv run --locked pytest -m rc1 -p no:cacheprovider` | `tests/test_acceptance_rc1.py`, from installed wheels: `benchhand version` prints the wheel's version. A copy of the reference lamp-arm record migrates to record version 3 and validates with no finding. A broken document gives `record.unreadable`. `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off. |
+| `acceptance-rc2` | `uv run --locked pytest -m rc2 -p no:cacheprovider` | `tests/test_acceptance_rc2.py`, from installed wheels, on a `design/` copy of the reference lamp-arm record: `validate()` gives no finding and still reports a broken document, `assess()` returns an assessment, a record transaction commits a document change that a re-read shows and one that raises writes nothing, and the project lock and the state database are created on first use. |
+| `acceptance-rc3` | `uv run --locked pytest -m rc3 -p no:cacheprovider` | `tests/test_acceptance_rc3.py`, from installed wheels, on a copy of the reference lamp-arm `hw/` record: a synthetic tool's call through the middleware chain gives an envelope and a stamp that pass their contracts, and one audit line that passes `tool/audit`. A job service process starts a short job and a long one through a synthetic tool and is killed with SIGKILL. A new service then reports the long job `interrupted` with the call that started it and serves the short job's kept result. |
 
 The full test suite isn't a command item: the candidate workflow runs all of `ci.yml` on the tagged commit instead.
 
@@ -74,7 +76,7 @@ The acceptance tests carry the `wheel` marker as well as their candidate's marke
 1. Write the tests, marked `wheel` and `rcN`, in `tests/test_acceptance_rcN.py`. They install the workspace wheels into a fresh venv, and they use `BENCHHAND_RC_DIST` when it is set, as `tests/test_acceptance_rc1.py` does. They drive the candidate's components from outside the checkout.
 2. Register the marker in `[tool.pytest.ini_options] markers` in `pyproject.toml`.
 3. Add `"acceptance-rcN"` to `TRUSTED_COMMANDS` and a matching `[[command]]` to `release-gate.toml`, with the same argv and `rcN` as the marker.
-4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.8 with their cut beads. From rc.2 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
+4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.9 with their cut beads. From rc.4 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
 
 The earlier candidates' items stay. Every candidate runs every acceptance item so far, so rc.4 still proves what rc.1 did.
 

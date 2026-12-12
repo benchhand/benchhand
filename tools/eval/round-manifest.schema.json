@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/tools/eval/round-manifest.schema.json",
+  "title": "Release eval round manifest",
+  "description": "One round's manifest (spec 017 FR-004): every lane runs from it, and each result line carries its digest. A dev-tool format beside its tool, as research R7 places the eval's formats.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["round", "tag", "commit", "wheels", "harness_revision", "platform", "found"],
+  "properties": {
+    "round": {"description": "The round id, rcN", "type": "string", "pattern": "^rc[1-9][0-9]*$"},
+    "tag": {"description": "The candidate tag", "type": "string", "pattern": "^rc/v[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*$"},
+    "commit": {"description": "The tag's commit", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "wheels": {
+      "description": "The SHA-256 of each wheel the round ran, by file name",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    },
+    "harness_revision": {"description": "The commit of the harness that ran the round (research R4)", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "platform": {"description": "The runner's platform", "type": "string", "minLength": 1},
+    "found": {
+      "description": "The versions the round found on its runner; null where it found none",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["freecad", "kernels", "hosts"],
+      "properties": {
+        "freecad": {"type": ["string", "null"]},
+        "kernels": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
+        "hosts": {"type": "object", "additionalProperties": {"type": ["string", "null"]}}
+      }
+    }
+  }
+}

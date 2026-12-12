@@ -35,7 +35,7 @@ from benchhand_contracts.models.cel.profile_schema import (
     BenchhandCelEnvironmentProfileManifestProvisional as EnvironmentProfile,
 )
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration
-from benchhand_contracts.validation import redacted_pointer, violations
+from benchhand_contracts.validation import json_pointer, violations
 from pydantic import JsonValue
 
 from benchhand_core.cel.findings import (
@@ -48,7 +48,7 @@ from benchhand_core.cel.findings import (
     packaged_file,
     profile_finding,
 )
-from benchhand_core.cel.limits import ENTRIES
+from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES, MAX_JSON_DEPTH
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, error
@@ -58,11 +58,6 @@ MAX_PROFILE_INTEGER = 2**53 - 1
 """The largest magnitude of an integer in a manifest: I-JSON's safe range, which RFC 8785 (Appendix B, note 1)
 recommends and ``middleware.digest`` enforces. 2^53 itself is refused, since a double can't tell it from
 2^53 + 1."""
-MAX_JSON_DEPTH = ENTRIES["cel.max_json_depth"].default
-"""The nesting bound on a manifest, registry entry ``cel.max_json_depth`` (FR-048). The manifest object is level
-1, and each object or array inside it adds a level."""
-MAX_JSON_DEPTH_CEILING = ENTRIES["cel.max_json_depth"].ceiling
-"""The ceiling of ``cel.max_json_depth`` (FR-048): no setting may raise the bound past it."""
 
 _PLAIN_TYPES = (dict, list, str, int, bool, type(None))
 """The exact types of a manifest value. A subclass could override ``isascii``, ``__abs__`` or ``__int__``, so the
@@ -80,7 +75,7 @@ def _is_container(value: object) -> bool:
 
 class ProfileRefused(ValueError):
     """A manifest the digest refuses. ``finding`` is ``cel.profile.not_canonical``, which places the first value
-    outside the FR-009 subset by a redacted JSON pointer, or ``cel.limit.exceeded``, which names only the depth
+    outside the FR-009 subset by its JSON pointer, or ``cel.limit.exceeded``, which names only the depth
     bound. Neither quotes a value of the manifest."""
 
     def __init__(self, finding: Finding) -> None:
@@ -91,8 +86,8 @@ class ProfileRefused(ValueError):
 def profile_canonical_json(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSON_DEPTH) -> bytes:
     """The RFC 8785 bytes of the environment profile manifest ``manifest``, with no trailing newline. ``path``
     is the manifest's file, which a refusal names. Raises ``ProfileRefused`` for a manifest outside the FR-009
-    subset or nested deeper than ``max_json_depth``, and ``ValueError`` for a bound outside 1 to
-    ``MAX_JSON_DEPTH_CEILING``."""
+    subset or nested deeper than ``max_json_depth``, and ``ValueError`` for a bound that isn't an int of at least
+    1."""
     _refuse(manifest, path, max_json_depth)
     return canonical_json(manifest)
 
@@ -107,10 +102,10 @@ def profile_digest(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSO
 @dataclass(frozen=True)
 class _Member:
     """A value met on the scan: its path, whether it is an object member and under which key, and its nesting
-    level, counted in containers. A key that isn't a string is ``*`` in ``parts``, so no raw key reaches
-    ``redacted_pointer``, which would read an integer key as an array index and show it."""
+    level, counted in containers. A key that isn't a string is None in ``parts``, which ends the pointer at its
+    object: a pointer would read an integer key as an array index."""
 
-    parts: tuple[str | int, ...]
+    parts: tuple[str | int | None, ...]
     has_key: bool
     key: object
     value: object
@@ -119,7 +114,7 @@ class _Member:
 
 @dataclass(frozen=True)
 class _Outside:
-    """The first value outside the subset: its redacted pointer and what it is, in fixed text."""
+    """The first value outside the subset: its pointer and what it is, in fixed text."""
 
     pointer: str
     reason: str
@@ -130,15 +125,15 @@ _TOO_DEEP = _Outside("", "a nesting deeper than its bound")
 
 
 def _refuse(manifest: JsonValue, path: str, max_json_depth: int) -> None:
-    if type(max_json_depth) is not int or not 1 <= max_json_depth <= MAX_JSON_DEPTH_CEILING:
-        raise ValueError(f"max_json_depth must be an int from 1 to {MAX_JSON_DEPTH_CEILING}")
+    if type(max_json_depth) is not int or max_json_depth < 1:
+        raise ValueError("max_json_depth must be an int of at least 1")
     found = _first_refusal(manifest, max_json_depth)
     if found is None:
         return
     if found is _TOO_DEEP:
         message = (
-            f"The profile manifest is nested deeper than {max_json_depth} levels, the bound cel.max_json_depth "
-            "(FR-048)."
+            f"The profile manifest is nested deeper than {max_json_depth} levels, the fixed bound "
+            "MAX_JSON_DEPTH (FR-048)."
         )
         raise ProfileRefused(error(LIMIT_EXCEEDED, path, message))
     message = (
@@ -179,8 +174,10 @@ def _children(member: _Member) -> list[_Member]:
     return []
 
 
-def _segment(key: object) -> str:
-    return key if type(key) is str else "*"
+def _segment(key: object) -> str | None:
+    """``key`` as a pointer segment, exactly as the manifest spells it. A key that isn't a string is None, which
+    ends the pointer at the object that holds it (``json_pointer``); no member name is made up."""
+    return key if type(key) is str else None
 
 
 def _key_outside_subset(member: _Member) -> _Outside | None:
@@ -209,7 +206,7 @@ def _value_outside_subset(member: _Member) -> _Outside | None:
 
 
 def _pointer(member: _Member) -> str:
-    return redacted_pointer(PROFILE_SCHEMA_ID, member.parts)
+    return json_pointer(member.parts)
 
 
 # --- the packaged profile of a scope (FR-023, FR-038) -----------------------------------------------------
@@ -220,10 +217,6 @@ DECLARATION_SUFFIX = ".declaration.json"
 SCOPE_DECLARATION_SCHEMA_ID = (
     "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
 )
-MAX_ARTIFACT_BYTES = ENTRIES["cel.max_artifact_bytes"].default
-"""The size bound on a manifest or a descriptor set, registry entry ``cel.max_artifact_bytes`` (FR-048)."""
-MAX_ARTIFACT_BYTES_CEILING = ENTRIES["cel.max_artifact_bytes"].ceiling
-"""The ceiling of ``cel.max_artifact_bytes`` (FR-048): no setting may raise the bound past it."""
 
 EXTENSION_INVENTORY: Mapping[str, frozenset[int]] = MappingProxyType(
     {
@@ -277,7 +270,7 @@ def read_scope_profile(
     order: the manifest's size, its JSON, its FR-009 subset and profile digest, its extensions and options
     against the host's inventory, its contract, and the descriptor set's size and SHA-256. Raises
     ``ScopeRefused`` at the first step that refuses, and ``ValueError`` for a ``scope`` that isn't a scope
-    name or a bound outside 1 to ``MAX_ARTIFACT_BYTES_CEILING``."""
+    name or a bound that isn't an int of at least 1."""
     _check_arguments(scope, max_artifact_bytes)
     manifest_file = f"{scope}{PROFILE_SUFFIX}"
     data = _read_bounded(root, manifest_file, scope, max_artifact_bytes)
@@ -310,7 +303,7 @@ def read_scope_declaration(
     document = _parsed(_read_bounded(root, file, scope, max_artifact_bytes), scope, file, "declaration")
     found = violations(SCOPE_DECLARATION_SCHEMA_ID, document)
     if found:
-        at = found[0].public_pointer or "/"
+        at = found[0].pointer or "/"
         message = f"the declaration breaks its contract Cel.Scope.ScopeDeclaration at {at}"
         raise _refused(PROFILE_INVALID, scope, file, message)
     declaration = ScopeDeclaration.model_validate(document)
@@ -322,8 +315,8 @@ def read_scope_declaration(
 def _check_arguments(scope: str, max_artifact_bytes: int) -> None:
     if not _SCOPE_NAME.fullmatch(scope):
         raise ValueError("not a scope name")
-    if type(max_artifact_bytes) is not int or not 1 <= max_artifact_bytes <= MAX_ARTIFACT_BYTES_CEILING:
-        raise ValueError(f"max_artifact_bytes must be an int from 1 to {MAX_ARTIFACT_BYTES_CEILING}")
+    if type(max_artifact_bytes) is not int or max_artifact_bytes < 1:
+        raise ValueError("max_artifact_bytes must be an int of at least 1")
 
 
 def manifest_digest(scope: str, data: bytes) -> str:
@@ -344,7 +337,7 @@ def _read_bounded(root: Traversable, file: str, scope: str, bound: int) -> bytes
     except OSError:
         raise _refused(PROFILE_INVALID, scope, file, "the file isn't in the installed distribution") from None
     if len(data) > bound:
-        message = f"the file is larger than {bound} bytes, the bound cel.max_artifact_bytes (FR-048)"
+        message = f"the file is larger than {bound} bytes, the fixed bound MAX_ARTIFACT_BYTES (FR-048)"
         raise _refused(LIMIT_EXCEEDED, scope, file, message)
     return data
 
@@ -358,9 +351,7 @@ def _parsed(data: bytes, scope: str, file: str, what: str = "manifest") -> JsonV
     except UnicodeDecodeError:
         raise _refused(PROFILE_INVALID, scope, file, f"the {what} isn't UTF-8 JSON") from None
     if nests_deeper_than(text, MAX_JSON_DEPTH):
-        message = (
-            f"the {what} is nested deeper than {MAX_JSON_DEPTH} levels, the bound cel.max_json_depth (FR-048)"
-        )
+        message = f"the {what} is nested deeper than {MAX_JSON_DEPTH} levels, the fixed bound MAX_JSON_DEPTH (FR-048)"
         raise _refused(LIMIT_EXCEEDED, scope, file, message)
     try:
         return json.loads(text, object_pairs_hook=_unique_members)
@@ -433,7 +424,7 @@ def _option_refusal(name: object, value: object, scope: str, file: str) -> Findi
 def _validated(document: JsonValue, scope: str, file: str) -> EnvironmentProfile:
     found = violations(PROFILE_SCHEMA_ID, document)
     if found:
-        at = found[0].public_pointer or "/"
+        at = found[0].pointer or "/"
         raise _refused(PROFILE_INVALID, scope, file, f"the manifest breaks its contract Cel.Profile at {at}")
     manifest = EnvironmentProfile.model_validate(document)
     if manifest.name != scope:

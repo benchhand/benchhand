@@ -13,7 +13,7 @@ namespace Records.ManufacturingCapabilities;
 /** What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS */
 @summary("benchhand manufacturing capability profiles (design/manufacturing/capabilities.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-capabilities.schema.json")
-@extension("x-version", "1.0.1")
+@extension("x-version", "2.0.0")
 model ManufacturingCapabilities {
   profiles: manufacturing_capabilities_profile[];
 }
@@ -32,6 +32,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_nozzle_diameter" }
     ]
   )
+  @extension("x-dimension", "length")
   nozzle_diameter?: unknown;
 
   @extension(
@@ -41,6 +42,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_layer_height" }
     ]
   )
+  @extension("x-dimension", "length")
   layer_height?: unknown;
 
   @extension(
@@ -50,6 +52,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_hotend_max_temperature" }
     ]
   )
+  @extension("x-dimension", "temperature")
   hotend_max_temperature?: unknown;
 
   @extension(
@@ -59,6 +62,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_bed_max_temperature" }
     ]
   )
+  @extension("x-dimension", "temperature")
   bed_max_temperature?: unknown;
 
   @extension(
@@ -68,6 +72,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_max_speed" }
     ]
   )
+  @extension("x-dimension", "speed")
   max_speed?: unknown;
 
   @extension(
@@ -77,6 +82,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_travel_x" }
     ]
   )
+  @extension("x-dimension", "length")
   travel_x?: unknown;
 
   @extension(
@@ -86,6 +92,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_travel_y" }
     ]
   )
+  @extension("x-dimension", "length")
   travel_y?: unknown;
 
   @extension(
@@ -95,6 +102,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_travel_z" }
     ]
   )
+  @extension("x-dimension", "length")
   travel_z?: unknown;
 
   @extension(
@@ -104,6 +112,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_spindle_max_speed" }
     ]
   )
+  @extension("x-dimension", "frequency")
   spindle_max_speed?: unknown;
 
   @extension(
@@ -113,6 +122,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_power" }
     ]
   )
+  @extension("x-dimension", "power")
   power?: unknown;
 
   @extension(
@@ -122,6 +132,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_pump_pressure" }
     ]
   )
+  @extension("x-dimension", "pressure")
   pump_pressure?: unknown;
 
   @extension(
@@ -131,6 +142,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_press_brake_force" }
     ]
   )
+  @extension("x-dimension", "force")
   press_brake_force?: unknown;
 
   ...Record<Common.fact>;
@@ -181,8 +193,13 @@ model manufacturing_capabilities_profile {
 
   /** The usable working envelope in the machine frame */
   envelope?: {
+    @extension("x-dimension", "length")
     x: Common.quantity_fact;
+
+    @extension("x-dimension", "length")
     y: Common.quantity_fact;
+
+    @extension("x-dimension", "length")
     z: Common.quantity_fact;
   };
 
@@ -1317,7 +1334,10 @@ model material_approval {
   material: Common.profile_id;
 
   status: "approved" | "forbidden";
+
+  @extension("x-dimension", "length")
   thickness?: Common.quantity_fact;
+
   coating?: Common.text_fact;
   extraction?: Common.text_fact;
 
@@ -1337,7 +1357,7 @@ model material_approval {
   source: Common.source;
 }
 
-/** One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence */
+/** One demonstrated capability: the characteristic, its exact scope and the limits with their uncertainty and evidence. A measured calibration states its sample count. A supplier calibration may leave out the sample count and the uncertainty and cite the supplier's published figure. A calibration without a sample count names the document's revision (source.revision). A supplier calibration with a sample count may still leave out the revision */
 @extension(
   "allOf",
   #[
@@ -1441,6 +1461,25 @@ model material_approval {
           },
         },
       },
+    },
+    #{
+      `if`: #{
+        required: #["source"],
+        properties: #{
+          source: #{
+            required: #["kind"],
+            properties: #{ kind: #{ `const`: "supplier" } },
+          },
+        },
+      },
+      `else`: #{ properties: #{ result: #{ required: #["samples"] } } },
+    },
+    #{
+      `if`: #{
+        required: #["result"],
+        properties: #{ result: #{ not: #{ required: #["samples"] } } },
+      },
+      then: #{ properties: #{ source: #{ required: #["revision"] } } },
     }
   ]
 )
@@ -1456,25 +1495,33 @@ model calibration {
 
     condition?: Common.text;
     feature?: Common.text;
+
+    @extension("x-dimension", #["length", "area"])
     size?: Common.quantity_alias;
+
+    @extension("x-dimension", "length")
     thickness?: Common.quantity_alias;
+
     orientation?: Common.text;
     setup?: Common.text;
     tool?: Common.semantic_id;
     finish?: Common.text;
   };
   result: {
-    /** the measured range of the characteristic */
+    /** the range of the characteristic, measured or published */
+    @extension("x-dimension", "any")
     limits: Common.quantity_alias;
 
     distribution?: Common.text;
 
     /** the measurement uncertainty */
+    @extension("x-dimension", "any")
     uncertainty?: Common.quantity_alias;
 
+    /** the number of measured samples: required unless the source kind is supplier */
     @minValue(1)
     @extension("x-plausible", #{ min: 3 })
-    samples: integer;
+    samples?: integer;
   };
   source: Common.source;
   date: Common.date;
@@ -1664,6 +1711,72 @@ model calibration {
           }
         ],
         calibrations: #[],
+      }
+    ],
+  }
+);
+
+@@example(
+  ManufacturingCapabilities,
+  #{
+    profiles: #[
+      #{
+        id: "bureau_mjf",
+        revision: 1,
+        title: "An outsourced MJF bureau, with a measured and two supplier calibrations",
+        process: "mjf",
+        provider: "outsourced",
+        parameters: #{},
+        materials: #{
+          status: "unknown",
+          reason: "the bureau's material list isn't recorded yet",
+        },
+        calibrations: #[
+          #{
+            id: "wall_coupon",
+            characteristic: "min_wall",
+            scope: #{ material: "pa12" },
+            result: #{
+              limits: #{ lower: 0.8, upper: 1.0, units: "mm" },
+              uncertainty: #{ value: 0.05, units: "mm" },
+              samples: 5,
+            },
+            source: #{
+              kind: "calibration",
+              reference: "Wall coupon printed by the bureau, measured with calipers",
+              url: "https://example.com/bureau/coupon-report",
+              accessed: "2026-11-20",
+            },
+            date: "2026-11-20",
+          },
+          #{
+            id: "supplier_min_feature",
+            characteristic: "min_feature",
+            scope: #{ material: "pa12" },
+            result: #{ limits: #{ value: 0.5, units: "mm" } },
+            source: #{
+              kind: "supplier",
+              reference: "Bureau MJF design guide, minimum embossed detail",
+              revision: "rev C",
+              url: "https://example.com/bureau/mjf-design-guide.pdf",
+              accessed: "2026-11-20",
+            },
+            date: "2026-11-20",
+          },
+          #{
+            id: "supplier_min_hole",
+            characteristic: "min_hole",
+            scope: #{ material: "pa12" },
+            result: #{ limits: #{ value: 1.5, units: "mm" }, samples: 3 },
+            source: #{
+              kind: "supplier",
+              reference: "Bureau MJF design guide, minimum hole diameter, from three bureau test prints",
+              url: "https://example.com/bureau/mjf-design-guide.pdf",
+              accessed: "2026-11-20",
+            },
+            date: "2026-11-20",
+          }
+        ],
       }
     ],
   }

@@ -21,7 +21,7 @@ namespace Flow.Flow;
 /** Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements, the VOID cascade scope and the stage checks. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN */
 @summary("benchhand flow definition (flow.yaml), provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model Flow {
   flow_version: 1;
@@ -265,41 +265,71 @@ model FlowEdge {
   guard?: CelExpression;
 }
 
-/** What the flow engine takes to record a human-gate decision, from the gate card (app) or from the user's reply in chat. status approved passes the gate. status void withdraws the gate's provisional approval because of a change the user named at the human gate, so it needs a human channel (app or chat) and cites that provisional decision; the VOID the interpreter records itself, after a failing full check or a MAJOR light-review finding, doesn't go through this request. provisional cites the provisional decision of a provisional+full+human gate. The request has no field for the decision that accepts unproved between-sample intervals that the full sweep left: the engine supplies that citation from the record, the decision on the same version that accepts them. Every channel but auto names who decided and quotes their words, and each has at least one character that isn't whitespace (NonblankText): an empty answer is no answer, and a blank name is nobody. form is refused: form elicitation is not used (ADR-0018) */
+/** Provisional: the request of flow.transition (spec 012, FR-001). to is the stage the step moves to: release for the edgeless release gate, its one exception; otherwise the engine resolves it from the recorded step or the one declared edge out of the current stage when it is absent (FR-062). version is the built version the step decides on, and a provisional step needs it (FR-020). decision is void, a VOID the user names, which withdraws the gate's provisional decision that the engine finds by gate and version and so carries the user's approval (FR-010), or spec 001's release marker, which goes with to release (FR-062). approval is the user's: channel app or chat, who decided and their words, each with at least one character that isn't whitespace (NonblankText). The request never takes channel form, as form elicitation is not used (ADR-0018), nor auto, which only the engine records (FR-002). listing_sha256 is the digest of the gate view the user saw, which a request that approves a human gate carries and the write boundary rechecks (FR-065). The request names no items (research R4) and has no field for the decision that accepts unproved between-sample intervals: the engine supplies that citation from the record (FR-004) */
+@extension("x-status", "provisional")
 @extension(
   "allOf",
   #[
     #{
-      `if`: #{ properties: #{ channel: #{ `const`: "auto" } } },
-      then: #{ not: #{ required: #["quote"] } },
-      `else`: #{ required: #["by", "quote"] },
+      `if`: #{
+        required: #["decision"],
+        properties: #{ decision: #{ `const`: "void" } },
+      },
+      then: #{ required: #["approval"] },
     },
     #{
-      `if`: #{ properties: #{ status: #{ `const`: "void" } } },
+      `if`: #{
+        required: #["decision"],
+        properties: #{ decision: #{ type: "object" } },
+      },
       then: #{
-        required: #["provisional"],
-        properties: #{ channel: #{ `enum`: #["app", "chat"] } },
+        required: #["to"],
+        properties: #{ to: #{ `const`: "release" } },
       },
     }
   ]
 )
-model GateDecisionRequest {
-  gate: Records.Common.gate_id;
-  status: GateDecisionStatus;
+model TransitionRequest {
+  /** The stage the step moves to */
+  to?: Records.Common.stage;
 
-  /** The built version the decision is on */
+  /** The built version the step decides on */
   version?: Records.Common.version;
 
-  @extension("not", #{ `const`: "form" })
-  channel: Records.Decision.approval_channel;
+  decision?: TransitionDecision;
+  approval?: TransitionApproval;
+
+  /** The listing_sha256 of the gate view the user saw */
+  listing_sha256?: Records.Common.sha256;
+}
+
+/** The decision a transition request names: void, a VOID the user names, or spec 001's release marker */
+union TransitionDecision {
+  "void",
+  ReleaseDecision,
+}
+
+/** Spec 001's release marker: the release gate's decision request, with status approved (spec 001, FR-057) */
+model ReleaseDecision {
+  gate: "release";
+  status: "approved";
+}
+
+/** The user's approval in a transition request: the human channel, who decided and their words, quoted */
+model TransitionApproval {
+  channel: TransitionApprovalChannel;
 
   /** Who decided */
-  by?: NonblankText;
+  by: NonblankText;
 
   /** The user's words, quoted */
-  quote?: NonblankText;
+  quote: NonblankText;
+}
 
-  provisional?: Records.Common.decision;
+/** The human channels of record/decision's approval_channel: app (an MCP App) or chat (the user's words in the conversation) */
+union TransitionApprovalChannel {
+  "app",
+  "chat",
 }
 
 // The non-blank text scalar moved to record/common as nonblank_text. This bare $ref keeps the name, and the
@@ -308,15 +338,14 @@ union NonblankText {
   Records.Common.nonblank_text,
 }
 
-/** Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. The decision contract refers to it once Phase 2 adds it there */
+/** Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. An empty list covers no items: the approved version held none of the approved item kinds (spec 012, FR-057). record/decision's gate_decision.scope refers to it */
 @extension("x-status", "provisional")
 model ApprovalScope {
-  @minItems(1)
   @uniqueItems
   items: ApprovedItem[];
 }
 
-/** Provisional (ADR-0019): one approved item */
+/** Provisional (ADR-0019): one approved item. reapproves names the item's baseline decision when this approval approves the item again (spec 012, FR-066) */
 @extension("x-status", "provisional")
 model ApprovedItem {
   kind: ApprovedItemKind;
@@ -326,28 +355,39 @@ model ApprovedItem {
   id: string;
 
   fingerprint: Records.Common.sha256;
-}
 
-union GateDecisionStatus {
-  "approved",
-  "void",
+  /** The item's baseline decision, which this approval approves it again after */
+  reapproves?: Records.Common.decision;
 }
 
 union ApprovedItemStatus {
   "approved",
   "changed_since_approval",
+  "removed",
+  "unreadable",
 }
 
+/** The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do */
 union ApprovedItemKind {
   "concept",
   "envelope",
   "interface",
   "joint",
   "part",
+  "requirement",
+  "verification",
+  "variant",
+  "scores",
 }
 
-/** Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it. The stage stays where it is */
+/** Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it; removed: the item is gone, and a later decision's removes confirms it; unreadable: a file the item relies on doesn't read. A removed or unreadable item has no fingerprint, and every other item has one (spec 012, FR-059, FR-069). decision is the item's baseline, so an item that was never approved is never an ApprovedItemState. The stage stays where it is */
 @extension("x-status", "provisional")
+@extension(
+  "if",
+  #{ properties: #{ status: #{ `enum`: #["removed", "unreadable"] } } }
+)
+@extension("then", #{ not: #{ required: #["fingerprint"] } })
+@extension("else", #{ required: #["fingerprint"] })
 model ApprovedItemState {
   kind: ApprovedItemKind;
 
@@ -360,7 +400,113 @@ model ApprovedItemState {
   status: ApprovedItemStatus;
 
   /** The item's fingerprint now */
+  fingerprint?: Records.Common.sha256;
+}
+
+/** Provisional: the gate view a human gate shows (spec 012, FR-065, FR-073). It holds the gate, the transition the engine resolved (none on the edgeless release gate), the version, the current evidence digest (none when spec 007 gives none, FR-068) and four sections that match the card. listing_sha256 is the sha256 of the canonical JSON of the whole view with only listing_sha256 left out, every section included (FR-025's digest()). Each section is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve */
+@extension("x-status", "provisional")
+model GateView {
+  gate: Records.Common.gate_id;
+  transition?: GateTransition;
+  version: Records.Common.version;
+
+  /** The changed, added, removed and unreadable items, each with its diff inline */
+  @extension("x-bounded", true)
+  items: GateViewItem[];
+
+  /** Each unconfirmed migrated decision (FR-040, FR-042) */
+  @extension("x-bounded", true)
+  migrated_decisions: GateViewMigratedDecision[];
+
+  /** Each evidence blocker (FR-068) */
+  @extension("x-bounded", true)
+  evidence_blockers: GateViewEvidenceBlocker[];
+
+  /** Each item that was never approved and can't be fingerprinted. An approval is refused while it isn't empty (FR-069) */
+  @extension("x-bounded", true)
+  incomplete_scope: GateViewIncompleteItem[];
+
+  /** The current evidence digest */
+  evidence_sha256?: Records.Common.sha256;
+
+  listing_sha256: Records.Common.sha256;
+}
+
+/** A flow edge a gate decision approves, by the stage it moves from and the stage it moves to. record/decision's gate_decision.transition refers to it */
+model GateTransition {
+  from: Records.Common.stage;
+  to: Records.Common.stage;
+}
+
+/** How an item of the gate view differs from its baseline: changed, added (no approval scope lists it), removed or unreadable */
+union GateViewItemStatus {
+  "changed",
+  "added",
+  "removed",
+  "unreadable",
+}
+
+/** One item of the gate view. baseline is the item's baseline decision with its version and fingerprint (FR-066): an added item has none, and every other item has one. fingerprint is the current one: a removed or unreadable item has none, and every other item has one. diff is the item's rendered diff as text, baseline values against current values, an added or removed item against nothing, and for an unreadable item the file that doesn't read. It is cut at a constant per-item cap, and truncated is true when it was cut */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ status: #{ `const`: "added" } } },
+      then: #{ not: #{ required: #["baseline"] } },
+      `else`: #{ required: #["baseline"] },
+    },
+    #{
+      `if`: #{
+        properties: #{ status: #{ `enum`: #["removed", "unreadable"] } },
+      },
+      then: #{ not: #{ required: #["fingerprint"] } },
+      `else`: #{ required: #["fingerprint"] },
+    }
+  ]
+)
+model GateViewItem {
+  kind: ApprovedItemKind;
+
+  @minLength(1)
+  id: string;
+
+  status: GateViewItemStatus;
+  baseline?: GateViewBaseline;
+
+  /** The item's fingerprint now */
+  fingerprint?: Records.Common.sha256;
+
+  diff: string;
+  truncated: boolean;
+}
+
+/** An item's baseline: the decision that last approved it, the version it was on, and the fingerprint that decision's scope recorded */
+model GateViewBaseline {
+  decision: Records.Common.decision;
+  version: Records.Common.version;
   fingerprint: Records.Common.sha256;
+}
+
+/** An unconfirmed migrated decision, by its id and its gate-key trace, the from and to of its design_decision.migrated_gate in record/decision */
+model GateViewMigratedDecision {
+  id: Records.Common.decision;
+  migrated_gate: GateTransition;
+}
+
+/** An evidence blocker: the decision whose stored evidence_sha256 no longer matches the current digest, with that stored digest */
+model GateViewEvidenceBlocker {
+  decision: Records.Common.decision;
+  evidence_sha256: Records.Common.sha256;
+}
+
+/** An item that was never approved and can't be fingerprinted, with the path of the file that doesn't read when there is one */
+model GateViewIncompleteItem {
+  kind: ApprovedItemKind;
+
+  @minLength(1)
+  id: string;
+
+  path?: Records.Common.project_path;
 }
 
 @@example(
@@ -436,31 +582,40 @@ model ApprovedItemState {
   }
 );
 @@example(
-  GateDecisionRequest,
+  TransitionRequest,
+  #{ to: Records.Common.stage.parts, version: "v3" }
+);
+@@example(
+  TransitionRequest,
   #{
-    gate: "layout_freeze",
-    status: "approved",
     version: "v3",
-    channel: "chat",
-    by: "the user",
-    quote: "Yes, freeze the layout.",
-    provisional: "DR-012",
+    approval: #{
+      channel: "chat",
+      by: "the user",
+      quote: "Yes, freeze the layout.",
+    },
+    listing_sha256: "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
   }
 );
 @@example(
-  GateDecisionRequest,
-  #{ gate: "intent", status: "approved", channel: "auto" }
+  TransitionRequest,
+  #{
+    version: "v3",
+    decision: "void",
+    approval: #{
+      channel: "chat",
+      by: "the user",
+      quote: "The arm needs 20 mm more reach; don't freeze this.",
+    },
+  }
 );
 @@example(
-  GateDecisionRequest,
+  TransitionRequest,
   #{
-    gate: "layout_freeze",
-    status: "void",
-    version: "v3",
-    channel: "chat",
-    by: "the user",
-    quote: "The arm needs 20 mm more reach; don't freeze this.",
-    provisional: "DR-012",
+    to: Records.Common.stage.release,
+    version: "v4",
+    decision: #{ gate: "release", status: "approved" },
+    approval: #{ channel: "app", by: "A. Owner", quote: "Release v4." },
   }
 );
 @@example(
@@ -476,10 +631,12 @@ model ApprovedItemState {
         kind: "part",
         id: "LMP-0003",
         fingerprint: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+        reapproves: "DR-013",
       }
     ],
   }
 );
+@@example(ApprovalScope, #{ items: #[] });
 @@example(
   ApprovedItemState,
   #{
@@ -488,5 +645,70 @@ model ApprovedItemState {
     decision: "DR-013",
     status: "changed_since_approval",
     fingerprint: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+  }
+);
+@@example(
+  ApprovedItemState,
+  #{ kind: "part", id: "LMP-0007", decision: "DR-013", status: "removed" }
+);
+@@example(
+  GateView,
+  #{
+    gate: "layout_freeze",
+    transition: #{
+      from: Records.Common.stage.layout,
+      to: Records.Common.stage.parts,
+    },
+    version: "v4",
+    items: #[
+      #{
+        kind: "interface",
+        id: "IF-001",
+        status: "changed",
+        baseline: #{
+          decision: "DR-013",
+          version: "v3",
+          fingerprint: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        fingerprint: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        diff: "- bore: 8 mm\n+ bore: 10 mm\n",
+        truncated: false,
+      },
+      #{
+        kind: "part",
+        id: "LMP-0009",
+        status: "added",
+        fingerprint: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+        diff: "+ LMP-0009 Cable clip\n",
+        truncated: false,
+      },
+      #{
+        kind: "part",
+        id: "LMP-0007",
+        status: "removed",
+        baseline: #{
+          decision: "DR-013",
+          version: "v3",
+          fingerprint: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+        },
+        diff: "- LMP-0007 Spacer\n",
+        truncated: false,
+      }
+    ],
+    migrated_decisions: #[
+      #{
+        id: "DR-002",
+        migrated_gate: #{
+          from: Records.Common.stage.layout,
+          to: Records.Common.stage.parts,
+        },
+      }
+    ],
+    evidence_blockers: #[],
+    incomplete_scope: #[
+      #{ kind: "joint", id: "J-003", path: "design/assembly.yaml" }
+    ],
+    evidence_sha256: "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+    listing_sha256: "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
   }
 );

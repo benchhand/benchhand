@@ -1,0 +1,38 @@
+...@../../classes
+direction: right
+
+"aggregate__record_recheck_stamp": {
+  class: aggregate
+  label: "recheck-stamp"
+  "record_recheck_stamp": {
+    class: document
+    label: "recheck-stamp  «document»"
+    shape: sql_table
+    "stage": "stage" { constraint: "req" }
+    "gate": "gate_id" { constraint: "req" }
+    "decision": "decision" { constraint: "req" }
+    "transition": "object"
+    "version": "version" { constraint: "req" }
+    "manifest_sha256": "sha256" { constraint: "req" }
+    "manifest": "manifest_entry by key" { constraint: "req" }
+    "expected_sha256": "sha256" { constraint: "req" }
+    "assessment_sha256": "sha256" { constraint: "req" }
+  }
+  "record_recheck_stamp__transition": {
+    class: owned
+    label: "recheck-stamp.transition  «type»"
+    shape: sql_table
+    "from": "stage" { constraint: "req" }
+    "to": "stage" { constraint: "req" }
+  }
+  "record_recheck_stamp__manifest_entry": {
+    class: owned
+    label: "manifest_entry  «type»"
+    shape: sql_table
+    "blob": "string" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__record_recheck_stamp"."record_recheck_stamp"."transition" -> "aggregate__record_recheck_stamp"."record_recheck_stamp__transition": "transition [0..1]" { class: composition }
+"aggregate__record_recheck_stamp"."record_recheck_stamp"."manifest" -> "aggregate__record_recheck_stamp"."record_recheck_stamp__manifest_entry": "manifest [0..*]" { class: composition }

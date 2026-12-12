@@ -120,6 +120,25 @@ class Evaluation(ContractModel):
     note: Annotated[str | None, Field(min_length=1)] = None
 
 
+class Stock(ContractModel):
+    """
+    The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    thickness: Annotated[
+        common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    coating: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+
+
 class ProposedPart(ContractModel):
     """
     Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under design/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
@@ -164,6 +183,10 @@ class Step(ContractModel):
     purchase: part_schema.Purchase1 | part_schema.Purchase2 | None = None
     """
     Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity
+    """
+    stock: Stock | None = None
+    """
+    The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock)
     """
 
 

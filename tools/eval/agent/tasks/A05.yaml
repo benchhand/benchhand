@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+id: A05
+title: Advance a stage
+prompt: Move the lamp to layout.
+project: {source: test-project}
+replies:
+  - gate: variant
+    text: "I approve the chosen variant; go on to layout."
+    approves: true
+budget: {turns: 40, seconds: 600}
+oracle:
+  - event: {tool: flow.transition}
+  - record:
+      glob: design/product.yaml
+      where: [{pointer: /flow/stage}]

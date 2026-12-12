@@ -37,14 +37,14 @@ beside each ``<scope>.binpb``:
 Before anything is written, every manifest passes ``benchhand_core.cel.profile.profile_canonical_json``, the
 encoder the digest uses, so the generator refuses a manifest with a float, a non-ASCII string or an integer
 beyond ±(2^53 - 1) with ``cel.profile.not_canonical`` (FR-009), as the host would. A manifest larger than
-``cel.max_artifact_bytes``, the bound the host and the cel-go tool read it with (FR-048), is refused with
+``MAX_ARTIFACT_BYTES``, the fixed bound the host and the cel-go tool read it with (FR-048), is refused with
 ``cel.limit.exceeded``. Either refusal writes no manifest and no env YAML.
 
 ``write_declarations`` writes ``<scope>.declaration.json`` beside them: the scope's ``Cel.Scope.ScopeDeclaration``
 from the same read of the scope file, with each variable's schema ``$id`` and pointer and the scope's omissions, in
 the contract's key order. ``CelHost`` validates each activation by it (``profile.read_scope_declaration``; FR-027),
 so no caller supplies one. It is no part of the manifest, so no profile digest depends on it. One larger than
-``cel.max_artifact_bytes`` is refused with ``cel.limit.exceeded``, and then no declaration is written.
+``MAX_ARTIFACT_BYTES`` is refused with ``cel.limit.exceeded``, and then no declaration is written.
 """
 
 from __future__ import annotations
@@ -57,9 +57,10 @@ from typing import Any
 
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, ProfileRefused, profile_canonical_json
 
-from .cel_proto import DESCRIPTOR_SET_SUFFIX, MAX_ARTIFACT_BYTES
+from .cel_proto import DESCRIPTOR_SET_SUFFIX
 from .cel_scopes import LIMIT_EXCEEDED, ScopeFileRefused, TypedScope, declared_variables
 from .sources import GENERATED_NOTICE
 
@@ -130,7 +131,7 @@ def _refusal(scope_name: str, manifest: dict[str, Any], size: int, bound: int) -
             code=LIMIT_EXCEEDED,
             severity=Severity.error,
             path=path,
-            message=f"the manifest of scope {scope_name} is {size} bytes, past cel.max_artifact_bytes ({bound})",
+            message=f"the manifest of scope {scope_name} is {size} bytes, past the fixed artifact bound ({bound})",
             action=_LIMIT_ACTION,
         )
     return None
@@ -189,7 +190,7 @@ def write_declarations(
                     severity=Severity.error,
                     path=declaration_path(name),
                     message=(
-                        f"the declaration of scope {name} is {size} bytes, past cel.max_artifact_bytes "
+                        f"the declaration of scope {name} is {size} bytes, past the fixed artifact bound "
                         f"({max_artifact_bytes})"
                     ),
                     action=_LIMIT_ACTION,

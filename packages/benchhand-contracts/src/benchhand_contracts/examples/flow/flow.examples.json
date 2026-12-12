@@ -560,82 +560,62 @@
       ]
     },
     {
-      "schema_id": "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json#/$defs/GateDecisionRequest",
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json#/$defs/TransitionRequest",
       "valid": [
         {
-          "gate": "layout_freeze",
-          "status": "approved",
-          "version": "v3",
-          "channel": "chat",
-          "by": "the user",
-          "quote": "Yes, freeze the layout.",
-          "provisional": "DR-012"
+          "to": "parts",
+          "version": "v3"
         },
         {
-          "gate": "intent",
-          "status": "approved",
-          "channel": "auto"
+          "version": "v3",
+          "approval": {
+            "channel": "chat",
+            "by": "the user",
+            "quote": "Yes, freeze the layout."
+          },
+          "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
         },
         {
-          "gate": "layout_freeze",
-          "status": "void",
           "version": "v3",
-          "channel": "chat",
-          "by": "the user",
-          "quote": "The arm needs 20 mm more reach; don't freeze this.",
-          "provisional": "DR-012"
+          "decision": "void",
+          "approval": {
+            "channel": "chat",
+            "by": "the user",
+            "quote": "The arm needs 20 mm more reach; don't freeze this."
+          }
+        },
+        {
+          "to": "release",
+          "version": "v4",
+          "decision": {
+            "gate": "release",
+            "status": "approved"
+          },
+          "approval": {
+            "channel": "app",
+            "by": "A. Owner",
+            "quote": "Release v4."
+          }
         }
       ],
       "invalid": [
         {
           "example": 0,
-          "mutation": "remove-property",
-          "pointer": "/gate",
-          "instance": {
-            "status": "approved",
-            "version": "v3",
-            "channel": "chat",
-            "by": "the user",
-            "quote": "Yes, freeze the layout.",
-            "provisional": "DR-012"
-          }
-        },
-        {
-          "example": 0,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "gate": "layout_freeze",
-            "status": "approved",
+            "to": "parts",
             "version": "v3",
-            "channel": "chat",
-            "by": "the user",
-            "quote": "Yes, freeze the layout.",
-            "provisional": "DR-012",
             "x-conformance-unknown": true
           }
         },
         {
           "example": 0,
           "mutation": "wrong-type",
-          "pointer": "/gate",
+          "pointer": "/to",
           "instance": {
-            "gate": 12345,
-            "status": "approved",
-            "version": "v3",
-            "channel": "chat",
-            "by": "the user",
-            "quote": "Yes, freeze the layout.",
-            "provisional": "DR-012"
-          }
-        },
-        {
-          "example": 1,
-          "mutation": "remove-property",
-          "pointer": "/gate",
-          "instance": {
-            "status": "approved",
-            "channel": "auto"
+            "to": 12345,
+            "version": "v3"
           }
         },
         {
@@ -643,33 +623,37 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "gate": "intent",
-            "status": "approved",
-            "channel": "auto",
+            "version": "v3",
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "Yes, freeze the layout."
+            },
+            "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
             "x-conformance-unknown": true
           }
         },
         {
           "example": 1,
           "mutation": "wrong-type",
-          "pointer": "/gate",
+          "pointer": "/version",
           "instance": {
-            "gate": 12345,
-            "status": "approved",
-            "channel": "auto"
+            "version": 12345,
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "Yes, freeze the layout."
+            },
+            "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
           }
         },
         {
           "example": 2,
           "mutation": "remove-property",
-          "pointer": "/gate",
+          "pointer": "/approval",
           "instance": {
-            "status": "void",
             "version": "v3",
-            "channel": "chat",
-            "by": "the user",
-            "quote": "The arm needs 20 mm more reach; don't freeze this.",
-            "provisional": "DR-012"
+            "decision": "void"
           }
         },
         {
@@ -677,28 +661,82 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "gate": "layout_freeze",
-            "status": "void",
             "version": "v3",
-            "channel": "chat",
-            "by": "the user",
-            "quote": "The arm needs 20 mm more reach; don't freeze this.",
-            "provisional": "DR-012",
+            "decision": "void",
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "The arm needs 20 mm more reach; don't freeze this."
+            },
             "x-conformance-unknown": true
           }
         },
         {
           "example": 2,
           "mutation": "wrong-type",
-          "pointer": "/gate",
+          "pointer": "/version",
           "instance": {
-            "gate": 12345,
-            "status": "void",
-            "version": "v3",
-            "channel": "chat",
-            "by": "the user",
-            "quote": "The arm needs 20 mm more reach; don't freeze this.",
-            "provisional": "DR-012"
+            "version": 12345,
+            "decision": "void",
+            "approval": {
+              "channel": "chat",
+              "by": "the user",
+              "quote": "The arm needs 20 mm more reach; don't freeze this."
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/to",
+          "instance": {
+            "version": "v4",
+            "decision": {
+              "gate": "release",
+              "status": "approved"
+            },
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Release v4."
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "to": "release",
+            "version": "v4",
+            "decision": {
+              "gate": "release",
+              "status": "approved"
+            },
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Release v4."
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/to",
+          "instance": {
+            "to": 12345,
+            "version": "v4",
+            "decision": {
+              "gate": "release",
+              "status": "approved"
+            },
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Release v4."
+            }
           }
         }
       ]
@@ -716,9 +754,13 @@
             {
               "kind": "part",
               "id": "LMP-0003",
-              "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+              "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+              "reapproves": "DR-013"
             }
           ]
+        },
+        {
+          "items": []
         }
       ],
       "invalid": [
@@ -742,7 +784,8 @@
               {
                 "kind": "part",
                 "id": "LMP-0003",
-                "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+                "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+                "reapproves": "DR-013"
               }
             ],
             "x-conformance-unknown": true
@@ -757,6 +800,15 @@
               "not": "an-array"
             }
           }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "items": [],
+            "x-conformance-unknown": true
+          }
         }
       ]
     },
@@ -769,6 +821,12 @@
           "decision": "DR-013",
           "status": "changed_since_approval",
           "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+        },
+        {
+          "kind": "part",
+          "id": "LMP-0007",
+          "decision": "DR-013",
+          "status": "removed"
         }
       ],
       "invalid": [
@@ -806,6 +864,309 @@
             "decision": "DR-013",
             "status": "changed_since_approval",
             "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "id": "LMP-0007",
+            "decision": "DR-013",
+            "status": "removed"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "part",
+            "id": "LMP-0007",
+            "decision": "DR-013",
+            "status": "removed",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "id": "LMP-0007",
+            "decision": "DR-013",
+            "status": "removed"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json#/$defs/GateView",
+      "valid": [
+        {
+          "gate": "layout_freeze",
+          "transition": {
+            "from": "layout",
+            "to": "parts"
+          },
+          "version": "v4",
+          "items": [
+            {
+              "kind": "interface",
+              "id": "IF-001",
+              "status": "changed",
+              "baseline": {
+                "decision": "DR-013",
+                "version": "v3",
+                "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+              },
+              "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+              "diff": "- bore: 8 mm\n+ bore: 10 mm\n",
+              "truncated": false
+            },
+            {
+              "kind": "part",
+              "id": "LMP-0009",
+              "status": "added",
+              "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+              "diff": "+ LMP-0009 Cable clip\n",
+              "truncated": false
+            },
+            {
+              "kind": "part",
+              "id": "LMP-0007",
+              "status": "removed",
+              "baseline": {
+                "decision": "DR-013",
+                "version": "v3",
+                "fingerprint": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+              },
+              "diff": "- LMP-0007 Spacer\n",
+              "truncated": false
+            }
+          ],
+          "migrated_decisions": [
+            {
+              "id": "DR-002",
+              "migrated_gate": {
+                "from": "layout",
+                "to": "parts"
+              }
+            }
+          ],
+          "evidence_blockers": [],
+          "incomplete_scope": [
+            {
+              "kind": "joint",
+              "id": "J-003",
+              "path": "design/assembly.yaml"
+            }
+          ],
+          "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+          "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/gate",
+          "instance": {
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "version": "v4",
+            "items": [
+              {
+                "kind": "interface",
+                "id": "IF-001",
+                "status": "changed",
+                "baseline": {
+                  "decision": "DR-013",
+                  "version": "v3",
+                  "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                "diff": "- bore: 8 mm\n+ bore: 10 mm\n",
+                "truncated": false
+              },
+              {
+                "kind": "part",
+                "id": "LMP-0009",
+                "status": "added",
+                "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+                "diff": "+ LMP-0009 Cable clip\n",
+                "truncated": false
+              },
+              {
+                "kind": "part",
+                "id": "LMP-0007",
+                "status": "removed",
+                "baseline": {
+                  "decision": "DR-013",
+                  "version": "v3",
+                  "fingerprint": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                },
+                "diff": "- LMP-0007 Spacer\n",
+                "truncated": false
+              }
+            ],
+            "migrated_decisions": [
+              {
+                "id": "DR-002",
+                "migrated_gate": {
+                  "from": "layout",
+                  "to": "parts"
+                }
+              }
+            ],
+            "evidence_blockers": [],
+            "incomplete_scope": [
+              {
+                "kind": "joint",
+                "id": "J-003",
+                "path": "design/assembly.yaml"
+              }
+            ],
+            "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+            "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "gate": "layout_freeze",
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "version": "v4",
+            "items": [
+              {
+                "kind": "interface",
+                "id": "IF-001",
+                "status": "changed",
+                "baseline": {
+                  "decision": "DR-013",
+                  "version": "v3",
+                  "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                "diff": "- bore: 8 mm\n+ bore: 10 mm\n",
+                "truncated": false
+              },
+              {
+                "kind": "part",
+                "id": "LMP-0009",
+                "status": "added",
+                "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+                "diff": "+ LMP-0009 Cable clip\n",
+                "truncated": false
+              },
+              {
+                "kind": "part",
+                "id": "LMP-0007",
+                "status": "removed",
+                "baseline": {
+                  "decision": "DR-013",
+                  "version": "v3",
+                  "fingerprint": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                },
+                "diff": "- LMP-0007 Spacer\n",
+                "truncated": false
+              }
+            ],
+            "migrated_decisions": [
+              {
+                "id": "DR-002",
+                "migrated_gate": {
+                  "from": "layout",
+                  "to": "parts"
+                }
+              }
+            ],
+            "evidence_blockers": [],
+            "incomplete_scope": [
+              {
+                "kind": "joint",
+                "id": "J-003",
+                "path": "design/assembly.yaml"
+              }
+            ],
+            "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+            "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/gate",
+          "instance": {
+            "gate": 12345,
+            "transition": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "version": "v4",
+            "items": [
+              {
+                "kind": "interface",
+                "id": "IF-001",
+                "status": "changed",
+                "baseline": {
+                  "decision": "DR-013",
+                  "version": "v3",
+                  "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                },
+                "fingerprint": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+                "diff": "- bore: 8 mm\n+ bore: 10 mm\n",
+                "truncated": false
+              },
+              {
+                "kind": "part",
+                "id": "LMP-0009",
+                "status": "added",
+                "fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+                "diff": "+ LMP-0009 Cable clip\n",
+                "truncated": false
+              },
+              {
+                "kind": "part",
+                "id": "LMP-0007",
+                "status": "removed",
+                "baseline": {
+                  "decision": "DR-013",
+                  "version": "v3",
+                  "fingerprint": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+                },
+                "diff": "- LMP-0007 Spacer\n",
+                "truncated": false
+              }
+            ],
+            "migrated_decisions": [
+              {
+                "id": "DR-002",
+                "migrated_gate": {
+                  "from": "layout",
+                  "to": "parts"
+                }
+              }
+            ],
+            "evidence_blockers": [],
+            "incomplete_scope": [
+              {
+                "kind": "joint",
+                "id": "J-003",
+                "path": "design/assembly.yaml"
+              }
+            ],
+            "evidence_sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+            "listing_sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
           }
         }
       ]

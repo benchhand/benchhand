@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/provider.cli.input.schema.json",
+  "x-version": "0.1.1",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
+    "version": "0.1.1"
+  },
+  "description": "The arguments of provider.cli, which runs a provider's `cli` entry of access read",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "provider",
+    "command"
+  ],
+  "properties": {
+    "provider": {
+      "description": "The provider whose `cli` entry runs",
+      "$ref": "#/$defs/provider.manifest.ProviderName"
+    },
+    "command": {
+      "description": "The name of the provider's `cli` entry",
+      "$ref": "#/$defs/provider.protocol.CliCommandName"
+    },
+    "args": {
+      "description": "The words after the entry's name, possibly none",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    }
+  },
+  "examples": [
+    {
+      "provider": "solver-calculix",
+      "command": "probe",
+      "args": [
+        "--verbose"
+      ]
+    }
+  ],
+  "$defs": {
+    "provider.manifest.ProviderName": {
+      "description": "A provider's name, which its `cli` entries are mounted under",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "provider.protocol.CliCommandName": {
+      "description": "A `cli` entry's name, which the manifest and `cli/run` share.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    }
+  }
+}

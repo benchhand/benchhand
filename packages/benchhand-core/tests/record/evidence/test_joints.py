@@ -269,3 +269,32 @@ def test_a_strict_edge_distance_criterion_is_refused_never_read_as_a_minimum(lam
             lamp_arm, edge_distance(criterion(operator, 4.5), known({"value": 9, "units": "mm"}))
         )
         assert found == ("unknown", ["screw: the edge distance criterion is not a length bound"]), operator
+
+
+REVERSED_EDGE = "screw: the edge distance must not be a reversed interval: its lower bound is above its upper"
+
+
+def test_a_reversed_edge_distance_is_unknown_never_a_pass_or_a_fail(lamp_arm: Path) -> None:
+    """A reversed known distance is no measurement: it can't pass the minimum nor fail it, in either unit."""
+    minimum = criterion(">=", 4.5)
+    for reversed_distance in (
+        {"lower": 9, "upper": 2, "units": "mm"},
+        {"lower": 9000, "upper": 2000, "units": "um"},
+    ):
+        found = screw_result(lamp_arm, edge_distance(minimum, known(reversed_distance)))
+        assert found == ("unknown", [REVERSED_EDGE]), reversed_distance
+    assert not any(digit in REVERSED_EDGE for digit in "0123456789")
+
+
+def test_an_ordered_or_equal_bound_edge_distance_is_judged_as_before(lamp_arm: Path) -> None:
+    minimum = criterion(">=", 4.5)
+    cases = {
+        "equal bounds, enough": ({"lower": 5, "upper": 5, "units": "mm"}, ("pass", [])),
+        "equal bounds, short": (
+            {"lower": 4, "upper": 4, "units": "mm"},
+            ("fail", ["screw: the edge distance is 4..4 mm, the criterion >= 4.5 mm"]),
+        ),
+        "ordered": ({"lower": 5, "upper": 6, "units": "mm"}, ("pass", [])),
+    }
+    for name, (distance, expected) in cases.items():
+        assert screw_result(lamp_arm, edge_distance(minimum, known(distance))) == expected, name

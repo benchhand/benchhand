@@ -10,26 +10,20 @@ Every filled-in cell is checked, whatever the row's result, and its first fault 
 1. its form: a trailing colon, a final `.` part or a trailing `/`, or only a template placeholder;
 2. where it lies, by the location rule the evidence assessment shares (`evidence.paths.project_location`), with
    no `..` or empty part. An absolute path is judged by where it lies, as the prototype does: it lies inside
-   only when it begins with the resolved project folder as written, and is walked as the project path it names;
-3. that each part of the path is a folder and the last a regular file, with no link (FR-039), each part reached
-   from the one project folder opened for the whole matrix;
-4. that the file exists; a folder on its path that cannot be opened is a finding of its own.
+   only when it begins with the resolved project folder as written, and is judged as the project path it names;
+3. that the file is read as a regular file, through the fixed text cap (`read_regular`), below the project folder
+   (`inside`): a path that resolves outside it, as a link out does, is outside; a link that resolves inside is
+   followed;
+4. that the file exists; a file that cannot be opened is a finding of its own. A cell under hw/ is not opened
+   without `legacy_record`, the record-migration flag the edge decided (spec 003, FR-002): it does not exist.
 
 A `pass` row needs a filled-in cell. Validate calls no git: whether git tracks the file stays the assessment's
-judgement alone. No cited file is opened for reading.
-
-Limit: the project folder is opened after validate has read the matrix, by its resolved path, so another
-process of the same user that swaps the folder between the read and the open gets the cells judged against the
-replacement. That is outside the constitution's single-user threat model (spec 003 FR-063), as for the state
-database's folder (#42). Once opened, the folder stays the one every cell is judged in."""
+judgement alone. A file past the text cap exists and is regular, so it is not this rule's finding."""
 
 from __future__ import annotations
 
-import errno
 import os
 import re
-import stat
-from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
@@ -38,8 +32,16 @@ from benchhand_contracts.models.record.verification_row_schema import Result
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import project_location
 from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.store import MatrixRow, VerificationMatrix
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    inside,
+    read_regular,
+)
 
 VERIFICATION = documents.VERIFICATION.path
 EVIDENCE = "evidence"
@@ -50,70 +52,36 @@ QUOTE_MAX_CHARS = ENTRIES["record.quote_max_chars"].default
 """The most characters of a quote a finding shows: the default of the registry's entry ``record.quote_max_chars``."""
 _PLAIN_PATH = re.compile(r"[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*")
 _NOT_PLAIN = "is not a plain path: name the file with no .. or empty part"
-_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
-_FOLDER = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC
-# what a no-follow open of a folder that became a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
-_LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
 
 
 class _Found(Enum):
     REGULAR = "is a regular file"
     MISSING = "does not exist"
-    LINK = "is a symbolic link or lies below one: cite the file itself"
+    OUTSIDE = "resolves outside the project: cite a file inside it"
+    SCRATCH = "resolves to scratch space, not the record: cite the record's own file"
     NOT_REGULAR = "is not a regular file"
-    UNCHECKED = "cannot be checked: a folder on its path cannot be opened"
+    UNCHECKED = "cannot be checked: the file cannot be opened"
 
 
-def _enter(fd: int, part: str) -> int | _Found:
-    """The folder `part` below the folder `fd`, opened without following a link; or what it is instead. A part
-    that was a folder at its stat but fails the no-follow open changed in between, and is refused as a link."""
-    status = os.stat(part, dir_fd=fd, follow_symlinks=False)
-    if not stat.S_ISDIR(status.st_mode):
-        return _Found.LINK if stat.S_ISLNK(status.st_mode) else _Found.MISSING
+def _probe(root: Path, rel: str) -> _Found:
+    """What the project path `rel` names: read through `read_regular`, below the project folder `root`. The
+    location rule applies to the resolved target too, so an in-project link can't lead into scratch (FR-013)."""
     try:
-        return os.open(part, _FOLDER | os.O_NOFOLLOW, dir_fd=fd)
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS:
-            return _Found.LINK
-        raise
-
-
-def _anchor(root: Path) -> int | None:
-    """The project folder, opened once for the whole matrix without following a link; None when it cannot be.
-
-    STUB(bhn-cisl): storage/paths.py's `ProjectAnchor` replaces this open."""
-    try:
-        return os.open(root, _FOLDER | os.O_NOFOLLOW)
-    except OSError:
-        return None
-
-
-def _probe(anchor: int | None, parts: tuple[str, ...]) -> _Found:
-    """What `parts` names below the project folder `anchor`, reached one part at a time from the folder before
-    it, following no link and reading no file.
-
-    STUB(bhn-cisl): storage/paths.py's `SafeRoot` replaces this walk; the tests that refuse a link at each part
-    stay."""
-    if anchor is None:
-        return _Found.UNCHECKED
-    fd = os.dup(anchor)
-    try:
-        for part in parts[:-1]:
-            child = _enter(fd, part)
-            if isinstance(child, _Found):
-                return child
-            os.close(fd)
-            fd = child
-        status = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+        target = inside(root, rel)
+        if project_location(root, rel, target).problem is not None:
+            return _Found.SCRATCH
+        read_regular(target, MAX_TEXT_BYTES)
+    except FileOverCapError:
+        return _Found.REGULAR
+    except PathOutsideRootError:
+        return _Found.OUTSIDE
     except (FileNotFoundError, NotADirectoryError):
         return _Found.MISSING
+    except NotRegularFileError:
+        return _Found.NOT_REGULAR
     except OSError:
         return _Found.UNCHECKED
-    finally:
-        os.close(fd)
-    if stat.S_ISLNK(status.st_mode):
-        return _Found.LINK
-    return _Found.REGULAR if stat.S_ISREG(status.st_mode) else _Found.NOT_REGULAR
+    return _Found.REGULAR
 
 
 def _named(row: MatrixRow, path: str | None) -> str:
@@ -152,35 +120,28 @@ def _placed(root: Path, cell: str) -> Path:
     return Path(os.path.normpath(written)) if written.is_relative_to(root) else written
 
 
-@dataclass(frozen=True)
-class _Project:
-    """The project a matrix's cells are judged against: its resolved folder and the one open handle of it every
-    walk starts from (None when it could not be opened)."""
-
-    root: Path
-    anchor: int | None
-
-
 _FOUND_CODES = {
-    _Found.LINK: "verification.evidence_not_regular",
+    _Found.OUTSIDE: "verification.evidence_location",
+    _Found.SCRATCH: "verification.evidence_location",
     _Found.NOT_REGULAR: "verification.evidence_not_regular",
     _Found.MISSING: "verification.evidence_missing",
     _Found.UNCHECKED: "verification.evidence_unreadable",
 }
 
 
-def _cell(project: _Project, row: MatrixRow, cell: str) -> Finding | None:
+def _cell(root: Path, row: MatrixRow, cell: str, legacy_record: bool) -> Finding | None:
     """The one finding on a filled-in cell, its first fault; None for a cell that names a current file."""
     form = _form_fault(cell)
     if form is not None:
         return _finding("verification.evidence_form", row, *form)
-    location = project_location(project.root, cell, _placed(project.root, cell))
+    location = project_location(root, cell, _placed(root, cell))
     if location.problem is not None or location.rel is None:
         return _finding("verification.evidence_location", row, location.rel, location.problem or "")
     parts = cell.removeprefix("/").split("/")
     if "\0" in cell or any(part in ("", "..") for part in parts):
         return _finding("verification.evidence_location", row, None, _NOT_PLAIN)
-    found = _probe(project.anchor, tuple(location.rel.split("/")))
+    legacy = location.rel.split("/")[0].casefold() == documents.LEGACY  # HW/ names hw/ on a case-blind disk
+    found = _probe(root, location.rel) if legacy_record or not legacy else _Found.MISSING
     if found is _Found.REGULAR:
         return None
     return _finding(_FOUND_CODES[found], row, location.rel, found.value)
@@ -191,10 +152,11 @@ def _skipped(column: str, why: str) -> Finding:
     return info("record.check_skipped", VERIFICATION, message, line=1, subject=column)
 
 
-def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
+def check(root: Path, matrix: VerificationMatrix, *, legacy_record: bool = False) -> list[Finding]:
     """The evidence-cell findings on the matrix of the project at `root`. A row with the wrong number of fields,
     or whose evidence or result cell breaks the row contract, has its own finding and is not judged again. A
-    column the header lacks or names twice is named as skipped when a row has a cell it would judge."""
+    column the header lacks or names twice is named as skipped when a row has a cell it would judge. A cell under
+    hw/ is opened only with `legacy_record`."""
     if not matrix.rows:
         return []
     unusable = dict.fromkeys(matrix.missing, "missing") | dict.fromkeys(
@@ -202,13 +164,7 @@ def check(root: Path, matrix: VerificationMatrix) -> list[Finding]:
     )
     if EVIDENCE in unusable:
         return [_skipped(EVIDENCE, unusable[EVIDENCE])]
-    base = root.resolve()
-    project = _Project(base, _anchor(base))
-    try:
-        return _rows(project, matrix, unusable)
-    finally:
-        if project.anchor is not None:
-            os.close(project.anchor)
+    return _rows(root.resolve(), matrix, unusable, legacy_record)
 
 
 def _empty(row: MatrixRow) -> Finding:
@@ -216,7 +172,9 @@ def _empty(row: MatrixRow) -> Finding:
     return error("verification.evidence_empty", VERIFICATION, message, pointer=pointer(row.index, EVIDENCE))
 
 
-def _rows(project: _Project, matrix: VerificationMatrix, unusable: dict[str, str]) -> list[Finding]:
+def _rows(
+    root: Path, matrix: VerificationMatrix, unusable: dict[str, str], legacy_record: bool
+) -> list[Finding]:
     findings: list[Finding] = []
     unjudged = False
     for row in matrix.rows:
@@ -225,7 +183,7 @@ def _rows(project: _Project, matrix: VerificationMatrix, unusable: dict[str, str
             continue
         text = cell.strip()
         if text:
-            finding = _cell(project, row, text)
+            finding = _cell(root, row, text, legacy_record)
             findings.extend([finding] if finding is not None else [])
         elif RESULT in unusable:
             unjudged = True

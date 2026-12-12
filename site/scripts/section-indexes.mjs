@@ -34,6 +34,8 @@ const AREAS = [
   { dir: "config", title: "Config", intro: "The configuration file, `benchhand.toml`: the user's and the project's, and the settings tables other areas define." },
   { dir: "env", title: "Environment", intro: "The arguments and results of `benchhand doctor` and `benchhand setup`: the machine's prerequisites, and the plan that installs what is missing." },
   { dir: "rules", title: "Rules", intro: "The arguments and result of `benchhand rules compile`, which compiles rule lists into their bundles." },
+  { dir: "selection", title: "Selection", intro: "The arguments and payload of `selection.assess`, the read-only assessment of a project's manufacturing selection." },
+  { dir: "recheck", title: "Recheck", intro: "The arguments and payloads of `recheck.stamp` and `recheck.verify`: the stamp that binds a gate decision to its evidence, and the verdict that checks it against the tree." },
   { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts` and `version.seal`: a sealed version's parts, and the seal that writes it." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];

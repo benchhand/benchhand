@@ -8,6 +8,7 @@ rule-list output."""
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from benchhand_core.cel.findings import (
     CHECK_FAILED,
     CHECK_OUTPUT_TYPE,
     LATER_ISSUE_MESSAGE,
+    LIMIT_EXCEEDED,
     NESTING_MESSAGE,
     located_message,
 )
@@ -36,6 +38,7 @@ from benchhand_core.cel.host import (
     _verified_bundle_program,
     engine_issues,
 )
+from benchhand_core.cel.limits import MAX_EXPRESSION_DEPTH
 from cel_expr_python import cel
 
 from .conftest import GATE, TEST_PART, generated_host, rewrite_manifest
@@ -243,13 +246,34 @@ def test_an_unrecognised_checker_message_gives_fixed_text() -> None:
     )
 
 
-def test_nesting_past_the_parsers_limit_fails_the_check_with_fixed_text(host: CelHost) -> None:
-    # The parser of cel-expr-python 0.1.4 refuses nesting past 32 levels, below FR-048's default of 64
-    # (bead bhn-ronp reconciles the two).
-    expression = " + ".join(["1"] * 33) + " == 33"
-    assert host.check(ScopeSlot.gate_requirement, " + ".join(["1"] * 32) + " == 32").issues == ()
-    assert _issue(host, ScopeSlot.gate_requirement, expression) == CheckIssue(
-        CHECK_FAILED, 1, 1, NESTING_MESSAGE
+def _nested(depth: int) -> str:
+    return "(" * depth + "1" + ")" * depth + " == 1"
+
+
+def _chained(terms: int) -> str:
+    return " + ".join(["1"] * terms) + f" == {terms}"
+
+
+# Two shapes the parser counts the same way: a parenthesis nesting, and a left-leaning chain of additions.
+AT_AND_PAST_THE_BOUND = {"parentheses": _nested, "an-addition-chain": _chained}
+
+
+def test_the_expression_depth_bound_is_the_parsers_own_limit(host: CelHost) -> None:
+    """bhn-ronp: FR-048's bound and cel-expr-python's parser limit agree. A library whose parser counts another
+    limit fails here, before the bound and the parser can disagree."""
+    with pytest.raises(
+        RuntimeError, match=rf"Expression recursion limit exceeded\. limit: {MAX_EXPRESSION_DEPTH}\b"
+    ):
+        host.load(GATE).env.compile(_nested(MAX_EXPRESSION_DEPTH + 1))
+
+
+@pytest.mark.parametrize("shape", AT_AND_PAST_THE_BOUND.values(), ids=AT_AND_PAST_THE_BOUND.keys())
+def test_nesting_at_the_bound_checks_and_one_level_past_it_gets_the_bounds_code(
+    host: CelHost, shape: Callable[[int], str]
+) -> None:
+    assert host.check(ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH)).issues == ()
+    assert _issue(host, ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH + 1)) == CheckIssue(
+        LIMIT_EXCEEDED, 1, 1, NESTING_MESSAGE
     )
 
 

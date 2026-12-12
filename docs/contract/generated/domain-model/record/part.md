@@ -120,6 +120,7 @@ Relationships in diagram 5:
 | setup.stock | association via `form` | text_fact (record/common) | 0..1 |
 | setup.stock | association via `dimensions` | text_fact (record/common) | 0..1 |
 | setup.stock | association via `thickness` | quantity_fact (record/common) | 0..1 |
+| setup.stock | association via `coating` | text_fact (record/common) | 0..1 |
 | setup | composition via `stock` | setup.stock | 0..1 |
 | setup.workholding | association via `method` | text_fact (record/common) | 1 |
 | setup.workholding | association via `contact_regions` | target (record/common) | 0..* |
@@ -559,6 +560,7 @@ In diagram 5.
 | `form` | `text_fact` | no |  |
 | `dimensions` | `text_fact` | no |  |
 | `thickness` | `quantity_fact` | no |  |
+| `coating` | `text_fact` | no | the stock's coating or film, "none" for uncoated stock; a cutting approval must name the same |
 | `state` | `text` | no |  |
 | `supplier` | `text` | no |  |
 

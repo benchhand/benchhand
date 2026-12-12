@@ -267,14 +267,14 @@ def test_a_file_past_the_trial_count_limit_is_one_finding_and_no_trial_is_checke
     assert trial_findings(lamp_arm, verified_seals()) == []
 
 
-def test_a_folder_at_trials_yaml_is_refused_with_the_errno_name_and_no_host_path(lamp_arm: Path) -> None:
+def test_a_folder_at_trials_yaml_is_refused_as_not_a_regular_file_with_no_host_path(lamp_arm: Path) -> None:
     (lamp_arm / "design/trials.yaml").mkdir()
     read = read_record(lamp_arm)
     assert read.trials is None
     [refusal] = [error for error in read.errors if error.path == "design/trials.yaml"]
     [finding] = refusal.findings()
     assert finding.code == "record.unreadable"
-    assert finding.message.startswith("cannot be read: the system refused it (E")
+    assert finding.message == "cannot be read: it is not a regular file"
     assert str(lamp_arm) not in finding.model_dump_json()
 
 

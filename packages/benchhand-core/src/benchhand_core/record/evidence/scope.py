@@ -44,7 +44,6 @@ from pydantic import ValidationError
 from benchhand_core.record import contracts
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import FormatError, parse_yaml
-from benchhand_core.record.store import record_yaml_bounds
 
 __all__ = [
     "CONTRACT",
@@ -135,13 +134,13 @@ def read_table(raw: bytes) -> ScopeTable:
     """The service-class table in `raw`, or a refusal with a named finding (FR-026): never an exception. It is
     parsed under the record reader's YAML bounds, so an alias that holds itself is refused before the schema walk."""
     try:
-        data: Any = parse_yaml(raw.decode("utf-8"), record_yaml_bounds())
+        data: Any = parse_yaml(raw.decode("utf-8"))
     except (UnicodeDecodeError, FormatError):
         return _refused()
     found = contracts.violations(CONTRACT, data)
     if found:
-        # the public pointer names only schema-named properties, so it is I-JSON text whatever the keys hold
-        return _refused(found[0].public_pointer or None)
+        # json_pointer writes a lone surrogate in a key as U+FFFD, so the pointer is I-JSON text
+        return _refused(found[0].pointer or None)
     try:
         table = ServiceScopeTable.model_validate(data)
     except ValidationError:

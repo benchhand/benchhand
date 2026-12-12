@@ -3,16 +3,21 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The descriptor checks of spec 011 (data-model.md, "Tool descriptor"): each check refuses its case with a
-finding that names the tool, and a valid read, write and admin descriptor pass."""
+finding that names the tool, and a valid read, write and admin descriptor pass. The two descriptors of spec 010's
+provider CLI mount pass, with the values its data-model.md records."""
 
 from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import itertools
+import json
+import re
 import sys
 import uuid
+from importlib.resources import files
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import Any, TypedDict, Unpack
 
 import pytest
 from benchhand_contracts.models.tool import descriptor_schema
@@ -199,3 +204,81 @@ def test_a_descriptor_from_another_copy_of_the_models_is_checked_by_value(
     tools: list[DeclaredTool], expected: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert refusals(*[_separate_copy(tool, monkeypatch) for tool in tools]) == expected
+
+
+# The two descriptors of spec 010's provider CLI mount, as the generated registry holds them.
+
+TOOLS = files("benchhand_contracts") / "tools"
+MOUNT_TABLE = REPO_ROOT / "specs/010-provider-runtime/data-model.md"
+MOUNT_TOOLS = ("provider.cli", "provider.cli_admin")
+CLI_RUN_RESULT = (
+    "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
+)
+
+
+def _registry_entry(name: str) -> dict[str, Any]:
+    registry = json.loads((TOOLS / "registry.json").read_text())
+    (entry,) = (entry for entry in registry["tools"] if entry["descriptor"]["name"] == name)
+    return entry
+
+
+def _mount_table() -> dict[str, dict[str, str]]:
+    """Each cell of data-model.md's descriptor table of the mount, by tool name and then by row label."""
+    lines = MOUNT_TABLE.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| Field | `provider.cli`"))
+    header = re.findall(r"`([a-z_.]+)` \(on", lines[start])
+    table: dict[str, dict[str, str]] = {name: {} for name in header}
+    for line in itertools.takewhile(lambda line: line.startswith("|"), lines[start + 2 :]):
+        label, *cells = (cell.strip() for cell in line.strip("|").split(" | "))
+        for name, cell in zip(header, cells, strict=True):
+            table[name][label.strip("`")] = cell
+    return table
+
+
+def _hints(cell: str) -> dict[str, bool]:
+    """``read_only` true, `destructive` false, ...`` as the annotations object."""
+    pairs = [re.fullmatch(r"`([a-z_]+)` (true|false)", part.strip()) for part in cell.split(",")]
+    assert all(pairs), f"an annotations cell that isn't `<hint>` true|false pairs: {cell}"
+    return {match[1]: match[2] == "true" for match in pairs if match is not None}
+
+
+def test_the_mount_descriptors_pass_the_descriptor_check() -> None:
+    tools = []
+    for name in MOUNT_TOOLS:
+        entry = _registry_entry(name)
+        schema = json.loads((TOOLS / entry["input_schema"]).read_text())
+        descriptor = BenchhandToolDescriptorProvisional.model_validate(entry["descriptor"])
+        tools.append(
+            DeclaredTool(
+                descriptor, entry["input_schema"], list(schema["properties"]), entry["payload"]["id"]
+            )
+        )
+
+    assert (
+        check_descriptors(tools, defined_flags(REPO_ROOT / "packages/benchhand/src/benchhand/flags.yaml"))
+        == []
+    )
+
+
+@pytest.mark.parametrize("name", MOUNT_TOOLS)
+def test_a_mount_descriptor_has_the_values_of_data_model_md(name: str) -> None:
+    entry = _registry_entry(name)
+    descriptor = entry["descriptor"]
+    spec = _mount_table()[name]
+
+    assert descriptor["annotations"] == _hints(spec["annotations"])
+    assert (descriptor["title"], descriptor["description"]) == (spec["title"], spec["description"])
+    for field in ("access", "stage_gate_class", "execution_mode"):
+        assert f"`{descriptor[field]}`" == spec[field]
+    assert str(descriptor["phase"]) == spec["phase"]
+    assert (spec["idempotency_key"], spec["flag"]) == ("none", "none")
+    assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
+    cli_command = descriptor.get("cli_command")
+    assert spec["cli_command"] == ("none" if cli_command is None else f"`{cli_command}`")
+    assert entry["input"]["id"].endswith(
+        "/provider/cli.schema.json#/$defs/" + spec["input contract"].strip("`")
+    )
+    assert (spec["payload contract"], entry["payload"]["id"]) == (
+        "`Provider.Protocol.CliRunResult`",
+        CLI_RUN_RESULT,
+    )

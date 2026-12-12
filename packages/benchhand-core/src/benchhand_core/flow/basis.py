@@ -4,9 +4,10 @@
 
 """The named basis items of a brief or an approach, each with its sha256 (spec 001, FR-068 and FR-069).
 
-A commitment records the sha256 of each named item of its basis, as ADR-0019 binds approved items. This module
-gives those items for the brief and the approach, from the record a version was built from, as
-`record/product`'s `basis_item` holds them:
+A commitment's basis is the named subset of its gate decision's approval scope (spec 012, FR-060 and plan D6).
+`scope_items` gives the approval-scope items of a brief or an approach, from the record a version was built from.
+`basis_from_scope` takes a commitment's basis from a gate decision's scope, as `record/product`'s `basis_item`
+holds it, `<kind>:<id>` with the scope item's fingerprint:
 
 - the brief: `requirement:<REQ id>`, the requirement without its verification plan, and
   `verification:<REQ id>`, that plan, for each requirement;
@@ -14,9 +15,14 @@ gives those items for the brief and the approach, from the record a version was 
   concept selection records them, never the latest variant decision; `scores:<candidate id>`, each candidate's
   preference scores; and `interface:<IF id>`, each interface.
 
-Each item's sha256 is that of its RFC 8785 canonical JSON (`middleware.digest.canonical_sha256`): the value as
-its file states it, so key order and formatting are no change. An absent value, such as a selection with no
-recommendation, hashes as JSON null, so a value added later is a change.
+Each item's fingerprint is the one shared `digest` of record evidence (`record.evidence.fingerprints`, spec 012
+FR-025) over the value as its file states it, so key order and formatting are no change. An absent value, such as
+a selection with no recommendation, hashes as JSON null, so a value added later is a change. An interface hashes
+its entry; spec 012 B6 owns the interface's per-domain fingerprint.
+
+`changed_items` is spec 001's staleness rule for a brief or approach (FR-069): it judges every version since the
+commitment, so a later byte restore doesn't clear a change. Spec 012's approval item state compares only the current
+fingerprint (its FR-028), and the two rules stay separate (its FR-055).
 
 The items of a freeze or an issue are the sealed files of its version and of the evidence it judged, by
 project-relative path. Those are the sealed-version reader's, so this module doesn't give them.
@@ -26,42 +32,108 @@ The module reads no file: its caller gives the version's record.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from benchhand_contracts.models.record.product_schema import BasisItem
+from benchhand_contracts.models.flow.flow_schema import ApprovalScope, ApprovedItem, ApprovedItemKind
+from benchhand_contracts.models.record.decision_schema import CommitmentKind
+from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
 
-from benchhand_core.middleware.digest import canonical_sha256
+from benchhand_core.record.evidence.fingerprints import digest
 from benchhand_core.record.model import Record, as_json
 
-__all__ = ["approach_items", "brief_items"]
+__all__ = ["BASIS_KINDS", "approach_items", "basis_from_scope", "brief_items", "changed_items", "scope_items"]
+
+# The approved item kinds each named commitment binds (spec 001 FR-068; spec 012 FR-060).
+BASIS_KINDS: Mapping[CommitmentKind, frozenset[ApprovedItemKind]] = {
+    CommitmentKind.brief: frozenset({ApprovedItemKind.requirement, ApprovedItemKind.verification}),
+    CommitmentKind.approach: frozenset(
+        {ApprovedItemKind.variant, ApprovedItemKind.scores, ApprovedItemKind.interface}
+    ),
+}
 
 
-def _item(name: str, value: Any) -> BasisItem:
-    return BasisItem(item=name, sha256=canonical_sha256(value))
+def _item(kind: ApprovedItemKind, ident: str, value: Any) -> ApprovedItem:
+    return ApprovedItem(kind=kind, id=ident, fingerprint=digest(value))
 
 
-def brief_items(record: Record) -> tuple[BasisItem, ...]:
-    """The brief's basis items in `record`, a requirement and then its verification plan, in the record's order."""
-    items: list[BasisItem] = []
+def _brief_scope(record: Record) -> list[ApprovedItem]:
+    items: list[ApprovedItem] = []
     for requirement in as_json(record.requirements).get("requirements", []):
         rest = {key: value for key, value in requirement.items() if key != "verification"}
-        items.append(_item(f"requirement:{requirement['id']}", rest))
-        items.append(_item(f"verification:{requirement['id']}", requirement.get("verification")))
-    return tuple(items)
+        items.append(_item(ApprovedItemKind.requirement, requirement["id"], rest))
+        items.append(_item(ApprovedItemKind.verification, requirement["id"], requirement.get("verification")))
+    return items
 
 
-def approach_items(record: Record) -> tuple[BasisItem, ...]:
-    """The approach's basis items in `record`: `variant:chosen`, then each candidate's scores and each interface,
-    in the record's order."""
+def _approach_scope(record: Record) -> list[ApprovedItem]:
     selection_model = record.manufacturing.get("selection")
     selection = as_json(selection_model) if selection_model is not None else {}
     chosen = {
         "candidate": (selection.get("recommendation") or {}).get("primary"),
         "decision": (selection.get("assessment") or {}).get("decision"),
     }
-    items = [_item("variant:chosen", chosen)]
+    items = [_item(ApprovedItemKind.variant, "chosen", chosen)]
     for candidate in selection.get("candidates", []):
-        items.append(_item(f"scores:{candidate['id']}", candidate.get("preference_scores")))
+        items.append(_item(ApprovedItemKind.scores, candidate["id"], candidate.get("preference_scores")))
     for interface in as_json(record.interfaces).get("interfaces", []):
-        items.append(_item(f"interface:{interface['id']}", interface))
-    return tuple(items)
+        items.append(_item(ApprovedItemKind.interface, interface["id"], interface))
+    return items
+
+
+def scope_items(kind: CommitmentKind, record: Record) -> tuple[ApprovedItem, ...]:
+    """The approval-scope items of a brief or an approach in `record`, in the record's order: for the brief a
+    requirement and then its verification plan; for the approach `variant:chosen`, then each candidate's scores
+    and each interface."""
+    if kind is CommitmentKind.brief:
+        return tuple(_brief_scope(record))
+    if kind is CommitmentKind.approach:
+        return tuple(_approach_scope(record))
+    raise ValueError(f"a {kind.value} commitment binds sealed files, not named items")
+
+
+def basis_from_scope(kind: CommitmentKind, scope: ApprovalScope) -> tuple[BasisItem, ...]:
+    """The basis of a `kind` commitment: the items of `scope` of the kinds it binds, in the scope's order, each
+    with the scope's fingerprint. An item of another kind, such as a part, is outside the basis."""
+    kinds = BASIS_KINDS[kind]
+    return tuple(
+        BasisItem(item=f"{item.kind.value}:{item.id}", sha256=item.fingerprint)
+        for item in scope.items
+        if item.kind in kinds
+    )
+
+
+def brief_items(record: Record) -> tuple[BasisItem, ...]:
+    """The brief's basis items in `record`, a requirement and then its verification plan, in the record's order."""
+    scope = ApprovalScope(items=list(scope_items(CommitmentKind.brief, record)))
+    return basis_from_scope(CommitmentKind.brief, scope)
+
+
+def approach_items(record: Record) -> tuple[BasisItem, ...]:
+    """The approach's basis items in `record`: `variant:chosen`, then each candidate's scores and each interface,
+    in the record's order."""
+    scope = ApprovalScope(items=list(scope_items(CommitmentKind.approach, record)))
+    return basis_from_scope(CommitmentKind.approach, scope)
+
+
+def _by_name(items: Iterable[BasisItem]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for entry in items:
+        if entry.item in found:
+            raise ValueError(f"the basis names {entry.item} twice, so it holds no one sha256 for it")
+        found[entry.item] = entry.sha256
+    return found
+
+
+def changed_items(commitment: Commitment, versions_since: Iterable[Sequence[BasisItem]]) -> tuple[str, ...]:
+    """The basis items of a brief or approach `commitment` that any version since lacks or holds with another
+    sha256, in the basis order (FR-069). Each of `versions_since` is the commitment kind's items on one version
+    after it. A version that restores the bytes doesn't undo an earlier change, and an item only a later version
+    holds, such as an added interface, is no change. A basis or a version that names one item twice raises
+    ValueError, as neither holds one sha256 for it."""
+    basis = _by_name(commitment.basis)
+    changed: set[str] = set()
+    for items in versions_since:
+        now = _by_name(items)
+        changed.update(name for name, sha256 in basis.items() if now.get(name) != sha256)
+    return tuple(name for name in basis if name in changed)

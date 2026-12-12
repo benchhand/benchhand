@@ -1,0 +1,193 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Tool notes
+
+Each heading below is a tool name, and the text under it says when to use that tool. A tool's descriptor says what the tool does and what it needs first. A guide that lists a tool shows its note here.
+
+## flow.guide
+
+Call it before you start work, when you join a project, and after every gate or stage change. It names the stage, the open gates and the next action. Call it again when you are unsure what comes next.
+
+## flow.transition
+
+Use it to move the project to the next stage, or to pass a gate. For a gate that asks the user, pass the user's approval: the channel, who approved and their words. The tool records the gate decision itself, so do not write that decision first with `record.write_decision`. Read the gate with `flow.gate_packet` first.
+
+## flow.gate_packet
+
+Use it before you ask the user to pass a gate, or before you pass one yourself. It shows what the gate needs and what is still missing.
+
+## project.open
+
+Call it first in a session that has no project. With no arguments it reports the project the session is bound to. To bind the session, pass the absolute path of a folder that holds a project record. If it refuses because the folder holds no project, follow the create action when the response offers one. When it offers none, tell the user that creating a project is not available yet.
+
+## project.questions
+
+Use it at the specify stage to get the project-start questions with their defaults, so that you ask the user each one.
+
+## project.record_profile
+
+Use it after the user has answered the project-start questions, to record the answers in the project's profile. Never fill in an answer for the user.
+
+## project.check_profile
+
+Use it to check that the profile is settled before a build, and when validation reports a missing or unapproved profile.
+
+## record.read
+
+Use it to read the record: the requirements, the parts, the interfaces, the evidence and the decisions. Read before you write, so that you add to what is there and don't repeat it.
+
+## record.validate
+
+Use it after you change the record, and before you ask for a gate, to find every error and fix it.
+
+## record.add_requirement
+
+Use it to record one requirement, with its criteria, its source and its verification method. Record a requirement only from what the user or a source states.
+
+## record.add_part
+
+Use it to record a part with its function, its material or an unknown, its service scope and its route.
+
+## record.add_interface
+
+Use it to record an interface between two parts, with its fit, its datums, its dimension states and how it is verified.
+
+## record.add_bom_row
+
+Use it to record one row of the bill of materials: the part number, its revision, its quantity, make or buy, its material, its process, its supplier and its mass. Take each value from the part record. Leave a value that no source gives empty, and never invent a part number, a price, a rating or a source.
+
+## record.add_evidence
+
+Use it to record evidence bound to a requirement, a subject and a condition. Record only what a check or test showed. An unknown stays unknown.
+
+## record.write_decision
+
+Use it for a design decision, such as the route or the variant you select at a gate that does not ask. Record it with your reason, or with the user's words when the user chose. Do not use it to record a gate approval: `flow.transition` takes the approval and records the gate decision itself.
+
+## env.doctor
+
+Use it before the first build, and when a tool fails for a reason that looks like the environment. It reports what is missing.
+
+## jobs.status
+
+Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. When the job has ended, read its result.
+
+## selection.assess
+
+Use it at the intent stage on the recorded alternatives, before you recommend a route. It only reports. Run it again when its inputs change.
+
+## concept.add_variant
+
+Use it to add a variant to the concept scene. Keep at most four live.
+
+## concept.set_primitive
+
+Use it to add or change the primitive shapes of a variant. Keep node ids stable across variants.
+
+## concept.check
+
+Use it after every edit of the scene, and fix every error before you show the user.
+
+## concept.snapshot
+
+Use it to save an image of a live variant, for the user to compare.
+
+## layout.from_concept
+
+Use it once, after the variant gate has passed and the chosen variant is named. It does not work before that.
+
+## preview.serve
+
+Use it to start one viewer for the scene directory, and give the user its URL. Each saved edit reloads the open viewer.
+
+## preview.stop
+
+Use it to stop the viewer when the gate has passed or the session ends. Tell the user first that the URL is going away.
+
+## flow.impact
+
+Use it after a change, to see which parts, dependents, cases and checks the change makes stale. Run only the stale ones again, and recheck from the earliest stage the change affects.
+
+## checks.run
+
+Use it to run the checks that the flow selects for a version, in their fail-fast order, and to read their results. Run it after you build a version, before a provisional gate, for the full check, and again for any result that has gone stale. A changed-only check or a smoke sweep is not a full check.
+
+## result.retrieve
+
+Use it to read the rest of a result that a tool returned in part, with the handle that result gave. It only reads.
+
+## jobs.result
+
+Use it to read the kept result of a job that has ended, with the job id of its handle. A job that is still queued or running, or was interrupted, has no result yet, and the call refuses it. A build that gives no result produced none. It only reads.
+
+## fea.case_from_requirement
+
+Use it to write a finite-element case from a requirement: the part, the supports, the loads and the mesh, with the load of the use case. Check the face selectors and the units before you run the case.
+
+## fea.stop_reaction
+
+Use it for the reaction of a hard stop that a load path depends on. It reads the modeled contact, never a hand estimate. Run it before a finite-element case that names the stop's reaction.
+
+## motion.plan
+
+Use it to write a motion plan from the use cases, with named segments and a camera for each, and to check that the plan covers them. Revise the plan until its coverage passes.
+
+## motion.access
+
+Use it to check that an assembly step has its insertion path and its tool access. Nominal motion and a seated final geometry do not prove either.
+
+## motion.play
+
+Use it to check the play and the clearance of a joint or an interface against its criterion.
+
+## motion.simulate
+
+Use it to simulate a mechanism in the assembly solver. In limit mode it refuses an assembly with coupled joints, because it would drive them independently. In cross-check mode it checks the coupled joints against the frames of the plan that you supply. Joint values that you drive, or that the plan supplies, are not independent evidence. Only what the solver solved counts.
+
+## recheck.verify
+
+Use it before you commit a change to the record, to check that the stamp of the last full recheck still matches the record. A refusal names the reason. Fix it, and verify again.
+
+## evidence.digest
+
+Use it at the design freeze, after you sealed the version and its required evidence is accepted. Name the sealed version: without one it takes the latest seal, and it refuses a version that is not sealed. The freeze records the digest beside the hash of the sealed manifest.
+
+## version.seal
+
+Use it at the design freeze, before the evidence digest, to snapshot the record and the latest build outputs of a version. The user approves the sealed manifest, and the approval carries its hash.
+
+## docset.build
+
+Use it at the release, after the user approved the release gate; the release iteration of `checks.run` runs it. It builds the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. It states only what the record states, and infers no tool or process setting.
+
+## release.package
+
+Use it at the release stage, after the user has approved the release gate; the release iteration of `checks.run` runs it. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.
+
+## work.init
+
+Use it to open the scratch workspace of one unit of work, and name every part number the unit may change. The unit writes only there, and the shared record stays untouched. If the workspace exists, resume it only for a retry that the brief names. Otherwise open it again clean.
+
+## work.deliver
+
+Use it when the scratch build of the unit passed, to hand the unit's own part directories to the lead. It accepts only the source files of the part numbers that the workspace named, and it refuses and writes nothing when a conflict exists. Never retry a refusal by copying files by hand: report the unit as blocked.
+
+## fits.lookup
+
+Use it to read the limits and the deviations of a fit, such as 5 H7/p6, and the clearance or the interference that it gives, before you record the fit on an interface. It only reads. The stack-up check runs through `checks.run`.
+
+## parts.search
+
+Use it to search the parts data for a purchased part. A hit gives a lead. Verify the identity, the rating and the interface against the record of the manufacturer or the supplier, and cite that source.
+
+## parts.show
+
+Use it to read one part that a search found, with its source. Cite the source, never the search.
+
+## bom.rollup
+
+Use it in a scratch workspace to draw up the rows of the bill of materials from the assembly and the part records. It writes its rows under the scratch folder, never over the record's bill of materials. The lead applies the rows.

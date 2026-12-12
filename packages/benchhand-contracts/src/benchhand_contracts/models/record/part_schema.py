@@ -733,6 +733,13 @@ class Stock(ContractModel):
         common_schema.QuantityFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
         Field(discriminator="status"),
     ] = None
+    coating: Annotated[
+        common_schema.TextFact2 | common_schema.FactUnknown | common_schema.FactNotApplicable | None,
+        Field(discriminator="status"),
+    ] = None
+    """
+    the stock's coating or film, "none" for uncoated stock; a cutting approval must name the same
+    """
     state: Annotated[str | None, Field(min_length=1)] = None
     supplier: Annotated[str | None, Field(min_length=1)] = None
 

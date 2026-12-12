@@ -16,3 +16,7 @@ flags:
     state: ENABLED
     variants: {"on": true, "off": false}
     defaultVariant: "off"
+  jobs-start:
+    state: ENABLED
+    variants: {"on": true, "off": false}
+    defaultVariant: "off"

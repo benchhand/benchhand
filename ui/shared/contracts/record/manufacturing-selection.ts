@@ -492,6 +492,25 @@ export interface Step {
   capability: string | (FactUnknown | FactNotApplicable);
   provider?: "local" | "outsourced";
   purchase?: Purchase;
+  /**
+   * The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock)
+   */
+  stock?: {
+    thickness?:
+      | (FactKnown & {
+          value?: Quantity;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
+    coating?:
+      | (FactKnown & {
+          value?: string;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
+  };
 }
 export interface Uncertainty {
   lower?: number;

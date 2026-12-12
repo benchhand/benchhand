@@ -72,7 +72,7 @@ def error_findings(record_error: RecordError) -> list[Finding]:
                 record_error.code,
                 path,
                 f"this value breaks {shown_location(violation.schema_path) or 'its contract'}",
-                pointer=violation.public_pointer,
+                pointer=violation.pointer,
             )
             for violation in record_error.violations
         ]

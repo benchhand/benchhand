@@ -1,0 +1,137 @@
+...@../../classes
+direction: right
+
+"aggregate__record_selection_assessment": {
+  class: aggregate
+  label: "selection-assessment"
+  "record_selection_assessment": {
+    class: document
+    label: "selection-assessment  «document»"
+    shape: sql_table
+    "input_sha256": "sha256" { constraint: "req" }
+    "report_sha256": "sha256" { constraint: "req" }
+    "recorded": "recorded_selection" { constraint: "req" }
+    "use_case": "use_case_readiness" { constraint: "req" }
+    "decisions": "selection_decision[]" { constraint: "req" }
+    "findings": "finding[]" { constraint: "req" }
+  }
+  "record_selection_assessment__recorded_selection": {
+    class: owned
+    label: "recorded_selection  «type»"
+    shape: sql_table
+    "status": "enum absent|not_assessed|assessed|confirmed" { constraint: "req" }
+    "input_sha256": "sha256"
+    "decision": "decision"
+    "current": "boolean" { constraint: "req" }
+  }
+  "record_selection_assessment__use_case_readiness": {
+    class: owned
+    label: "use_case_readiness  «type»"
+    shape: sql_table
+    "ready": "boolean" { constraint: "req" }
+    "missing": "missing_fact[]" { constraint: "req" }
+    "open_questions": "question_id[]" { constraint: "req" }
+  }
+  "record_selection_assessment__missing_fact": {
+    class: union
+    label: "missing_fact  «union»"
+    shape: sql_table
+    "fact": "text" { constraint: "req" }
+    "question": "question_id"
+    "material_to_choice": "boolean" { constraint: "req" }
+    "safety_relevant": "boolean" { constraint: "req" }
+  }
+  "record_selection_assessment__missing_fact__1": {
+    class: owned
+    label: "missing_fact.1  «type»"
+    shape: sql_table
+    "material_to_choice": "const false"
+    "safety_relevant": "const false"
+  }
+  "record_selection_assessment__selection_decision": {
+    class: owned
+    label: "selection_decision  «type»"
+    shape: sql_table
+    "part": "pn" { constraint: "req" }
+    "candidates": "selection_candidate[]" { constraint: "req" }
+    "recommendation": "selection_recommendation" { constraint: "req" }
+  }
+  "record_selection_assessment__selection_candidate": {
+    class: owned
+    label: "selection_candidate  «type»"
+    shape: sql_table
+    "id": "semantic_id" { constraint: "req" }
+    "route": "semantic_id[1..*]" { constraint: "req" }
+    "material": "profile_id or fact_open" { constraint: "req" }
+    "evaluations": "selection_evaluation[]" { constraint: "req" }
+    "status": "enum final|conditional|eliminated" { constraint: "req" }
+  }
+  "record_selection_assessment__selection_evaluation": {
+    class: owned
+    label: "selection_evaluation  «type»"
+    shape: sql_table
+    "subject": "evaluation_subject" { constraint: "req" }
+    "outcome": "enum pass|fail|unknown|not_applicable" { constraint: "req" }
+    "reason": "text"
+    "criterion": "criterion"
+    "value": "quantity or text"
+    "uncertainty": "text"
+    "source": "source"
+  }
+  "record_selection_assessment__evaluation_subject": {
+    class: owned
+    label: "evaluation_subject  «type»"
+    shape: sql_table
+    "kind": "enum requirement|constraint" { constraint: "req" }
+    "id": "text" { constraint: "req" }
+  }
+  "record_selection_assessment__selection_recommendation": {
+    class: owned
+    label: "selection_recommendation  «type»"
+    shape: sql_table
+    "primary": "semantic_id"
+    "conditional": "boolean" { constraint: "req" }
+    "reason": "text" { constraint: "req" }
+    "families_not_considered": "route_family = additive|hybrid|machined|purchased|sheet[]" { constraint: "req" }
+  }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/01-finding.svg"
+}
+"stub__common_quantity__quantity": {
+  class: stub
+  label: "quantity\n(common/quantity)"
+  link: "../../common/quantity/01-quantity.svg"
+}
+"stub__record_common__criterion": {
+  class: stub
+  label: "criterion\n(record/common)"
+  link: "../common/01-finding.svg"
+}
+"stub__record_common__fact_open": {
+  class: stub
+  label: "fact_open\n(record/common)"
+  link: "../common/02-fact.svg"
+}
+"stub__record_common__source": {
+  class: stub
+  label: "source\n(record/common)"
+  link: "../common/01-finding.svg"
+}
+
+"aggregate__record_selection_assessment"."record_selection_assessment__missing_fact__1" -> "aggregate__record_selection_assessment"."record_selection_assessment__missing_fact": { class: inheritance }
+"aggregate__record_selection_assessment"."record_selection_assessment"."recorded" -> "aggregate__record_selection_assessment"."record_selection_assessment__recorded_selection": "recorded [1]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment__use_case_readiness"."missing" -> "aggregate__record_selection_assessment"."record_selection_assessment__missing_fact": "missing [0..*]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment"."use_case" -> "aggregate__record_selection_assessment"."record_selection_assessment__use_case_readiness": "use_case [1]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_candidate"."material" -> "stub__record_common__fact_open": "material [0..1]" { class: association }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_evaluation"."subject" -> "aggregate__record_selection_assessment"."record_selection_assessment__evaluation_subject": "subject [1]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_evaluation"."criterion" -> "stub__record_common__criterion": "criterion [0..1]" { class: association }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_evaluation"."value" -> "stub__common_quantity__quantity": "value [0..1]" { class: association }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_evaluation"."source" -> "stub__record_common__source": "source [0..1]" { class: association }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_candidate"."evaluations" -> "aggregate__record_selection_assessment"."record_selection_assessment__selection_evaluation": "evaluations [0..*]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_decision"."candidates" -> "aggregate__record_selection_assessment"."record_selection_assessment__selection_candidate": "candidates [0..*]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment__selection_decision"."recommendation" -> "aggregate__record_selection_assessment"."record_selection_assessment__selection_recommendation": "recommendation [1]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment"."decisions" -> "aggregate__record_selection_assessment"."record_selection_assessment__selection_decision": "decisions [0..*]" { class: composition }
+"aggregate__record_selection_assessment"."record_selection_assessment"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

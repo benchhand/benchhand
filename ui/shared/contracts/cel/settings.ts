@@ -2,80 +2,11 @@
 // Source: contracts/cel/settings.tsp
 
 /**
- * Provisional: spec 002's CEL settings: the bounds the CEL pipeline reads and runs within (CelLimits), and the development build of the compile tool. Past a bound the pipeline refuses with cel.limit.exceeded. config/benchhand composes only CelLimits into benchhand.toml, as its cel table, so neither the user's nor the project's benchhand.toml can set celcheck_path
+ * Provisional: spec 002's CEL settings: the development build of the compile tool. The pipeline's bounds are fixed constants. The host stops a compile tool that runs past its time and refuses with cel.compile.timeout. It stops one whose output passes its bound and refuses with cel.limit.exceeded. In both cases it evaluates no bundle from that compile. The host cuts the error stream at its bound and drops it, and the compile goes on. Any other bound refuses with cel.limit.exceeded. config/benchhand composes no part of this model into benchhand.toml, so neither the user's nor the project's benchhand.toml can set celcheck_path
  */
 export interface BenchhandCELSettingsProvisional {
   /**
-   * The largest rule-list source, in bytes
-   */
-  max_source_bytes?: number;
-  /**
-   * The largest bundle, manifest or descriptor set, in bytes
-   */
-  max_artifact_bytes?: number;
-  /**
-   * The deepest JSON nesting the pipeline reads
-   */
-  max_json_depth?: number;
-  /**
-   * The deepest expression nesting the pipeline checks
-   */
-  max_expression_depth?: number;
-  /**
-   * The longest one compile may run, in seconds
-   */
-  compile_timeout_seconds?: number;
-  /**
-   * The most the compile tool may write to its output, in bytes
-   */
-  max_output_bytes?: number;
-  /**
-   * The most the compile tool may write to its error stream, in bytes
-   */
-  max_error_bytes?: number;
-  /**
-   * The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's message
-   */
-  max_authored_text_bytes?: number;
-  /**
-   * A development build of the compile tool, an absolute path. The environment variable BENCHHAND_CELCHECK overrides it. It has no default
+   * A development build of the compile tool, an absolute path. The supported way to select a development build is the environment variable BENCHHAND_CELCHECK, and no benchhand.toml composes this field. It has no default
    */
   celcheck_path?: string;
-}
-/**
- * The bounds of the cel table, each a positive integer that takes its default when unset and is the limit registry's entry cel.<field>. They are the only part of the cel table that config/benchhand composes into benchhand.toml, so no benchhand.toml names a compile tool
- */
-export interface CelLimits {
-  /**
-   * The largest rule-list source, in bytes
-   */
-  max_source_bytes?: number;
-  /**
-   * The largest bundle, manifest or descriptor set, in bytes
-   */
-  max_artifact_bytes?: number;
-  /**
-   * The deepest JSON nesting the pipeline reads
-   */
-  max_json_depth?: number;
-  /**
-   * The deepest expression nesting the pipeline checks
-   */
-  max_expression_depth?: number;
-  /**
-   * The longest one compile may run, in seconds
-   */
-  compile_timeout_seconds?: number;
-  /**
-   * The most the compile tool may write to its output, in bytes
-   */
-  max_output_bytes?: number;
-  /**
-   * The most the compile tool may write to its error stream, in bytes
-   */
-  max_error_bytes?: number;
-  /**
-   * The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's message
-   */
-  max_authored_text_bytes?: number;
 }

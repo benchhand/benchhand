@@ -322,6 +322,27 @@ export interface BenchhandProductRecordDesignProductYaml {
     hardware?: string;
     documentation?: string;
   };
+  /**
+   * Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
+   */
+  identity?: {
+    /**
+     * The product's title
+     */
+    title?: string;
+    /**
+     * The manufacturer or author, in one field
+     */
+    maker?: string;
+    /**
+     * How to reach the maker
+     */
+    contact?: string;
+    /**
+     * Who grants the license terms
+     */
+    licensor?: string;
+  };
   flow: {
     /**
      * A flow stage, in flow order
@@ -458,7 +479,7 @@ export interface BenchhandProductRecordDesignProductYaml {
    */
   storage?: {
     /**
-     * Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked
+     * Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked. Superseded by sealed_binaries, spec 003's storage choice: recording no longer writes it, and the field stays only so a record that holds it still validates (spec 005, FR-087)
      */
     results_in_git?: boolean;
     /**
@@ -540,7 +561,10 @@ export interface Profile {
    * auto: on once a joint moves; stated to the user, never asked
    */
   motion: "auto";
-  storage_results_in_git: boolean;
+  /**
+   * Whether generated results are tracked in git, the prototype's two-state storage answer. Superseded by storage.sealed_binaries, spec 003's storage choice: recording no longer writes it, so it has no default, and the field stays only so a record that holds it still validates (spec 005, FR-087)
+   */
+  storage_results_in_git?: boolean;
   /**
    * How each project-start question was settled, keyed by its field path below flow.profile (fea, stack_up, processes/fdm/orientation, processes/fdm/pip_clearance_mm/xy, ...)
    */

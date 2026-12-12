@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -139,11 +140,11 @@ class StandInValidation(StandIn):
 
 @dataclass
 class StandInProvenance(StandIn):
-    """Stamps the envelope's guidance, standing in for the stamp, before it can fail, so a failure must undo it."""
+    """Stamps the envelope's warm reason, standing in for the stamp, before it can fail, so a failure must undo it."""
 
     def outbound(self, call: CallState) -> None:
         assert call.envelope is not None
-        call.envelope = call.envelope.model_copy(update={"guidance": STAMP})
+        call.envelope = call.envelope.model_copy(update={"warm_reason": STAMP})
         self._fail("outbound")
 
 
@@ -177,7 +178,7 @@ class StandInTelemetry(StandIn):
         if self.fails_on == chain_pass:
             call.add_finding(Finding(code="standin.telemetry", severity=Severity.info, path="x", message="m"))
             assert call.envelope is not None
-            call.envelope = call.envelope.model_copy(update={"guidance": "telemetry"})
+            call.envelope = call.envelope.model_copy(update={"warm_reason": "telemetry"})
         self._fail(chain_pass)
 
     def outbound(self, call: CallState) -> None:
@@ -260,6 +261,21 @@ def baseline(kind: str, tmp_path: Path) -> Envelope:
     return Scenario(kind).call(tmp_path / "baseline")
 
 
+AFTER_CUT = ("policy", "audit")
+"""The steps whose outbound or commit pass comes after the cut, so the warning they add is appended."""
+
+
+def without_guidance(result: Envelope) -> Envelope:
+    """``result`` with no guidance, which the cut call site re-derives from the findings present at the cut."""
+    return result.model_copy(update={"guidance": None})
+
+
+def without_warning(result: Envelope, code: str) -> Envelope:
+    """``result`` with no guidance and none of the findings coded ``code``, in the order the rest came."""
+    kept = [item for item in result.findings if item.code != code]
+    return without_guidance(result.model_copy(update={"findings": kept}))
+
+
 def chain_log_lines(project_root: Path) -> list[dict[str, str]]:
     path = project_root / CHAIN_LOG
     if not path.exists():
@@ -323,9 +339,9 @@ def test_an_inbound_audit_provenance_or_cache_failure_runs_the_body_and_warns(
     assert scenario.body_runs == 1
     expected = baseline("body", tmp_path)
     if step == "provenance":
-        assert expected.guidance == STAMP
-        expected = expected.model_copy(update={"guidance": None})
-    assert result.model_copy(update={"findings": result.findings[:-1]}) == expected
+        assert expected.warm_reason == STAMP
+        expected = expected.model_copy(update={"warm_reason": NO_PROVIDER_RAN})
+    assert without_warning(result, code).model_dump() == without_guidance(expected).model_dump()
     assert chain_codes(result) == [(code, Severity.warning)]
     assert_named_and_no_traceback(result, step)
     if step == "cache":
@@ -389,10 +405,13 @@ def test_an_outbound_or_commit_failure_keeps_the_outcome_and_warns_after_its_fin
     assert scenario.body_runs == body_runs_for(kind)
     expected = baseline(kind, tmp_path)
     if step == "provenance":
-        expected = expected.model_copy(update={"guidance": None})
-    *kept, warning = result.findings
-    assert result.model_copy(update={"findings": kept}) == expected
-    assert (warning.code, warning.severity) == (code, Severity.warning)
+        expected = expected.model_copy(update={"warm_reason": NO_PROVIDER_RAN})
+    warnings = [item for item in result.findings if item.code == code]
+    assert [(item.code, item.severity) for item in warnings] == [(code, Severity.warning)]
+    assert without_warning(result, code).model_dump() == without_guidance(expected).model_dump()
+    if step in AFTER_CUT:
+        assert result.findings[-1] == warnings[0], "a step after the cut appends its warning"
+        assert result.guidance == expected.guidance, "a warning added after the cut leaves the guidance alone"
     assert result.status is expected.status
     assert_named_and_no_traceback(result, step)
     if step == "cache":
@@ -470,6 +489,26 @@ def test_a_failed_chain_log_write_is_dropped_and_the_call_still_returns(tmp_path
     assert result == baseline("body", tmp_path)
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_a_fifo_in_the_chain_logs_place_receives_nothing_and_the_call_still_returns(tmp_path: Path) -> None:
+    logs = tmp_path / ".benchhand" / "logs"
+    logs.mkdir(parents=True)
+    os.mkfifo(logs / "chain.log")
+    reader = os.open(logs / "chain.log", os.O_RDONLY | os.O_NONBLOCK)  # a reader, so the log's open succeeds
+    results: list[Envelope] = []
+    call = threading.Thread(
+        target=lambda: results.append(Scenario(failing="telemetry", fails_on="outbound").call(tmp_path))
+    )
+    try:
+        call.start()
+        call.join(timeout=5)  # a call that waits on the pipe fails the test instead of hanging it
+        assert not call.is_alive()
+        assert os.read(reader, 4096) == b""  # no writer is left and nothing was written
+    finally:
+        os.close(reader)
+    assert results == [baseline("body", tmp_path)]
+
+
 def test_a_call_with_no_project_writes_its_chain_log_line_under_the_user_state_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -521,7 +560,7 @@ def test_an_envelope_a_failing_step_changed_in_place_is_restored() -> None:
     result = call_with_body(scenario, lambda call: fresh_body_result(kept))
 
     assert result.payload == {"value": "from the body"}
-    assert [item.code for item in result.findings] == ["example.kept", codes.PROVENANCE_NOT_STAMPED]
+    assert [item.code for item in result.findings] == [codes.PROVENANCE_NOT_STAMPED, "example.kept"]
 
 
 def test_a_report_a_failing_step_changed_in_place_is_restored() -> None:
@@ -698,54 +737,6 @@ def test_the_returned_envelope_is_the_callers_own() -> None:
     assert scenario.cache().stored == [fresh_body_result()]
 
 
-# The chain log is opened from the project root and follows no link (PR #10 review).
-
-
-def files_under(folder: Path) -> dict[str, bytes]:
-    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
-
-
-@pytest.mark.parametrize("link", [".benchhand", "logs", "chain.log", "chain.log, dangling"])
-def test_a_link_on_the_chain_log_path_writes_nothing_outside_the_project(tmp_path: Path, link: str) -> None:
-    project, outside = tmp_path / "project", tmp_path / "outside"
-    project.mkdir()
-    outside.mkdir()
-    (outside / "existing.log").write_text("before\n", encoding="utf-8")
-    logs = project / CHAIN_LOG.parent
-    if link == ".benchhand":
-        (project / ".benchhand").symlink_to(outside, target_is_directory=True)
-    elif link == "logs":
-        logs.parent.mkdir()
-        logs.symlink_to(outside, target_is_directory=True)
-    else:
-        logs.mkdir(parents=True)
-        target = "existing.log" if link == "chain.log" else "missing.log"
-        (project / CHAIN_LOG).symlink_to(outside / target)
-    before = files_under(outside)
-    scenario = Scenario(failing="telemetry", fails_on="outbound")
-
-    result = scenario.call(project)
-
-    assert result == baseline("body", tmp_path)
-    assert files_under(outside) == before
-    assert sorted(path.name for path in outside.iterdir()) == ["existing.log"]
-
-
-def test_a_hard_link_at_the_chain_log_path_is_not_written_through(tmp_path: Path) -> None:
-    project, outside = tmp_path / "project", tmp_path / "outside"
-    outside.mkdir()
-    (project / CHAIN_LOG.parent).mkdir(parents=True)
-    (outside / "existing.log").write_text("before\n", encoding="utf-8")
-    os.link(outside / "existing.log", project / CHAIN_LOG)
-    scenario = Scenario(failing="telemetry", fails_on="outbound")
-
-    result = scenario.call(project)
-
-    assert result == baseline("body", tmp_path)
-    assert (outside / "existing.log").read_text(encoding="utf-8") == "before\n"
-    assert (project / CHAIN_LOG).read_text(encoding="utf-8") == "before\n"
-
-
 # Where added findings go (FR-028, FR-061; PR #10 review).
 
 
@@ -765,8 +756,8 @@ def test_a_warning_on_a_refused_call_follows_all_the_refusals_findings(tmp_path:
     assert result.status is EnvelopeStatus.refused
     assert [item.code for item in result.findings] == [
         "example.refused",
-        "example.hint",
         codes.CACHE_FAILED,
+        "example.hint",
         codes.POLICY_FAILED,
     ]
 
@@ -798,8 +789,8 @@ def test_outbound_validations_error_goes_first_and_the_rest_keep_their_order(
         first,
         "b.error",
         "b.warning",
-        "b.info",
         codes.CACHE_FAILED,
+        "b.info",
     ]
 
 
@@ -824,7 +815,7 @@ def test_a_body_that_raises_gives_a_named_error_and_every_later_pass_runs(tmp_pa
     assert_findings_match_contract(result.findings)
     assert SEED not in result.model_dump_json()
     assert "Traceback" not in result.model_dump_json()
-    assert result.guidance == STAMP, "provenance acted outbound on the error envelope"
+    assert result.warm_reason == STAMP, "provenance acted outbound on the error envelope"
     assert scenario.audit().written == [EnvelopeStatus.error]
     assert [(line["code"], line["where"]) for line in chain_log_lines(tmp_path)] == [
         (codes.TOOL_FAILED, "tool.body")

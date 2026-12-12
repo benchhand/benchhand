@@ -2,36 +2,34 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Spec 002's limits, declared for the limit registry (002 FR-048, FR-049 and FR-052; research R20; ADR-0024): the
-bounds the CEL pipeline reads and runs within, each a field of the ``cel`` table in ``benchhand.toml``.
-
-Each entry's default and minimum come from its generated field in ``cel/settings``'s ``CelLimits``, the part of
-the CEL settings that ``benchhand.toml`` holds. Each ceiling is derived (ADR-0024, decision 7): 16 times the
-default, or ``DEPTH_CEILING`` for the two depths. A project's file may lower each one and raise none (002 FR-052).
-The evaluation cost stays deferred under ``cel-evaluation-cost``, so it has no entry."""
+"""Spec 002's fixed bounds (002 FR-048, FR-049 and FR-052; research R20; ADR-0024, ADR-0026): the limits the CEL
+pipeline reads and runs within. Each was a ``cel.*`` setting once; each is now a constant, and ``benchhand.toml`` holds no ``cel`` table.
+Each constant keeps its old default, except two. The rule-list source cap moves from 256 KiB to the shared 4 MiB
+text-read cap, ``record.formats.MAX_TEXT_BYTES`` (ADR-0024; ADR-0026, line 63). The expression depth moves from 64
+to the CEL parser's own 32 (bhn-ronp). Past a compile's time the host
+refuses with ``cel.compile.timeout``. A tool's error stream is cut at its bound and the compile goes on. Past any
+other bound the pipeline refuses with ``cel.limit.exceeded``.
+The evaluation cost stays deferred under ``cel-evaluation-cost``, so it has no bound here."""
 
 from __future__ import annotations
 
-from types import MappingProxyType
+MAX_ARTIFACT_BYTES = 4_194_304
+"""The largest bundle, manifest or descriptor set, in bytes: 4 MiB."""
+MAX_JSON_DEPTH = 64
+"""The deepest JSON nesting the pipeline reads. The manifest object is level 1."""
 
-from benchhand_contracts.models.cel.settings_schema import CelLimits
-from benchhand_contracts.models.config.limits_schema import LimitUnit
-
-from benchhand_core.config.limits import LimitEntry
-
-OWNER = "002"
-
-LIMITS: tuple[LimitEntry, ...] = (
-    LimitEntry("cel.max_source_bytes", OWNER, CelLimits, LimitUnit.bytes),
-    LimitEntry("cel.max_artifact_bytes", OWNER, CelLimits, LimitUnit.bytes),
-    LimitEntry("cel.max_json_depth", OWNER, CelLimits, LimitUnit.levels),
-    LimitEntry("cel.max_expression_depth", OWNER, CelLimits, LimitUnit.levels),
-    LimitEntry("cel.compile_timeout_seconds", OWNER, CelLimits, LimitUnit.seconds),
-    LimitEntry("cel.max_output_bytes", OWNER, CelLimits, LimitUnit.bytes),
-    LimitEntry("cel.max_error_bytes", OWNER, CelLimits, LimitUnit.bytes),
-    LimitEntry("cel.max_authored_text_bytes", OWNER, CelLimits, LimitUnit.bytes),
-)
-"""The eight entries of research R20, in its order. The registry loads them; this module registers nothing."""
-
-ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
-"""Each entry by its name."""
+MAX_EXPRESSION_DEPTH = 32
+"""The deepest expression nesting the pipeline checks: the parser's own limit, as cel-expr-python counts it. Its
+parser refuses deeper nesting ("Expression recursion limit exceeded. limit: 32"), and the host reports that refusal
+as ``cel.limit.exceeded``, so the bound and the parser can't disagree (bhn-ronp; FR-048 had 64)."""
+COMPILE_TIMEOUT_SECONDS = 10
+"""The longest one compile may run, in seconds. Bound for the spec 002 compile pipeline (FR-049), not built yet."""
+MAX_OUTPUT_BYTES = 1_048_576
+"""The most the compile tool may write to its output, in bytes: 1 MiB. Bound for the spec 002 compile pipeline
+(FR-049), not built yet."""
+MAX_ERROR_BYTES = 65_536
+"""The most the compile tool may write to its error stream, in bytes: 64 KiB. Bound for the spec 002 compile
+pipeline (FR-049), not built yet."""
+MAX_AUTHORED_TEXT_BYTES = 1024
+"""The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's
+message. Bound for the spec 002 compile pipeline (FR-049), not built yet."""

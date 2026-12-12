@@ -1,0 +1,1163 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 008
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S008-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The first finding is the one to act on, with its subject
+      and location
+  bound_sha256: 1a62756f32b3cbec5bac10a0cfd4005e866a326850a959cfbeea511e9797d888
+
+- id: S008-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a result with an information finding, a warning and an
+      error, in that order
+    when: the envelope is built
+    then: the error comes first, then the warning, then the information
+      finding. The guidance names the error's subject and `path:line`.
+  bound_sha256: ce1a0710a0ffa320c7fd2f67ce3f858fce0ac5142c59a2a48f3e16677ec966b9
+
+- id: S008-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an undeclared overlap between two parts
+    when: the check result is built
+    then: the first finding's subject is the first part number.
+      Its message names both part numbers and the overlap volume
+      in mm³.
+  bound_sha256: 4ca8a6ce2077d5d8533a829d599249bb4d2f39922b8c8581dd7fbe1acbba8847
+
+- id: S008-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a build that fails at a line of a part's model file
+    when: the result is built
+    then: the first finding has the part number as its subject.
+      Its path is the model file and its line is the 1-based failing
+      line.
+  bound_sha256: fe6f57bb3a3501a7b58997a7683734b21ef61055cdd8d53aa84c5643d06f690a
+
+- id: S008-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a wall thinner than its guideline
+    when: the result is built
+    then: the finding's message names the part, the measured thickness
+      and the limit. Once spec 005 defines the quantity type, the
+      finding also carries both as quantities.
+  bound_sha256: 3f22e6abc5c4c6fcfcc8264e59c6edbba13c7e2c4fa8900cc36a514d0f541570
+
+- id: S008-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a YAML error in a record
+    when: it is read
+    then: the result has status `error` and a finding with the file,
+      the line and the offending value.
+  bound_sha256: 3b7fdbba48df1ed02a0b7bd9941cf570a235f5736c5c14cb55a6aca1131528bf
+
+- id: S008-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Every result has the same honest shape
+  bound_sha256: 0be7e812c96e8d54231cd24a65d5111a4c095c22860c3daee2cb488edf4e2be1
+
+- id: S008-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a result from a provider that took the cold path
+    when: the envelope is built
+    then: 'it carries `warm: false` with a reason that names that
+      provider.'
+  bound_sha256: d464c94534ad7182aac1aa606f349593fd18c1de1e821b81e7bb93efb6ecc1f7
+
+- id: S008-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a tool whose work ran in no provider
+    when: the envelope is built
+    then: 'it carries `warm: true` with the reason "no provider
+      ran".'
+  bound_sha256: 389b2b2ea868aa44e39385df28ca83a704ed7ffbfb8b6e8dd25aa691a10b685a
+
+- id: S008-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a check whose parts are pass and not assessed
+    when: the envelope is built
+    then: the verdict is `not_assessed`, never `pass`.
+  bound_sha256: 9f9a16aa4b8bb2c723cfd91d781259999de953d387b3f38c4e4beeb956679976
+
+- id: S008-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a check with one unknown part and the rest passing
+    when: the envelope is built
+    then: the verdict is `unknown`.
+  bound_sha256: d6d299f0c435652187fc9ddfe9077855221d7bcd97316563e2ffb6b06956c032
+
+- id: S008-US2-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sweep that leaves out the joint pairs
+    when: the envelope is built
+    then: a finding names the pairs it left out and why, and the
+      verdict is not `pass`.
+  bound_sha256: 68558fbc2d746153a1fbe6e2c1de04cb30c8de766040280a8c5ed8209da4df37
+
+- id: S008-US2-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a call that returns `pending`
+    when: the envelope is built
+    then: its next actions include the job follow-up call with the
+      job id filled in.
+  bound_sha256: e2312778ca657705ca81e3755ab204d066460590e25d86ec93f287137368c29e
+
+- id: S008-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A large result is cut short, with a handle to the rest
+  bound_sha256: 90ea867ff1177b067b2310da1ec7508e1cfe994cc82cb2b5904e9a41e852a2bc
+
+- id: S008-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a check result whose findings exceed the bound
+    when: the envelope is built
+    then: it sets `truncated`, shows the first error first, and
+      estimates the findings it left out by severity. Its next actions
+      list the retrieve call with the handle filled in.
+  bound_sha256: 46ed16e96e3aef08ef45475e384ab8c80ea70d3357c6c7c031e9686a45862fb2
+
+- id: S008-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a handle
+    when: the agent makes the retrieve call
+    then: it gets the next part of the result in its original order,
+      with another handle if more remains.
+  bound_sha256: 7451ccfadb30ebfff42c887e867592d869b1b81735f518686396f132ff8f1637
+
+- id: S008-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a failing result whose shown part leaves out some errors
+    when: the envelope is built
+    then: the verdict is `fail`, and the estimate counts the errors
+      left out.
+  bound_sha256: 06514f933791af2a6997d45350f98ec60e1624576ec0cb540aed1678297ed97c
+
+- id: S008-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a handle from a session that has ended
+    when: the agent makes the retrieve call
+    then: it is refused with a reason and a next action that runs
+      the original call again.
+  bound_sha256: 3b493bec7d013172183c338f4742068127ad3eba218b7b19b7c41765af515d72
+
+- id: S008-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: an assembly drawing with a large report
+    when: the drawing tool returns
+    then: its result stays under the bound and lists the full report
+      as an artifact.
+  bound_sha256: 32b7ef91a14d73fd1b6ac8af72e520aa34c897dc2d46eb0d20006177a11eadb8
+
+- id: S008-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: '`flow.guide` tells the agent where it is and what
+      to do next'
+  bound_sha256: 488757be7c74a9d4a5193e014096275c12e2bb9a5bf29b670a0a7f16ebd17cfe
+
+- id: S008-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record at `parts`
+    when: the part designer calls the guide for one part
+    then: it gets the part-unit steps, the tools relevant now, and
+      that part's gates, findings and next action only.
+  bound_sha256: 0dd797e3e51d1276fac055980aeb6a13bb439e5bc8d28ccade0ee04e5c0a8543
+
+- id: S008-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a role that has no fragment at the stage
+    when: it calls the guide
+    then: it gets the lead's fragment.
+  bound_sha256: b0535dbba9a5aa07af09bdaf119110a8190e971d5634315454257eb7b49046c6
+
+- id: S008-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record with an open human gate
+    when: the lead calls the guide
+    then: the gate is listed with what it needs. The next action
+      is the first one a transition result in that state lists.
+  bound_sha256: 934bd54b2f30dcf41f7249ba9ca2e018d81f1cb1121b14872c3576ff49514186
+
+- id: S008-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an approved profile with FEA and stack-up off
+    when: the guide lists the tools relevant now
+    then: neither check is in the list or in the next action.
+  bound_sha256: 053cecdef20a9a855ebe3bf8043f8d9c7cf5b9415f865627b1461eb2f9643988
+
+- id: S008-US4-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: no open project
+    when: the agent calls the guide
+    then: it gets the steps to open or start one and the next action
+      to open a project.
+  bound_sha256: 93564eec6c94161b3c979c3ccc0db0a56e481b71296a7f6835575b90968aa1a4
+
+- id: S008-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The guide content is reviewed and tested like code
+  bound_sha256: 97f42515fddab6e3014329e7fb414c6fdab89957466b36ca23e2688605311edb
+
+- id: S008-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the shipped flow
+    when: the guide test runs
+    then: every stage resolves for the lead and for every role the
+      flow names, and each anchor exists.
+  bound_sha256: f1dbac0f9f0d53640fc3408421d362b9906713604f521c695e9ea4826c68689a
+
+- id: S008-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an example record in a guide
+    when: the guide test runs
+    then: it validates against its contract.
+  bound_sha256: dbd2b03591794e4c32c90b576627e734bdae226e0021b6e2ff3a94614d2ea771
+
+- id: S008-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the start questions
+    when: the guide test runs
+    then: none of them offers calibration or a test print as a way
+      to pass a gate.
+  bound_sha256: 3f764bf2e7cfe4f593035937fff36e9f74384c0176f38cabc9a08f3dd0a82bdc
+
+- id: S008-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: the intent-stage guide
+    when: the guide test runs
+    then: it asks two questions and records both answers as requirements.
+      The first asks whether the product targets one model or a
+      class of equipment. The second asks which power and data routes
+      are allowed.
+  bound_sha256: a98dd2d503a207671d9eb22cbfaadc868ee94fc933368d16f3224226fd1b6a89
+
+- id: S008-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A new session finds benchhand from one short text
+  bound_sha256: bc709dd8f046c6cfc487a83a67cd92426f5583a2300a55140f6aa89f2b7621b4
+
+- id: S008-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the server instructions
+    when: they are cut to their first 512 characters
+    then: the cut text still holds the whole bootstrap message.
+  bound_sha256: 1ea3f98b5a99478e4e763a204874289209a8168ecf5b601a291b8a74ffa02569
+
+- id: S008-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: the bootstrap skill
+    when: it is read
+    then: it is about 20 lines and carries the same message as the
+      instructions.
+  bound_sha256: bde7d975c5d9033337b3b8125ce6377028c1d0184649b7d914e63cf14ab4a238
+
+- id: S008-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an agent profile body
+    when: it is read
+    then: it states the role and tells the agent to call `flow.guide`
+      with its role and unit, and holds no process steps.
+  bound_sha256: 14f81715abe072ab4fae35f65e41cccdfb42034bc448c465194184ef1c79b1a0
+
+- id: S008-EDGE-1-055e62
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A result has warnings and information findings but
+      no error: the first warning comes first.'
+  bound_sha256: 055e62f3f801510c60dd0ac548d88ddf30e33a510113ffb26600918822567294
+
+- id: S008-EDGE-2-11abec
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Two errors from different producers: they keep the
+      producers'' order after the order rule is applied.'
+  bound_sha256: 11abecfbd184ff59512c246696a5739b40f24c0a2323a132a081b561dd60233b
+
+- id: S008-EDGE-3-c0426c
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A finding line of 0 or below: the contract refuses
+      it.'
+  bound_sha256: c0426cba74be431ab0f54911bad36224a6f4f65c62b998dea4bddd78bc191953
+
+- id: S008-EDGE-4-30960b
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A finding that names both a project file and a tool
+      argument: the contract refuses it. A finding that names neither
+      is valid only when it names its `subject`, such as a doctor
+      check about the machine.'
+  bound_sha256: 30960b3f1eb2c1fd4911f7d816efd61ca0b4d8a8a85f2cc0bfaa4a0a20146896
+
+- id: S008-EDGE-5-69cab2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A finding with a `column` but no `line`: the contract
+      refuses it.'
+  bound_sha256: 69cab2224b213027b7a072d53e98733492e4bb956e191688dbd5256fdd1d5c30
+
+- id: S008-EDGE-6-776756
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A check whose findings are warnings only, and whose
+      parts all pass: the verdict is `pass`, and the warnings are
+      listed.'
+  bound_sha256: 7767564808d69a552d304a501ff720ba3279f8998349838864ac882b676bf522
+
+- id: S008-EDGE-7-403637
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A check ran in several providers, one warm and one
+      cold: `warm` is false and the reason names the cold provider.'
+  bound_sha256: 40363700b2c89d4d8f16f0a6d15e4e8b9219cee6a6d3ce8240a1e31eb4009cf8
+
+- id: S008-EDGE-8-a00634
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A result just under the budget that spec 011''s chain
+      passes: it is not cut, and it carries no handle. A result
+      over that budget but under the bound is cut, because the chain''s
+      later steps can still add findings.'
+  bound_sha256: a00634a24382734ef0e83828b738505a99f87f93074186fbf58f70438b602118
+
+- id: S008-EDGE-9-9270ec
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'The retrieve call''s own part is over the bound: it
+      is cut again, with a handle to the next part.'
+  bound_sha256: 9270eca1c4a12aa69acf39b8fc6788026e8d1f72f95f27562fbf9c1081b51011
+
+- id: S008-EDGE-10-4d1550
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The parts the cut keeps whole don''t fit on their
+      own: the result is spec 011''s fallback, and everything else,
+      the guidance included, stays in the saved result.'
+  bound_sha256: 4d15507fcc13f19fa0f53345d4890b5c3a3c496315c0b4cacd33019ebf053c90
+
+- id: S008-EDGE-11-f238cb
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The first finding doesn''t fit beside the parts kept
+      whole. An `ok`, `refused` or `pending` result then shows no
+      findings, its guidance still names the first finding, and
+      the first retrieved part starts with it. An `error` result
+      always shows at least one finding: it becomes spec 011''s
+      fallback, whose `chain.result.over_bound` finding points to
+      the saved result.'
+  bound_sha256: f238cbd8e24014011f6eb08f27f972edc43bff53792ba2d896e0e07d202e8107
+
+- id: S008-EDGE-12-e93d9a
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'The saved result holds an item that no part can show:
+      retrieval is lossy, the part says so, and the command line
+      prints the item whole.'
+  bound_sha256: e93d9a61d2cab8bbef223800b139d9e971844a5a1d8659972736dbc4d737ff69
+
+- id: S008-EDGE-13-48f3a1
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'One finding, one item of a marked list or an unmarked
+      payload is too large for an empty retrieved part: that part
+      shows a stand-in finding that names the item by a JSON Pointer
+      into the saved whole and gives its size, and the next part
+      goes on.'
+  bound_sha256: 48f3a14723594716ca174387a1d6e9c54efd5c7f953f13deee8b6924ccbf19ba
+
+- id: S008-EDGE-14-21481a
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'The same call on the command line: the result is printed
+      whole, with no handle.'
+  bound_sha256: 21481abaf9885f31ae9e0ff5cf8a1a5e2c9208f05b04013b80626999eb9a9108
+
+- id: S008-EDGE-15-fc650a
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A handle from another project: refused as if it named
+      no saved result, with no re-run call and no tool name, whether
+      its session is live or ended.'
+  bound_sha256: fc650a7e7b5b62d7d4cecc6aab78a00e94e2ed76d2938f5933d2b86e42ba3483
+
+- id: S008-EDGE-16-5bcf4a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A handle from another session of the same project:
+      refused as an ended session''s handle is.'
+  bound_sha256: 5bcf4acc68c9228ad787d41c7394de35cacf949d6ba4932af04dfe2ddba04228
+
+- id: S008-EDGE-17-ec7a06
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'The session''s saved results are full: the oldest
+      are dropped to make room, and their handles are refused with
+      the re-run call.'
+  bound_sha256: ec7a068536d68b668d7d822e0c5f296c30739ea30ab115376a8744ecd1d512a2
+
+- id: S008-EDGE-18-775d27
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A handle that names no saved result: the retrieve
+      call is refused with a reason.'
+  bound_sha256: 775d27a1a8a54fe9f630e2f54c2f62fdb1e5f336587464d3cbd8f0499e799dcf
+
+- id: S008-EDGE-19-f7a1fc
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A client disconnects and reconnects while the server
+      runs: its handles still work.'
+  bound_sha256: f7a1fc1d18fe6a04270aff8b90a7834c89b46b69018c986156be96722036f78c
+
+- id: S008-EDGE-20-70c380
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: '`flow.guide` with a role that is not an agent profile
+      the flow knows: refused with a reason, and a next action that
+      calls the guide as the lead.'
+  bound_sha256: 70c3804b31f6bc0494b99ec52fd2bbca36e3a74fd89846c62eb677e598e3ed29
+
+- id: S008-EDGE-21-73d449
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: '`flow.guide` with a unit the record doesn''t have:
+      refused with a reason that names the unit, and a next action
+      that calls the guide without it.'
+  bound_sha256: 73d449fa67dd508efb5a3c0622449898b79ed1441eb37c6e0595209eb14d942c
+
+- id: S008-EDGE-22-d6a69f
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: '`flow.guide` with a unit that names two items of the
+      record: refused with a reason that names both, and a next
+      action that calls the guide without it.'
+  bound_sha256: d6a69f27206f22b78b51806393dd04696bb97ab3a488ac5fe80a512b5b8c6dd8
+
+- id: S008-EDGE-23-239d1c
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: '`flow.guide` with a unit that no open gate or next
+      action concerns: the guide says nothing is open for it, and
+      lists no next action of another item.'
+  bound_sha256: 239d1cac85bc7b223830394f81a90d6fc6f8be3ecbb76014e4bae4dc55f53717
+
+- id: S008-EDGE-24-037558
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A guide fragment name that climbs out of the guide
+      folder: the guide refuses it.'
+  bound_sha256: 03755881a75affbc0194e06dade64cb8abc82f7f05173dddf8836ad497367da9
+
+- id: S008-EDGE-25-16fbf2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A record value or a parser excerpt that reads like
+      an instruction: the guidance quotes it as data, and it adds
+      no step and no next action.'
+  bound_sha256: 16fbf29c2684e8bc898a246f624131ab803514abb92c6950ed35688ac7be1491
+
+- id: S008-EDGE-26-5fffaa
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A guide fragment names an anchor that the file doesn''t
+      have: the guide test fails.'
+  bound_sha256: 5fffaad839caf1cbe3f40b52b6ae2f6fc2fd7d2a48d7152e31b9643450da1f83
+
+- id: S008-EDGE-27-456c4b
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'The guide is called while a job runs: the job and
+      its follow-up call appear in the next actions.'
+  bound_sha256: 456c4bba1dfd985b66d834f843334d514d3a8d673d215d39b2978e16071f05d9
+
+- id: S008-EDGE-28-ec7361
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A host cuts the server instructions to 512 characters:
+      the cut text is still the whole message.'
+  bound_sha256: ec7361e22e11ae8b0ed0206017ca457a3169be9c468e962a18e1a371ebf7ccc6
+
+- id: S008-FR-001
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The envelope contract MUST stay the one source
+      of the result shape. Each change to it MUST follow the contract
+      versioning rules, with a version bump and a migration note.
+  bound_sha256: 3b5209fc6adc787796a32456ffc6e1fa76052e7fe8684754d4d69a764d4fb2ea
+
+- id: S008-FR-002
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py
+  bound_sha256: 8d8003e25923cdc53649cc20a3300834087a2341508c6e472975623b83d4c54d
+
+- id: S008-FR-003
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_warm.py::test_warm_reason_bounded
+  bound_sha256: 6f4b775e7e05debe8141dd37ee017e2299a31f8dea266f0ed153031164b2a741
+
+- id: S008-FR-004
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_warnings_only_check_passes
+  bound_sha256: 36dbdfbce98727a853ccdb442b9867a9e3d065863279cb539e99141fa24f1931
+
+- id: S008-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_items_left_out
+  bound_sha256: adf9c4a4ea25ac2aa29cb63018821d1bfa7640d0cda63844313c02d31ab0fa9f
+
+- id: S008-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_pending_lists_the_job_follow_up
+  bound_sha256: ec853ea3f90c515b9786a58e759812f8744deee716e675fb77115b2c142d48ab
+
+- id: S008-FR-007
+  kind: cited
+  test: tests/test_finding_contract.py
+  bound_sha256: 6ac39d16e083a0191e90c31e1f2a350bf2f82b18634c9cf2f8620c8760ce2960
+
+- id: S008-FR-008
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain.py::test_added_findings_keep_the_present_order_errors_before_the_cut_and_append_after_it
+  bound_sha256: c66318200ac59f17aeab9ace370787613d76a7fe5e62379ba517c107cfacc98d
+
+- id: S008-FR-009
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The envelope's reference documentation MUST state
+      the order rule of FR-008.
+  bound_sha256: fe7dcadd47854e5e18e260d33af58ea3d711b3526f2b02e24553c4677cdcb0e4
+
+- id: S008-FR-010
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_part_findings.py
+  bound_sha256: e84d46509afd132ef93a78ebe304fe4382deae11f41a97fe034abff0dab481b8
+
+- id: S008-FR-011
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_part_findings.py
+  bound_sha256: 3208ff01030f5bdf5d159fbd2b7a5dc40bee8083eeec5564fc23f390aa1776b9
+
+- id: S008-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_conventions.py
+  bound_sha256: e801f5947511a60728f8b7862f3b07ff6bbc6cf36b7048751b3be6285756d5ac
+
+- id: S008-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_needs_user_gives_the_chat_steps
+  bound_sha256: 1589f7c40e6904f2c0d67def8acdf8c896df025b95006de23c9f8fc5da3f41c7
+
+- id: S008-FR-014
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_service.py
+  bound_sha256: e0f941ed070b62201349e31006ffd4994ed892856d2204c7ec5b38edee077669
+
+- id: S008-FR-015
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_service.py
+  bound_sha256: 95934e6baf6bd23545dfc7cb06c0dc48f112f2dbeca3a71f457f49af94429a50
+
+- id: S008-FR-016
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_service.py
+  bound_sha256: 8d493a64d96856d5d0efcc415a9506f65fef7b59403292b6e495f99afb54e3bc
+
+- id: S008-FR-017
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_service.py
+  bound_sha256: 00a9ae052e298a90c6717c34b6eb47abd6c13e136ef3948b03d78976a04032a0
+
+- id: S008-FR-018
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_every_rendered_fragment_lists_tools_with_notes_and_none_is_a_rule_list_check
+  bound_sha256: 348325d9cf8bffad01bf88a65c73c5a8033022016bdfddeb757437386dfb226a
+
+- id: S008-FR-019
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: '`flow.guide` MUST NOT write the record or move
+      the stage, and it MUST return synchronously within the host''s
+      call budget. This spec writes its descriptor in spec 011''s
+      shape, with access `read`, class `none` and mode `sync`.'
+  bound_sha256: 943ce7812d0b4acf32628921374b1ff0c1960163e46967d1e28f790f2a3512c5
+
+- id: S008-FR-020
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_every_rendered_fragment_lists_tools_with_notes_and_none_is_a_rule_list_check
+  bound_sha256: 21806ddaa1b9a60682ed161a0eb0063d21149dc31d0634e90686369cb8ecfc12
+
+- id: S008-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_fragments_resolve
+  bound_sha256: 88a5caf04a07a7d3214f67e44741a967eddaf90662f873addaccec40417d1d7b
+
+- id: S008-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py
+  bound_sha256: e82de3982524010c44469cba36424ce74e13a2b795dcaa71a5e3b33935d14711
+
+- id: S008-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_examples_validate
+  bound_sha256: 29007c4b39717ef4bbd4ebc72b2bdb6bdc7ae65cd3df3c9d482b579e93ec666c
+
+- id: S008-FR-024
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_the_guidance_names_the_first_finding_by_identity_subject_and_message
+  bound_sha256: cdd2a6c093a339a64780c7770c53c5ba1c174eb1b361effc5c4be3d43759c59c
+
+- id: S008-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_fragments_resolve
+  bound_sha256: 07bde96030f55d3f6adc4facdc51f953d37831a0b7968a6fe6de0ad82e0f289c
+
+- id: S008-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_rule06_statement
+  bound_sha256: 93ae0977cef42d87355d18c2d8080878cfd423959f5591884d79c72d619e7681
+
+- id: S008-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_fragments_resolve
+  bound_sha256: f8269d03f6609d6c73d2f593d7bb1d74e5cf61ccfc27912511f2921da7468c34
+
+- id: S008-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_service.py
+  bound_sha256: 8e21c96899d202c12920bb83d42dfb4aa7b4e808d0b01d5a23b87dcf7e690c80
+
+- id: S008-FR-029
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The server instructions MUST say: "This project
+      uses benchhand. Call `flow.guide` before starting and whenever
+      unsure; follow its next action; ask the user at gates as instructed."
+      Their first 512 characters MUST hold that whole message.'
+  bound_sha256: ffd92a6ad6b7799226f39116bac6ecd1e9257f58b46354a728e9d8b0e8cb7986
+
+- id: S008-FR-030
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The bootstrap skill MUST be about 20 lines, MUST
+      carry the same message as the server instructions, and MUST
+      hold no process steps. A test MUST check that both texts carry
+      the message.
+  bound_sha256: f3aa51e8c138c47337c8de3a2ff69e9795a6955bd48429e480d87236477fad71
+
+- id: S008-FR-031
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Each agent profile body MUST state only its role
+      and tell the agent to call `flow.guide` with its role and
+      unit.
+  bound_sha256: fbebb3d41c9532ed3fdc9a27dfc756ced7a752e11fe3f52afed7171b88ac5392
+
+- id: S008-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_every_rendered_fragment_lists_tools_with_notes_and_none_is_a_rule_list_check
+  bound_sha256: 03b0048cc9d3fbdac94811893f155d2d793d3d7731b04e34a3f106bcadcfcca1
+
+- id: S008-FR-033
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Every guidance path MUST work on the baseline host,
+      which has plain tool calls and text results only. No guidance
+      may depend on prompts, resources or Apps reaching the model.
+  bound_sha256: 8901656513f865c6e0f7c4a59190ebf140ff216948c03335e9fa3f020296286c
+
+- id: S008-FR-034
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_each_status_gives_an_envelope_the_contract_accepts
+  bound_sha256: f0487eac3e354307cd8f899610e98a7ad63d846c0faeb3db3dd8ef2fc700ee0d
+
+- id: S008-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_read_error_location.py
+  bound_sha256: 0271f8d248187c434e83e8d6cef1e65072e46be79e12accb81ba734815ea477a
+
+- id: S008-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_the_guidance_names_the_first_finding_by_identity_subject_and_message
+  bound_sha256: aa7a3b2bc8aabac52a0ec374f2f45de7f40006cdae2f5f2ed9aa3173580a774e
+
+- id: S008-FR-037
+  kind: cited
+  test: tests/test_flow_contract.py::test_the_four_gate_view_sections_are_marked_for_bounded_retrieval
+  bound_sha256: 528a5f2dc82db350547d06477afc77a0d29a9e2cb7426ee009a54c79bab5814c
+
+- id: S008-FR-038
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A truncated result MUST carry an estimate of what
+      it left out: the number of findings left out at each severity,
+      and the size of the payload left out.'
+  bound_sha256: 54810df724e5e4769a6169a9fcd9955870362567de0520ed05440e5599015d9b
+
+- id: S008-FR-039
+  kind: cited
+  test: tests/test_finding_contract.py
+  bound_sha256: d0c927caecae3faf5e854a0c489065a10b3abeafa953c370d6a93797e88d4c7d
+
+- id: S008-FR-040
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A retrieve handle MUST be bound to the project
+      and the session of the call that made it. Spec 011''s chain
+      passes both from the call context (its FR-069). It MUST stay
+      valid until the session ends, as a job does (spec 004 FR-001).
+      A client that disconnects while the server still runs MUST
+      still be able to fetch with it. A handle whose saved row names
+      another project MUST get the same refusal as a handle that
+      names no saved result, whether its session is live or ended.
+      Both get the same code, reason and next action, `flow.guide`,
+      with no re-run call and no tool name. A handle from another
+      session of the same project MUST be refused as an ended session''s
+      handle is. After the session ends, the retrieve call MUST
+      be refused with a reason. Its next action runs the original
+      call again with its arguments only when all of these hold:
+      - the tool is still registered for the call''s surface, with
+      access `read`; - the saved arguments validate against the
+      tool''s current input contract. Otherwise the next action
+      is `flow.guide`, and the reason names the original tool, so
+      the agent can call it again after checking. The saved row
+      MUST hold only the tool name and, for a `read` tool, its arguments.
+      The arguments aren''t scanned for values. The rows MUST be
+      removed after the configured handle retention (registry entry
+      `envelope.handle_retention_days`, default 14 days) or past
+      the configured newest rows (`envelope.handle_max_rows`, default
+      1,000), each with plain precedence within its ceiling (ADR-0024,
+      amendment). The lookup MUST apply that retention itself: a
+      row past it counts as no row, even when no write has removed
+      it yet. When no row exists, because no project was open, the
+      table was deleted, the row is past the retention or the state
+      database is unavailable, the next action is `flow.guide`.'
+  bound_sha256: ddd1d1483f58419dcb442647403fdd9500e7143e8f7daab8b777392eeb9a8f7d
+
+- id: S008-FR-041
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The cut MUST NOT change the status or the verdict.
+      Both MUST come from the whole result, never from the part
+      shown, and a truncated result MUST NOT report pass for what
+      it left out. The findings MUST be cut after FR-008 orders
+      them, so the part shown starts with the first actionable finding.
+      When the first finding doesn''t fit beside the parts kept
+      whole, an `ok`, `refused` or `pending` result MUST show no
+      findings. Its guidance MUST still name the first finding,
+      and the first retrieved part MUST start with it. An `error`
+      result MUST show at least one finding: it becomes spec 011''s
+      fallback, whose one `chain.result.over_bound` finding points
+      to the saved result (FR-053). When the cut leaves out errors,
+      the guidance MUST say how many.'
+  bound_sha256: 3b91f0e09e12969e094609bdf794d2d2cfcdeb81ebbd5fd3f4061fa1f85f88f7
+
+- id: S008-FR-042
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: When a tool writes its full report as a file, such
+      as the assembly drawing's report, its result MUST list that
+      file as an artifact by absolute path, in the part shown.
+  bound_sha256: 745bf96cb4814d7c0644fc31728444362e63e31b9565e4a51a50e4acc769a03c
+
+- id: S008-FR-043
+  kind: cited
+  test: tests/test_finding_contract.py
+  bound_sha256: 2884825603a34e0db361a20d5a11cd34e529f0ab5a6f3589eb12066a105870b7
+
+- id: S008-FR-044
+  kind: cited
+  test: tests/test_finding_contract.py
+  bound_sha256: d12a425d3ef382539a34dedbb2c108a70231854a2005e40ead11df96ebcbfee6
+
+- id: S008-FR-045
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The envelope MUST be able to carry an optional
+      `provenance` part, whose shape is spec 011's provenance stamp.
+      This spec places the part, and spec 011 defines the stamp
+      and fills it (its FR-048 to FR-052). It is optional because
+      a failed provenance step gives a warning finding instead.
+      The change is a minor version.
+  bound_sha256: a0e9db13073b27b60116a43bae559f4c0e7a5aac1bedfccc7c71cd415eb78356
+
+- id: S008-FR-046
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A next action's tool name MUST reference spec 011's
+      tool-name scalar instead of a pattern of its own. The pattern
+      stays the same, so the change is a patch version.
+  bound_sha256: e7a2ed81fd16c6d6b3eaba756364b1e82638c4009c2eadad9e56d81fbc86fa8c
+
+- id: S008-FR-047
+  kind: cited
+  test: tests/test_finding_contract.py
+  bound_sha256: 4d0e0b69bad09fffb0b05c5b0e631d5d6d51b34d45684e2f4ee931ecdf36d326
+
+- id: S008-FR-048
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The saved results MUST have limits: a byte limit
+      for one result, and a byte limit and a count limit for one
+      session. When a new cut result would pass a session limit,
+      the oldest saved results MUST be dropped first. A dropped
+      result''s handle MUST be refused as an ended session''s handle
+      is (FR-040), and every other issued handle MUST keep working.
+      A result over the one-result limit, or one whose save fails,
+      MUST leave nothing saved, and its handle MUST be refused with
+      a reason that says the result wasn''t kept and that the command
+      line prints it whole. To give that refusal, the store MUST
+      keep a marker that holds only the handle, the project and
+      the session. A marker counts toward both session limits at
+      a fixed size and is dropped oldest first like a saved result.
+      Once dropped, its handle is refused as a dropped result''s
+      is. A handle is usable while the store keeps its result; these
+      refusals are its defined outcome otherwise (analyze.md, owner
+      question 4). (Source: lead, 2026-11-28, spec 011 plan, A7;
+      spec 011 FR-069; security review S4.) Each number here is
+      a default, held in spec 009''s limit registry with its ceiling,
+      the non-tunable maximum. Every layer follows plain precedence
+      within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024,
+      amendment). Research R19 lists the entries.'
+  bound_sha256: 3995d85a71f0e6563aa4e89fcfeb2e6581cf365fb87f59d73e229cdf3260ebbc
+
+- id: S008-FR-049
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'A finding, an item of a marked list or an unmarked
+      payload that can''t fit in an empty retrieved part MUST NOT
+      stop the retrieval. That part MUST show one stand-in finding,
+      `envelope.part_unshowable`, in its place, with `synthetic:
+      true`. Its `subject` MUST name the item by an RFC 6901 JSON
+      Pointer into the saved whole: `/findings/<index>`, `/payload/<pointer>/<index>`
+      for a marked list item, `/payload/<field>` for an unmarked
+      field, or `/next_actions/<index>` and `/artifacts/<index>`
+      for a metadata item, or `/stamp` for the saved stamp (FR-054).
+      Its message MUST give the item''s size in RFC 8785 bytes and
+      say that the command line prints it whole. The recovery for
+      every such item is to run the original call again on the command
+      line, where nothing is cut. For `/stamp`, that run prints
+      its own stamp, not the saved one, so the stand-in''s message
+      also gives the saved stamp''s sha256 over its RFC 8785 form,
+      to compare with the new run''s. The part MUST set `lossy:
+      true`. The stand-in is an error when the item is an error
+      finding or a payload, and has the item''s severity otherwise.
+      Every part MUST either advance by at least one item or be
+      the last.'
+  bound_sha256: eea05881e9cbc51d3245e484004b3a14d51b1e2c58745245dae4f56da522e72d
+
+- id: S008-FR-050
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_fragments.py
+  bound_sha256: 3259b02bd00b0c33a83b4cbf8cd14f1e0fcf651e3ee6663af9b8cd871ab9c3d8
+
+- id: S008-FR-051
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_the_guidance_names_the_first_finding_by_identity_subject_and_message
+  bound_sha256: 2b8356c7458863922363f2cd44d49ac2ff1143ad46c78d7e5007b348b2c525ca
+
+- id: S008-FR-052
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_fragments.py
+  bound_sha256: bf635d955e009bebeb6fa55033f15cbe4630631492538e5150c4c6bae2188efb
+
+- id: S008-FR-053
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Spec 011''s fallback (its FR-063 at `9fee8f37`)
+      is the one over-bound shape. It MUST be sent when the parts
+      kept whole don''t fit the budget, and when an `error` result''s
+      first finding doesn''t fit beside them. Every fallback carries:
+      - the status, and the verdict when the status is `ok`; - `warm`
+      and `warm_reason`; - `truncated`, with its left-out counts
+      and payload size (FR-038); - the retrieve handle and its next
+      action; - one `chain.result.over_bound` finding with `synthetic:
+      true`, whose action names the retrieve call. That finding
+      is an error when a left-out finding is one; - the stamp when
+      it fits. Otherwise the stamp stays in the saved result, and
+      the warning `chain.provenance.stamp_saved` takes its place
+      (spec 011 FR-048). Each status overrides these ordinary guarantees,
+      and the leading parts retrieved return what the fallback leaves
+      out (FR-039, FR-054): | Status | Also carries | Overrides
+      | | --- | --- | --- | | `ok` | the whole result''s verdict
+      | FR-036 and FR-041: the guidance and the first actionable
+      finding move to the saved result. FR-042: the artifacts move
+      there too, the drawing report''s included. The payload and
+      the other next actions move there. | | `refused` | the tool''s
+      reason when it fits `FALLBACK_REASON_BYTES`, and otherwise
+      a fixed reason that points to the retrieve action; the retrieve
+      action as its required next action | the same as `ok`. A longer
+      reason moves to the saved result. | | `pending` | the job
+      handle, kept whole, and the job follow-up call among the next
+      actions (FR-006; spec 011 FR-063) | the same as `ok`, except
+      that the job follow-up call stays. | | `error` | the `chain.result.over_bound`
+      finding as its required finding, so it never shows zero findings
+      | the same as `ok`. | FR-002, FR-004, FR-038, FR-039 and FR-041''s
+      rule that the status and verdict come from the whole hold
+      in every row.'
+  bound_sha256: e56ee28dd2b680d03d6db326e30c636d4120dfb5c466fc2b45bd6b27e6adc8d5
+
+- id: S008-FR-054
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'After a fallback, the retrieve call MUST return
+      the saved metadata before any finding or payload slice. The
+      metadata is the guidance, the reason, the next actions, the
+      artifacts and the stamp, in that fixed order, each field the
+      saved whole''s. Each part MUST hold as much of it as fits
+      the part''s budget: - the guidance and the reason are split
+      into consecutive pieces at character boundaries, and the join
+      concatenates them; - the next actions and the artifacts are
+      split between items, and the join concatenates the slices;
+      - the stamp is kept whole, or, when it can''t fit in an empty
+      part, gets FR-049''s stand-in with the pointer `/stamp`; -
+      a next action or an artifact too large for an empty part gets
+      FR-049''s stand-in. Every part that ends before the metadata
+      does MUST carry `metadata_continues: true`, and the part that
+      ends the metadata MUST NOT carry it. The findings and payload
+      slices start in the part that ends the metadata, after it.
+      Each part still advances by at least one piece or item, a
+      stand-in included, so retrieval always makes progress (FR-049).'
+  bound_sha256: 200bbd24dcd1b25eb95c7594b5f6eeea24ead32bb9c58d5afc22b2cf67b4952a
+
+- id: S008-SC-001
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: In the envelope tests, 100% of results that hold
+      an error finding list an error first, and 100% of results
+      that hold only warnings and information findings list a warning
+      first.
+  bound_sha256: 1e55847ef3f1b40f19473a7b26001b15b692c8504c9432cd57d86740acd1a459
+
+- id: S008-SC-002
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_part_findings.py
+  bound_sha256: 2b3213c7d7c693af550d3b5242e2bb66a361ef0574bdc55307780a2f3baef608
+
+- id: S008-SC-003
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_warm.py::test_warm_is_reported_on_every_status
+  bound_sha256: 3462a4f72e76845b3a79e30f787be85fce1e83c4bee67acf62d1671c43005867
+
+- id: S008-SC-004
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_warnings_only_check_passes
+  bound_sha256: c907c01c3ca377ec00d69ae5227d49d0e2030eea0bf610282d01bd5bfc06aff1
+
+- id: S008-SC-005
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_all_stages_have_guides
+  bound_sha256: 3f0e80e313d8f551f64478a70da2a4d5c7fcb90f96a14c978a969c17ce42f9d0
+
+- id: S008-SC-006
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_units.py
+  bound_sha256: a5a62a570478033ae589e506b3b6cd86eb02185e6fb736156e71a423a1a22089
+
+- id: S008-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: With FEA and stack-up off in the approved profile,
+      0 guide outputs and 0 next actions ask for either check.
+  bound_sha256: 754e110739e61d9b11711abd733c6686d4a5bc022cecbc9014263d6d2c6757e9
+
+- id: S008-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The first 512 characters of the server instructions
+      hold the whole bootstrap message, and the bootstrap skill
+      is at most 25 lines.
+  bound_sha256: 61a1352a6eddd28a1c0041151e922ba8933d348e5afba620710fdc7e84297e57
+
+- id: S008-SC-009
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_examples_validate
+  bound_sha256: bc41bfcbde57d7763855734ee345a7b4b8c5c6f18906cf53d38d32c819bdc076
+
+- id: S008-SC-010
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: On the chat-only profile, the golden end-to-end
+      run reaches release with guidance from `flow.guide`, next
+      actions, tool descriptions and the bootstrap text only.
+  bound_sha256: a7e5b6fc600dce4ea73247bdc6bc18b6248bec4c0b0f034ca6be62a80eacd13f
+
+- id: S008-SC-011
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The acceptance tests of the register entries this
+      spec closes pass: IR-078, IR-085 (its envelope part), IR-153,
+      IR-171, IR-175, IR-204, the guide part of IR-166, and the
+      envelope part of IR-200.'
+  bound_sha256: f149ddf8a0f4c794051a8ffc48f7be2b35eb996faf9c8f6a0622d83b254d102f
+
+- id: S008-SC-012
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 100% of MCP tool results in the tests stay under
+      the bound after every later step of spec 011's chain adds
+      its largest finding, and 0 command-line results are cut. For
+      every truncated result, the retrieve calls return the rest
+      in order. With no lossy part, the findings and payload joined
+      by FR-039's rule equal the whole result's, including for a
+      whole result that was `refused` or `error`. With a lossy part,
+      they equal the whole less the items its stand-ins name. After
+      a fallback, the leading parts return the saved guidance, reason,
+      next actions, artifacts and stamp, also when they are larger
+      than one part (FR-054).
+  bound_sha256: 4220e6b5283084700ce82570ab016f50e0ee2e9482f356a07f426601da53b34c
+
+- id: S008-SC-013
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 0 truncated results in the tests have a status
+      or a verdict that differs from the whole result's, and 100%
+      of cut results, fallbacks and retrieved parts validate against
+      their tool's output contract. 0 `error` results show zero
+      findings. Every retrieval sequence in the tests ends, with
+      each part advancing by at least one item.
+  bound_sha256: 7195507a5a1e73452d726d7debb033974f4e0d3bdf46e2de611faaa74a2d0b93
+
+- id: S008-SC-014
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: An argument finding with no project file, a subject-only
+      finding, a finding with a `host_path`, an envelope with a
+      provenance stamp, and a next action named by the tool-name
+      scalar each validate against their contracts.
+  bound_sha256: 6401629f5e3555c051ffd4169a1fa93d0cc09f92732f354f916ac623bd3de4c1
+
+- id: S008-SC-015
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: In the tests, no handle from another project returns
+      a saved result, a re-run call or the original tool's name.
+  bound_sha256: 1b4aa47349bce27863e1b0ef356a05f53ccb8695082e9a5f42ca33bbe1930f83

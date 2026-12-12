@@ -31,9 +31,8 @@ import yaml
 
 from benchhand_core.flow.literals import MASK
 from benchhand_core.record.finding import pointer as json_pointer
-from benchhand_core.record.formats import FormatError
+from benchhand_core.record.formats import FormatError, compose_yaml
 
-_TIMESTAMP = "tag:yaml.org,2002:timestamp"
 _Parts = tuple[str | int, ...]
 
 
@@ -54,8 +53,10 @@ class DuplicateKey:
 
     @property
     def pointer(self) -> str:
-        """The raw JSON pointer, which names the key as the file writes it: for the loader's own use only."""
-        return json_pointer(*self.parts)
+        """The exact JSON pointer, which names the key as the file writes it, a lone surrogate too, so no other
+        key shares it: for the loader's own use only. A finding shows `json_pointer(*parts)`, which stops at the
+        object that holds a key it can't write."""
+        return "".join(f"/{str(part).replace('~', '~0').replace('/', '~1')}" for part in self.parts)
 
 
 @dataclass(frozen=True)
@@ -64,26 +65,6 @@ class _Run:
     """Where this run of source text starts in the scalar's value."""
     location: Location
     size: int
-
-
-class _Composer(yaml.SafeLoader):
-    """Safe YAML that keeps dates as text, as the strict record loader does (record/formats.py), and gives each
-    alias a node of its own, marked where the alias is written."""
-
-    def compose_node(self, parent: Any, index: Any) -> Any:
-        alias: Any = self.peek_event() if self.check_event(yaml.AliasEvent) else None
-        node = super().compose_node(parent, index)
-        if alias is None:
-            return node
-        occurrence: Any = copy.copy(node)
-        occurrence.start_mark, occurrence.end_mark = alias.start_mark, alias.end_mark
-        return occurrence
-
-
-_Composer.yaml_implicit_resolvers = {
-    first: [(tag, regexp) for tag, regexp in resolvers if tag != _TIMESTAMP]
-    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-}
 
 
 def _unique_keys(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[str, Any]:
@@ -107,13 +88,10 @@ _UniqueKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _uni
 
 
 def compose(text: str) -> yaml.Node | None:
-    """The YAML node tree of `text`, or None for an empty document. Raises `yaml.YAMLError` for text that can't be
-    composed into nodes."""
-    loader = _Composer(text)
-    try:
-        return loader.get_single_node()
-    finally:
-        loader.dispose()
+    """The YAML node tree of `text` under the record loader's bounds (record/formats.py), or None for an empty
+    document, each alias a node of its own marked where the alias is written. Raises `FormatError` for text that
+    can't be composed into nodes, and `TooLarge` for text past a bound."""
+    return compose_yaml(text, alias_occurrences=True).root
 
 
 def unique_keys_data(root: yaml.Node | None) -> Any:

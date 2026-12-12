@@ -1,0 +1,5 @@
+{"kind": "launch", "tree": "t0"}
+{"at": 1000.0, "kind": "call_start", "tool": "version.parts"}
+{"at": 1010.0, "breach": "deadline", "exit": null, "kind": "host_end", "readable": true, "session": true, "traceback": false, "tree": "t0", "turns": 2}
+{"kind": "end", "reason": "timeout"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

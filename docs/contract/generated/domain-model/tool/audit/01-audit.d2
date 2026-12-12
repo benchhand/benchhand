@@ -8,7 +8,7 @@ direction: right
   "time": "Timestamp" { constraint: "req" }
   "call_id": "string" { constraint: "req" }
   "tool": "ToolName"
-  "tool_sha256": "Sha256"
+  "unknown_tool": "const true"
   "access": "Access = read|write|admin"
   "stage_gate_class": "StageGateClass = none|seal|freeze|release"
   "arguments_sha256": "Sha256"
@@ -24,9 +24,7 @@ direction: right
   label: "AuditSettings  «type»"
   shape: sql_table
   "retention_days": "integer"
-  "budget_bytes": "integer"
   "rotate_bytes": "integer"
-  "lock_wait_ms": "integer"
 }
 "stub__tool_provenance": {
   class: stub

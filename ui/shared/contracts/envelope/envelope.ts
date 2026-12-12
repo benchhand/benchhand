@@ -123,9 +123,9 @@ export type BenchhandProvenanceStampProvisional = {
    */
   tool?: string;
   /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   * True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it
    */
-  tool_sha256?: string;
+  unknown_tool?: true;
   /**
    * The running benchhand version
    */
@@ -213,7 +213,7 @@ export interface BenchhandFinding {
    */
   pointer?: string;
   /**
-   * The 1-based line in the file at path
+   * The 1-based line in the file at path or at host_path
    */
   line?: number;
   /**
@@ -221,7 +221,7 @@ export interface BenchhandFinding {
    */
   column?: number;
   /**
-   * A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
    */
   host_path?: string;
   message: string;
@@ -294,13 +294,13 @@ export interface JobHandle {
    */
   kind: string;
   /**
-   * The key the job runs under, or null. Required from 3.0.0.
+   * The key the job runs under, or null.
    */
-  idempotencyKey?: string | null;
+  idempotencyKey: string | null;
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  inputsDigest?: string;
+  inputsDigest: string;
   /**
    * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
    */

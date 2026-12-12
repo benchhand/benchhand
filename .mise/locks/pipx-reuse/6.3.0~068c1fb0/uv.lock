@@ -3,7 +3,7 @@ revision = 5
 requires-python = ">=3.10"
 
 [options]
-exclude-newer = "2026-11-26T09:30:15.794401Z"
+exclude-newer = "2026-12-09T03:07:42.496093603Z"
 
 [[package]]
 name = "attrs"

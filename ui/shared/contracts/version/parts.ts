@@ -15,7 +15,7 @@ export type ReadableVersionFolder = string;
 export type VersionOutputPath = string;
 
 /**
- * Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The payload is VersionPartsPayload. The tool descriptor joins once spec 011's descriptor contract lands
+ * Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The root carries the VersionPartsTool descriptor, and the payload is VersionPartsPayload
  */
 export interface VersionPartsArgumentsProvisional {
   /**

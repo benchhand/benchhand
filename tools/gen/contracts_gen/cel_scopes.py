@@ -108,7 +108,7 @@ SCOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/scope.sch
 PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
 PROTO_ROOT = "benchhand.contracts"
 
-# STUB(bhn-05iz): spec 009's limit registry gives the value.
+# A fixed bound, not a setting.
 MAX_WALK_DEPTH = 64
 """How many schema nodes deep the walk follows one chain of fields, ``$ref``s and combinators, and how deep it
 looks into nested combinators for a shape, before it refuses with ``cel.limit.exceeded``. A message is walked
@@ -526,9 +526,9 @@ def _as_json(document: Any) -> Any:
 
 def _contract_findings(document: Any, schemas: _Schemas) -> list[Finding]:
     """The scope file judged by the shared validator against the freshly published schemas, so the NaN and
-    I-JSON boundary and the pointer redaction are the same as at every other contract boundary."""
+    I-JSON boundary and the pointer are the same as at every other contract boundary."""
     found = violations(SCOPE_SCHEMA_ID, document, registry=schemas.registry)
-    return [_file_finding(violation.public_pointer, _contract_message(violation)) for violation in found]
+    return [_file_finding(violation.pointer, _contract_message(violation)) for violation in found]
 
 
 def _contract_message(violation: ContractViolation) -> str:

@@ -1,0 +1,627 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/decision's one minor bump with every field spec 012 adds",
+      "description": "B1, the contract feature, with `bhn-e8i` (flow/flow). plan.md Contract deltas and the sequencing rule; data-model.md, Gate decision and Design decision; research R8 and R9. Takes the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7` and `bhn-4ic` (plan, Bead splits).\n\nOne minor bump of `contracts/record/decision.tsp` (the next minor after the version on main), each field optional:\n- `gate_decision`: `transition {from, to}` (FR-015), `scope` as a `$ref` to flow/flow's `ApprovalScope` (FR-024), `evidence_sha256` (FR-032), `confirms` with the shape of `design_decision.confirms` (FR-046), `relaxation` and `accepts_intervals` decision ids (FR-051, D3), `removes`, the `{kind, id}` of each confirmed removal (FR-059, D7);\n- the rule that a `void` carries no approval is dropped, a loosening (FR-047, R9);\n- `design_decision`: the chosen options and the carry-forward disposition, names picked here (FR-018, AP-3), and the `policy` scope, the policy file's sha256 before and after (FR-052, D4).\n\nAlready on main, not redone: `migrated_gate` (FR-053, bead `bhn-snsr`) and the boundary's `flow.write.migrated_gate` refusal. Spec 005's `approval.manifest_sha256` stays spec 005's and sits beside `scope` (FR-027). Regenerate with `just contracts`; add one valid and one invalid example per new field to the contract tests; record the bump in `docs/contract/versioning.md`. Whichever of specs 001, 005 and 012 merges second takes the next minor, with a `STUB(<bead>)` marker on its version line until the parallel PR lands. Ask the lead before the contract PR opens (plan, sequencing rule).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b1",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "`just contracts` and `just contracts-check` are clean and record exactly one minor bump of record/decision; the contract tests hold one valid and one invalid example for each of transition, scope, evidence_sha256, confirms, relaxation, accepts_intervals, removes, the chosen options, the carry-forward disposition and policy; a void gate decision with an approval validates (FR-047); the migrated reference record still validates (SC-010); `docs/contract/versioning.md` lists the bump; the task notes record that the lead was asked before the PR opened."
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: the reapproval_scope selector's activation model",
+      "description": "B1. Lead decision 002-M11 (cross-spec ledger, settled): spec 012 delivers the approval-scope selector's activation model with its first contract feature, so spec 002's swap `bhn-efb0` can declare the `approval_scope_selector` scope and the loader's `flow.load.reapproval_scope_unsupported` refusal (`flow/loader.py:379`) can go (FR-030, research R6).\n\nAdd the model to `contracts/flow/activation.tsp`, provisional: the variables `reapproval_scope` reads, one approved item (`ApprovedItem`, the nine kinds of FR-058) and the change it is judged against, as the flow schema example `change.items.exists(c, c.kind == item.kind && c.id == item.id)` (`contracts/flow/flow.tsp:421`) already uses. Each variable is a CEL primitive or a message, never a bare list (spec 002, `cel.profile.unknown_type`). Regenerate.\n\nneeds-analyze: plan.md's Contract deltas table doesn't list this model; the ledger decision 002-M11 assigns it to B1.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b1",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "consumed by spec 002 bhn-efb0 (B7 swap, FR-002); ledger 002-M11"
+      },
+      "acceptance_criteria": "`contracts/flow/activation.tsp` declares the selector's activation model with `x-status: provisional`; `just contracts` and `just contracts-check` are clean; a contract test validates an activation built from one approved item and one change; the flow schema example's `reapproval_scope` type-checks against the model in the shipped-scopes test once `bhn-efb0` declares the scope, and until then the test records the model's fields."
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 2,
+      "title": "The record store refuses a newly added migrated_gate trace",
+      "description": "B1. Lead ruling 2026-12-03 (bhn-snsr Q4, epic notes): spec 001 keeps the write boundary's refusal of a decision carrying `migrated_gate` (`flow.write.migrated_gate`, built). Spec 012's B1 owns the store-level check in `record/store.py` (`save_decision`, `save_record`): refuse only a `migrated_gate` trace the save adds, so a migrated record can still be saved back unchanged (FR-053: only `record migrate` writes it). The refusal is a finding with a stable code, the path and `/migrated_gate`, and a `next_actions` entry (FR-044). This guards against an agent writing the trace by mistake; it is not tamper-proofing, and a hand edit stays possible (FR-045).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b1",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "Tests in `packages/benchhand-core/tests/record/`: saving a design decision that gains a `migrated_gate` trace is refused with one finding at `/migrated_gate` and leaves `design/decisions/` byte-identical; saving a migrated decision whose unchanged trace is already on disk succeeds; `record migrate` still writes the trace; `just check` exits 0."
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Writer: request rules, the resolved approval requirement and the user-named VOID",
+      "description": "B2, split from `bhn-pu2` (plan, Bead splits: request rules, approval and VOID). FR-009, FR-010, FR-047 (writer and validate part), FR-044; plan, review round 2 (agent-owned steps).\n\n- A human gate's decision carries the request's approval, channel `chat` or `app` with `by` and `quote`, unless spec 001's resolved approval requirement for the step says none is needed; then the decision is `channel: auto`, takes no approval and cites the profile or mode. The writer consumes that resolved requirement from spec 001's engine; it never computes it from the profile and never reads it from the request.\n- A human gate without an approval is refused, naming the missing approval in `next_actions`.\n- A user-named `void` carries the approval and cites the provisional decision it withdraws, found by gate and version; a `void` with no such provisional is refused. The engine's own VOIDs carry no approval.\n- Validate reports a `void` whose approval is channel `auto` (`record/rules/decisions.py`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b2",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "Tests: a default hybrid `detail` step with `asks_user: false` is written with `channel: auto` and no approval; a commitment step without an approval is refused; a project policy that sets the `detail` step to `ask` refuses a request without an approval; a refusal names the missing approval in `next_actions` and leaves `design/decisions/` byte-identical; a user-named VOID is written with its approval and cites the provisional on the same gate and version; a VOID with no provisional is refused; an engine VOID has no approval; validate reports a void with an `auto` approval as one finding; `just check` exits 0."
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Writer and validate: the interval, relaxation and policy citations",
+      "description": "B2, split from `bhn-pu2` (plan, Bead splits: interval citation). FR-011, FR-051 (D3), FR-052 (D4).\n\n- When a gate decision needs it, the engine supplies `accepts_intervals`, the decision on the same version that accepts the unproved between-sample intervals, from the record, never one on an earlier version.\n- Under a key-gates policy the engine fills `relaxation`, the decision that set the gate's mode other than `ask`. The full-check packet stays in `evidence`.\n- A policy change is a `design_decision` with the `policy` scope; validate accepts a policy change only with a decision whose scope names it (spec 001's policy service, FR-030 there, writes it through this writer).\n- Validate reports a citation that names no decision, a decision that doesn't approve, or an `accepts_intervals` on another version.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b2",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "Tests: a gate decision cites the same-version accepting decision and never an earlier version's; a key-gates decision carries `relaxation` and keeps the packet in `evidence`; validate gives one finding each for a citation of a missing decision, of a decision that doesn't approve, and of an `accepts_intervals` on another version; a policy-change decision whose `policy` sha256 pair doesn't match the change is reported; `just check` exits 0."
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Swap: concept, envelope and joint item fingerprints from spec 007's new subjects",
+      "description": "B6 swap (FR-048, owner Q3; plan, B6 row). `bhn-0mn` fingerprints the kinds the evidence service already has subjects for, and marks the concept, envelope and joint fingerprints `STUB(<this bead's id>)`. When spec 007's concept, envelope and joint subjects land, take each item's fingerprint as `digest()` over those subjects' per-domain fingerprints, unchanged (FR-025).\n\nProducer: spec 007 (epic `bhn-otl0`), FR-048's new subjects. No 007 task exists yet; the request is in `bhn-otl0`'s notes. Related, never blocks.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b6",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0",
+        "stub"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 007 (bhn-otl0) FR-048: concept, envelope and joint subjects; no 007 task filed yet"
+      },
+      "acceptance_criteria": "An approval of a synthetic record with one concept, one envelope and one joint records three items whose fingerprints are `digest()` over spec 007's per-domain fingerprints; changing one domain of one of them makes only that item `changed_since_approval`; every existing subject's fingerprint is byte-identical to main's (FR-048); `git grep 'STUB(<this bead id>)'` returns nothing; `just check` exits 0."
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "The evidence-digest binding: a changed evidence digest stops the advance",
+      "description": "B7, split from `bhn-cy7` (plan, Bead splits: the evidence-digest binding). FR-033, IR-060.\n\nAn approval binds to its gate, transition, version and `evidence_sha256` (filled by the writer, `bhn-pu2`). After a reread from disk, an approval whose evidence digest no longer matches the evidence assessment's canonical digest doesn't authorise the advance, and the items it affects show `changed_since_approval`. The refusal is a finding with a `next_actions` entry (FR-044).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b7",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "The IR-060 test `test_an_approval_whose_evidence_digest_changed_no_longer_authorises_the_advance` passes: change an evidence file, reload from disk, and the approval no longer authorises the advance; the affected items are `changed_since_approval` and the other items keep their state; `flow.stage` is unchanged (FR-029); `just check` exits 0."
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "The unconfirmed-items service",
+      "description": "B8, split from `bhn-3jc` (plan, Bead splits). FR-037, FR-042 (the list part), FR-046 (read side), FR-049, FR-055, FR-057, FR-060; owner Q4.\n\nOne derived list, never stored: every `changed_since_approval` item, every unconfirmed `removed` item, and every migrated gate approval (a design decision with record migrate's `migrated_gate` trace) that no decision of either kind lists in `confirms`. A decision with an empty scope needs no confirmation; a decision with no `scope` key is unscoped and stays distinguishable. Each spec 001 commitment takes its named subset of its gate decision's scope (spec 001 FR-068): the brief its `requirement` and `verification` items, the approach its `variant`, `scores` and `interface` items. This spec doesn't change spec 001's sticky commitment invalidation (FR-055). Spec 001's freeze and its commitment staleness read this list (`bhn-bdbzh` fills `UnconfirmedDecisions` from it); `release-packaging` reads it in Phase 4.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b8",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "consumed by spec 001 bhn-bdbzh (UnconfirmedDecisions, FR-069) and 001's freeze bhn-u6w"
+      },
+      "acceptance_criteria": "Tests: the service lists a changed item before the next gate and nothing after it re-approves; it lists an unconfirmed removal and a migrated decision no `confirms` names, and drops each once a gate or design decision confirms it; an empty-scope decision adds nothing while an unscoped one is reported as unscoped; an interface edit leaves a brief commitment's subset unchanged while the interface item is `changed_since_approval` (FR-060); spec 001's commitment tests still pass unchanged; `just check` exits 0."
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "The freeze refusal, after the removals the freeze decision confirms",
+      "description": "B9, the freeze part of `bhn-3jc` (AP-7). FR-036, FR-056, FR-061; plan, review round 2 (removal before a freeze).\n\nA freeze step lists every unconfirmed item, removals included. The approving freeze decision may confirm the removals it listed, in its `removes`, in the same transaction. The freeze check then runs on what remains: a confirmed removal no longer blocks; any other change, any removal the decision doesn't list, and any unconfirmed migrated decision still refuse it, naming each item. A removal the owner wasn't shown is never confirmed. Spec 001's freeze (FE-12, `bhn-u6w`) calls this check.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b9",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 001 bhn-u6w (FE-12, the design freeze) calls this check"
+      },
+      "acceptance_criteria": "Tests: an item approved at analysis and deleted before design freeze is confirmed by the freeze decision's `removes` and the freeze goes through, while a second, changed item still refuses it, naming that item (FR-061); a removal the freeze step didn't list can't be confirmed; every refusal names each unconfirmed item (SC-006); `just check` exits 0."
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "Confirming migrated gate approvals: confirms on the gate decision and the freeze refusal",
+      "description": "B10, split from `bhn-4ic` (plan, Bead splits: confirmation and the freeze refusal). FR-041, FR-042, FR-046; owner Q1.\n\nThe user's approval at the next human gate through `flow.transition` confirms the migrated decisions the gate card listed, and the written gate decision lists them in `confirms`. A freeze is refused while any migrated decision is unconfirmed, naming each one, through the check of the freeze task.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b10",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2",
+        "external_dependency": "spec 001 bhn-u6w (FE-12) refuses the freeze through this check"
+      },
+      "acceptance_criteria": "Tests on a synthetic migrated record: approving the next human gate writes a gate decision whose `confirms` lists exactly the former gate approval; before that a freeze is refused naming it, and after it the freeze goes through; a design decision's `confirms` lifts the block the same way (FR-046); `just check` exits 0."
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Flow test: REQ-16 end to end through the services",
+      "description": "B11. FR-038, FR-043, FR-045, SC-001 to SC-010; quickstart.md section 7. Extends spec 001's FR-051 flow test.\n\nRun the flow through the services on a synthetic record, with every decision written by the writer and no hand edit of `design/decisions/`: approve a gate, change one of N approved items, show that only that item reopens and the next gate lists its diff, re-approve, and freeze. Check that validate reports a hand edit the contract or these rules refuse, and that the engine signs nothing (FR-045). Check that this spec adds no MCP tool or CLI command (FR-043).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b11",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "The flow test passes: 100% of decision files come from the writer (SC-001); changing 1 of N items marks exactly 1 `changed_since_approval` and leaves `flow.stage` unchanged (SC-005); every gate decision carries `evidence_sha256`, every one but the release decision its transition, and every human-gate approval its scope (SC-003); a repeated provisional step writes 0 files (SC-004); a hand-edited decision the rules refuse is a validate finding; the IR-060, IR-081, IR-084, IR-214 and IR-240 tests pass (SC-008); `docs/architecture/capabilities.yaml` lists no new tool from this spec; `just check` exits 0."
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 012 review-gate run against a copy of a real record",
+      "description": "Integration across B1 to B11 (AGENTS.md, review gate; quickstart.md section 7). Copy a real project record to a temp folder, migrate it if it is a prototype record, and run the built services on the copy outside the suite: write a gate decision through the writer, list the unconfirmed items and the migrated gate approvals, change one approved item and read its state, and run `just check`.\n\nAdd a spec 012 phase doc under `docs/phases/`, named after `phase-2-assembly-kinds.md`, for example `phase-2-decisions-approvals.md`, with the commands, their results and the open stub beads, and no record content. Then stop for the owner's approval.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "parent_id": "bhn-px53.speckit.implement",
+      "spec_id": "012-decisions-approvals",
+      "labels": [
+        "spec-012",
+        "b11",
+        "phase-2",
+        "rc.6",
+        "release:0.3.0",
+        "review-gate"
+      ],
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "phase-2"
+      },
+      "acceptance_criteria": "A spec 012 phase doc under `docs/phases/` lists the commands run, their exit codes, the counts of decisions written, unconfirmed items and migrated gate approvals found, and the open stub beads, and holds no record content; the run leaves the original record untouched; `just check` exits 0."
+    }
+  ],
+  "edges": [
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-nc2h",
+      "to_key": "T012"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T002",
+      "to_id": "bhn-e8i"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-pu2",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T004",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T005",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ntv",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-ej4",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-0mn",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T006",
+      "to_id": "bhn-0mn"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T007",
+      "to_id": "bhn-cy7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_id": "bhn-cy7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T008",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-3jc",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T009",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T009",
+      "to_id": "bhn-3jc"
+    },
+    {
+      "type": "blocks",
+      "from_id": "bhn-4ic",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T010",
+      "to_id": "bhn-4ic"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T010",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-ntv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-pl62"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-ej4"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-xuc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-0mn"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-cy7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-3jc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_id": "bhn-4ic"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T011",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T001"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T002"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T003"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T004"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T005"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T006"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T007"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T008"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T009"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T010"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_key": "T011"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-e8i"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-pu2"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-ntv"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-pl62"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-ej4"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-xuc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-0mn"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-cy7"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-3jc"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-4ic"
+    },
+    {
+      "type": "blocks",
+      "from_key": "T012",
+      "to_id": "bhn-ajn8"
+    },
+    {
+      "type": "related",
+      "from_key": "T002",
+      "to_id": "bhn-efb0"
+    },
+    {
+      "type": "related",
+      "from_key": "T006",
+      "to_id": "bhn-otl0"
+    },
+    {
+      "type": "related",
+      "from_key": "T008",
+      "to_id": "bhn-bdbzh"
+    },
+    {
+      "type": "related",
+      "from_key": "T009",
+      "to_id": "bhn-u6w"
+    },
+    {
+      "type": "related",
+      "from_key": "T010",
+      "to_id": "bhn-u6w"
+    }
+  ]
+}

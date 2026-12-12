@@ -1,0 +1,971 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 015
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S015-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: benchhand finds a supported FreeCAD, and refuses any
+      other with a fix
+  bound_sha256: 8ffa5044df976d0d6a89c814867172d44a880c98851eea9ad5666120a33d29e4
+
+- id: S015-US1-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: no FreeCAD in any searched place
+    when: the lookup runs
+    then: it returns no interpreter and a reason whose fix names
+      `benchhand setup`, and it starts no provider and uses no network.
+  bound_sha256: 0c9c7d5a88571ef29342dd6b97aee7dc53b8a8afe892dcdc0b143e6cf40fbe91
+
+- id: S015-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a supported FreeCAD
+    when: the lookup runs
+    then: it returns that executable, where it was found and its
+      version.
+  bound_sha256: bf0dff3c91a4898e9e79f3f19bf63b13f675ab45baf6ba9b3283c87b0499a979
+
+- id: S015-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a removed or unlisted version and no `--allow-unsupported`
+    when: the lookup runs
+    then: it refuses the version with a fix that names the supported
+      versions and the managed download.
+  bound_sha256: 6e485a606e819bdc2d35170eb99890d07bf744742c5bffa5776b8e143cc238ae
+
+- id: S015-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an unlisted version with `--allow-unsupported`
+    when: a FreeCAD hook runs
+    then: its coverage is UNKNOWN, never PASS.
+  bound_sha256: 9b533f41fe4943dc2dce1892fda1c45d34083cd006532e10662a183141423007
+
+- id: S015-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: '`FREECADCMD` names a file that is missing or can''t
+      run'
+    when: the lookup runs
+    then: it refuses that setting by name and doesn't fall back
+      to another place.
+  bound_sha256: 7c8ae785ef22d10960b6868e5c4112e2d61cc14d6589baeaed487f6e8397a645
+
+- id: S015-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A FreeCAD job runs headless, ends cleanly and gives
+      a result for this run only
+  bound_sha256: 3cc05a9d956636ef38504225763631a51368bb910f9537b2f850ccfb03adc3d7
+
+- id: S015-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job that writes a valid result and then lingers
+    when: it runs
+    then: the runtime returns that result and ends the job's whole
+      process group.
+  bound_sha256: fa653e602164fc8cbae2556588db6093f0bb89e38782157bbc15f43eca411a1e
+
+- id: S015-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job that leaves a partial or a stale result
+    when: it ends
+    then: the result is refused, and the hook fails with a finding
+      instead of a pass.
+  bound_sha256: a6574c8add8862a75ba639e5309aff6801217985dfdc745489d637a9fbaaa7af
+
+- id: S015-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job that passes its deadline
+    when: the deadline comes
+    then: the job and its children are stopped, and the hook reports
+      a timeout finding.
+  bound_sha256: 7cc8a28a3d5f9d0f1eaa52d59d6f6786b3bdd160f18c608b4cf5d929db6c3e3a
+
+- id: S015-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job interrupted while it writes its result
+    when: the runtime looks
+    then: no partial file exists at the result path.
+  bound_sha256: 4cd064bcbc9e9f11ba1c860b246b6480278daf61028f204c4127bd6fde62fc62
+
+- id: S015-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: setup installs a supported FreeCAD, with consent, safely
+  bound_sha256: 63190c971675227363a866d7365b1084c0ddee71f35d25ef1b3bda58f0793890
+
+- id: S015-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: consent and a good archive
+    when: the step runs
+    then: the version is installed into its own folder and the lookup
+      then finds it as `managed`.
+  bound_sha256: 997e352050427720d34c4179d157f367545ca5a5798ea4516528127e93022641
+
+- id: S015-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sha256 mismatch
+    when: the step runs
+    then: nothing is unpacked and no usable FreeCAD comes from that
+      download.
+  bound_sha256: 81ff1ecd588075ed97da6ba3908444f6ad3cda04ce6b807a701d1936aaeb1805
+
+- id: S015-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an archive with an escaping member, or an expansion past
+      the cap
+    when: the step runs
+    then: it refuses and writes nothing outside the managed folder.
+  bound_sha256: 4d69a0f773b6a97319822b153b79eb34be491a6ceea341b81a1e27d57eedfe3c
+
+- id: S015-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an interrupted publication
+    when: the lookup runs afterwards
+    then: the earlier working install is found unchanged.
+  bound_sha256: 4cea53248dbf5652da5812692a3edc9376311b2ef92f925fd308313566eb0119
+
+- id: S015-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A FreeCAD provider runs with its addons and their Python
+      dependencies pinned
+  bound_sha256: 052e1fd8d777dd44561feb9cb97e3a79ae944ca4d724d34f882746a4684f65c5
+
+- id: S015-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: addons at their pinned commits and a matching lock
+    when: the environment is built
+    then: the provider's FreeCAD imports the addons and the locked
+      packages.
+  bound_sha256: adb018120d1a507eaead4c5f19eae5a75b2314e5c30df1c3e3a0a811b47244d0
+
+- id: S015-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an addon archive whose SHA-256 differs from the lock's
+    when: the environment is built
+    then: it fails with `provider-environment-failed`, and the provider's
+      hooks report UNKNOWN.
+  bound_sha256: 62be8f691d01b680feb9a5e173403c89bb50d4fea66be06a88618d8b6f4ecc05
+
+- id: S015-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: any build
+    when: it ends
+    then: neither the FreeCAD install nor the user's own FreeCAD
+      settings and addon folder has changed.
+  bound_sha256: 0469805652b82ef2e36f9130deaf4eccd98b8ae88e6269cfd9d37778f5dbd523
+
+- id: S015-US5
+  kind: journey
+  surface: cli
+  expected:
+    outcome: A user probes FreeCAD from the CLI
+  bound_sha256: d5cdd7a9e3d6f201ad790d7798281157bf04d162138f2382eef7f924f9896d94
+
+- id: S015-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a supported FreeCAD whose modules import
+    when: the probe runs
+    then: its verdict is `supported` and it exits 0.
+  bound_sha256: 55e26115c4994ed5c88539a71d5d351dde04ec00b59f468e63798e15f6beaabc
+
+- id: S015-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a module that fails to import
+    when: the probe runs
+    then: its verdict is `unsupported`, naming the module, and it
+      exits non-zero.
+  bound_sha256: 57c561152094d82aeefe4808409d41caaf95cdb4da9a337343279c413b3d1d8e
+
+- id: S015-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: any probe run
+    when: it ends
+    then: the design record, sealed output, releases and flow state
+      are byte for byte unchanged.
+  bound_sha256: a6eb668a06886d5b2fb9c4af69d870676b2ca52baec4c390f69e0f7e5affceee
+
+- id: S015-US6
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A maintainer qualifies a new FreeCAD release in CI
+  bound_sha256: c581a264651a04d3c3a1db149cd1c57156a9199b860f6a0613fa1afeff7d084a
+
+- id: S015-US6-AS1
+  kind: simple
+  surface: internal
+  expected:
+    given: the shipped list
+    when: CI runs
+    then: every `supported` entry has passed the suite on each platform
+      it lists.
+  bound_sha256: 382672003c56a903bc57aae4746413f8617c0da5dab7ba69d1833f6861dee91f
+
+- id: S015-US6-AS2
+  kind: simple
+  surface: internal
+  expected:
+    given: a candidate that fails a suite case
+    when: CI runs
+    then: the entry can't be marked `supported`.
+  bound_sha256: 2c2df1150b44b4fc50f9ec419d26ec157f1119f6f47d8dac16c629489b790df4
+
+- id: S015-EDGE-1-ba4b65
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Two FreeCADs are installed, an unsupported one on PATH
+      and a supported managed one. The managed one is selected (FR-005).
+  bound_sha256: ba4b65004be3246c7d7b83a0bc7f85a23d07f20c88cf1c25818a1c1a6301aa74
+
+- id: S015-EDGE-2-abfd7b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A FreeCAD runs but prints no version, or a version
+      that isn't three numbers. It is treated as unlisted.
+  bound_sha256: abfd7b0263676824da8d1c7373ae32cbd6c3389f0e096ea5faf04ce4cab372dc
+
+- id: S015-EDGE-3-0f545b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Reading a version hangs. The read is stopped at its
+      deadline, and that candidate counts as unreadable.
+  bound_sha256: 0f545bd10a5e9e335903c0690fab14f9ff61d93d9bb7bcdd6cc10c78c315336b
+
+- id: S015-EDGE-4-317be3
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An AppImage's mount point is gone once the process
+      ends. Paths a job reports inside the mount are read during
+      the run, not afterwards (prototype `test_preflight.py:592`).
+  bound_sha256: 317be3137694458328eb59144e2e9687dac42923da549fefd6b00650c4287b9e
+
+- id: S015-EDGE-5-1e924a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The managed folder holds a version that the list has
+      since marked `removed`. The lookup refuses it as it refuses
+      any removed version.
+  bound_sha256: 1e924a7cc5dc96e78d2c7852ac354e950a49b57d6f041379c2fc5a9b82ddb8fd
+
+- id: S015-EDGE-6-0fabd6
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The platform has no download in the list, such as an
+      architecture with no FreeCAD build. The download step isn't
+      offered, and the doctor fix names a manual install of a supported
+      version.
+  bound_sha256: 0fabd6abc774b6cece853463f7f3f793d549b42e79bfd80aede93360dccb052f
+
+- id: S015-EDGE-7-3512a0
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An addon's archive endpoint is unreachable when the
+      environment is built. The build fails for that provider only,
+      and other providers keep working.
+  bound_sha256: 3512a0b84c0b338b4896680ef8e22e0149e2cea2c5478784fe737c8b6bf85a54
+
+- id: S015-EDGE-8-fe533b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A FreeCAD job writes outside its output folder. Spec
+      010's host refuses the unlisted file (010 FR-014).
+  bound_sha256: fe533b2729ebf3a43c2e4ed5b97ef2623a6d856022cbfcd6462b0bfa241257f1
+
+- id: S015-FR-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: benchhand MUST ship `freecad-versions.toml` with
+      each release, validated against a contract under `contracts/env/`.
+      Each entry MUST hold the three-part version, the status `supported`,
+      `deprecated` or `removed`, the release page, and for each
+      platform the archive kind, the url and the sha256 of the archive.
+      A platform MUST appear at most once in an entry.
+  bound_sha256: cb6cf856dd4482fac79d63d3d13b4061d8910b567909f06260810930b73f61db
+
+- id: S015-FR-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The list MUST start with FreeCAD 1.1.4 only, as
+      `supported`.
+  bound_sha256: c28ebe283ff3658042a7846522910254b9b839f92759c3726484914ada896f3d
+
+- id: S015-FR-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Status MUST govern use: `supported` is offered
+      for the managed download and accepted on the host; `deprecated`
+      is accepted with a warning and not offered; `removed` stays
+      listed so it can be named, and is refused.'
+  bound_sha256: 806ce69b34dcccf6ff7d37de756b077a52b85f4b12f9cd505b32e905ceb793d8
+
+- id: S015-FR-004
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The list MUST cover exactly three platforms: `macos-arm64`,
+      `linux-x86_64` and `linux-aarch64`. An Intel Mac gets no managed
+      download and no CI run. Windows is out of scope (see Out of
+      scope).'
+  bound_sha256: 51247bbd110d625b31eb68928f5e0558574d08508cec6a1dc189f0af53dd666c
+
+- id: S015-FR-005
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Unless `FREECADCMD` is set (FR-006), the lookup
+      MUST search, in this order: the managed folder, PATH (`freecadcmd`,
+      `FreeCADCmd`), the macOS app bundle, and a user AppImage location.
+      It MUST select the first candidate whose version is supported
+      or deprecated. It MUST report which place found the selected
+      FreeCAD.'
+  bound_sha256: 0950e88cfad6073a2fa906473e190733adebec3ad863819025b6ba0fe388a179
+
+- id: S015-FR-006
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A set `FREECADCMD` MUST take precedence over every
+      other place. When it names a missing or non-executable file,
+      or an unsupported FreeCAD, the lookup MUST refuse it by name
+      and MUST NOT fall back to another place.
+  bound_sha256: 99621dc395530bb33c0c0363992e395e9be506f17f66bf68738fe0732b014de7
+
+- id: S015-FR-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The lookup MUST read each candidate's version by
+      running it headless with a version argument, under a deadline
+      (FR-040). It MUST NOT start a provider or use the network.
+  bound_sha256: c15587b02d3a8fb771116f1eda996d0cf6c0828a7538754a519c3abdd1d43618
+
+- id: S015-FR-008
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The lookup MUST return one of these outcomes:
+      - a supported or deprecated FreeCAD, with its executable,
+      place, version and status; - a refused FreeCAD, with its version
+      and status, and a fix naming the supported versions and the
+      managed download; - no FreeCAD, with a fix naming `benchhand
+      setup`. A FreeCAD that is present but unsupported MUST NOT
+      be reported as absent.'
+  bound_sha256: c279036a3549879aeec203be2d27e93eaf7bffeaacdd6a45d6ad84df07eddc40
+
+- id: S015-FR-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: With `--allow-unsupported`, an unlisted or unreadable
+      version MUST be usable, and every hook result and probe verdict
+      it gives MUST be UNKNOWN, never PASS. `--allow-unsupported`
+      MUST NOT make a `removed` version usable.
+  bound_sha256: 08a73411fee1b74ba0cc8d32eb1a6175d9f534972e7a93e59a3945c6c41fd9c9
+
+- id: S015-FR-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The lookup MUST implement spec 010's `FreeCADPython`
+      locator seam. Spec 010's host then runs a `freecad` provider
+      only under the executable the lookup returns. When the lookup
+      returns none, the host gives the lookup's reason and fix.
+  bound_sha256: cf9f15eb5ebbf15bf76efb06ff88a6d48ed4ebdd685b68750183787cbc4bbed5
+
+- id: S015-FR-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The lookup MUST be the single source for spec
+      009''s FreeCAD doctor check: the version, the place shown
+      with `~` for the home folder, and the supported versions.'
+  bound_sha256: b47f142670f1ecd919c3af5bdfff82c0681a98757a7cd8254fa065a8ed024e6a
+
+- id: S015-FR-012
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Removed (ADR-0026).
+  bound_sha256: a8571145a8827b160ebcb015a951192296b9865fbef78a54f008776027d252c8
+
+- id: S015-FR-013
+  kind: simple
+  surface: internal
+  expected:
+    requirement: This spec MUST provide the download step that spec
+      009's `setup` plans and runs. The step MUST take consent as
+      an argument and MUST fetch nothing without it.
+  bound_sha256: 145812ac5a223f3c6f4d84d586b5b5e293bd977fb1d9c210bb1b2c71632d8fac
+
+- id: S015-FR-014
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The step MUST offer only the `supported` versions
+      that have a download for this platform, and MUST install each
+      version into its own folder, `freecad/<version>`, under the
+      managed root. The managed root MUST be the platform''s user
+      data folder for benchhand: `~/.local/share/benchhand` on Linux,
+      or `$XDG_DATA_HOME/benchhand` when that is set, and the Application
+      Support folder on macOS (FR-044).'
+  bound_sha256: 3282161cb29e956141badd7093c59f96b91c2c0ae4501387408023ca1cf9138b
+
+- id: S015-FR-015
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The step MUST check the archive's sha256 against
+      the list before anything is unpacked. A mismatch MUST leave
+      no usable FreeCAD from that download.
+  bound_sha256: 7921d3c67ed6209e9a36f8ffd223e172ed7402573cd2c306c5ee4e31a260dfcd
+
+- id: S015-FR-016
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The step MUST check the download''s sha256 and
+      extract inside its staging folder, as spec 009 FR-068 says:
+      a tar with the stdlib `data` filter, a zip refusing an escaping
+      member name, and extraction stopping at the fixed expanded-bytes
+      and entry caps. It MUST publish the result with one atomic
+      rename. A failed or interrupted step MUST clean up its staging
+      and leave an existing working install as it was.'
+  bound_sha256: b4c209aa150fb9937a926bb6458725a24ab91e3a167ca25f69e18108d3d43fdc
+
+- id: S015-FR-017
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The step MUST hold spec 009's fixed download bounds
+      of 30 minutes and 2 GiB (`DOWNLOAD_TIMEOUT_S` and `DOWNLOAD_MAX_BYTES`
+      in `benchhand_core.env.limits`) and the fixed extraction caps
+      of 8 GiB expanded and 200,000 entries (spec 009 FR-068). The
+      keys `setup.download_timeout_s`, `setup.download_max_bytes`,
+      `setup.extract_max_bytes` and `setup.extract_max_entries`
+      are retired (security cut S24); earlier text read the two
+      download bounds from the limit registry. Passing a bound MUST
+      fail only this step, with a finding, and clean up.
+  bound_sha256: 9688cafbb6a7da9fc30fae25b841521edfeecf0784e089c6a403aba09e0afd46
+
+- id: S015-FR-018
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The step MUST NOT write into any FreeCAD that it
+      didn't install, and MUST NOT remove a managed version that
+      the user still has.
+  bound_sha256: 06ef6d71c75373b8a2602b545c740cf590e4f8efbf64c3480522d7cdf7271d82
+
+- id: S015-FR-019
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: No MCP tool MAY run the download. Only spec 009's
+      `setup` runs it.
+  bound_sha256: c562f2117b8a9a6172b0680a0b2c4a99c099df12e5c9f8440e6cb78d566ca542
+
+- id: S015-FR-020
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: For a `freecad` provider whose manifest lists addons,
+      this spec's part of the `freecad` environment build MUST fetch
+      each addon as the HTTPS archive of its pinned commit. The
+      archive comes from the host's archive endpoint, such as GitHub's
+      codeload tarball for the commit id. Before extracting anything,
+      the build MUST check the archive's SHA-256 against the one
+      the provider's lock records for that url and commit. A mismatch
+      or a missing entry MUST refuse the environment.
+  bound_sha256: 6a4aeb8529d57aa63d892ef2c57af6e353c06e878b969344e4646317ae50720f
+
+- id: S015-FR-021
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The addon fetch MUST use no git. It MUST extract
+      the archive with the standard library, inside its staging
+      folder, as spec 009 FR-068 says. It MUST be bounded in time
+      and bytes (FR-040). An addon whose host has no archive endpoint
+      for a commit can't be pinned, and is a stated limit.
+  bound_sha256: 41890907eb3483e94763dfe06b7cf571282a609baa474d836472de0278dc9073
+
+- id: S015-FR-022
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: This spec's part of the `freecad` environment build
+      MUST install the packages in a provider's `lock`. It MUST
+      install them only when the lock's bytes match its sha256,
+      and only as hash-pinned packages, under spec 010's builder
+      policy.
+  bound_sha256: 5ee8d213ddfaa218d06153fb15e114d461b46098c082fdabd8c5e322b20bb9f2
+
+- id: S015-FR-023
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The addons and the locked packages MUST be visible
+      only to the FreeCAD process of the provider that declared
+      them. They MUST be installed into a disposable folder for
+      the environment key (FR-024), outside every FreeCAD install,
+      and outside the user's own FreeCAD settings and addon folder.
+  bound_sha256: a36497b863966307c31b06d52df0e6d9bcbc46846896f27347576e1176adebcf
+
+- id: S015-FR-024
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The environment key of a `freecad` provider MUST
+      cover the FreeCAD version and platform, each addon's url and
+      commit, the lock's sha256 and each pinned file's sha256. Providers
+      with equal keys MAY share an environment. A changed key MUST
+      rebuild.
+  bound_sha256: c4e7baf575401a36a7fdd2268d5eb85edd909908f9e47f1e4fd8ee891e8d0c73
+
+- id: S015-FR-025
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A failed addon or lock install MUST give `provider-environment-failed`
+      for that provider, its hooks MUST report UNKNOWN, and the
+      other providers MUST keep working.
+  bound_sha256: 321cc2b404a14c28fd784de31a8429b56a384fc2c8abe373c9864625c5ebaab9
+
+- id: S015-FR-026
+  kind: simple
+  surface: internal
+  expected:
+    requirement: benchhand MUST ship a built-in `cad-app` provider
+      whose environment kind is `freecad`. It runs under the FreeCAD
+      Python that the lookup returns and speaks spec 010's provider
+      protocol.
+  bound_sha256: cbacc0d73b187b3ba3788a45ac1e876bf255012b84c1322a7e29e304c6458853
+
+- id: S015-FR-027
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The provider MUST offer a job runner to its hooks.
+      Each hook call MUST run its FreeCAD work as its own headless
+      FreeCAD job: a fresh child process of the provider, in a process
+      group of its own (FR-047), with a job spec and a result path,
+      under the hook''s deadline.'
+  bound_sha256: fa9dc65ce7084e4db85f86ed397d49d9ed8fcee0422109df3537cc4f588a98b6
+
+- id: S015-FR-028
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A job MUST write its result atomically, so that
+      no partial file ever appears at the result path.
+  bound_sha256: 7e96fd9ebe03462366ab6cd1f04aa0d97f2410bc831a7043b87dee5bee1be9d2
+
+- id: S015-FR-029
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The runner MUST accept only a complete result that
+      carries this run's id, and MUST read the result again after
+      the job exits, so that a job ending between two reads isn't
+      lost. A stale, partial or invalid result MUST fail the hook
+      with a finding.
+  bound_sha256: e26f22b588182c6a5a12abb65c8c42de18b6327928a85cd900d755402f779231
+
+- id: S015-FR-030
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The runner MUST return as soon as a valid result
+      exists, and MUST end the job's own process group, including
+      a child that lingers. It MUST NOT signal the provider's process
+      group, so the provider and its other calls keep running.
+  bound_sha256: 5b4495d4037f56002ee2378f7f59d438fca15451be972bc6e29f0e58b2501bf2
+
+- id: S015-FR-031
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A job past its deadline, or cancelled, MUST be
+      stopped with its process group, and the hook MUST answer with
+      spec 010's timeout or cancel outcome.
+  bound_sha256: e14291d93f89e219e0af74f4b20d89ffc4be8aaa311340eecb363da17baee10e
+
+- id: S015-FR-032
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The hook bodies of `cad-app` (`drawing`, `assembly`,
+      `fem`, `unfold`) and their params and results MUST NOT be
+      defined here. This spec gives them the runner and the environment.
+  bound_sha256: 545c85700eb9b40902b778aabd43a3ea7a6fae23608084ceb3a8ff29f4c1b255
+
+- id: S015-FR-033
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The provider MUST report FreeCAD's version and
+      each addon's url and commit once per process, as the runtime
+      report of its `initialize` result. The host keeps it per process,
+      as it keeps the code digest, so spec 011's provenance stamp
+      carries it.
+  bound_sha256: 2a62f2afc901ce67b7ad611f88e752632de312d8f1f002868801070319564de6
+
+- id: S015-FR-034
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host and the core MUST NOT import FreeCAD or
+      the provider's code. Only the provider process imports FreeCAD.
+  bound_sha256: bed2e81c3c043689b19fcdf80d9333c9d2a178edcfb8ca20b7aa2a894606fe15
+
+- id: S015-FR-035
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Text from FreeCAD, its jobs and the addon fetch
+      MUST reach a sink only through spec 010's disclosure filter.
+  bound_sha256: 598f80b2d14a60964203cdd896fb2b085ada21ba91619bd5e8b6cb92b9efb1cb
+
+- id: S015-FR-036
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The FreeCAD provider's manifest MUST declare the
+      `probe` subcommand with access `read`, mounted by spec 010
+      as `benchhand freecad probe`. It is described by spec 011
+      descriptors through spec 010's mount.
+  bound_sha256: fcc9988373470fc7993ed9693e81cc646fd72fdd3f6578b9d27dd3d77b36e0be
+
+- id: S015-FR-037
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'When the FreeCAD provider starts, the probe MUST
+      report these facts: - a verdict: `supported`, `deprecated`,
+      `unsupported` or `unknown`; - the executable, the place, the
+      version and its listed status; - whether each needed module
+      imported. `supported` and `deprecated` MUST need a clean exit
+      and every needed module imported, not only a listed version.
+      `unsupported` there means a module failed to import or FreeCAD
+      exited non-zero. Its report MUST have one source in `contracts/`.'
+  bound_sha256: 02b986f1fe8ccdf27d52d96ded78641eb27d689dda109a75c7efe9e8ba9c10d2
+
+- id: S015-FR-038
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The probe MUST leave the design record, sealed
+      output, releases and flow state byte for byte unchanged.
+  bound_sha256: 1bc8bbf64e663a68287098561e6ef201d3ccec4814b4c2b99bec3b7767ac0c9d
+
+- id: S015-FR-039
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'CI MUST run a compatibility suite against each
+      `supported` entry on each platform it lists. This spec owns
+      the suite''s harness and its base cases: - a headless start
+      and the version read; - the imports Part, TechDraw and Assembly;
+      - the TechDraw templates. The suite holds no FEM case (FR-045).
+      A version that fails MUST NOT be marked `supported`. A CI
+      check MUST refuse a `supported` entry that hasn''t passed,
+      with the evidence rule of FR-049.'
+  bound_sha256: 0ec47a84a7ff4686ba997528639b2726b4913e84602d2504d8e40dec2bdc4e79
+
+- id: S015-FR-040
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'This spec''s bounds MUST be entries in spec 009''s
+      limit registry, within plain precedence (ADR-0024, amendment).
+      The defaults are estimates, to be measured when the runtime
+      lands: | Entry | Default | Ceiling | |---|---|---| | `freecad.version_read_timeout_s`
+      | 15 s | 240 s | | `freecad.probe_timeout_s` | 120 s | 1,920
+      s | | `freecad.addon_fetch_timeout_s` | 600 s | 9,600 s |
+      | `freecad.addon_fetch_max_bytes` | 512 MiB | 8 GiB | The
+      `freecad` table joins the config contract as a minor version
+      (spec 009 FR-062). Hook deadlines stay spec 010''s.'
+  bound_sha256: 55a2f8919ea09675774a3a131e8e76e0cde2a5750d2505f2ba9a80caf71561d6
+
+- id: S015-FR-041
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Installing a FreeCAD provider's addons and locked
+      packages MUST be part of that provider's `freecad` environment
+      build, run when the environment is warmed or first needed,
+      as spec 010 builds any environment. It MUST NOT be a step
+      of spec 009's `setup` plan, and it needs no consent of its
+      own. A failure follows FR-025.
+  bound_sha256: bed1639c90f301a8eec5a3a8c41a331e450b85edfe2fbbadc0cd56d0be445f29
+
+- id: S015-FR-042
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: When no candidate is supported or deprecated, the
+      lookup MUST report the first candidate it found, in the FR-005
+      order, with its version and status, so that the doctor fix
+      names that version.
+  bound_sha256: 716ab95cf8b14ec9c09ae77f8c15db4a8674433cd0e1d9c33cef740a9fda05d8
+
+- id: S015-FR-043
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The FreeCAD provider MUST NOT be declared resident.
+      A crash of one hook's FreeCAD job MUST fail only that hook,
+      and MUST NOT count as a crash of the provider process under
+      spec 010's restart rule.
+  bound_sha256: 10198177e3ba8c6ca6857de7e786d52a775be0bf898fbd4af4fdd4eb7a65a217
+
+- id: S015-FR-044
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: One environment variable MUST be able to replace
+      the managed root, for a shared or read-only home.
+  bound_sha256: 5c3d2ba65ed2b55d7cca0daa539127ecbf855976af47e3514406d58d8e463ea4
+
+- id: S015-FR-045
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The spec of each hook that runs in FreeCAD MUST
+      add its golden case to the compatibility suite when that hook
+      lands: drawings, assembly solve and motion, and sheet-metal
+      unfold. After that, FR-039''s refusal MUST cover a failed
+      golden case as well. The FreeCAD suite holds no FEM case,
+      because FEA runs in `solver-calculix`.'
+  bound_sha256: e5cd617cf9b5f560d78b8501fc51d2e6831af6ccfa46c8f0bb52b7dc2790d88c
+
+- id: S015-FR-046
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The lock of a built-in FreeCAD provider MUST hold
+      the addons'' packages and the provider''s own, each pinned
+      by hash. Its wheels MUST match the Python ABI of the FreeCAD
+      it runs under: `cp311` for FreeCAD 1.1.4. When FreeCAD''s
+      bundled Python has another ABI, the environment build MUST
+      refuse with one finding that names both ABIs.'
+  bound_sha256: fdfcc24d44c562345cd48f539712712a48d1a2700a86d5561289a410f79eb4dc
+
+- id: S015-FR-047
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Each FreeCAD job MUST start in a process group
+      of its own, so that the runner can end one job without touching
+      the provider or a sibling call. The job MUST end its own group
+      when the provider goes away. It watches a pipe from the provider,
+      and the pipe's end-of-file means the provider is gone. On
+      shutdown the provider MUST end every running job's group before
+      it exits. Spec 010 FR-024 MUST still hold for these descendants,
+      and this spec depends on spec 010 for that (A-12).
+  bound_sha256: e002f4881239a623f65be957a530fbfb15e16d309c79c99ff8214cb7d2223bb9
+
+- id: S015-FR-048
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The job spec and the job result that pass between
+      the runner and the FreeCAD job MUST be published contracts
+      under `contracts/`, with generated bindings (ADR-0017). Each
+      carries the hook's params or result as the owning hook spec's
+      contract, by reference.
+  bound_sha256: e09e63c050b78c68f1be998da0146ed8e6007fc4619a7abaf91516673b8ed47a
+
+- id: S015-FR-049
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A qualification run MUST record its evidence per
+      platform, keyed by the FreeCAD archive's SHA-256, the host
+      runtime's code digest, the provider's lock SHA-256 and the
+      suite revision. The CI check of FR-039 MUST require evidence
+      for the candidate's key on every listed platform, so a pass
+      for an older runtime, lock or suite doesn't count. A change
+      to any of the four inputs MUST trigger qualification.
+  bound_sha256: c94cb5f6b10cd90925fd49f1f47befc381586389db84d7d160a01971c8b51952
+
+- id: S015-FR-050
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Spec 011''s provenance stamp MUST carry the runtime
+      report of FR-033 for each provider that sent one: the runtime''s
+      name and version, and each addon''s url and commit. This needs
+      a minor change to spec 011''s `tool/provenance` contract,
+      and this spec depends on spec 011 for it (A-12).'
+  bound_sha256: 67a6f1167e0a9eea4709795f1b48683a9601b1ca1402ecafc575608f25bff467
+
+- id: S015-FR-051
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The runner MUST start each job through a watchdog
+      outside FreeCAD: a small program in `providers/freecad` that
+      imports nothing from FreeCAD. The watchdog leads the job''s
+      process group and session, holds the read end of the provider''s
+      pipe from before FreeCAD starts, and then starts `freecadcmd`
+      in its own group. At the pipe''s end-of-file it MUST end the
+      whole group, whether FreeCAD has reached `job_main.py` or
+      not.'
+  bound_sha256: 1c81d84fe471f4b548c3dd2d5a8497f6956caaddd4d95173d8fdff13331480fe
+
+- id: S015-FR-052
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '`FreeCADPython.find()` MUST return the selection''s
+      status with the executable: `supported`, `deprecated` or `unlisted`.
+      The status MUST reach every public path of that FreeCAD, which
+      are the hook results and the probe. Under `unlisted`, each
+      hook result and probe verdict MUST be UNKNOWN, even when the
+      job succeeds. Spec 010''s host MUST apply this downgrade,
+      and the provider only reports. The host MUST fail closed:
+      a missing or unknown status counts as `unlisted`. This is
+      spec 010''s task `bhn-dfpt` (A-12).'
+  bound_sha256: 00c11e343cd896fb948f707c381ed8d0ee643c11a41ca6aad2e0cf84d748ca33
+
+- id: S015-FR-053
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The determinism rule of spec 011''s stamps MUST
+      cover the runtime report: two calls with the same arguments,
+      input bytes and provider code, and the same runtime report,
+      give equal stamps, and a different FreeCAD version or addon
+      commit gives a different stamp. This is part of spec 011''s
+      request `bhn-jo67` (A-12).'
+  bound_sha256: b2202183a40c8977a59534772debd8a2f5dada16300702f92cc9aee6f443ac57
+
+- id: S015-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Across the lookup fixtures of User Story 1, the
+      lookup gives the expected outcome in 100% of cases. No present-but-unsupported
+      FreeCAD is reported absent, and an unlisted version never
+      yields PASS.
+  bound_sha256: f71fa9dda5284f1e534d659040d3d3362226fb1bb88d7dc54133a893d376a373
+
+- id: S015-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: On a machine without FreeCAD, the lookup answers
+      within 2 s, starts zero provider processes and opens zero
+      network connections.
+  bound_sha256: 2560430cc3d049d3b9612c6ae560b98349b9152946e93b9b9b1001f450210a22
+
+- id: S015-SC-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Across the ported runner cases, zero stale or partial
+      results are accepted, and zero processes of a job's group
+      remain 5 s after its hook returns, over 20 runs. After each
+      reaped job, the provider answers its next request.
+  bound_sha256: 09d239b63d9e216a74af36b94b48113d3955ca6a2ce628b112789b781eea49d8
+
+- id: S015-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A digest mismatch, an escaping member, an oversize
+      transfer or an expansion past the cap each leave no usable
+      FreeCAD from that download. An interrupted publication leaves
+      the earlier install usable in 100% of runs.
+  bound_sha256: 7acd8eda393657191caaefeb3a882b0195b7357dd61377349b7d378d8806377c
+
+- id: S015-SC-005
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: An addon archive whose bytes differ from the lock's
+      SHA-256 is refused in 100% of builds. After every build, the
+      FreeCAD install and the user's FreeCAD folders are byte for
+      byte unchanged.
+  bound_sha256: 15c107554af53ec6c6441d7bd528d77518d4a4925c4c66ae9e03558408489716
+
+- id: S015-SC-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7`
+      and spec 010's `bhn-k9ib` pass against this spec's real lookup
+      and download step.
+  bound_sha256: 99dc0dd603b6889014e7f3016a0ec97c345b4070cf48f3a275b812ade9f29372
+
+- id: S015-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every `supported` entry in a release has, on each
+      listed platform, a passing compatibility-suite run for the
+      release's host runtime, the provider's lock and the suite
+      revision (FR-049).
+  bound_sha256: 72350d86edeb1948c88753f38fbfbee75b1b0fedfee50332dd72ce60ccb43004

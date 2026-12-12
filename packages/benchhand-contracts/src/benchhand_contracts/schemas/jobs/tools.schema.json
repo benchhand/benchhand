@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json",
+  "title": "benchhand job id input, provisional",
+  "description": "Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "job_id"
+  ],
+  "properties": {
+    "job_id": {
+      "$ref": "job.schema.json#/$defs/JobId"
+    }
+  },
+  "examples": [
+    {
+      "job_id": "job-01"
+    }
+  ],
+  "$defs": {
+    "JobStartInput": {
+      "description": "The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "arguments"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "job.schema.json#/$defs/JobKind"
+        },
+        "arguments": {
+          "description": "The job kind's arguments",
+          "type": "object"
+        },
+        "idempotency_key": {
+          "$ref": "job.schema.json#/$defs/IdempotencyKey"
+        }
+      },
+      "examples": [
+        {
+          "kind": "collision/sweep",
+          "arguments": {
+            "step_mm": 0.5
+          },
+          "idempotency_key": "sweep-2026-01"
+        },
+        {
+          "kind": "collision/sweep",
+          "arguments": {}
+        }
+      ]
+    },
+    "JobStatusInput": {
+      "description": "The arguments of jobs.status, whose payload is the job's handle",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "job.schema.json#/$defs/JobId"
+        }
+      },
+      "examples": [
+        {
+          "job_id": "job-01"
+        }
+      ]
+    },
+    "JobResultInput": {
+      "description": "The arguments of jobs.result, whose payload is JobResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "job.schema.json#/$defs/JobId"
+        }
+      },
+      "examples": [
+        {
+          "job_id": "job-01"
+        }
+      ]
+    },
+    "JobCancelInput": {
+      "description": "The arguments of jobs.cancel, whose payload is the job's handle",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "job.schema.json#/$defs/JobId"
+        }
+      },
+      "examples": [
+        {
+          "job_id": "job-01"
+        }
+      ]
+    },
+    "JobResult": {
+      "description": "The payload of jobs.result: the job's handle and its kept, finalised result",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job",
+        "result"
+      ],
+      "properties": {
+        "job": {
+          "$ref": "job.schema.json#/$defs/JobHandle"
+        },
+        "result": {
+          "description": "The kept, finalised result",
+          "type": "object"
+        }
+      }
+    }
+  }
+}

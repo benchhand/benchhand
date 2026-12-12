@@ -18,6 +18,7 @@ from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record.evidence.record_decided import EXISTING_FAMILIES, EXISTING_REASON
 from benchhand_core.record.evidence.view import JsonMap, RecordView, is_fact, items, mapping
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import too_large
@@ -439,7 +440,12 @@ def _part_checks(record: RecordView, pn: str, part: JsonMap, add: Add) -> None:
     """manufacturing_intent.py:2701 `_part_checks`."""
     intent, made = _intent(part), record.made(pn)
     components = _components(intent)
-    _intent_checks(pn, intent, made, add)
+    if part.get("make_buy") == "existing":
+        # the customer provides it: no intent demand (#333), and the record decides these rows (FR-005)
+        for family in EXISTING_FAMILIES:
+            add(family, {"PN": pn}, "process_planned", "parts", EXISTING_REASON)
+    else:
+        _intent_checks(pn, intent, made, add)
     if made:
         _made_checks(pn, part, components, add)
     _route_checks(pn, intent, components, add)

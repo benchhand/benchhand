@@ -39,6 +39,15 @@
           "subject": "user.toml"
         },
         {
+          "code": "settings.invalid_value",
+          "severity": "error",
+          "host_path": "~/.config/benchhand/benchhand.toml",
+          "line": 2,
+          "column": 1,
+          "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+          "subject": "benchhand.toml"
+        },
+        {
           "code": "record.unreadable",
           "severity": "error",
           "path": "design/parts/LMP-0001/part.yaml",
@@ -232,6 +241,48 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "settings.invalid_value",
+            "severity": "error",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
             "path": "design/parts/LMP-0001/part.yaml",
             "line": 4,
             "column": 7,
@@ -240,7 +291,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -255,7 +306,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "wrong-type",
           "pointer": "/code",
           "instance": {
@@ -269,7 +320,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "remove-property",
           "pointer": "/code",
           "instance": {
@@ -288,7 +339,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -309,7 +360,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/code",
           "instance": {

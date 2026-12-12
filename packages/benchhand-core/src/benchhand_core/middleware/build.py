@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
     from benchhand_core.config.load import ConfigRead
-    from benchhand_core.middleware.step import CallState, Envelope
+    from benchhand_core.middleware.step import CallState
 
 
 class RunInputs(Protocol):
@@ -44,8 +44,8 @@ class RunInputs(Protocol):
         """A copy of the merged configuration."""
         ...
 
-    def report_config(self, call: CallState) -> Envelope | None:
-        """Report each configuration file to ``call``'s provenance; the refusal to return, if one changed."""
+    def report_config(self, call: CallState) -> None:
+        """Report each configuration file to ``call``'s provenance."""
         ...
 
 

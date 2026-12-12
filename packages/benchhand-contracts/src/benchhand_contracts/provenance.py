@@ -5,9 +5,9 @@
 """``ProvenanceStamp``: the model of ``schemas/tool/provenance.schema.json`` that also checks the schema's own
 rules when it is built.
 
-datamodel-code-generator turns the schema's ``oneOf`` of ``tool`` and ``tool_sha256`` into an ordinary union
+datamodel-code-generator turns the schema's ``oneOf`` of ``tool`` and ``unknown_tool`` into an ordinary union
 whose branches each admit the other's field, and drops its ``dependentRequired``. So the generated branches
-accept a stamp with both a tool and a tool digest, a known tool without its contracts, or an unknown one with
+accept a stamp with both a tool and ``unknown_tool``, a known tool without its contracts, or an unknown one with
 contracts. This model runs the published schema on every stamp it builds, so no stamp that breaks the contract
 leaves the process (ADR-0017: every boundary validates at runtime)."""
 

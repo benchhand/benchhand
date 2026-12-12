@@ -37,14 +37,9 @@ from benchhand_contracts.models.tool.registry_schema import (
 from referencing.exceptions import CannotDetermineSpecification, Unresolvable
 from referencing.jsonschema import UnknownDialect
 
-from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
+from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, PlaceholderBody, ToolBody
 from benchhand_core.middleware.descriptors import DeclaredTool, ToolDescriptor, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
-from benchhand_core.middleware.self_contained import (
-    declares_bundle_dialect,
-    malformed_metadata,
-    non_local_refs,
-)
 from benchhand_core.middleware.step import JsonObject, Surface
 from benchhand_core.record.finding import Finding, error, pointer
 
@@ -78,11 +73,8 @@ CONTRACT_UNAVAILABLE = "tool.contract_unavailable"
 SCHEMA_MISSING = "tool.schema_missing"
 SCHEMA_OUTSIDE_PACKAGE = "tool.schema_outside_package"
 SCHEMA_UNREADABLE = "tool.schema_unreadable"
-SCHEMA_REF_NOT_LOCAL = "tool.schema_ref_not_local"
-SCHEMA_DIALECT_UNSUPPORTED = "tool.schema_dialect_unsupported"
 SCHEMA_ID_MISMATCH = "tool.schema_id_mismatch"
 SCHEMA_ID_FRAGMENT = "tool.schema_id_fragment"
-SCHEMA_METADATA_MALFORMED = "tool.schema_metadata_malformed"
 SCHEMA_VERSION_MISMATCH = "tool.schema_version_mismatch"
 SCHEMA_CONTRACT_MISMATCH = "tool.schema_contract_mismatch"
 
@@ -135,7 +127,8 @@ class ToolRegistry:
         """The registry in ``folder`` with ``bodies`` bound by tool name, checked against the flags flags.yaml
         defines and viewed through the flags the edge turned on. Raises ``RegistryRefused`` on a failed
         descriptor check, a body with no descriptor, an entry with no body, or a registry or bundled schema that
-        fails the startup integrity checks (FR-001, FR-070, SC-001)."""
+        fails the startup integrity checks (FR-001, FR-070, SC-001). A body that is a ``PlaceholderBody`` passes
+        the body check but its tool is never listed or dispatched."""
         registry = _registry(folder)
         loaded, findings = _bundled(folder, registry.tools)
         findings.extend(check_descriptors((_declared(tool) for tool in loaded), defined_flags))
@@ -147,7 +140,9 @@ class ToolRegistry:
         tools = {
             name: BoundTool(tool.entry.descriptor, bodies[name])
             for tool in loaded
-            if (name := tool.entry.descriptor.name) in bodies and _flag_on(tool.entry, enabled_flags)
+            if (name := tool.entry.descriptor.name) in bodies
+            and not isinstance(bodies[name], PlaceholderBody)
+            and _flag_on(tool.entry, enabled_flags)
         }
         return cls(tools, {tool.entry.descriptor.name: tool.schemas for tool in loaded})
 
@@ -261,21 +256,13 @@ def _bundle(
     folder: Traversable, field: _Field, file: str, header: JsonObject
 ) -> tuple[JsonObject | None, list[Finding]]:
     """The bundled schema ``file`` that ``field`` names, or ``None`` with the findings that refuse it: it lies
-    outside the installed package, is missing or isn't a JSON object, declares a dialect other than the
-    validator's, has a subschema whose ``$schema``, ``$id`` or ``$anchor`` isn't a string, can reach a reference
-    that leaves it, or its ``$id`` or header differs from what the entry names, or either holds a URI fragment."""
+    outside the installed package, is missing or isn't a JSON object, or its ``$id`` or header differs from what
+    the entry names, or either holds a URI fragment. That a bundle reaches no reference outside itself is checked
+    when the contracts are built, by ``test_schema_self_contained.py``."""
     schema, refusal = _read_bundle(folder, field, file)
     if schema is None:
         return None, [refusal] if refusal is not None else []
     findings = [field.refusal(code, message) for code, message in _header_mismatches(schema, file, header)]
-    if not declares_bundle_dialect(schema):
-        message = "its $schema names a dialect the validator doesn't support"
-        findings.append(field.refusal(SCHEMA_DIALECT_UNSUPPORTED, message))
-    if malformed_metadata(schema):
-        message = "a subschema's $schema, $id or $anchor is not a string"
-        findings.append(field.refusal(SCHEMA_METADATA_MALFORMED, message))
-    elif non_local_refs(schema):
-        findings.append(field.refusal(SCHEMA_REF_NOT_LOCAL, "it can reach a reference that isn't local"))
     return (None if findings else schema), findings
 
 

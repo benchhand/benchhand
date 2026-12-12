@@ -10,4 +10,5 @@ export declare const validatenot_carried_entry: ValidateFunction;
 export declare const validatenot_carried_reason: ValidateFunction;
 export declare const validatemanaged_file: ValidateFunction;
 export declare const validaterecovered_seal: ValidateFunction;
+export declare const validaterecovery_step: ValidateFunction;
 export declare const validatesealed_check_path: ValidateFunction;

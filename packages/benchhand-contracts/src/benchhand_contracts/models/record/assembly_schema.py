@@ -57,6 +57,9 @@ class Type2(StrEnum):
     clamp = "clamp"
     pin = "pin"
     adhesive = "adhesive"
+    weld = "weld"
+    braze = "braze"
+    solder = "solder"
 
 
 class Coupling1(ContractModel):

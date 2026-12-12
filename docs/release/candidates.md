@@ -13,7 +13,9 @@ Until Phase 7, a candidate builds, tests and attests the five workspace packages
 
 N starts at 1 and has no leading zero. The tag is the only source of the package version. The committed `packages/*/pyproject.toml` files keep `version = "0.0.0"`. The release workflow stamps the tag's version into its own checkout (`python -m release_gate stamp`), so no commit carries a release version. The stamp also pins each dependency on another workspace package to that version, so the `benchhand` wheel of `0.3.0rc1` installs only with the `benchhand-core` wheel of `0.3.0rc1`.
 
-`tools/release/release-gate.toml` names the version that the candidates lead to (`[release] version`). The gate fails a tag of any other version.
+release-please makes the candidate tags ([ADR-0027](../adr/0027-release-please.md)). `release-please-config.json` has one root package in candidate mode: release type `simple`, `versioning: prerelease`, `prerelease-type: rc`, component `rc` and `tag-separator: "/"`, so each tag it cuts is `rc/vX.Y.Z-rc.N`. `.release-please-manifest.json` holds the last candidate, for example `0.3.0-rc.1`. Each merge of a release PR adds 1 to N, for a `feat`, a `fix` or a breaking change alike (`bump-minor-pre-major`). The config has no `extra-files`, so the release PR changes only `CHANGELOG.md` and the manifest, and the pyproject files stay at `0.0.0`. To pick a version, put a `Release-As: X.Y.Z-rc.N` footer in the message of the commit that lands on `main`. With squash merges that is the pull request's squash message, so the footer must survive into it.
+
+`tools/release/release-gate.toml` names the version that the candidates lead to (`[release] version`). The gate fails a tag of any other version. The manifest's base version must equal it. `tests/test_release_please_config.py` checks that, and the tag shape, too.
 
 ### Package versions and contract versions
 
@@ -31,8 +33,10 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 | Candidate | Gate | Phase summary | Acceptance |
 |---|---|---|---|
 | rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off |
+| rc.2 | Phase 2a: the record core of specs 003, 005, 006 and 007, with the security cut so far | `docs/phases/phase-2a.md` | `rc2`: the installed wheels validate a `design/` copy of the reference lamp-arm record with no finding, assess its evidence, commit and roll back a record transaction, and take the project lock and create the state database |
+| rc.3 | Phase 2b: the tool chain of spec 011, the result envelope of spec 008 and the Phase 2 jobs of spec 004 | `docs/phases/phase-2b.md` | `rc3`: the installed wheels run a tool call through the middleware chain to a valid envelope and one audit line, report a job `interrupted` with its re-run call after a SIGKILL of its service, and serve a short job's kept result |
 
-`release-gate.toml` lists rc.1 to rc.8, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-0lyy`, rc.5 `bhn-nc2h`, rc.6 `bhn-vbr7`, rc.7 `bhn-fq6s`, rc.8 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.2 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
+`release-gate.toml` lists rc.1 to rc.9, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-bn3w.2`, rc.5 `bhn-0lyy`, rc.6 `bhn-nc2h`, rc.7 `bhn-vbr7`, rc.8 `bhn-fq6s`, rc.9 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.4 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
 
 ## Prerequisites
 
@@ -40,11 +44,13 @@ The repository needs these settings before the first candidate tag. They are rep
 
 - **A tag ruleset nobody can bypass, on the release tags.** Publication requires it. The repository's ruleset is `release-tags` (id 28763779): target tags, enforcement Active, include `refs/tags/rc/v*` and `refs/tags/v*`, no exclusions, no bypass actors, and the rules Restrict updates and Restrict deletions. A release workflow checks where the tag points and then publishes, in two API calls. Only a ruleset that nobody can get around keeps the tag on the validated commit between them. So `release-candidate.yml` runs the gate's ruleset check against the live API right before it publishes a candidate, and it publishes nothing unless the check exits 0. The check accepts only that known-safe shape, and an exclusion fails it, as does a bypass actor in a bypass list the API returns (see [the tag ruleset](readiness-gate.md#the-tag-ruleset)). CI does not verify bypass actors; the repository admin keeps the `release-tags` ruleset's bypass list empty (owner decision 2026-12-04). The API returns that list only to a token that can administer the ruleset, and the workflow's `GITHUB_TOKEN` can't, so the check reports it as not checked rather than empty. The ruleset step needs only the Metadata read permission, which every `GITHUB_TOKEN` has, and no secret. `just release-gate` runs the same check: exit 1 when no tag ruleset has the shape, exit 2 when it can't read the rulesets.
 - **Pages deployments from `v*` tags.** The `github-pages` environment must allow them ([release-docs.yml](../../.github/workflows/release-docs.yml)): a published `v*` release's `release` event deploys from its tag. That workflow deploys from a stable tag only.
+- **The release app's credentials.** [release-please.yml](../../.github/workflows/release-please.yml) mints a GitHub App token from the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY`. Both are set at the organization level, with a third variable, `RELEASE_APP_BOT_LOGIN`, which holds the app's bot login, `<app-slug>[bot]` (the slug is on the app's settings page). `release-candidate.yml` adopts a draft only when that login made it, and fails the `release` job when the variable is unset. The app needs Contents and Pull requests read and write. With `GITHUB_TOKEN`, CI would not run on the release PR, and the tag would not start `release-candidate.yml`. The `release-tags` ruleset restricts only updates and deletions, so the app can create the tag.
+- **Conventional Commit titles that govern the history.** release-please reads only Conventional Commits on `main`. `pr-title.yml` fails a title that isn't one, but a failed check blocks a merge only when it is required, and the title becomes the squash subject only when the repository says so. The owner therefore sets three things: require the status check `pr-title / conventional-commit`, allow squash merges only, and set the squash commit title to the pull request title (`PR_TITLE`). Put a hold on a label.
 - **Immutable releases**, if you want them. Every asset goes onto the unpublished release, and nothing adds or replaces an asset after it is published, so the workflows already work with them on.
 
 ## What a candidate needs
 
-Before anyone pushes `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must exit 0 on the commit to tag. In order:
+Before release-please tags `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must exit 0 on the release PR's head. In order:
 
 1. Every bead labelled `release:X.Y.Z` and `rc.N` is closed, except the candidate's cut bead, "Cut X.Y.Z-rc.N".
 2. The phase summary of the candidate is merged: `docs/phases/phase-N.md`, as the design plan's Steps describe.
@@ -54,37 +60,44 @@ Before anyone pushes `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must e
 
 ## Cut a candidate
 
-The lead or the owner pushes the tag. No agent tags or publishes.
+Nobody pushes a candidate tag by hand. On each push to `main`, release-please (`.github/workflows/release-please.yml`) keeps one release PR open on the branch `release-please--branches--main--components--rc`. It is titled `chore: release X.Y.Z-rc.N`, and it adds that candidate's changelog to `CHANGELOG.md` and its version to the manifest. Merging the PR cuts the candidate. Merge it at the candidate's review gate, so don't merge it early. The owner granted agents tagging and releasing on 2026-12-06, so the lead may merge it.
 
-```sh
-just release-gate rc/v0.3.0-rc.1
-git tag rc/v0.3.0-rc.1 origin/main
-git push origin rc/v0.3.0-rc.1
-```
+1. At the gate, the lead checks out the release PR's head and runs the gate on it. That commit's parent must be the tip of `main`:
+
+   ```sh
+   just release-gate rc/v0.3.0-rc.2
+   ```
+
+2. The release PR is squash-merged.
+3. release-please tags the merge commit `rc/v0.3.0-rc.2` and creates an unpublished prerelease on that commit, with the changelog as its body.
+
+A candidate is cut only by merging the release PR. A tag pushed by hand has no release-please release, so the workflow below fails its `release` job with `no release-please draft for <tag>; cut candidates by merging the release PR`, and it creates no release. The owner granted agents tagging and releasing on 2026-12-06, so the lead may merge the release PR. The owner's sign-off still gates the next candidate.
 
 The tag starts `.github/workflows/release-candidate.yml`:
 
-1. `validate` first checks out the event's commit and, for a pushed tag, requires that commit to be on `main`. It uses git only, so no checked-out code runs before the commit is known to be on `main`. It then parses the tag and derives the Python version. It fails on a stable tag, so no later job runs for one. For a pushed tag it then asks the API that the tag points at the push event's commit, `github.sha`. A dispatch run has no ancestry check, takes no token and publishes nothing. `github.sha` is the commit the tag pointed at when it was pushed, and it stays fixed for the run. Every checkout in the run, the called `ci.yml` and `release-gate.yml` included, takes that default commit. None takes a commit handed on as an input or a job output, which CodeQL counts as untrusted. `release-candidate.yml`'s jobs and `release-gate.yml` each check that `HEAD` is `GITHUB_SHA` after their checkout. The reusable `ci.yml` has no such assertion: it relies on the pinned checkout action fetching the event's commit. `validate` still outputs that commit as `sha` for the release job's API calls.
+1. `validate` first checks out the event's commit and, for a pushed tag, requires that commit to be on `main`, which it checks against the exact ref `refs/remotes/origin/main`, so a tag named `origin/main` can't stand in for it. release-please tags the merge commit on `main`, so no other branch is accepted. It uses git only, so no checked-out code runs before the commit is known to be on `main`. It then parses the tag and derives the Python version. It fails on a stable tag, so no later job runs for one. For a pushed tag it then asks the API that the tag points at the push event's commit, `github.sha`. A dispatch run has no ancestry check, takes no token and publishes nothing. `github.sha` is the commit the tag pointed at when it was pushed, and it stays fixed for the run. Every checkout in the run, the called `ci.yml` and `release-gate.yml` included, takes that default commit. None takes a commit handed on as an input or a job output, which CodeQL counts as untrusted. `release-candidate.yml`'s jobs and `release-gate.yml` each check that `HEAD` is `GITHUB_SHA` after their checkout. The reusable `ci.yml` has no such assertion: it relies on the pinned checkout action fetching the event's commit. `validate` still outputs that commit as `sha` for the release job's API calls.
 2. `ci` runs all of `ci.yml` on that commit: every test shard, the wheel tests, the contract checks and the hooks.
 3. `release-gate` runs the gate's command items (`release-gate.yml`), with `contents: read` and no secrets. An exit of 1 or 2 fails the job.
 4. `build` needs `ci` and `release-gate`. It stamps the version, builds every wheel and sdist with `uv build --all-packages`, and runs `check-dist`. The check fails unless the directory holds one wheel and one sdist of each workspace package, each at the tag's version, each pinning the other workspace packages to that version. It also packs the published schemas into `benchhand-schemas-vX.Y.Z.tar.gz` (here `vX.Y.ZrcN` for a candidate), laid out as the site serves them, with a `SCHEMAS-SHA256SUMS` file. `ci` has checked that they are the generated ones.
 5. `smoke` installs the built wheels with the command from [Install a candidate](#install-a-candidate) and checks that `benchhand version` prints the tag's version. It then runs the gate's command items again with `BENCHHAND_RC_DIST` set, so each candidate's acceptance tests install the wheels about to be published instead of building their own.
-6. `release` runs for a candidate tag only. It attests the build provenance of every wheel, sdist and the schema archive (`actions/attest`) and writes `SHA256SUMS` for the wheels and sdists. It asks the API where the tag points (`python -m release_gate check-tag-target`) and stops unless that is still the validated commit. Then it creates an unpublished prerelease through the API (`POST /repos/{owner}/{repo}/releases`), with `target_commitish` set to that commit. It keeps the id the API returns. Every later step works on that id and never looks the release up by its tag, so another release of the same tag can't take its place. It uploads every asset to that id and runs the ruleset check (`python -m release_gate check-rulesets`). Then it asks the API again where the tag points. It reads the release by its id, which must still be the unpublished release of this tag, on the validated commit, with exactly the built assets. No name may be extra or missing. Each asset's `digest`, the sha256 GitHub computed at upload, must equal the sha256 of the file this job uploaded. An asset without a digest fails. Only then does it publish that id (`PATCH /repos/{owner}/{repo}/releases/{id}`, `draft=false`, `prerelease=true`), so a prerelease flag flipped in between can't publish a full release. It then reads the release by its id once more: it must be published, a prerelease, of this tag, with the same asset digests. On any difference the job fails and deletes nothing.
+6. `release` runs for a candidate tag only. It attests the build provenance of every wheel, sdist and the schema archive (`actions/attest`) and writes `SHA256SUMS` for the wheels and sdists. It asks the API where the tag points (`python -m release_gate check-tag-target`) and stops unless that is still the validated commit. Then it looks up the releases of the tag, the only lookup by tag. release-please creates the tag first and the release after it, so when the tag has no release yet the job looks again, four times over about 30 seconds. If a list request fails, the job stops. If no release appears, it fails with `no release-please draft for <tag>; cut candidates by merging the release PR`, and it never creates a release. It adopts exactly one release of the tag, and only an unpublished one whose `target_commitish` is the validated commit and whose author is the release app's bot login (`RELEASE_APP_BOT_LOGIN`). Then it puts the install notes, between `<!-- benchhand:install-notes -->` and `<!-- /benchhand:install-notes -->`, in that release's changelog body (`PATCH`), replacing a block a failed earlier run left, so a rerun never doubles them. Two releases of the tag, or one that is published, on another commit or by another author, fail the job. It keeps the release's id. Every later step works on that id and never looks the release up by its tag again, so another release of the same tag can't take its place. It uploads every asset to that id and runs the ruleset check (`python -m release_gate check-rulesets`). Then it asks the API again where the tag points. It reads the release by its id, which must still be the unpublished release of this tag, on the validated commit, with exactly the built assets. No name may be extra or missing. Each asset's `digest`, the sha256 GitHub computed at upload, must equal the sha256 of the file this job uploaded. An asset without a digest fails. Only then does it publish that id (`PATCH /repos/{owner}/{repo}/releases/{id}`, `draft=false`, `prerelease=true`), so a prerelease flag flipped in between can't publish a full release. It then reads the release by its id once more: it must be published, a prerelease, of this tag, with the same asset digests. On any difference the job fails and deletes nothing.
 
 ### The order of the assets
 
 Every asset goes on once, before publication, and nothing replaces one afterwards:
 
 1. `build` writes `SCHEMAS-SHA256SUMS` beside the schema archive. `release` writes `SHA256SUMS` for the wheels and sdists. The two manifests have different names, so neither overwrites the other.
-2. `release` creates the unpublished release and uploads each of them to its id.
+2. `release` adopts release-please's unpublished release and uploads each of them to its id.
 3. The candidate is then published by a `PATCH` of that id with `draft=false` and `prerelease=true`, after its asset digests match the uploaded files.
 4. `release-docs.yml` runs on a published `v*` release only, so not on a candidate. It checks that the release carries the schema archive and that it matches `SCHEMAS-SHA256SUMS`. It has `contents: read` and uploads nothing.
 
 With immutable releases on, a published release takes no new asset, so this order is the only one that works. A second upload with `--clobber` would fail there, and without them it would replace a checksum file that users verify against.
 
-A candidate gets no release notes beyond the install pointer. Its phase summary is the record of what it holds.
+A candidate's release notes are release-please's changelog since the previous candidate, followed by the install pointer. The changelog lists the `feat`, `fix`, `perf` and `refactor` commits. It hides `docs`, `chore`, `test`, `ci`, `build` and `style`, and it skips any other type. The phase summary remains the record of what the candidate holds.
 
 ## Install a candidate
+
+Before you install a candidate over an earlier build, read the [upgrade notes](upgrade-notes.md).
 
 Pip and uv skip prereleases unless asked, and these wheels are on no index, so a candidate is always opt-in. Download the wheels, verify one, and install every workspace wheel by path:
 
@@ -127,7 +140,9 @@ date = 2026-12-10
 evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
 ```
 
-The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. Work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).
+The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. For rc.1 to rc.9, work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).
+
+From rc.10 on, the eval and fuzz rounds of spec 017 turn each candidate's findings into the next one's fixes (FR-044). Reviewed fixes merge to `main` while candidate N's sign-off is pending. The sign-off still gates the next tag and the stable promotion: rc.N+1 isn't cut, and no stable tag is made, until the owner has signed off rc.N. The gate already reads the sign-off before each cut, so nothing in it changes.
 
 ## Check without publishing
 
@@ -135,7 +150,7 @@ Run `release-candidate.yml` from the Actions tab (`workflow_dispatch`). Pick the
 
 ## Stable releases
 
-No workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candidate.yml`, whose `validate` job fails with an error that names `bhn-bn3w.1`. No release is created, published or unpublished, and no later job runs. Stable publication is tracked in the bead `bhn-bn3w.1`. It is needed only after rc.8, and it ships before 0.3.0 final.
+No workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candidate.yml`, whose `validate` job fails with an error that names `bhn-bn3w.1`. No release is created, published or unpublished, and no later job runs. Stable publication is tracked in the bead `bhn-bn3w.1`. It is needed only after rc.9, and it ships before 0.3.0 final. release-please cuts candidates only. Its stable mode and the promotion steps come with that bead ([ADR-0027](../adr/0027-release-please.md)).
 
 What already exists for it:
 

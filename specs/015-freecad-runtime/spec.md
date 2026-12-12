@@ -30,7 +30,7 @@ SPDX-License-Identifier: MPL-2.0
 
 - three contracts at 0.1.0: `env/freecad-versions` (versions with status, platforms, archive kind, url and sha256), `env/freecad-probe` (a verdict, the executable, where it was found, the version, its listed status, the modules imported and findings) and `env/freecad-install`;
 - a `freecad-versions.toml` with 1.1.4 from FreeCAD's release checksums;
-- the lookup, the managed download with staging, extraction budgets and ownership checks, and the compatibility probe, all in `benchhand-core`, with tests.
+- the lookup, the managed download with staging and extraction caps, and the compatibility probe, all in `benchhand-core`, with tests.
 
 It predates specs 009 and 010. It installs on macOS under the user cache folder, which design plan D5 doesn't name, and puts the runtime in the core rather than behind spec 010's locator seam. It is the behavioural starting point. It is rebased and kept where it matches this spec (Constitution VIII).
 
@@ -103,23 +103,22 @@ A FreeCAD provider hook, such as a drawing or an assembly solve, does its work i
 
 ### User Story 3 - setup installs a supported FreeCAD, with consent, safely (Priority: P2)
 
-A user without FreeCAD runs `benchhand setup` and agrees to the download. Spec 009 plans the step and asks for consent. This spec's download step fetches the supported version for the platform and checks its sha256. It extracts the archive in private staging and publishes it atomically into the managed folder.
+A user without FreeCAD runs `benchhand setup` and agrees to the download. Spec 009 plans the step and asks for consent. This spec's download step fetches the supported version for the platform and checks its sha256. It extracts the archive in its staging folder and publishes it atomically into the managed folder.
 
 **Why this priority**: The managed install removes the prototype's manual step (ADR-0005, D5). Spec 009's swap bead `bhn-unr7` waits on it.
 
 **Independent Test**: Run the step against a controlled local transport for each of these:
 
 - a good archive, and one whose digest doesn't match;
-- an archive with a path escape, and one with a link out of staging;
-- a destination swapped for a link before publication;
-- an oversize transfer;
+- an archive with an escaping member name;
+- an oversize transfer, and an expansion past the cap;
 - an interrupted publication over an existing working install.
 
 **Acceptance Scenarios**:
 
 1. **Given** consent and a good archive, **When** the step runs, **Then** the version is installed into its own folder and the lookup then finds it as `managed`.
 2. **Given** a sha256 mismatch, **When** the step runs, **Then** nothing is unpacked and no usable FreeCAD comes from that download.
-3. **Given** an archive that escapes staging, or a destination that became a link, **When** the step runs, **Then** it refuses and writes nothing outside the managed folder.
+3. **Given** an archive with an escaping member, or an expansion past the cap, **When** the step runs, **Then** it refuses and writes nothing outside the managed folder.
 4. **Given** an interrupted publication, **When** the lookup runs afterwards, **Then** the earlier working install is found unchanged.
 
 ---
@@ -176,7 +175,6 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - Two FreeCADs are installed, an unsupported one on PATH and a supported managed one. The managed one is selected (FR-005).
 - A FreeCAD runs but prints no version, or a version that isn't three numbers. It is treated as unlisted.
 - Reading a version hangs. The read is stopped at its deadline, and that candidate counts as unreadable.
-- A managed install folder fails the ownership check, or a directory above it is writable by others without the sticky bit. The lookup skips it and names the folder in a finding.
 - An AppImage's mount point is gone once the process ends. Paths a job reports inside the mount are read during the run, not afterwards (prototype `test_preflight.py:592`).
 - The managed folder holds a version that the list has since marked `removed`. The lookup refuses it as it refuses any removed version.
 - The platform has no download in the list, such as an architecture with no FreeCAD build. The download step isn't offered, and the doctor fix names a manual install of a supported version.
@@ -208,22 +206,22 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-009**: With `--allow-unsupported`, an unlisted or unreadable version MUST be usable, and every hook result and probe verdict it gives MUST be UNKNOWN, never PASS. `--allow-unsupported` MUST NOT make a `removed` version usable. (Source: ADR-0005; design plan D5; spec 009 FR-029; Constitution V.)
 - **FR-010**: The lookup MUST implement spec 010's `FreeCADPython` locator seam. Spec 010's host then runs a `freecad` provider only under the executable the lookup returns. When the lookup returns none, the host gives the lookup's reason and fix. (Source: spec 010 FR-032; beads `bhn-1jr5`, `bhn-k9ib`.)
 - **FR-011**: The lookup MUST be the single source for spec 009's FreeCAD doctor check: the version, the place shown with `~` for the home folder, and the supported versions. (Source: spec 009 FR-028; bead `bhn-mfw8`.)
-- **FR-012**: The lookup MUST skip a managed install whose folders, from the managed root down to the executable, aren't owned by the user or are writable by group or others. It MUST also skip it when a directory above the managed root is writable by others without the sticky bit. It MUST name the folder in a finding with a fix. It MUST launch the resolved path of the managed executable, and the resolved path MUST stay inside its install. (Source: prior branch `docs/freecad-install.md`; CWE-59; Constitution X.)
+- **FR-012**: Removed (ADR-0026).
 
 **The managed download**
 
 - **FR-013**: This spec MUST provide the download step that spec 009's `setup` plans and runs. The step MUST take consent as an argument and MUST fetch nothing without it. (Source: spec 009 FR-033; ledger 009-M11; bead `bhn-unr7`.)
 - **FR-014**: The step MUST offer only the `supported` versions that have a download for this platform, and MUST install each version into its own folder, `freecad/<version>`, under the managed root. The managed root MUST be the platform's user data folder for benchhand: `~/.local/share/benchhand` on Linux, or `$XDG_DATA_HOME/benchhand` when that is set, and the Application Support folder on macOS (FR-044). (Source: ADR-0005; design plan D5; spec 009 FR-034; owner, clarify 2026-12-03, Q5.)
 - **FR-015**: The step MUST check the archive's sha256 against the list before anything is unpacked. A mismatch MUST leave no usable FreeCAD from that download. (Source: ADR-0005; spec 009 FR-034.)
-- **FR-016**: The step MUST stage privately, extract only inside its staging folder, and refuse a path that escapes it and a link that leaves it. It MUST publish only verified contents in one atomic step, into a destination that it resolves again at publication, and refuse a destination that has become a link. A failed or interrupted step MUST clean up its staging and leave an existing working install as it was. (Source: spec 009 FR-068; CWE-22, CWE-59.)
-- **FR-017**: The step MUST hold spec 009's registry bounds `setup.download_timeout_s`, `setup.download_max_bytes`, `setup.extract_max_bytes` and `setup.extract_max_entries`, read from the limit registry. Passing one MUST fail only this step, with a finding, and clean up. (Source: spec 009 FR-068; ADR-0024; CWE-400.)
+- **FR-016**: The step MUST check the download's sha256 and extract inside its staging folder, as spec 009 FR-068 says: a tar with the stdlib `data` filter, a zip refusing an escaping member name, and extraction stopping at the fixed expanded-bytes and entry caps. It MUST publish the result with one atomic rename. A failed or interrupted step MUST clean up its staging and leave an existing working install as it was. (Source: spec 009 FR-068; ADR-0026.)
+- **FR-017**: The step MUST hold spec 009's fixed download bounds of 30 minutes and 2 GiB (`DOWNLOAD_TIMEOUT_S` and `DOWNLOAD_MAX_BYTES` in `benchhand_core.env.limits`) and the fixed extraction caps of 8 GiB expanded and 200,000 entries (spec 009 FR-068). The keys `setup.download_timeout_s`, `setup.download_max_bytes`, `setup.extract_max_bytes` and `setup.extract_max_entries` are retired (security cut S24); earlier text read the two download bounds from the limit registry. Passing a bound MUST fail only this step, with a finding, and clean up. (Source: spec 009 FR-068; ADR-0024, amendment; CWE-400.)
 - **FR-018**: The step MUST NOT write into any FreeCAD that it didn't install, and MUST NOT remove a managed version that the user still has. (Source: prior branch `docs/freecad-install.md`, "a system FreeCAD stays as it is".)
 - **FR-019**: No MCP tool MAY run the download. Only spec 009's `setup` runs it. (Source: spec 009 FR-031.)
 
 **Addons and their lock**
 
 - **FR-020**: For a `freecad` provider whose manifest lists addons, this spec's part of the `freecad` environment build MUST fetch each addon as the HTTPS archive of its pinned commit. The archive comes from the host's archive endpoint, such as GitHub's codeload tarball for the commit id. Before extracting anything, the build MUST check the archive's SHA-256 against the one the provider's lock records for that url and commit. A mismatch or a missing entry MUST refuse the environment. (Source: spec 005 FR-031 and its M19 handoff, security review S4; CAD-libraries D-45, D-8; owner, clarify 2026-12-03, Q1; lead ruling, 2026-12-03.)
-- **FR-021**: The addon fetch MUST use no git. It MUST extract the archive with the standard library, only inside its staging folder. It MUST refuse a link, a path that escapes the folder, and any entry that isn't a regular file or a folder, as bead `bhn-kumu` rules for storage. It MUST be bounded in time and bytes (FR-040). An addon whose host has no archive endpoint for a commit can't be pinned, and is a stated limit. (Source: CWE-22, CWE-59, CWE-400; lead ruling, 2026-12-03.)
+- **FR-021**: The addon fetch MUST use no git. It MUST extract the archive with the standard library, inside its staging folder, as spec 009 FR-068 says. It MUST be bounded in time and bytes (FR-040). An addon whose host has no archive endpoint for a commit can't be pinned, and is a stated limit. (Source: CWE-22, CWE-400; lead ruling, 2026-12-03; ADR-0026.)
 - **FR-022**: This spec's part of the `freecad` environment build MUST install the packages in a provider's `lock`. It MUST install them only when the lock's bytes match its sha256, and only as hash-pinned packages, under spec 010's builder policy. (Source: spec 005 FR-032 and its Phase 4 note; spec 010 FR-076; owner, clarify 2026-12-03, Q1.)
 - **FR-023**: The addons and the locked packages MUST be visible only to the FreeCAD process of the provider that declared them. They MUST be installed into a disposable folder for the environment key (FR-024), outside every FreeCAD install, and outside the user's own FreeCAD settings and addon folder. (Source: ADR-0013, "each provider runs in its own environment"; FR-018; spec 010 FR-034; owner, clarify 2026-12-03, Q1.)
 - **FR-024**: The environment key of a `freecad` provider MUST cover the FreeCAD version and platform, each addon's url and commit, the lock's sha256 and each pinned file's sha256. Providers with equal keys MAY share an environment. A changed key MUST rebuild. (Source: spec 010 FR-030, FR-039; owner, clarify 2026-12-03, Q1.)
@@ -267,7 +265,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 **Limits**
 
-- **FR-040**: This spec's bounds MUST be entries in spec 009's limit registry, with `project may raise` false (ADR-0024 decision 5). The defaults are estimates, to be measured when the runtime lands:
+- **FR-040**: This spec's bounds MUST be entries in spec 009's limit registry, within plain precedence (ADR-0024, amendment). The defaults are estimates, to be measured when the runtime lands:
 
   | Entry | Default | Ceiling |
   |---|---|---|
@@ -276,14 +274,14 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
   | `freecad.addon_fetch_timeout_s` | 600 s | 9,600 s |
   | `freecad.addon_fetch_max_bytes` | 512 MiB | 8 GiB |
 
-  The `freecad` table joins the config contract as a minor version (spec 009 FR-062). Hook deadlines stay spec 010's. (Source: ADR-0024 decisions 2, 5 and 7.)
+  The `freecad` table joins the config contract as a minor version (spec 009 FR-062). Hook deadlines stay spec 010's. (Source: ADR-0024 decisions 2 and 7; ADR-0026.)
 
 **Added at clarify (2026-12-03)**
 
 - **FR-041**: Installing a FreeCAD provider's addons and locked packages MUST be part of that provider's `freecad` environment build, run when the environment is warmed or first needed, as spec 010 builds any environment. It MUST NOT be a step of spec 009's `setup` plan, and it needs no consent of its own. A failure follows FR-025. (Source: owner, clarify 2026-12-03, Q1; spec 010 FR-036, FR-071.)
 - **FR-042**: When no candidate is supported or deprecated, the lookup MUST report the first candidate it found, in the FR-005 order, with its version and status, so that the doctor fix names that version. (Source: owner, clarify 2026-12-03, Q2; spec 009 FR-028 case 3.)
 - **FR-043**: The FreeCAD provider MUST NOT be declared resident. A crash of one hook's FreeCAD job MUST fail only that hook, and MUST NOT count as a crash of the provider process under spec 010's restart rule. (Source: owner, clarify 2026-12-03, Q3; spec 010 FR-026 to FR-028, A-6.)
-- **FR-044**: One environment variable MUST be able to replace the managed root, for a shared or read-only home. The ownership checks of FR-012 MUST apply to the folder it names. (Source: owner, clarify 2026-12-03, Q5; prior branch `docs/freecad-install.md`.)
+- **FR-044**: One environment variable MUST be able to replace the managed root, for a shared or read-only home. (Source: owner, clarify 2026-12-03, Q5; prior branch `docs/freecad-install.md`.)
 - **FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, assembly solve and motion, and sheet-metal unfold. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18.)
 - **FR-046**: The lock of a built-in FreeCAD provider MUST hold the addons' packages and the provider's own, each pinned by hash. Its wheels MUST match the Python ABI of the FreeCAD it runs under: `cp311` for FreeCAD 1.1.4. When FreeCAD's bundled Python has another ABI, the environment build MUST refuse with one finding that names both ABIs. (Source: spec 005 FR-032; lead ruling D1, 2026-12-03.)
 
@@ -318,7 +316,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **SC-001**: Across the lookup fixtures of User Story 1, the lookup gives the expected outcome in 100% of cases. No present-but-unsupported FreeCAD is reported absent, and an unlisted version never yields PASS.
 - **SC-002**: On a machine without FreeCAD, the lookup answers within 2 s, starts zero provider processes and opens zero network connections.
 - **SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.
-- **SC-004**: A digest mismatch, a path escape, an outside link, a swapped destination and an oversize transfer each leave zero usable FreeCAD from that download and zero bytes written outside the managed folder. An interrupted publication leaves the earlier install usable in 100% of runs.
+- **SC-004**: A digest mismatch, an escaping member, an oversize transfer or an expansion past the cap each leave no usable FreeCAD from that download. An interrupted publication leaves the earlier install usable in 100% of runs.
 - **SC-005**: An addon archive whose bytes differ from the lock's SHA-256 is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.
 - **SC-006**: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7` and spec 010's `bhn-k9ib` pass against this spec's real lookup and download step.
 - **SC-007**: Every `supported` entry in a release has, on each listed platform, a passing compatibility-suite run for the release's host runtime, the provider's lock and the suite revision (FR-049).
@@ -326,7 +324,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 ## Assumptions
 
 - **A-1**: Spec 010 owns the provider host, the generic environment builder, the protocol behaviour, the residency and restart rules, and the CLI mount. This spec implements the `freecad` environment kind's FreeCAD-specific parts behind spec 010's locator seam (spec 010 FR-032, A-14).
-- **A-2**: Spec 009 owns the doctor check, the setup plan, consent and the download bounds' registry entries. This spec owns the lookup and the download step they call (spec 009 FR-028, FR-034, FR-068).
+- **A-2**: Spec 009 owns the doctor check, the setup plan, consent and the download bounds, which are fixed constants (security cut S24). This spec owns the lookup and the download step they call (spec 009 FR-028, FR-034, FR-068).
 - **A-3**: Spec 005 owns the manifest shapes for addons and the lock (005 FR-031, FR-032). Spec 011 owns the tool descriptors and the middleware chain. Spec 004 owns jobs, which reach this spec through spec 010.
 - **A-4**: FreeCAD exposes no MCP tool of its own. Spec 014, the MCP server, is being written in parallel. This spec assumes it adds nothing that runs FreeCAD outside spec 010's host.
 - **A-5**: `--allow-unsupported` is a launch option of a CLI command (`doctor`, and `benchhand mcp` for the server's life), never a project setting, so a cloned project can't turn it on (ADR-0024 decision 5 by analogy).

@@ -203,7 +203,7 @@ tests/
 ├── test_cel_contracts.py             # the three contracts, the checkers-of-record pins
 ├── test_contracts_gen_cel.py         # US1 generation, SC-002, FR-009
 └── fixtures/cel/                     # jcs-vector/, presence/, accept/, reject/, profile/, policy-refusals/,
-                                      # explanations/, tampered/, extensions/, spec-simple/
+                                      # explanations/, stale/, extensions/, spec-simple/
 
 docs/contract/cel.md, versioning.md   # the contract page and the version entries
 justfile                              # cel-tool, cel-bundles, cel-bundles-check, cel-conformance; Go lint
@@ -217,8 +217,9 @@ ADR-0020 puts it (research R1).
 ## Contracts (TypeSpec under `contracts/`)
 
 Each new contract starts provisional at `0.1.0` (FR-011), like the envelope (`docs/contract/versioning.md:108`). It
-goes to `1.0.0` in Phase 3, when spec 009's `rules.compile` payload references the bundle contract and a provider
-can ship bundles. The fields are in [data-model.md](data-model.md).
+stays at 0.x while benchhand is pre-release (ADR-0026, cut 13: a break bumps the minor version). *Superseded: the earlier
+plan promoted it to `1.0.0` in Phase 3, when spec 009's `rules.compile` payload references the bundle contract and a
+provider can ship bundles.* The fields are in [data-model.md](data-model.md).
 
 **New** (this spec):
 
@@ -243,16 +244,18 @@ can ship bundles. The fields are in [data-model.md](data-model.md).
    - the file-name rule, `<stem>.celbundle.json` beside `<stem>.celpolicy` (FR-013);
    - `RuleListCompile`: `file`, `reason`, `bundle` and the bundle's `sha256`, which spec 001's load result and
      spec 009's payload carry.
-4. `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`, added at analyze: the bounds of
-   FR-048 with their defaults and the optional `celcheck_path` of FR-047. Spec 009 composes it as the `cel` table
-   of the user's `benchhand.toml` (its FR-062). A project's file may lower a bound and can't raise one or set
-   `celcheck_path` (FR-052). Additive, part of B1.
+     `reason` drops `untrusted` (superseded by ADR-0026, with the MAC): a 0.x minor bump of `cel/bundle` under cut 13.
+4. `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`, added at analyze: the optional
+   `celcheck_path` of FR-047. The supported way to select a development build is the environment variable
+   `BENCHHAND_CELCHECK` (FR-047, FR-052), and no `benchhand.toml` composes `CelSettings` (security cut S25). The compile
+   time and the I/O and depth caps are fixed constants in `benchhand_core.cel.limits`, not fields (FR-048; ADR-0026,
+   cut 8). *Superseded: the earlier model carried every bound, and a project could only lower them.* Additive, part of B1.
 
 **Changed** (this spec, doc comments only, no shape change):
 
 | File | Change | Version |
 | --- | --- | --- |
-| `contracts/common/cel.tsp` | The description says that the host compiles a project's own list when its bundle is missing or stale. | `0.1.0` to `0.1.1`, patch, provisional. Migration: none. |
+| `contracts/common/cel.tsp` | The description says that the host compiles a project's own list when its bundle is missing, malformed, stale or bound to another list (FR-045). | `0.1.0` to `0.1.1`, patch, provisional. Migration: none. |
 | `contracts/flow/rules.tsp` | "one checked expression of the rules bundle" becomes the list's own bundle, beside the list. | `0.1.0` to `0.1.1`, patch, provisional. Migration: none. |
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
@@ -320,8 +323,8 @@ What each block holds:
   run by both engines (US6).
 - **B6**:
   - `bundle.py`, `rule_lists.py` and `compile.py`;
-  - the four tampered bundles of a provider, refused (SC-003);
-  - a project's missing, stale and corrupt bundles, each compiled once and reported (SC-010);
+  - the stale bundles of a provider (an edited source, another profile's digest, a checker not of record), refused (SC-003; the tamper cases are superseded by ADR-0026);
+  - a project's missing, malformed, stale and wrong-list bundles, each compiled once and reported (SC-010);
   - a failed compile and a missing tool, each stopping the load;
   - the explanation text (FR-029) and the dispatch `"unknown"` (FR-030);
   - no write into a provider's package (FR-039).
@@ -350,10 +353,10 @@ Added at analyze (FR-045 to FR-052):
 - **B4**: the tool reads a list's bytes from standard input, writes its bundle whole to the destination it is
   given inside its root (FR-046), and holds to the size and depth bounds (FR-048).
 - **B6**:
-  - trust by origin, the per-user bundle MAC and the check order before any payload is deserialized (FR-045);
+  - the stale-bundle digest checks and the check order before any payload is deserialized (FR-045; superseded by ADR-0026: no trust by origin, MAC or key);
   - the root of each origin, the confined opens and the confined publish folder (FR-046);
   - the trusted tool lookup, with a development build only when explicitly selected, and its launch (FR-047);
-  - the compile timeout and output caps from `CelSettings` (FR-048, FR-052);
+  - the fixed 10 s compile timeout and the fixed output, size and depth caps (FR-048, FR-052; superseded by ADR-0026: the caps were settings);
   - the load report's inputs by spec 011 root, read once through 011's step-interface handle (FR-050).
 
 **Early deliverables other specs block on**:
@@ -369,7 +372,7 @@ Added at analyze (FR-045 to FR-052):
   (009, FR-043 to FR-045, FR-054).
 - **Phase 3, distribution (list item 42)**: the `benchhand-celcheck` wheel, whose binary the locator takes first,
   and the install smoke test.
-- **Phase 3**: the three contracts go to `1.0.0`.
+- **Phase 3**: the three contracts stay at 0.x (ADR-0026, cut 13; the earlier promotion to `1.0.0` is superseded).
 
 ## Cross-spec interfaces and mismatches
 
@@ -436,8 +439,7 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
    spec 001's.
 2. **Stage-gate classes**: not applicable. Nothing here seals, freezes or releases.
 3. **Read tools change nothing**: the host compile writes a project's bundle during a load, which a read tool can
-   trigger. Under lead decision 002-Q1 that bundle and its MAC go under `.benchhand/rules/`, the derived zone, and
-   the first such write creates the per-user key in benchhand's user state folder. The load leaves `design/`,
+   trigger. Under lead decision 002-Q1 that bundle goes under `.benchhand/rules/`, the derived zone (no MAC and no per-user key; ADR-0026). The load leaves `design/`,
    sealed and released output and the flow state unchanged (FR-040, FR-045).
 4. **Envelope and contracts**: every finding is spec 008's `Common.Finding`. The only payload part is
    `RuleListCompile`, in TypeSpec. No quantity is used, except through spec 005's contract in B10.

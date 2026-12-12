@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The work a job runs, as the service sees it (spec 004 FR-056, research R18).
+
+The service runs every job through `JobWork`, so a command under a supervisor (`SupervisedProcess`) and spec 010's
+provider request share one lifecycle. A `WorkLauncher` builds the work, and the service calls it at the spawn point,
+after the `queued` row is committed and read back (FR-050); the work exists, and runs, only from then on.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Protocol
+
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
+
+from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES
+
+
+@dataclass(frozen=True)
+class BoundedLog:
+    """Where a command's stdout and stderr go: `file`, which receives at most `max_bytes` bytes of it, then
+    the truncation line (FR-055). The command runs on past the bound."""
+
+    file: IO[bytes]
+    max_bytes: int = DEFAULT_LOG_MAX_BYTES
+
+
+class JobWork(Protocol):
+    """What the service needs from the work of a running job.
+
+    `identity` is the process identity the job's row records. Several jobs may share one, as jobs on one resident
+    provider do. It is judged only after a restart, from the row, and never used to signal. During a session
+    `exited()` alone decides that the work is done.
+    """
+
+    @property
+    def identity(self) -> ProcessIdentity: ...
+
+    @property
+    def provider_id(self) -> str | None:
+        """The provider that runs the work, which a kind's registration approves (FR-054); None for a command."""
+        ...
+
+    def exited(self) -> bool:
+        """Whether the work is over. Cheap, and safe to call again."""
+        ...
+
+    def terminate(self, grace_seconds: float) -> int:
+        """Stop the work if it still runs: ask it to stop, and end it by force once `grace_seconds` have passed.
+        The service passes the grace its launcher got in `WorkLaunch`; a `SupervisedProcess` escalates after that
+        one whatever is passed here. Returns its exit status. A POSIX process gives its own, a negative one for the
+        signal that ended it; other work gives 0 for success and 1 for failure (FR-058). Idempotent: once the work
+        is over it only returns the status. If it raises on work that is over, the job fails without a status."""
+        ...
+
+
+@dataclass(frozen=True)
+class WorkLaunch:
+    """What the service gives a launcher: the job's id, the folder it runs from, the file it writes its result
+    to, the log to write its output to and the grace period of a stop."""
+
+    job_id: str
+    cwd: Path
+    output: Path
+    log: BoundedLog
+    grace_seconds: float
+
+
+WorkLauncher = Callable[[WorkLaunch], JobWork]
+"""Builds and starts a job's work. The service owns the work, and stops it on a later error, only once the launcher
+returns it. A launcher that raises must first undo what it started itself, as `SupervisedProcess` does."""

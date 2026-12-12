@@ -4,6 +4,7 @@
 
 import "@typespec/json-schema";
 import "../record/common.tsp";
+import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -11,11 +12,29 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/version/parts/")
 namespace Version.Parts;
 
-/** Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The payload is VersionPartsPayload. The tool descriptor joins once spec 011's descriptor contract lands */
+const VersionPartsTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "version.parts",
+  title: "Parts of a sealed version",
+  description: "Lists the parts of a sealed version: each part's PN, `rev`, model source sha256 and the outputs built for it, then the assembly-wide outputs, with whether each output's bytes are present. Needs a sealed version. Without a `version` it reads the latest one, and it refuses while that label has an unresolved collision.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The root carries the VersionPartsTool descriptor, and the payload is VersionPartsPayload */
 @summary("version.parts arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/version/parts.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
+@extension("x-tool", VersionPartsTool)
+@extension("x-tool-payload", VersionPartsPayload)
 model VersionPartsInput {
   /** The sealed version to read; absent reads the latest one */
   version?: Records.Common.version;

@@ -68,4 +68,4 @@ Spec 001's load report and spec 009's `rules.compile` payload carry it.
 
 ## CEL settings
 
-`Cel.Settings.CelSettings` is the `cel` table of the user's `benchhand.toml`, which spec 009 composes into `config/benchhand`. It holds the bounds of the pipeline, each a positive integer with a default, and the optional `celcheck_path`, the absolute path of a development build of the compile tool. A project's file may lower a bound, can't raise one, and can't set `celcheck_path`. An empty table takes every default.
+`Cel.Settings.CelSettings` (version `0.3.0`) holds the optional `celcheck_path`, the absolute path of a development build of the compile tool. No `benchhand.toml` composes it, so a project's file can't set it. The bounds of the pipeline are fixed constants in `benchhand_core.cel.limits` (spec 002, FR-048 and FR-049), and `benchhand.toml` holds no `cel` table. Version `0.3.0` removed `CelLimits`; the migration note is in [versioning](versioning.md).

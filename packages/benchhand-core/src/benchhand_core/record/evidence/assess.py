@@ -47,6 +47,7 @@ from benchhand_core.record.evidence.paths import (
     dependents,
     disposition_problems,
 )
+from benchhand_core.record.evidence.record_decided import record_decided
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
@@ -99,6 +100,8 @@ class _State:
     findings: list[Finding] = field(default_factory=list)
     waivers: dict[str, JsonMap] = field(default_factory=dict)
     entry_results: dict[str, str] = field(default_factory=dict)
+    # evidence ids with a row the record decides (FR-059): never replacement evidence, whatever other rows share it
+    decided_ids: set[str] = field(default_factory=set)
     untargeted: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     critical: list[dict[str, Any]] = field(default_factory=list)
     accepted: list[Packet] = field(default_factory=list)
@@ -109,9 +112,12 @@ def _record_sources(state: _State) -> None:
     """intent.* and assembly.joint are decided by the record itself (evidence.py:739-750)."""
     joints = joint_results(state.record, _part_of(state.placed))
     use_case = assess_use_case(state.record)
+    decided = record_decided(state.record)
     for obligation in state.expected:
         found = state.candidates[obligation.id]
-        if obligation.family == "intent.use_case":
+        if obligation.id in decided:
+            found.append((decided[obligation.id].result, "record", decided[obligation.id].reason))
+        elif obligation.family == "intent.use_case":
             ready = ("pass", "record", "the use case is confirmed and supports a final choice")
             blocked = ("unknown", "record", "; ".join(use_case.blocking))
             found.append(ready if use_case.final_ready else blocked)
@@ -157,12 +163,17 @@ def _packet_sources(state: _State) -> None:
         read_outcomes(packet, state.by_id, state.built, stale, reading)
 
 
-def _reliant(state: _State, judged: dict[str, EntryJudgement]) -> None:
+def _reliant(state: _State, judged: dict[int, EntryJudgement]) -> None:
     """An entry resting on an entry the path rules refuse is unknown too, directly or through others
-    (evidence.py:801-806, evidence_paths.py:238)."""
-    refused = {ident for ident, found in judged.items() if any(f.code in PATH_CODES for f in found.findings)}
-    reliant = dependents(state.record.evidence, refused) if refused else {}
-    for index, entry in enumerate(state.record.evidence):
+    (evidence.py:801-806, evidence_paths.py:238). `judged` holds each ledger row's judgement by its index."""
+    entries = state.record.evidence
+    refused = {
+        str(entries[index].get("id"))
+        for index, found in judged.items()
+        if any(f.code in PATH_CODES for f in found.findings)
+    }
+    reliant = dependents(entries, refused) if refused else {}
+    for index, entry in enumerate(entries):
         ident = str(entry.get("id"))
         if ident not in reliant:
             continue
@@ -175,7 +186,7 @@ def _reliant(state: _State, judged: dict[str, EntryJudgement]) -> None:
             "evidence.refused_dependency", "error", EVIDENCE, message, pointer=f"/entries/{index}"
         )
         reason = f"{ident} rests on refused evidence {names}"
-        judged[ident] = EntryJudgement("unknown", (reason,), (*judged[ident].findings, finding))
+        judged[index] = EntryJudgement("unknown", (reason,), (*judged[index].findings, finding))
 
 
 def _path_refusals(state: _State) -> None:
@@ -195,19 +206,42 @@ def _guideline_refusals(state: _State) -> None:
         state.findings.append(_finding("intent.guideline", "error", refusal.path, message))
 
 
+def _refuse_decided(state: _State, index: int, ident: str) -> None:
+    """An entry naming a row the record decides credits nothing and is unknown, so it settles nothing
+    (006 FR-059). The message quotes no record value; the subject names the entry."""
+    message = "this ledger entry names an obligation the record decides; it credits nothing and its result is unknown"
+    pointer = f"/evidence/{index}/obligation"
+    state.findings.append(
+        _finding("evidence.record_decided", "warning", EVIDENCE, message, pointer=pointer, subject=ident)
+    )
+    state.entry_results[ident] = "unknown"
+    state.decided_ids.add(ident)
+
+
+def _unread_inputs(state: _State) -> None:
+    """An input beside the inventory that exists and does not read is reported; it refuses the acceptance."""
+    state.findings.extend(state.built.unread_inputs)
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
+    # by row index: the contract allows a repeated id, and one row's judgement must not stand for another's
     judgements = {
-        str(entry.get("id")): judge_entry(entry, index, context)
-        for index, entry in enumerate(state.record.evidence)
+        index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
+    # the record decides these rows; a ledger entry naming one is treated as naming an unexpected obligation
+    decided = record_decided(state.record)
+    open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
-        judged = judgements[ident]
+        judged = judgements[index]
         state.findings.extend(judged.findings)
-        targets = entry_targets(entry, state.expected)
+        if entry.get("obligation") in decided:
+            _refuse_decided(state, index, ident)
+            continue
+        targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
@@ -246,7 +280,9 @@ def _dispose(
     if status == "resolved":
         replacements = items(disposition.get("replacement_evidence"))
         if replacements:
-            return all(state.entry_results.get(e) == "pass" for e in replacements)
+            return all(
+                e not in state.decided_ids and state.entry_results.get(e) == "pass" for e in replacements
+            )
         return state.record.approves(disposition.get("decision"))
     if status != "accepted_waiver":
         return False
@@ -403,7 +439,15 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
 
 
 def _acceptance(state: _State) -> dict[str, Any]:
+    """The acceptance inventory and its digest, or why none is formed: a path refusal, a check bundle packet
+    collection did not bind or could not read, which validate's anchor refuses too (FR-046), or what
+    `acceptance_inventory` refuses, a bundle manifest that doesn't match its citation included (FR-039). A bundle
+    that reads but holds no packet, or a packet refused for its contract, does not stop it
+    (evidence.py:1326-1334)."""
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
+    unread = set(state.built.unread_packets)
+    refusals += [f for f in state.built.packet_findings if f.path in unread]
+    refusals += state.built.unread_inputs
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
@@ -418,7 +462,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     AssemblyTooLargeError, before any assembly data is read, for a record past the size budget (FR-055): no
     status, facet or digest is formed over it."""
     refuse_too_large(as_json(record.assembly))
-    record_view = with_guideline_digests(view(record), built.guidelines)
+    record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
     placed, _ = inventory(record.assembly, record.parts)
     checks = required_checks(record_view)
     expected = checks.obligations
@@ -437,6 +481,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _record_sources(state)
     _packet_sources(state)
     _guideline_refusals(state)
+    _unread_inputs(state)
     _ledger_sources(state)
     _path_refusals(state)
     _dispositions(state)

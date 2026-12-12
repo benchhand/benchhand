@@ -207,7 +207,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
 - A `model.py` has no inline script header, or more than one. The part is refused with a finding before any kernel runs.
 - A record names a kernel for a part that differs from the one its `model.py` declares. The build refuses the part and names both.
-- A part's `model.py` writes outside its run folder. The write is refused and the part fails (IR-189).
+- A part's `model.py` writes outside its run folder. Superseded by ADR-0026; see FR-056: nothing refuses the write. The provider writes only under `outDir` (FR-055), and the server alone writes staging.
 - A worker dies mid-build. Only the parts it hadn't finished fail; the finished ones keep their results.
 - A part's stored object is gone from the object store. The part is built again.
 - A part with engraved text has no pinned font. The part is refused; no system font is used.
@@ -241,7 +241,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-008**: A part's kernel MUST come from its `model.py`'s inline script header. A part MUST have exactly one header block, which pins its dependencies and one Python. A kernel that the call names explicitly MUST match every part, or the build is refused. (Source: prototype `test_scriptenv.py`, `test_cad_model.py` "explicit kernel must match every part".)
 - **FR-009**: The build123d environment MUST pin `bd_warehouse` at 0.4.0 with a row-audit test that overrides its known-bad M3 and M14 hex-nut rows, and MUST pin `bd_materials` at the version the manifest records. The fragment generators over bd_warehouse belong to list item 33 (clarify Q2). (Source: CAD D-10; bead `bhn-s63`; CAD D-1 B16; owner, 2026-12-03, Q2.)
 - **FR-010**: A record MAY mix kernels. build123d MUST become the default kernel for new parts once a build123d example part and a contract test exist; CadQuery stays supported for existing parts. (Source: CAD D-2; plan §12.)
-- **FR-011**: Model code MUST run inside the kernel provider's process with a restricted working tree. A write outside the run folder MUST be refused, and an argument that would write a shared record file MUST be refused. (Source: IR-189; ADR-0006; ADR-0013; constitution X.)
+- **FR-011**: Model code MUST run inside the kernel provider's process with `outDir` as its working directory (FR-056). An argument that would write a shared record file MUST be refused. The provider writes only under `outDir`, and the server alone writes staging (FR-055). Superseded by ADR-0026; see FR-056: the restricted working tree and the refusal of a write outside the run folder. (Source: IR-189; ADR-0006; ADR-0013; constitution X.)
 - **FR-012**: A kernel worker MUST silence OCCT's default message printers, so no banner bytes and no ANSI escapes reach stderr, and MUST send OCCT messages as `$/log` lines. (Source: IR-203; edit-loop note, gain 6; beads `bhn-bjed`, `bhn-8ru`.)
 - **FR-013**: A part model's stdout and stderr MUST be captured in the build job's log under its part number, and the SDK's report hook MUST write its values to the part's metrics. (Source: IR-219; bead `bhn-i7m`.)
 
@@ -310,11 +310,11 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
 **Limits and boundaries**
 
-- **FR-051**: Every limit this spec adds MUST be registered in spec 009's limit registry, with the name, default, minimum and ceiling below, and none MAY be raised by a project's file. (Source: ADR-0024.)
+- **FR-051**: Every limit this spec adds MUST be registered in spec 009's limit registry, with the name, default, minimum and ceiling below. Precedence is plain within the ceiling (ADR-0024, amendment). (Source: ADR-0024.)
 
   | Name | Default | Ceiling | Note |
   |---|---|---|---|
-  | `kernel.build_workers` | 4 | 64 | Capped at use by the CPU count and the number of parts. An estimate. A project's file may lower it and never raise it (ADR-0024). Ceiling 16 times the default (lead ruling, 2026-12-03). |
+  | `kernel.build_workers` | 4 | 64 | Capped at use by the CPU count and the number of parts. An estimate. Plain precedence within the ceiling (ADR-0024, amendment). Ceiling 16 times the default (lead ruling, 2026-12-03). |
   | `kernel.diff_time_budget_s` | 30 | 480 | Estimate; bead `bhn-3muc.1` re-measures it. The budget in force is also capped by the host's effective deadline less the headroom below (FR-040). |
   | `kernel.diff_reply_headroom_s` | 5 | 80 | The time left between the diff budget's end and the host's deadline for the reply. An estimate. |
 
@@ -322,7 +322,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-053**: The kernel tools MUST NOT validate arguments, check policy, write audit entries, build the provenance stamp or cache results themselves. Spec 011's chain does that. (Source: spec 011; spec 010 FR-070.)
 - **FR-054**: `benchhand-sdk` MUST be licensed MPL-2.0 and MUST be published to PyPI with each benchhand release, so that the version a standalone script pins can be installed. The publishing pipeline belongs to list item 42. (Source: owner, 2026-12-03, Q5 and its licence decision; decision bead `bhn-hdy4`.)
 - **FR-055**: No kernel provider MAY write into the record, `.benchhand/staging/` or `.benchhand/sealed/`. It writes only under the request's `outDir`, and the server is the only writer of the staged build. (Source: owner, 2026-12-03, Q4; spec 010 FR-015; IR-189.)
-- **FR-056**: The write guard of FR-011 MUST be a Python audit hook in the kernel worker, installed before the model runs. It MUST refuse a write, rename, remove or `chdir` outside the part's run folder, and a subprocess start, and fail the part with `kernel.write_refused`. A provider test MUST show the hook refusing a write outside the run folder. The guard has a stated limit, which the spec, the docs and the `model.build` descriptor's `description` give in these words: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." (Source: lead ruling on plan D2, 2026-12-03; IR-189.)
+- **FR-056**: Removed (ADR-0026). The worker's working directory is `outDir`. The write guard (the Python audit hook and the `kernel.write_refused` refusal) and its test are superseded: native code could always bypass the guard, and a model's stray write is an ordinary bug.
 
 **Build coordination, assembly and reuse**
 

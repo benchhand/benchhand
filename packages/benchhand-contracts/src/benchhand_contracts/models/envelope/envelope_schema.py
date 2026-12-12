@@ -141,7 +141,7 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
                     "cached": False,
                 },
                 {
-                    "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+                    "unknown_tool": True,
                     "benchhand_version": "0.3.0",
                     "inputs": [],
                     "providers": [],

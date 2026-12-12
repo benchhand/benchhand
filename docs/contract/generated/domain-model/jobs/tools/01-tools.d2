@@ -1,0 +1,49 @@
+...@../../classes
+direction: right
+
+"jobs_tools": {
+  class: document
+  label: "tools  «document»"
+  shape: sql_table
+  "job_id": "JobId" { constraint: "req" }
+}
+"jobs_tools__JobStartInput": {
+  class: owned
+  label: "JobStartInput  «type»"
+  shape: sql_table
+  "kind": "JobKind" { constraint: "req" }
+  "arguments": "object" { constraint: "req" }
+  "idempotency_key": "IdempotencyKey"
+}
+"jobs_tools__JobStatusInput": {
+  class: owned
+  label: "JobStatusInput  «type»"
+  shape: sql_table
+  "job_id": "JobId" { constraint: "req" }
+}
+"jobs_tools__JobResultInput": {
+  class: owned
+  label: "JobResultInput  «type»"
+  shape: sql_table
+  "job_id": "JobId" { constraint: "req" }
+}
+"jobs_tools__JobCancelInput": {
+  class: owned
+  label: "JobCancelInput  «type»"
+  shape: sql_table
+  "job_id": "JobId" { constraint: "req" }
+}
+"jobs_tools__JobResult": {
+  class: owned
+  label: "JobResult  «type»"
+  shape: sql_table
+  "job": "JobHandle" { constraint: "req" }
+  "result": "object" { constraint: "req" }
+}
+"stub__jobs_job__JobHandle": {
+  class: stub
+  label: "JobHandle\n(jobs/job)"
+  link: "../job/01-job.svg"
+}
+
+"jobs_tools__JobResult"."job" -> "stub__jobs_job__JobHandle": "job [1]" { class: association }

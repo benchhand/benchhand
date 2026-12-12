@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import os
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -26,7 +25,9 @@ from benchhand_contracts import Envelope, violations
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from pydantic import BaseModel
 
-from benchhand_core.files import FileIdentity, file_identity
+from benchhand_core.envelope.warm import (
+    NO_PROVIDER_RAN as NO_PROVIDER_RAN,  # spec 008 owns it; steps import it here
+)
 from benchhand_core.middleware.containment import (
     ContainedFile,
     InputOutsideRoots,
@@ -38,10 +39,9 @@ from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
-    from collections.abc import Buffer
+    from collections.abc import Buffer, Callable
 
-NO_PROVIDER_RAN = "no provider ran"
-"""The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (spec 008, FR-003)."""
+    from benchhand_core.jobs.finalise import ResultFinaliser
 
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
@@ -50,7 +50,6 @@ INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
 """The stamp's input entry in the contract, whose ``sha256`` rule an input's digest must meet."""
 _DIGEST_REFUSED = "A reported input's sha256 is not 64 lowercase hex digits."
 _DIGEST_MISMATCH = "A reported input's bytes don't match the sha256 expected of them."
-_IDENTITY_CHANGED = "A reported input is no longer the file read before the call."
 
 
 class InputDigestMismatch(Exception):
@@ -60,15 +59,6 @@ class InputDigestMismatch(Exception):
 
     def __init__(self) -> None:
         super().__init__(_DIGEST_MISMATCH)
-
-
-class InputIdentityChanged(Exception):
-    """The file ``ToolReport.pre_read_unchanged`` opened isn't the identity the caller's own read saw, so nothing
-    was registered: the caller reads the bytes again to vouch for them. Core gives it no finding code. Its message
-    is fixed and names no path (FR-066)."""
-
-    def __init__(self) -> None:
-        super().__init__(_IDENTITY_CHANGED)
 
 
 class CacheOutcome(StrEnum):
@@ -216,6 +206,12 @@ class ToolReport:
     """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
     providers: list[str] = field(default_factory=list)
     """The registered name of each provider the body reported, in the order it reported them."""
+    unstampable: str | None = None
+    """Why no honest stamp can be built, set by the edge (a configuration file removed after it was loaded); the
+    provenance step then leaves the stamp out with ``chain.provenance.not_stamped`` (FR-034, FR-058)."""
+    frozen: bool = field(default=False, init=False)
+    """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
+    A job's finaliser stamps only a frozen report (FR-062)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
 
     @property
@@ -293,36 +289,19 @@ class ToolReport:
             raise
         self._opened.append(ReportedInput(root=root, path=str(path), sha256=digest))
 
-    def pre_read_unchanged(self, path: str | PathLike[str], sha256: str, identity: FileIdentity) -> None:
-        """Report an input the edge read before the call at ``path``, as ``open_input`` takes it, with the
-        ``sha256`` of the bytes it read, when the file is still the one that read went through. The file is opened
-        once, inside an allowed root, and closed unread. The ``fstat`` of that descriptor must give ``identity``,
-        what ``file_identity`` gave of the descriptor of the edge's own read, and the input is registered under
-        the root and contained path that same open names, so a link is reported at its target and, where roots
-        nest, under the first that holds the file.
-
-        A different identity raises ``InputIdentityChanged`` and registers nothing: the caller reads the bytes
-        again to vouch for them. A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``; a
-        missing one raises ``FileNotFoundError``. A ``sha256`` that breaks the contract's pattern raises
-        ``ValueError`` with a fixed message before the file is opened."""
-        digest = _given_digest(None, sha256)
-        contained = self._open_contained(path)
-        with contained.handle as handle:
-            found = file_identity(os.fstat(handle.fileno()))
-        if found != identity:
-            raise InputIdentityChanged
-        self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
-
     def freeze(self) -> None:
         """Fix each opened input's digest at the bytes read through its handle so far."""
         self._opened = list(self.inputs)
+        self.frozen = True
 
     def __deepcopy__(self, memo: dict[int, Any]) -> ToolReport:
         copied = ToolReport(
             copy.deepcopy(self.context, memo),
             [finding.model_copy(deep=True) for finding in self.refusals],
             list(self.providers),
+            self.unstampable,
         )
+        copied.frozen = self.frozen
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
         return copied
 
@@ -345,11 +324,8 @@ class CallState:
 
     descriptor: ToolDescriptor | None
     """The tool's descriptor; None only on the ``chain.dispatch.unknown_tool`` refusal, on which no inbound step
-    and no body runs (FR-064)."""
-    unknown_tool_digest: str | None = None
-    """On the ``chain.dispatch.unknown_tool`` refusal only, the sha256 of the UTF-8 name the caller sent, which the
-    audit entry and the stamp carry in its place (FR-043, FR-049). The raw name never enters the call's state, so no
-    step can copy it (FR-066)."""
+    and no body runs (FR-064). The audit entry and the stamp then carry ``unknown_tool: true`` and no name
+    (FR-043, FR-066)."""
     context: CallContext
     facts: CallFacts = field(default_factory=CallFacts)
     """The chain's facts of the call, which no step changes."""
@@ -382,6 +358,16 @@ class CallState:
     findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
     keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
+    make_job_finaliser: Callable[[CallState], ResultFinaliser] | None = field(default=None, repr=False)
+    """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
+
+    def job_finaliser(self) -> ResultFinaliser:
+        """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It
+        holds this call's context, descriptor, arguments digest and report, and runs the chain's outbound steps and
+        commit on the job's result once the job ends (FR-062). Raises ``RuntimeError`` outside a chain's body."""
+        if self.make_job_finaliser is None:
+            raise RuntimeError("only a call inside a chain can start a job")
+        return self.make_job_finaliser(self)
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The

@@ -105,12 +105,20 @@ def _untracked(record: RecordView, fields: Mapping[str, JsonMap]) -> list[str]:
     return blocking
 
 
-def _open_questions(record: RecordView) -> list[str]:
+def choice_questions(record: RecordView) -> list[str]:
+    """The ids of the open questions material to the choice or to safety, sorted: each holds a final choice
+    back."""
     return sorted(
         str(q.get("id"))
         for q in items(record.requirements_document.get("open_questions"))
         if q.get("status") == "open" and (q.get("material_to_choice") or q.get("safety_relevant"))
     )
+
+
+def unknown_facts(record: RecordView) -> dict[str, JsonMap]:
+    """Each use-case fact `assess_use_case` reads that is unknown, by its dotted name, in name order."""
+    fields = _fields(record.use_case)
+    return {name: fields[name] for name in sorted(fields) if fields[name].get("status") == "unknown"}
 
 
 def assess_use_case(record: RecordView) -> UseCaseAssessment:
@@ -127,7 +135,7 @@ def assess_use_case(record: RecordView) -> UseCaseAssessment:
     if service_value not in scope.service_classes():
         blocking.append("the service class is unknown")
     blocking.extend(_untracked(record, fields))
-    open_questions = _open_questions(record)
+    open_questions = choice_questions(record)
     if open_questions:
         blocking.append(f"open questions material to the choice or safety: {', '.join(open_questions)}")
     if service_value == "safety_critical":

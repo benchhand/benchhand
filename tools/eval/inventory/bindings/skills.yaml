@@ -1,0 +1,652 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of the prototype's skill tests
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: P-cad-analysis-test_fea_conditions
+  not_built: fea-analysis
+  bound_sha256: 0bdba10c332d308f2d99ddb1c19ebc55134dc5ae7327f74f2def41feb2a96f93
+
+- id: P-cad-analysis-test_fea_fast_mode
+  not_built: fea-analysis
+  bound_sha256: 34b0703835bf6ecbac34e1392ec20b2a9cc7b2a8a27950d737e5c2475952d0c1
+
+- id: P-cad-analysis-test_fea_linearise
+  not_built: fea-analysis
+  bound_sha256: 163e9d72729fcee89ddd62f9ca3f835dd94ec241f87c51f75df33afaf6a4b887
+
+- id: P-cad-analysis-test_fea_near_support
+  not_built: fea-analysis
+  bound_sha256: df562f91ff287b36bfa5b8fd7cb5d9738bb29742e6cda665df81155409afe9c0
+
+- id: P-cad-analysis-test_fea_part_fixtures
+  not_built: fea-analysis
+  bound_sha256: 08999ce614a1d76cbb92453f2a2bfe63b57f41cb8d70147d5fbd628bf038dfd0
+
+- id: P-cad-analysis-test_fea_reaction
+  not_built: fea-analysis
+  bound_sha256: f380225f79e8385cbbda8fc58b7d7dc1cac4fabd52db1ec900c16eec4c9ae3fa
+
+- id: P-cad-analysis-test_fea_static
+  not_built: fea-analysis
+  bound_sha256: b83f65db88139b99407b3abd4d81f0863a4692bbbe605f95c7a83eb2bc7856f4
+
+- id: P-cad-analysis-test_fea_stress
+  not_built: fea-analysis
+  bound_sha256: 7d160aae8573581cde3e54d5a0a45206ebd2de24a345db5d753821122c30cf30
+
+- id: P-cad-analysis-test_fea_stress_mode
+  not_built: fea-analysis
+  bound_sha256: 36ff3e1992b5ca8ea4773c2efb341f717fba36a68957d04373248faa857aa2c5
+
+- id: P-cad-analysis-test_mesh_quality
+  not_built: fea-analysis
+  bound_sha256: ecdaf9c3f1c6a0b998371b7d75e5b156ae0e43216249fe675ce15f03d88bbed7
+
+- id: P-cad-analysis-test_stop_reaction
+  not_built: fea-analysis
+  bound_sha256: bec39480b2e4aa7dddf55ea38825b90c5b7bdf12bb60edc33cb2566bd94d7bf6
+
+- id: P-cad-analysis-test_stop_statics
+  not_built: fea-analysis
+  bound_sha256: 4ade2a5cef2754b89608863d851d802ba3b331882ba29be3df4ab5866d665761
+
+- id: P-cad-bom-test_bom
+  not_built: bom
+  bound_sha256: 31b1624759105804e2ea8cfd095f03ed4f6e35a357bc1efa86d71b2b3ab2a55f
+
+- id: P-cad-concept-test_concept
+  not_built: concept-scene
+  bound_sha256: c8112f0070afbfb5a3dd5f45c1ffcb9247dbc4805bf5d7e5f8d54d142a1c1436
+
+- id: P-cad-design-test_design
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-design/tests/test_design.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 49584992936e2e504545afcbcbb762426a36996009460825a93f12766cac9193
+
+- id: P-cad-design-test_lamp_arm_h2d
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-design/tests/test_lamp_arm_h2d.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 76a4f2d004f5b0da68f0714ba8d163488cf43e939bb726ee36317e3296f009db
+
+- id: P-cad-design-test_mfg_corpus
+  not_built: process-checks
+  bound_sha256: ef1c227f9ed541f42b7a79dc718819f1bf2fed42c3b641e79e19957314a495ad
+
+- id: P-cad-design-test_overhang_boundary
+  not_built: process-checks
+  bound_sha256: f6ba7de08ae34331b1cec1ca5841a2ce7bcd026819175affa33140a2522b35b4
+
+- id: P-cad-design-test_process_checks
+  not_built: process-checks
+  bound_sha256: 2cad657ac2fead90cc6e40017821b6b58ed52fb4fbcd66ddb8d975b7b19c648b
+
+- id: P-cad-design-test_review_render
+  not_built: render-output
+  bound_sha256: 5a13906d4ed8a3baa80949e4a845aadd06dd64ada68175530740841c3d373b54
+
+- id: P-cad-design-test_route_operation_plan
+  not_built: process-checks
+  bound_sha256: 26a00b39a3da7cd456029d7bf3aeae869f8508c33cbad68f2f87df365d1902c9
+
+- id: P-cad-drawings-test_assembly_drawing
+  not_built: drawings
+  bound_sha256: 9f3301fbf7de203dd3c039274d5576d5f596eb24413ee6dbb0898442f9fd6913
+
+- id: P-cad-drawings-test_assembly_end_to_end
+  not_built: drawings
+  bound_sha256: c3befccb7c81f537a715725556a9713fd06048ba59007ad4db116ffd79c690ca
+
+- id: P-cad-drawings-test_drawing
+  not_built: drawings
+  bound_sha256: 09a8039d430df0601b749db5e6f631be371ffbef830fe51c40d21d0cce227b08
+
+- id: P-cad-drawings-test_drawing_framework
+  not_built: drawings
+  bound_sha256: 93211244d55e697e4ef28970e9002b1fa338ec4dd51ae219485a0fd69827018c
+
+- id: P-cad-drawings-test_drawing_merge
+  not_built: drawings
+  bound_sha256: 91313552fb98fcceb5fafdea0560485d5020c8b2c9da372df3a33d23e643fae9
+
+- id: P-cad-drawings-test_feature_recognition
+  not_built: drawings
+  bound_sha256: 998b9ecc091e834a28ebadc1d3e5512b4d0bdd3777bf143c44a82042d7b1c744
+
+- id: P-cad-drawings-test_layout_transform
+  not_built: drawings
+  bound_sha256: 8b23c89a8e49ba3aae6300e66d27d17b133a15f76b89a3d9037e2f680ea20466
+
+- id: P-cad-drawings-test_part_drawings
+  not_built: drawings
+  bound_sha256: deb3ffb1d7d4ae999514bbeb76d85d6a499febd4bfe1c5de9218563a60fa3351
+
+- id: P-cad-drawings-test_section_hatch
+  not_built: drawings
+  bound_sha256: 379ec377110d271146a82cba6164ec5eb0709475192d896a686eb626fccd1d9d
+
+- id: P-cad-drawings-test_shared_module
+  not_built: drawings
+  bound_sha256: 9e81a03a234e49f90a1e00dcd3f781298e3c30dfa6469f75762eb1cd52717717
+
+- id: P-cad-drawings-test_view_planning
+  not_built: drawings
+  bound_sha256: 37535bc17d00d5b37559a70729e7da5d3341d14cb9c0c6bcf7ff3a40fb07357c
+
+- id: P-cad-drawings-test_view_tokens
+  not_built: drawings
+  bound_sha256: 8a22af77bb9e67e96864307635e71090ace9ca1cc055363511a1a9c1dc0bcd7d
+
+- id: P-cad-fits-test_fits
+  not_built: fits-calculators
+  bound_sha256: cae9640c0e63de1c74ee6adac027c0a114bc5c93a33c2dbd22ad7fde5526fe22
+
+- id: P-cad-fits-test_fits_properties
+  not_built: fits-calculators
+  bound_sha256: 84b6e047b24e3b8417dfc2517b7953e47c9a4e54881fe8c0f27757537c22976c
+
+- id: P-cad-fits-test_stackup
+  not_built: fits-calculators
+  bound_sha256: 05ce6f12a5cef2d9f3c06907cae4bab2d2880a9579b50fc1c413fd2ff59459f9
+
+- id: P-cad-flow-test_clean_envs
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-flow/tests/test_clean_envs.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 7018b5584fbcf3879d507b9377bcf50d19730e6f58ec003a7b13f36feb08b402
+
+- id: P-cad-flow-test_fea_solvers
+  not_built: fea-analysis
+  bound_sha256: 9df4f44ad556c582cd3256cd189f9666cf9458214cc3942bf8f8c515516cec5c
+
+- id: P-cad-flow-test_flow_profile
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_fragments_resolve
+  bound_sha256: 7dfcfba69f18fe541b028525e6c77f939910c58615a9c5f65bcef72a51a7723e
+
+- id: P-cad-flow-test_preflight
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 23adbe292bf482b728f318ba5a8a605d4a065e00fd68b3d0ded42b211cfe527c
+
+- id: P-cad-flow-test_process_lifecycle
+  not_built: preview-host
+  bound_sha256: a3ec5390666fce332e918cffd864cd2b02a0890e14eae909e22a72f2d67ce6a7
+
+- id: P-cad-flow-test_scratch
+  not_built: scratch-workspaces
+  bound_sha256: f972828fe881f4ee449e89cbe91f2a99c8ddce23fdfed0a7c1c1b36700d06b2e
+
+- id: P-cad-flow-test_setup
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_uv_and_environment_failures_name_different_actions
+  bound_sha256: 855374aca1e56b47e807c2a3a6646ff69c321236e7f309eb10d6d1cf43d4390b
+
+- id: P-cad-model-test_agreement
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_agreement.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 42c4f893a23c1c02f3f9e43c29057646ed1d1aecfe7d8c1c8af9f786b2cedde9
+
+- id: P-cad-model-test_agreement_reference
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_agreement_reference.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: f63b2f10404acae5d2fd750d94259911e858d817aa6c3bacaa99d86a15998980
+
+- id: P-cad-model-test_cad_model
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_verdict_of_an_abstaining_part_is_unknown_never_pass
+  bound_sha256: 2ad446649f1ee714205226fb829efdad6957dcdafa75da660dff74d7656df772
+
+- id: P-cad-model-test_check_recipe
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_check_recipe.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: dd6e9c078b596c37492a3959bf30ae3dcc4f7778171ac1e3307469794d9f733b
+
+- id: P-cad-model-test_cli_surface
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_cli_surface.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 18e2441ce1c44db4728842cb1d153b1d952c050e9a204f5b353f617036fe744f
+
+- id: P-cad-model-test_drawing_features
+  not_built: drawings
+  bound_sha256: 15f1a3482cb661877bd47f48df4d65086ad6caac36496110b91006cf3e5faad7
+
+- id: P-cad-model-test_fillets
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_fillets.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: e77819ea06c700e3c3aa392a2bc4333e2050387c3a545e5e7c10b4fc0c2cda59
+
+- id: P-cad-model-test_holes
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_holes.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: e58fe91c0694b0eddeb5c353dbda8b87b56876269681baed134389dc7514f13d
+
+- id: P-cad-model-test_mfg_key_location
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_mfg_key_location.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 0a4598c1189376307ddc77bbdae076611084bba8404ed9f59f772107fe5bd2e5
+
+- id: P-cad-model-test_occ_derived
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_occ_derived.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 487495f05c75eaa8a43698e21ca4437b826a042645b83723372a91b4b8d0a1ea
+
+- id: P-cad-model-test_output_budget
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_output_budget.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 8cced592f47d2a435f40aa331e7ec6f6741e4686a0817c2acc45003b9cb76240
+
+- id: P-cad-model-test_runner_parallel
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_runner_parallel.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 25c8a1499d4ea73c0d2fbb2ca4c5069c22a7b04ae9f8ed3d017511cad98ce14c
+
+- id: P-cad-model-test_safe_edits
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_safe_edits.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: bbf0b0823d0a8c7c29821287bfbbeab5c04b34a17658627056bb56f19fb3744a
+
+- id: P-cad-model-test_scriptenv
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_scriptenv.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: b2dfec6511f8811ccfdfbe57d9d90e81aee9d9a4d82a669707a2a379206d2b35
+
+- id: P-cad-model-test_store
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_store.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: c7c9632dece340814a1a11d7c2db15392881de721f9ac45778775585004a555c
+
+- id: P-cad-model-test_threemf
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-model/tests/test_threemf.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 1c358893213bc0d46d4a8984924c556b9dc55bfbd95206662fa798fa97b31ed1
+
+- id: P-cad-motion-test_access
+  not_built: motion-analysis
+  bound_sha256: 82a3f165b80ac0f3020b2bc037adbc5b7b1b251474e98e4005637026d595099d
+
+- id: P-cad-motion-test_continuous
+  not_built: motion-analysis
+  bound_sha256: 69d8e83d6477d4afe24d585b5f4b6ea9ff326de34b39bc1265c1ee766443589e
+
+- id: P-cad-motion-test_coupling
+  not_built: motion-analysis
+  bound_sha256: d1e50fdeb3cb3e8c39a5a569074dac98d9742928c0cd4b5285bb12d13be20d8d
+
+- id: P-cad-motion-test_engagement
+  not_built: motion-analysis
+  bound_sha256: ce1e09d0ce0152c2d11498cece674f442d1f713092396c661a0f032b3ffdc847
+
+- id: P-cad-motion-test_freecad_assembly
+  not_built: motion-analysis
+  bound_sha256: 905c1d983b682af21f2348a8680c685d7caaf51ef36cf7d800c8e1c4d7128468
+
+- id: P-cad-motion-test_incremental
+  not_built: motion-analysis
+  bound_sha256: d41b49fa3636a5f10ac87b57e57cfb68cf389f7248d73e09dd1d4ad125beaeff
+
+- id: P-cad-motion-test_motion
+  not_built: motion-analysis
+  bound_sha256: 692a622a848290b8064561a8d1dcd92b6452676b70ec69d0a7f9ec3e1116fc4e
+
+- id: P-cad-motion-test_motion_render
+  not_built: motion-analysis
+  bound_sha256: adfc4b5786392f3230dcb4904fdfa35ef7ac3a2eda61584ac76703d0e363e77f
+
+- id: P-cad-motion-test_pair_results_v2
+  not_built: motion-analysis
+  bound_sha256: 7edaeccadf32ba03d41fc07af3957b0b0407b885d76f4130432db7c88e22ced3
+
+- id: P-cad-motion-test_play
+  not_built: motion-analysis
+  bound_sha256: f67f7b19d0ea2728e715fae3669a11e8aa9da01681d03d1e992b0a5d58b2355a
+
+- id: P-cad-motion-test_producer_code
+  not_built: motion-analysis
+  bound_sha256: dfbf69a901886e9b1e73642c3fad8aa41982d54bc1f6de94fa7c69b5a31f85d3
+
+- id: P-cad-motion-test_stale_bundles
+  not_built: motion-analysis
+  bound_sha256: 04e1bf62f4e2634bcbfacd18cc4875d6435f882c075b56261b6ec447c60f4e69
+
+- id: P-cad-motion-test_step_header
+  not_built: motion-analysis
+  bound_sha256: 1d3c3022b6419bb9d10be6a7f9f60e17d7b5ced6067613d98ae1c74bf58f3b19
+
+- id: P-cad-motion-test_step_validation
+  not_built: motion-analysis
+  bound_sha256: 7a29701ac7106c5e33693ff360342462f3dfcbfdb29279bc145bcab541855187
+
+- id: P-cad-motion-test_sweep_v2
+  not_built: motion-analysis
+  bound_sha256: 700f16f707564fff195963b4d4fcaee0046b90fe0ce31ec6605f8f2ecb7b6d72
+
+- id: P-cad-recheck-test_recheck
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-recheck/tests/test_recheck.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: a2525b7602a7ce9423a38fb79d65fb8774dbf06f6507f22044387c1d6e9e3b9d
+
+- id: P-cad-record-test_assembly_operations
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_joints.py
+  bound_sha256: fa6ccb2ed06f70f048f236d0981f54de1e6602c8e4d970cada46fbd2a72e7b52
+
+- id: P-cad-record-test_build_guide
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_build_guide.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: b83537d4f080368ff4205bd56c73a4cd98d9d4dd116dbe4e45eba9960cf40559
+
+- id: P-cad-record-test_cli
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_cli.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 927bba83d986889784f2bbcdaf23f1e276b84a922e595a08fd1af5a8c4bc1522
+
+- id: P-cad-record-test_decision_records
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_decision_writer.py
+  bound_sha256: ac0ea28dc3a7e32cecc9d6f856c7bfe23f695c09127e6ea20398d4f878e343c2
+
+- id: P-cad-record-test_design_rules
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_design_rules.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 79cb7d58b19dbb59ee0e074bab0beb8edd99c0f0e70db44da4195b27d68d05cb
+
+- id: P-cad-record-test_emit
+  kind: cited
+  test: packages/benchhand-core/tests/envelope/test_builder.py::test_order_errors_block_and_warnings_never_do
+  bound_sha256: 5f7645cc62509f9bfa2e557bde653f16d1a956f3cb814386fc73847425edf2e6
+
+- id: P-cad-record-test_evidence
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_scope.py::test_the_shipped_table_keeps_its_contract
+  bound_sha256: 902e29c66243d678a8fd369732583e33f444f3bd0aab15a69661c59cec6264d5
+
+- id: P-cad-record-test_evidence_paths
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_evidence_paths.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 2c35d3e55223d89465c7053a03cc090c6c8f793de53199cfcfb304a11848ae50
+
+- id: P-cad-record-test_fail_fast
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_fail_fast.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 56d851eae024c35ff8f6ae07a70f33aceb523d33f1d8e6d15ca4109a9d26f2eb
+
+- id: P-cad-record-test_fixture_threads
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_fixture_threads.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 14afa4761fab895e524d943122c38f1b3387c0de6cb846cc3a46bc623b094bb6
+
+- id: P-cad-record-test_flow_profile_gate
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_flow_profile_gate.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: effd817bedb814f2ec16f1c525aac57fa3a11278c87ad72e5db025a501b34745
+
+- id: P-cad-record-test_guideline_assets
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_guideline_assets.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 1f8948954d9806bbf20bf9af0e237edd34941ada053d44c8a7d943890b5059c1
+
+- id: P-cad-record-test_guideline_material_staleness
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_guideline_material_staleness.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: aa3fe0f42356550a41a4f8efac5ebf7f0a2a13de4f224dcae06a65cb136043c8
+
+- id: P-cad-record-test_guideline_readers
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_guideline_readers.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 41f56fdd9cb826e6f18baf928e38d1f26e18ebbaffa9275c5bbb1c98f6d0203b
+
+- id: P-cad-record-test_guideline_snapshot_readers
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_guideline_snapshot_readers.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 5da6d11cdb14400dddb8651c1568838c3af673ca7ac0cdd2a3d3fbc71043f37d
+
+- id: P-cad-record-test_guideline_staleness
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_guideline_staleness.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: de965a69ddbc28063473c3ff2f0d5530a25c2ab67832d8d5966f3f48b44b922b
+
+- id: P-cad-record-test_guidelines
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_guidelines.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: b6b177a4b2d334726176dc2df70a137c1f955d62385f22324f1f7459a6a67e6e
+
+- id: P-cad-record-test_impact
+  kind: cited
+  test: packages/benchhand-core/tests/record/impact/test_compare.py
+  bound_sha256: f1bb9f9d884068035130fd4fa07aa7439dcf386f89d1d9fa7e355a398a073bdc
+
+- id: P-cad-record-test_layout
+  kind: cited
+  test: tests/test_bundle_manifest_contract.py::test_a_version_manifest_the_prototype_wrote_validates
+  bound_sha256: 2df04ec4ce37ee4d2693434a214a21a0e6b453aff7f9129227ff180e9f5c4d71
+
+- id: P-cad-record-test_machine_profile
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_machine_profile.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 7900e4d2ed0735cefdf77550428f4f01337fe5f72663ad2b6def29ea9db1fa99
+
+- id: P-cad-record-test_manufacturing_intent
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_units.py
+  bound_sha256: 0d4914411a7f98dd58430e86343a4bf39d813c80905c920b73e5a85f12eac077
+
+- id: P-cad-record-test_migration_plan
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_migration_plan.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: c0b106277201d6fccc67f0cd067f2daf44d63876a9e5b35af4fbac90929b36bf
+
+- id: P-cad-record-test_release
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_release.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 64b3d6f94b99ceb5c52e82b4f80c8c8c6a2854d7800469f0b0907b5730440b6e
+
+- id: P-cad-record-test_sarif
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_sarif.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 79b977d01d7cbf40d45b55144ca2b833365017e8054f72c05ec12db204bd8b90
+
+- id: P-cad-record-test_schema_bounds
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_schema_bounds.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: f2979d3521b9743ee09ce683bc04e4e3574a278f701f2b7c9c4f800306862b47
+
+- id: P-cad-record-test_schema_defaults
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_schema_defaults.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: aac96258f963c70b1825a18d7be91ed0716b724ad9e8a8a22091e7de0cf8a419
+
+- id: P-cad-record-test_schema_drawing
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_schema_drawing.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: ac4279b35b3977eedccf39c33bdadb94eba138f62dc934f0016d777c36a2bd81
+
+- id: P-cad-record-test_schema_finding
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_schema_finding.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 7a1d1a2e7dd1e3c39b9a24a6e0e3016e4d2dfedb53e2b4a3d6ef4747f410b7bc
+
+- id: P-cad-record-test_schema_guideline
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_schema_guideline.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: f93d55093d06a15a0ce761e39aae50140e3bede4defeeead30af35bc2f56498c
+
+- id: P-cad-record-test_schema_manufacturing
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_units.py
+  bound_sha256: 38a97b96122e3b8f960cf949ba42c8fc77ac56c033350b689c95ce18174bbd18
+
+- id: P-cad-record-test_schema_registry
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_schema_registry.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 346e2f788c3b20a70f01c3bc0c3f29f4cfde792b4e866267d0776c68d5a5c131
+
+- id: P-cad-record-test_selection
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_selection.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: ff44e5436fb8d99286b504b348c05f05c7c8ecaeb0140db266cb9907a0e2f998
+
+- id: P-cad-record-test_store
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py
+  bound_sha256: 1b489f0cc4efc8870e94867a58a5a417e9ba5362caff640cac48fc2de743935d
+
+- id: P-cad-record-test_validate
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: the cases of reference/skills/cad-record/tests/test_validate.py
+      pass against benchhand's APIs (design plan, Verification)
+  bound_sha256: 928098b743b7fe3831f836c872280f10c050c1eef1a7b904eeb0400ae1ca37d6
+
+- id: P-cad-record-test_yaml_loader
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_read_error_location.py
+  bound_sha256: 4d2b8fa21fc1c0a27f5915e679bedd763499ec5a98a292bd37c708f2a8de0448
+
+- id: P-cad-render-test_compare_renders
+  not_built: render-output
+  bound_sha256: 12492c82754b86edcc58ce44dac3524c84bcf1c1b81539f666dda18e592b4287
+
+- id: P-cad-render-test_render
+  not_built: render-output
+  bound_sha256: 720edbd72c826b65f5cae9cccc8a4e995ac5e177ac15d3b22c8d0c96ff08f846
+
+- id: P-cad-viewer-test_gallery
+  not_built: viewer
+  bound_sha256: 741fad55d16c420f36afbb301ce1028f1792f3317cd8967c98ab2ebed3d77b66
+
+- id: P-cad-viewer-test_viewer
+  not_built: viewer
+  bound_sha256: 2b472a6f58e0b60f58b79d6356ada2a048660dcc2eb3b01a3ed6e70a64bb79ee

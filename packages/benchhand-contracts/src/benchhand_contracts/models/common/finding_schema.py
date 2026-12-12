@@ -63,7 +63,7 @@ class BenchhandFinding(ContractModel):
     """
     line: Annotated[int | None, Field(ge=1)] = None
     """
-    The 1-based line in the file at path
+    The 1-based line in the file at path or at host_path
     """
     column: Annotated[int | None, Field(ge=1)] = None
     """
@@ -71,7 +71,7 @@ class BenchhandFinding(ContractModel):
     """
     host_path: Annotated[str | None, Field(min_length=1)] = None
     """
-    A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+    A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
     """
     message: Annotated[str, Field(min_length=1)]
     action: Annotated[str | None, Field(min_length=1)] = None

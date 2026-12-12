@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (design/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.2.1")
+@extension("x-version", "1.3.0")
 model Product {
   record_version: Common.record_version;
 
@@ -44,6 +44,21 @@ model Product {
 
     @minLength(1)
     documentation?: string;
+  };
+
+  /** Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) */
+  identity?: {
+    /** The product's title */
+    title?: Common.line;
+
+    /** The manufacturer or author, in one field */
+    maker?: Common.line;
+
+    /** How to reach the maker */
+    contact?: Common.line;
+
+    /** Who grants the license terms */
+    licensor?: Common.line;
   };
 
   @extension("dependentRequired", #{ change: #["frozen"] })
@@ -129,7 +144,7 @@ model Product {
 
   /** Repository storage choices the user made */
   storage?: {
-    /** Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked */
+    /** Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked. Superseded by sealed_binaries, spec 003's storage choice: recording no longer writes it, and the field stays only so a record that holds it still validates (spec 005, FR-087) */
     results_in_git?: boolean;
 
     sealed_binaries?: ProductSealedBinaries;
@@ -271,7 +286,8 @@ model product_profile {
   /** auto: on once a joint moves; stated to the user, never asked */
   motion: ProductProductProfileMotion = ProductProductProfileMotion.auto;
 
-  storage_results_in_git: boolean = false;
+  /** Whether generated results are tracked in git, the prototype's two-state storage answer. Superseded by storage.sealed_binaries, spec 003's storage choice: recording no longer writes it, so it has no default, and the field stays only so a record that holds it still validates (spec 005, FR-087) */
+  storage_results_in_git?: boolean;
 
   /** How each project-start question was settled, keyed by its field path below flow.profile (fea, stack_up, processes/fdm/orientation, processes/fdm/pip_clearance_mm/xy, ...) */
   asked?: Record<"user" | "asked-accepted-default">;
@@ -459,6 +475,7 @@ model use_case {
   users: Common.text_fact;
   environment: {
     /** the operating temperature range, deg_C */
+    @extension("x-dimension", "temperature")
     temperature: Common.quantity_fact;
 
     heat_sources: Common.text_fact;
@@ -472,11 +489,17 @@ model use_case {
   loads: ProductUseCaseLoads0 | Common.fact_open;
 
   motion: {
+    @extension("x-dimension", #["speed", "frequency"])
     speed: Common.quantity_fact;
+
+    @extension("x-dimension", #["length", "plane_angle"])
     range: Common.quantity_fact;
+
     duty_cycle: Common.text_fact;
     friction: Common.text_fact;
     wear: Common.text_fact;
+
+    @extension("x-dimension", #["time", "cycle_count"])
     service_life: Common.quantity_fact;
   };
 
@@ -518,10 +541,14 @@ model use_case {
   };
   logistics: {
     /** how many, in count */
+    @extension("x-dimension", "count")
     quantity: Common.quantity_fact;
 
     budget: Common.money_fact;
+
+    @extension("x-dimension", "time")
     lead_time: Common.quantity_fact;
+
     maintenance: Common.text_fact;
     repair: Common.text_fact;
   };
@@ -552,9 +579,16 @@ model use_case {
       };
 }
 
+// A use-case load holds several quantities, each declaring its own dimension, so the item takes any.
+@extension("x-inline", true)
+@extension("x-dimension", "any")
+union ProductUseCaseLoadsItem {
+  Common.load,
+}
+
 @extension("x-inline", true)
 @minItems(1)
-model ProductUseCaseLoads0 is Common.load[];
+model ProductUseCaseLoads0 is ProductUseCaseLoadsItem[];
 
 @extension("x-inline", true)
 @minItems(1)
@@ -574,232 +608,256 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
   note?: Common.text;
 }
 
-@@example(
-  Product,
-  #{
-    record_version: 3,
-    id: "example-product",
-    units: "mm",
-    regime: ProductRegime.iso,
-    general_tolerance: #{
+const exampleProduct = #{
+  record_version: 3,
+  id: "example-product",
+  units: "mm",
+  regime: ProductRegime.iso,
+  general_tolerance: #{
+    status: "unknown",
+    reason: "not recorded yet",
+    question: "Q-013",
+  },
+  flow: #{ stage: Common.stage.ground, recheck_from: Common.stage.ground },
+  use_case: #{
+    status: "unknown",
+    service_class: #{
       status: "unknown",
       reason: "not recorded yet",
-      question: "Q-013",
+      question: "Q-001",
     },
-    flow: #{ stage: Common.stage.ground, recheck_from: Common.stage.ground },
-    use_case: #{
+    purpose: #{
       status: "unknown",
-      service_class: #{
+      reason: "not recorded yet",
+      question: "Q-002",
+    },
+    users: #{
+      status: "unknown",
+      reason: "not recorded yet",
+      question: "Q-002",
+    },
+    environment: #{
+      temperature: #{
         status: "unknown",
         reason: "not recorded yet",
-        question: "Q-001",
+        question: "Q-003",
       },
+      heat_sources: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-003",
+      },
+      moisture: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-004",
+      },
+      chemicals: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-004",
+      },
+      uv: #{ status: "unknown", reason: "not recorded yet", question: "Q-004" },
+      corrosion: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-004",
+      },
+    },
+    loads: #{
+      status: "unknown",
+      reason: "not recorded yet",
+      question: "Q-005",
+    },
+    motion: #{
+      speed: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      range: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      duty_cycle: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      friction: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      wear: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      service_life: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+    },
+    accuracy: #{
+      tolerance: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+      repeatability: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+      surface_finish: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+      dimensional_stability: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+    },
+    consequences: #{
+      failure: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      severity: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      forbidden_outcomes: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      standards: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      supervision: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      approval_authority: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+    },
+    logistics: #{
+      quantity: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      budget: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      lead_time: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      maintenance: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      repair: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+    },
+    capability: #{
+      equipment: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-010",
+      },
+      operator: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-010",
+      },
+      outsourcing: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-010",
+      },
+    },
+    release_scope: #{
       purpose: #{
         status: "unknown",
         reason: "not recorded yet",
-        question: "Q-002",
+        question: "Q-011",
       },
-      users: #{
+      operating_limits: #{
         status: "unknown",
         reason: "not recorded yet",
-        question: "Q-002",
+        question: "Q-011",
       },
-      environment: #{
-        temperature: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-003",
-        },
-        heat_sources: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-003",
-        },
-        moisture: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-        chemicals: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-        uv: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-        corrosion: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-      },
-      loads: #{
-        status: "unknown",
-        reason: "not recorded yet",
-        question: "Q-005",
-      },
-      motion: #{
-        speed: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        range: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        duty_cycle: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        friction: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        wear: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        service_life: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-      },
-      accuracy: #{
-        tolerance: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-        repeatability: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-        surface_finish: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-        dimensional_stability: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-      },
-      consequences: #{
-        failure: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        severity: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        forbidden_outcomes: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        standards: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        supervision: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        approval_authority: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-      },
-      logistics: #{
-        quantity: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        budget: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        lead_time: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        maintenance: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        repair: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-      },
-      capability: #{
-        equipment: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-010",
-        },
-        operator: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-010",
-        },
-        outsourcing: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-010",
-        },
-      },
-      release_scope: #{
-        purpose: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-011",
-        },
-        operating_limits: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-011",
-        },
-        exclusions: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-011",
-        },
-      },
-      evidence_policy: #{
+      exclusions: #{
         status: "unknown",
         reason: "not recorded yet",
         question: "Q-011",
       },
     },
+    evidence_policy: #{
+      status: "unknown",
+      reason: "not recorded yet",
+      question: "Q-011",
+    },
+  },
+};
+@@example(Product, exampleProduct);
+
+// The legacy storage answer: a product recorded before spec 003's storage.sealed_binaries, holding both booleans
+// (spec 005, FR-087). It still validates, and recording no longer writes either.
+@@example(
+  Product,
+  #{
+    ...exampleProduct,
+    id: "legacy-storage-booleans",
+    flow: #{
+      stage: Common.stage.intent,
+      recheck_from: Common.stage.intent,
+      profile: #{
+        fea: #{ enabled: false },
+        stack_up: ProductProductProfileStackUp.auto,
+        critique: ProductProductProfileCritique.full,
+        motion: ProductProductProfileMotion.auto,
+        storage_results_in_git: true,
+        asked: #{ storage_results_in_git: "user" },
+        processes: #{},
+      },
+    },
+    storage: #{ results_in_git: true },
   }
 );
 @@example(
   Product,
   #{
     id: "lamp-arm",
+    identity: #{
+      title: "Desk lamp arm",
+      maker: "Example Workshop",
+      contact: "workshop@example.invalid",
+      licensor: "Example Workshop",
+    },
     units: "mm",
     regime: ProductRegime.iso,
     general_tolerance: "ISO 2768-m",
@@ -846,7 +904,6 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
         stack_up: ProductProductProfileStackUp.auto,
         critique: ProductProductProfileCritique.light,
         motion: ProductProductProfileMotion.auto,
-        storage_results_in_git: false,
         processes: #{
           fdm: #{
             orientation: ProductFdmProfileOrientation.propose,
@@ -868,7 +925,6 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
           fea: "user",
           stack_up: "user",
           critique: "user",
-          storage_results_in_git: "user",
           `processes/fdm/orientation`: "user",
           `processes/fdm/supports`: "user",
           `processes/fdm/overhang_deg`: "user",
@@ -884,7 +940,6 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
       },
     },
     storage: #{
-      results_in_git: false,
       sealed_binaries: ProductSealedBinaries.ignored,
       main_line: "main",
     },

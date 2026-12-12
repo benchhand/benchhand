@@ -6,14 +6,6 @@
       "valid": [
         {},
         {
-          "max_source_bytes": 131072,
-          "max_artifact_bytes": 2097152,
-          "max_json_depth": 32,
-          "max_expression_depth": 32,
-          "compile_timeout_seconds": 20,
-          "max_output_bytes": 524288,
-          "max_error_bytes": 32768,
-          "max_authored_text_bytes": 512,
           "celcheck_path": "/home/dev/benchhand/tools/celcheck/benchhand-celcheck"
         }
       ],
@@ -39,14 +31,6 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "max_source_bytes": 131072,
-            "max_artifact_bytes": 2097152,
-            "max_json_depth": 32,
-            "max_expression_depth": 32,
-            "compile_timeout_seconds": 20,
-            "max_output_bytes": 524288,
-            "max_error_bytes": 32768,
-            "max_authored_text_bytes": 512,
             "celcheck_path": "/home/dev/benchhand/tools/celcheck/benchhand-celcheck",
             "x-conformance-unknown": true
           }
@@ -54,17 +38,9 @@
         {
           "example": 1,
           "mutation": "wrong-type",
-          "pointer": "/max_source_bytes",
+          "pointer": "/celcheck_path",
           "instance": {
-            "max_source_bytes": "not-a-number",
-            "max_artifact_bytes": 2097152,
-            "max_json_depth": 32,
-            "max_expression_depth": 32,
-            "compile_timeout_seconds": 20,
-            "max_output_bytes": 524288,
-            "max_error_bytes": 32768,
-            "max_authored_text_bytes": 512,
-            "celcheck_path": "/home/dev/benchhand/tools/celcheck/benchhand-celcheck"
+            "celcheck_path": 12345
           }
         }
       ]

@@ -32,7 +32,7 @@ One registered limit and its value in force (FR-071 to FR-075). minimum is at mo
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes |
+| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s |
 | `owner` | `string` | yes | The spec that registered the limit, such as 009 |
 | `value` | `integer` | yes | The value in force |
 | `default` | `integer` | yes | The entry's default, from its owner's settings model |
@@ -41,7 +41,6 @@ One registered limit and its value in force (FR-071 to FR-075). minimum is at mo
 | `unit` | `LimitUnit` | yes | What the limit counts |
 | `source` | `LimitSource = default\|user\|project\|cli` | yes | The layer that set the value: the default, the user's file, the project's file or --limit |
 | `file` | `string` | no | The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source |
-| `project_may_raise` | `boolean` | yes | Whether a project's file may raise the limit. It may always lower it (FR-074) |
 
 ### `LimitGetInput`
 
@@ -49,15 +48,15 @@ The arguments of config.get, which benchhand config get runs
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes |
+| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s |
 
 ### `LimitSetInput`
 
-The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, and for project against FR-074's rule, not this contract
+The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, not this contract
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes |
+| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s |
 | `value` | `integer` | yes | The value to write |
 | `target` | `enum user\|project` | yes | The file to write: the user's benchhand.toml, or with --project DIR that project's |
 

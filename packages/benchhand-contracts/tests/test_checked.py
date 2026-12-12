@@ -32,8 +32,7 @@ from benchhand_contracts.models.common.finding_schema import BenchhandFinding, S
 from benchhand_contracts.models.provider.manifest_schema import BenchhandProviderToml
 from pydantic import Field, field_validator
 
-SECRET = "hunter2"
-URL_WITH_CREDENTIALS = f"https://user:{SECRET}@x/"  # gitleaks:allow (fake credential)
+PLACEHOLDER = "example-value"
 WRAPPERS = [
     wrapper
     for wrapper in (getattr(benchhand_contracts, name) for name in benchhand_contracts.__all__)
@@ -58,7 +57,8 @@ def _manifest() -> dict[str, Any]:
     return copy.deepcopy(example)
 
 
-def _assert_value_free(refusal: ContractRefusal) -> None:
+def _assert_unquoted(refusal: ContractRefusal) -> None:
+    """``PLACEHOLDER`` shows nowhere in the refusal, and no exception the caller handled shows through it."""
     shown = (
         str(refusal),
         repr(refusal),
@@ -67,7 +67,7 @@ def _assert_value_free(refusal: ContractRefusal) -> None:
         "".join(traceback.format_exception(refusal)),
     )
     for text in shown:
-        assert SECRET not in text
+        assert PLACEHOLDER not in text
     assert refusal.__cause__ is None
     assert refusal.__suppress_context__ is True
 
@@ -76,14 +76,60 @@ def test_a_lone_surrogate_is_refused_by_the_i_json_rule_without_its_value() -> N
     """A string that isn't I-JSON has no schema keyword; the refusal names the rule i-json and the pointer."""
     (example,) = [e for e in schema_at(Envelope.published_schema_id)["examples"] if "job" in e]
     broken = copy.deepcopy(example)
-    broken["job"]["error"] = SECRET + "\ud800"
+    broken["job"]["error"] = PLACEHOLDER + "\ud800"
     with pytest.raises(ContractRefusal) as refused:
         Envelope.model_validate(broken)
-    # job is declared by the envelope schema, so its key stays; only instance-chosen keys are masked.
     assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
         ("/job/error", "i-json")
     ]
-    _assert_value_free(refused.value)
+    _assert_unquoted(refused.value)
+
+
+def _cyclic_timeouts(cycle: Any) -> dict[str, Any]:
+    return _manifest() | {"timeouts": cycle}
+
+
+def test_a_dict_that_holds_itself_is_refused_with_the_i_json_rule_not_recursion() -> None:
+    loop: dict[str, Any] = {}
+    loop["again"] = loop
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts(loop))
+    assert {error["rule"] for error in refused.value.errors()} == {"i-json"}
+
+
+def test_a_list_that_holds_itself_is_refused_with_the_i_json_rule_not_recursion() -> None:
+    loop: list[Any] = []
+    loop.append(loop)
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts([loop]))
+    assert {error["rule"] for error in refused.value.errors()} == {"i-json"}
+
+
+def test_the_cycle_refusal_points_at_the_back_edge_not_at_a_value_the_copy_fixed() -> None:
+    """A tuple beside the back-edge becomes a list in the copy. The refusal names the back-edge, not the raw
+    tuple that the copy has already made valid."""
+    loop: dict[str, Any] = {"ok": (1,)}
+    loop["again"] = loop
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts(loop))
+    errors = refused.value.errors()
+    assert [(error["rule"], error["quote"]) for error in errors] == [("i-json", None)]
+    pointer = errors[0]["pointer"]
+    assert isinstance(pointer, str) and pointer.endswith("/again"), errors
+
+
+def test_a_cycle_through_a_tuple_is_refused_not_recursed() -> None:
+    loop: list[Any] = []
+    loop.append((loop,))
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts({"k": loop}))
+    assert "i-json" in {error["rule"] for error in refused.value.errors()}
+
+
+def test_a_container_reached_twice_without_a_cycle_still_validates() -> None:
+    quantity = {"value": 3, "units": "mm"}
+    built = Finding.model_validate(FINDING | {"measured": quantity, "limit": quantity})
+    assert built.to_wire() == FINDING | {"measured": quantity, "limit": quantity}
 
 
 def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
@@ -100,27 +146,37 @@ def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
         assert wrapper.model_config.get("revalidate_instances") == "always", wrapper
 
 
-def test_a_schema_refusal_holds_no_value_and_no_map_key() -> None:
-    manifest: dict[str, Any] = _manifest() | {"timeouts": {SECRET: 0}}
-    manifest["environment"]["addons"][0]["url"] = URL_WITH_CREDENTIALS
-    # The validator's raw messages and pointers quote the value and the key; the wrapper's refusal must not.
-    raw = violations(ProviderManifest.published_schema_id, manifest)
-    assert SECRET in " ".join(f"{violation.pointer} {violation.message}" for violation in raw)
+def test_a_schema_refusal_names_the_real_pointer_and_quotes_a_rejected_scalar() -> None:
+    manifest: dict[str, Any] = _manifest() | {"timeouts": {"example-key": -1}}
     with pytest.raises(ContractRefusal) as refused:
         ProviderManifest.model_validate(manifest)
-    # Only the environment union's branches declare addons and url, so they are masked as well.
-    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
-        ("/environment/*/0/*", "pattern"),
-        ("/timeouts/*", "minimum"),
+    assert [(error["pointer"], error["rule"], error["quote"]) for error in refused.value.errors()] == [
+        ("/timeouts/example-key", "minimum: -1", "-1"),
     ]
-    _assert_value_free(refused.value)
 
 
-def test_a_map_key_is_redacted_even_when_another_contract_declares_it_as_a_property() -> None:
-    """message is a Finding property, but under timeouts it is a key the manifest's author chose."""
+def test_a_url_field_is_refused_at_its_pointer_without_quoting_the_value() -> None:
+    """The shared URL type refuses userinfo, so a refused URL is never quoted, whatever it holds."""
+    manifest: dict[str, Any] = _manifest()
+    manifest["environment"]["addons"][0]["url"] = "https://user:example@host.invalid/"
     with pytest.raises(ContractRefusal) as refused:
-        ProviderManifest.model_validate(_manifest() | {"timeouts": {"message": 0}})
-    assert [error["pointer"] for error in refused.value.errors()] == ["/timeouts/*"]
+        ProviderManifest.model_validate(manifest)
+    assert [(error["pointer"], error["rule"], error["quote"]) for error in refused.value.errors()] == [
+        ("/environment/addons/0/url", "pattern", None)
+    ]
+    shown = (str(refused.value), repr(refused.value.errors()), refused.value.json())
+    assert not any("user:example" in text or "host.invalid" in text for text in shown)
+
+
+def test_a_schema_refusal_never_quotes_a_rejected_object_or_array() -> None:
+    manifest: dict[str, Any] = _manifest() | {"timeouts": [PLACEHOLDER], "summary": {"k": PLACEHOLDER}}
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(manifest)
+    assert sorted((error["pointer"], error["rule"], error["quote"]) for error in refused.value.errors()) == [
+        ("/summary", "type", None),
+        ("/timeouts", "type", None),
+    ]
+    _assert_unquoted(refused.value)
 
 
 def test_a_refusal_raised_while_the_caller_handles_an_exception_shows_none_of_its_input() -> None:
@@ -128,25 +184,26 @@ def test_a_refusal_raised_while_the_caller_handles_an_exception_shows_none_of_it
     manifest["environment"]["addons"][0]["url"] = "http://github.com/shaise/FreeCAD_SheetMetal"
     try:
         try:
-            raise ValueError(f"the caller's own error, quoting {URL_WITH_CREDENTIALS}")
+            raise ValueError(f"the caller's own error, quoting {PLACEHOLDER}")
         except ValueError:
             ProviderManifest.model_validate(manifest)
     except ContractRefusal as refusal:
         assert isinstance(refusal.__context__, ValueError)  # Python keeps it; from None hides it
-        _assert_value_free(refusal)
+        _assert_unquoted(refusal)
     else:
         pytest.fail("the manifest was accepted")
 
 
-def test_a_schema_refusal_from_json_text_or_keywords_holds_no_value() -> None:
-    manifest = _manifest()
-    manifest["environment"]["addons"][0]["url"] = URL_WITH_CREDENTIALS
+def test_a_schema_refusal_from_json_text_or_keywords_quotes_the_rejected_scalar() -> None:
+    manifest = _manifest() | {"timeouts": {"example-key": -1}}
     with pytest.raises(ContractRefusal) as from_json:
         ProviderManifest.model_validate_json(json.dumps(manifest))
-    _assert_value_free(from_json.value)
+    assert [error["quote"] for error in from_json.value.errors()] == ["-1"]
     with pytest.raises(ContractRefusal) as from_keywords:
-        Finding(code="record.schema", severity=Severity.error, message="bad", path=f"../{SECRET}")
-    _assert_value_free(from_keywords.value)
+        Finding(code="record.schema", severity=Severity.error, message="bad", path=f"../{PLACEHOLDER}")
+    assert [(error["pointer"], error["quote"]) for error in from_keywords.value.errors()] == [
+        ("/path", f'"../{PLACEHOLDER}"')
+    ]
 
 
 class _PydanticRefuses(ProviderManifest):
@@ -161,16 +218,16 @@ class _PydanticRefuses(ProviderManifest):
         raise ValueError(f"no summary such as {value}")
 
 
-def test_a_pydantic_refusal_holds_no_value_and_no_map_key() -> None:
-    manifest = _manifest() | {"summary": URL_WITH_CREDENTIALS, "timeouts": {SECRET: 60}}
+def test_a_pydantic_refusal_names_the_real_pointer_and_quotes_its_scalar_input() -> None:
+    manifest = _manifest() | {"summary": PLACEHOLDER, "timeouts": {"example-key": 60}}
     assert violations(ProviderManifest.published_schema_id, manifest) == []
     with pytest.raises(ContractRefusal) as refused:
         _PydanticRefuses.model_validate(manifest)
-    assert [(error["pointer"], error["rule"]) for error in refused.value.errors()] == [
-        ("/summary", "value_error"),
-        ("/timeouts/*", "less_than"),
+    assert [(error["pointer"], error["rule"], error["quote"]) for error in refused.value.errors()] == [
+        ("/summary", "value_error", f'"{PLACEHOLDER}"'),
+        ("/timeouts/example-key", "less_than", "60"),
     ]
-    _assert_value_free(refused.value)
+    assert "no summary such as" not in refused.value.json()  # the validator's own message stays out
 
 
 def test_a_refusal_of_a_missing_field_names_it() -> None:
@@ -182,6 +239,7 @@ def test_a_refusal_of_a_missing_field_names_it() -> None:
             "schema_path": f"{Finding.published_schema_id}#/required",
             "rule": "required message",
             "missing": "message",
+            "quote": None,
         }
     ]
 
@@ -200,7 +258,7 @@ def test_a_string_for_an_integer_is_refused_before_pydantic_coerces_it() -> None
 
 def test_a_copy_updated_to_break_the_schema_is_refused_when_validated_again() -> None:
     valid = Finding.model_validate(FINDING)
-    broken = valid.model_copy(update={"path": f"../{SECRET}"})  # model_copy runs no validation
+    broken = valid.model_copy(update={"path": f"../{PLACEHOLDER}"})  # model_copy runs no validation
     with pytest.raises(ContractRefusal, match="/path: not"):
         Finding.model_validate(broken)
     assert Finding.model_validate(valid).to_wire() == FINDING
@@ -213,12 +271,12 @@ def test_a_nested_dict_keyed_by_python_names_is_refused() -> None:
     manifest["environment"] = {
         "kind": "uv",
         "requires_python": ">=3.12",
-        "dependencies": [f"{SECRET}==1.0"],
+        "dependencies": [f"{PLACEHOLDER}==1.0"],
     }
     BenchhandProviderToml.model_validate(manifest)  # the generated model alone accepts either name
     with pytest.raises(ContractRefusal, match="/environment: required requires-python") as refused:
         ProviderManifest.model_validate(manifest)
-    _assert_value_free(refused.value)
+    _assert_unquoted(refused.value)
 
 
 def _examples() -> list[tuple[type[SchemaCheckedModel], Any]]:
@@ -251,10 +309,10 @@ def test_a_root_model_wrapper_takes_its_wire_form_positionally() -> None:
     examples = schema_at(ProvenanceStamp.published_schema_id)["examples"]
     for example in examples:
         assert ProvenanceStamp(example).to_wire() == example
-    broken = copy.deepcopy(examples[0]) | {"call_id": SECRET}
+    broken = copy.deepcopy(examples[0]) | {"call_id": PLACEHOLDER}
     with pytest.raises(ContractRefusal) as refused:
         ProvenanceStamp(broken)
-    _assert_value_free(refused.value)
+    _assert_unquoted(refused.value)
 
 
 def _with_timestamp(wrapper: type[SchemaCheckedModel], stamp: str) -> dict[str, Any]:
@@ -316,18 +374,20 @@ def test_a_timestamp_a_copy_changed_is_written_in_pydantics_form() -> None:
 
 
 @pytest.mark.parametrize("stamp", ["2026-02-30T09:14:07Z", "2026-12-31T23:59:60Z"])
-def test_a_timestamp_the_calendar_lacks_is_refused_without_its_value(stamp: str) -> None:
+def test_a_timestamp_the_calendar_lacks_is_refused_at_its_real_pointer(stamp: str) -> None:
     """The stated limit: the schema's pattern checks the form, not the calendar, so the schema and Ajv accept
     this timestamp, and only the Python path refuses it, because no datetime exists for it."""
-    given = _with_timestamp(AuditEntry, stamp) | {"call_id": SECRET}
+    given = _with_timestamp(AuditEntry, stamp)
     assert violations(AuditEntry.published_schema_id, given) == []
     with pytest.raises(ContractRefusal) as refused:
         AuditEntry.model_validate(given)
-    # Pydantic tries each branch of the entry's union, so the refusal names the date's failure in one branch
-    # and, under redacted pointers, the other branch's own field.
-    assert "datetime_from_date_parsing" in {error["rule"] for error in refused.value.errors()}
-    assert stamp not in refused.value.json()
-    _assert_value_free(refused.value)
+    # Pydantic tries each branch of the entry's union and writes the branch's label into the location; the
+    # pointer leaves the label out, so it is the timestamp's place in the entry.
+    errors = refused.value.errors()
+    assert ("/time", "datetime_from_date_parsing", f'"{stamp}"') in {
+        (error["pointer"], error["rule"], error["quote"]) for error in errors
+    }
+    assert not any("Benchhand" in str(error["pointer"]) for error in errors)
 
 
 def test_a_built_stamp_is_a_valid_nested_provenance() -> None:
@@ -343,6 +403,6 @@ def test_a_built_stamp_is_a_valid_nested_provenance() -> None:
     ):
         assert built.to_wire() == entry
     broken = ProvenanceStamp(entry["provenance"]).model_copy()
-    broken.root.tool_sha256 = "0" * 64  # both identities: the stamp's oneOf refuses it inside the entry
+    broken.root.unknown_tool = True  # both identities: the stamp's oneOf refuses it inside the entry
     with pytest.raises(ContractRefusal, match="oneOf"):
         AuditEntry.model_validate(entry | {"provenance": broken})

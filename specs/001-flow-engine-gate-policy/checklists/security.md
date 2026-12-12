@@ -20,7 +20,7 @@ Re-marked at analyze, 2026-11-28: every item passes and cites the FR that covers
 - [x] CHK002 Pass: Does the spec forbid unattended approval of design freeze and release and require a finding for an `auto` decision on either? [Coverage, FR-027, FR-034, FR-049]
 - [x] CHK003 Pass: Are file reads and writes confined to the project or approved package root even in the presence of symlinks? [Gap, FR-007, FR-030, FR-047, FR-062; S2]
 - [x] CHK004 Pass: Does the diagnostic contract specify which source, path and approval details must not reach results and logs? [Gap, FR-004, FR-041, FR-042, FR-055, FR-064; S4]
-- [x] CHK005 Pass: Are there bounds for parsing, rule evaluation and diagnostics, with a defined outcome when a bound is exceeded? FR-063 bounds the files, the issues per load and the activation lists. The CEL evaluation cost budget is deferred as spec 002 FR-048 defers it, to the spec that first admits a less-trusted rule list or activation, under the open question `cel-evaluation-cost`. [Gap, FR-004, FR-005, FR-045, FR-063; S3; analyze check S3]
+- [x] CHK005 Pass: Are there bounds for parsing, rule evaluation and diagnostics, with a defined outcome when a bound is exceeded? FR-063 bounds the files (4 MiB, 64 levels) and the issues per load. Activation lists are no longer bounded (security cut S23). The CEL evaluation cost budget is deferred as spec 002 FR-048 defers it, to the spec that first admits a less-trusted rule list or activation, under the open question `cel-evaluation-cost`. [Gap, FR-004, FR-005, FR-045, FR-063; S3; analyze check S3]
 
 ## Integrity and recovery
 

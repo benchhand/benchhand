@@ -123,11 +123,12 @@ Expected:
 - On a file system where `os.link` fails, the bytes are copied and the bundle verifies the same.
 - With `objects_index` deleted, collection removes no object that a sealed manifest names (SC-010). It removes
   an object that nothing names and nothing links.
-- In every forced interleaving of put, copy, publish and collect, with the database unavailable, a pinned object
-  survives, and a pin whose holder is gone is removed (FR-034, FR-035).
+- In every forced interleaving of put, copy, publish and collect, with the database unavailable, an object that
+  a manifest, staged build or staging folder names survives, and so does an unreferenced object younger than 24
+  hours (FR-034, FR-035).
 - An unreadable or over-budget manifest stops collection with a named finding, and nothing is removed.
-- A link swapped in at any path part, a `..` or absolute manifest key and a FIFO are each refused with
-  `storage.path_refused`.
+- A path that resolves outside its root (through a link or otherwise), a `..` or absolute manifest key and a FIFO
+  read are each refused with `storage.path_refused` (FR-063).
 - An injected `ENOSPC` while publishing or putting leaves `sealed/` unchanged and removes no cited object.
 - A freeze precondition on a version whose cited binary is absent gives `objects.absent`, naming it.
 
@@ -141,30 +142,35 @@ Expected:
 
 - Deleting `state.sqlite` at any step of the API test's session loses no version, decision or log, and the next
   call succeeds (SC-006).
-- A torn file, and a file with an unknown `user_version`, are replaced. `state.database_reset` is reported as
-  info, with no exception.
+- A disposable table whose version differs is dropped and recreated on its own; the `jobs` rows and the other
+  tables stay (FR-041). The registry has no `leases` table (FR-043).
+- A `jobs` table whose statements differ is never dropped: the open refuses with `state.kept_table_changed`,
+  and the file stays in place (FR-041).
+- A file with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails
+  twice) is moved aside with its `-wal` and `-shm`, only under the project lock and when no other connection
+  holds it. A fresh file starts, `state.reset` names the kept copy as info, and the jobs held only in the old
+  file are reported once as `jobs.journal_reset`. There is no exception and no exit 2.
+- A busy, locked or read-only file, an open failure or a `quick_check` timeout leaves the file in place, and
+  the work runs without it (`state.unavailable`).
 - With a state directory for two projects, it holds two hex subfolders, each with a `project` file naming its
   project. No `state.sqlite` is inside either project, and a subfolder whose `project` file names another path
   isn't opened.
 
-## 8. Leases, kills and races (B4, B7; US7; FR-045 to FR-049)
+## 8. The project lock, kills and races (B4, B7; US7; FR-049, FR-060, FR-069)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/storage/test_leases.py \
-  packages/benchhand-core/tests/storage/test_seal.py -k "kill or race"
+uv run pytest packages/benchhand-core/tests/storage/test_seal.py -k "kill or race"
 ```
 
 Expected:
 
-- A second seal of the same label is refused with `lease.held`, naming the holder's pid, host and start time.
-- A lease whose holder was killed is taken over, and `lease.taken_over` is reported.
+- A lock wait that times out is refused with `storage.busy`. A lock whose holder was killed is free at once,
+  because it ends with its process (FR-049).
 - In 20 runs that kill a build while it stages, the killed build leaves no `build.json`, the latest version is
   unchanged, and the next collection runs with the leftover folder present (SC-007). Spec 004's job-service
   start removes the folder; its own tests cover that half.
-- In 20 runs of two seals started at once, exactly one publishes each label. With the database made
-  unavailable for both, the rename still lets only one publish (SC-008, FR-048).
-- After a takeover, the old holder's renew gives `lease.lost`, its release leaves the new row, and it stops
-  before it publishes (FR-047).
+- In 5 runs of two seals started at once over one eligible build, exactly one publishes. The other is refused
+  with `storage.busy` or `version.no_staged_build`, never `version.label_taken` (SC-008, FR-060).
 - A seal killed at each publish boundary of FR-060 leaves no partial version folder, and the next seal
   completes it with `version.recovered` (SC-013).
 - `benchhand record migrate --apply` refuses with `migrate.deprecated` and writes nothing (FR-002).
@@ -172,7 +178,7 @@ Expected:
 ## 9. The main line and collisions (B7; US8; FR-023 to FR-025)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/storage/test_mainline.py \
+uv run pytest packages/benchhand-core/tests/storage/test_git_main_line.py \
   packages/benchhand-core/tests/storage/test_labels.py
 ```
 

@@ -5,9 +5,9 @@
 """``AuditEntry``: the generated model of ``schemas/tool/audit.schema.json`` that also checks the schema's own
 rules when it is built.
 
-datamodel-code-generator turns the schema's ``oneOf`` of ``tool`` and ``tool_sha256`` into an ordinary union
+datamodel-code-generator turns the schema's ``oneOf`` of ``tool`` and ``unknown_tool`` into an ordinary union
 whose branches each admit the other's field, and drops its ``dependentRequired`` and ``allOf``. So the
-generated ``BenchhandAuditEntryProvisional`` accepts an entry with both a tool and a tool digest, a reason code
+generated ``BenchhandAuditEntryProvisional`` accepts an entry with both a tool and ``unknown_tool``, a reason code
 on an entry that isn't refused, or a pending entry without its job. This subclass runs the published schema on
 every entry's wire-form input through ``SchemaCheckedModel``, so no entry that breaks the contract is written
 (ADR-0017: every boundary validates at runtime), and the writer takes the line from ``to_wire_json``."""

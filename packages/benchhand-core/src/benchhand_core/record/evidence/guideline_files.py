@@ -14,8 +14,9 @@ refused file never enters resolution: the id it declares resolves to nothing, an
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from benchhand_contracts import ContractViolation
@@ -29,7 +30,12 @@ from benchhand_core.record.evidence.guidelines import (
     Refusal,
     guideline_problems,
 )
-from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.record.evidence.source import FileSource
+from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
+from benchhand_core.storage.inside import PathOutsideRootError, read_regular
+from benchhand_core.storage.legacy import LegacyPathRefusedError
+
+LINKED = "is a symbolic link"
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,16 @@ class Layer:
     shown: str = ""
     copies: bool = False
     shipped: bool = False
+    tree: FileSource | None = None  # reads `directory`, its project path, from this source, not from the disk
+
+
+@dataclass(frozen=True)
+class _File:
+    """One *.yaml entry of a layer: its name, why it is refused before it is read, and how to read it."""
+
+    name: str
+    refused: str | None
+    read: Callable[[], bytes]
 
 
 def _contract_problem(violation: ContractViolation) -> str:
@@ -52,13 +68,19 @@ def _contract_problem(violation: ContractViolation) -> str:
     else:  # a boundary rule no schema keyword judges: text or a container outside I-JSON, or a NaN or Infinity
         rule = I_JSON_RULE if violation.message == I_JSON_RULE else "finite number"
     lacks = f": it lacks {violation.missing}" if violation.missing else ""
-    return f"{violation.public_pointer or '/'}: this value breaks {rule}{lacks}"
+    return f"{violation.pointer or '/'}: this value breaks {rule}{lacks}"
 
 
-def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:
+def _read(file: _File) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:
     """The set in one file, or None, the id it declares (when it declares one) and why it is refused
     (guidelines.py:251)."""
-    raw = path.read_bytes()
+    try:
+        raw = file.read()
+    except (
+        OSError,
+        PathOutsideRootError,
+    ):  # past the byte cap, no regular file, a refused path, or unreadable
+        return None, None, ("cannot read the file: it is not a regular file within the size cap",)
     try:
         data = parse_yaml(raw.decode("utf-8"))
     except (UnicodeDecodeError, FormatError) as error:
@@ -87,26 +109,80 @@ class _Scan:
     blocked: set[str] = field(default_factory=set)
     refused: list[Refusal] = field(default_factory=list)
     shipped: bool = False
+    unlisted: str = ""  # the folder, when it exists and does not list
+
+
+@dataclass(frozen=True)
+class ShippedGuidelines:
+    """The shipped guideline sets, read once from their directory by `load_shipped`: the last layer of a catalog,
+    which the project's own sets override. A fixed source's assessment takes them, so no directory is read."""
+
+    scan: _Scan
+
+
+def load_shipped(directory: Path) -> ShippedGuidelines:
+    """The shipped guideline sets of `directory`, read from disk now, each refused as a project's set is."""
+    return ShippedGuidelines(_scan(Layer(directory, "shipped", shipped=True)))
+
+
+def _path_files(directory: Path) -> list[_File]:
+    """The *.yaml files of `directory`, which is never entered through a link; a link among them is refused."""
+    paths = sorted(directory.glob("*.yaml")) if directory.is_dir() and not directory.is_symlink() else []
+    return [
+        _File(path.name, LINKED if path.is_symlink() else None, partial(read_regular, path, MAX_TEXT_BYTES))
+        for path in paths
+    ]
+
+
+def _source_names(tree: FileSource, folder: str) -> list[str]:
+    """The *.yaml names in the folder `folder` of `tree`; none when it is absent, no folder, a link, or refused
+    (a link on its path under hw/). OSError (or PathOutsideRootError) when it exists and does not list."""
+    if tree.is_link(folder):
+        return []
+    try:
+        if tree.kind(folder) != "folder":
+            return []
+        names = tree.names(folder)
+    except (FileNotFoundError, LegacyPathRefusedError):
+        return []
+    return [name for name in names if name.endswith(".yaml")]
+
+
+def _source_files(tree: FileSource, folder: str) -> list[_File]:
+    """The *.yaml files of the folder `folder` of `tree`, each read through it; a link among them is refused, and
+    anything but a regular file does not read, as a file of the project folder does (`_path_files`)."""
+    return [
+        _File(
+            name,
+            LINKED if tree.is_link(f"{folder}/{name}") else None,
+            partial(tree.read, f"{folder}/{name}", MAX_TEXT_BYTES),
+        )
+        for name in _source_names(tree, folder)
+    ]
+
+
+def _files(layer: Layer) -> list[_File]:
+    if layer.tree is None:
+        return _path_files(layer.directory)
+    return _source_files(layer.tree, layer.directory.as_posix())
 
 
 def _scan(layer: Layer) -> _Scan:
     """The valid sets of one directory by id, the ids its refused files declare, the refusals, and whether it
     holds a shipped set or a copy of one (guidelines.py:278)."""
+    try:
+        files = _files(layer)
+    except (OSError, PathOutsideRootError):  # a folder that exists and does not list holds no set read
+        return _Scan(unlisted=layer.shown or layer.directory.as_posix())
     scan = _Scan()
-    directory = layer.directory
-    paths = sorted(directory.glob("*.yaml")) if directory.is_dir() and not directory.is_symlink() else []
-    for path in paths:
-        shown = f"{layer.shown}/{path.name}" if layer.shown else path.name
-        copy = path.name.startswith(SHIPPED_COPY)
-        if path.is_symlink() or (copy and not layer.copies):
-            reason = (
-                "is a symbolic link"
-                if path.is_symlink()
-                else f"{SHIPPED_COPY}* names are reserved for build copies"
-            )
+    for file in files:
+        shown = f"{layer.shown}/{file.name}" if layer.shown else file.name
+        copy = file.name.startswith(SHIPPED_COPY)
+        if file.refused is not None or (copy and not layer.copies):
+            reason = file.refused or f"{SHIPPED_COPY}* names are reserved for build copies"
             scan.refused.append(Refusal(shown, (reason,)))
             continue
-        guideline, ident, problems = _read(path)
+        guideline, ident, problems = _read(file)
         if guideline is not None and guideline.id in scan.found:
             problems = (f"{guideline.id} is already defined in this directory",)
         if guideline is None or problems:
@@ -132,19 +208,28 @@ def _refuse_key_collisions(winners: dict[str, GuidelineSet]) -> set[str]:
     return refused
 
 
-def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
+def _layer_scan(layer: Layer | ShippedGuidelines) -> tuple[bool, _Scan]:
+    """Whether the layer is the shipped catalog, and what it holds."""
+    if isinstance(layer, ShippedGuidelines):
+        return True, layer.scan
+    return layer.shipped, _scan(layer)
+
+
+def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
     """The catalog of the layers, the first holding an id winning (guidelines.py:312). A shipped layer that
     holds a valid set counts as read even when other layers win all its ids; a version's copy counts only
     when it wins."""
     winners: dict[str, GuidelineSet] = {}
     blocked: set[str] = set()
     refused: list[Refusal] = []
+    unlisted: list[str] = []
     has_shipped = False
     for layer in layers:
-        scan = _scan(layer)
+        shipped, scan = _layer_scan(layer)
+        unlisted += [scan.unlisted] if scan.unlisted else []
         blocked |= scan.blocked
         refused += scan.refused
-        has_shipped = has_shipped or (layer.shipped and scan.shipped)
+        has_shipped = has_shipped or (shipped and scan.shipped)
         for ident, guideline in scan.found.items():
             if ident not in winners and ident not in blocked:
                 winners[ident] = guideline
@@ -153,9 +238,17 @@ def discover(layers: Iterable[Layer]) -> GuidelineCatalog:
     refused += [
         Refusal(ident, (f"{ident} has the packet key of another set",)) for ident in sorted(collisions)
     ]
-    return GuidelineCatalog(winners, frozenset(blocked | collisions), has_shipped, tuple(refused))
+    return GuidelineCatalog(
+        winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted)
+    )
 
 
-def holds_shipped_copies(directory: Path) -> bool:
-    """Whether a version's snapshot copied shipped sets."""
+def holds_shipped_copies(directory: Path, tree: FileSource | None = None) -> bool:
+    """Whether a version's snapshot copied shipped sets; with `tree`, `directory` is its project path in it."""
+    if tree is not None:
+        try:
+            names = _source_names(tree, directory.as_posix())
+        except (OSError, PathOutsideRootError):  # the snapshot's discovery reports it
+            return False
+        return any(name.startswith(SHIPPED_COPY) for name in names)
     return directory.is_dir() and any(directory.glob(f"{SHIPPED_COPY}*.yaml"))

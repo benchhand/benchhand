@@ -2,18 +2,26 @@
 // Source: contracts/jobs/job.tsp
 
 /**
- * A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord.
+ * A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.
  */
-export type BenchhandJob = JobRecord | JobHandle;
+export type BenchhandJob = JobJournalEntry | JobHandle;
 export type JobId = string;
 /**
  * What the job does, named by whoever starts it, for example collision/sweep.
  */
 export type JobKind = string;
 /**
+ * The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.
+ */
+export type IdempotencyKey = string;
+/**
  * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
  */
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+/**
+ * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
+ */
+export type JobFilePath = string;
 /**
  * Text the job service writes for a person: a progress message or an error. At most 500 characters.
  */
@@ -24,14 +32,6 @@ export type JobText = string;
 export type UtcTimestamp = string;
 export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
- * The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.
- */
-export type IdempotencyKey = string;
-/**
- * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
- */
-export type JobFilePath = string;
-/**
  * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.
  */
 export type OwnToolJobKind = "version/seal" | "release/package";
@@ -41,51 +41,64 @@ export type OwnToolJobKind = "version/seal" | "release/package";
 export type Timestamp = string;
 export type OptionalTimestamp = Timestamp | null;
 
-export interface JobRecord {
+export interface JobJournalEntry {
   jobId: JobId;
-  kind: JobKind;
-  status: JobStatus;
-  progress: JobProgress;
   /**
-   * @minItems 1
+   * The tool whose call started the job, such as jobs.start or version.seal.
    */
-  argv: [string, ...string[]];
-  cwd: string;
+  tool: string;
+  kind: JobKind;
   /**
-   * The host the job runs on. A record of another host cannot be checked.
+   * The starting call's arguments, the idempotency key included.
+   */
+  arguments: {
+    [k: string]: unknown;
+  };
+  idempotencyKey: IdempotencyKey | null;
+  /**
+   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
+   */
+  inputsDigest: string;
+  status: JobStatus;
+  /**
+   * The host the job ran on. An entry of another host cannot be checked.
    */
   host: string;
   owner: ProcessIdentity;
   /**
-   * The job's supervisor: it starts the command in a process group of its own, ends that group when the command ends or its owner does, and exits with the command's status. Null while queued.
+   * The job's supervisor, judged and never signalled. Null while queued.
    */
   process: ProcessIdentity1 | null;
   /**
-   * Where the job is to write its result. Absolute.
-   */
-  resultPath: string;
-  /**
-   * The job's standard output and error. Absolute.
+   * The job's log, under .benchhand/logs/jobs/.
    */
   logPath: string;
+  /**
+   * The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept.
+   */
+  resultPath: JobFilePath | null;
+  /**
+   * The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not.
+   */
+  resultSha256: string | null;
+  /**
+   * What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start.
+   */
+  recoveryAction: ReRunCall | null;
   /**
    * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
    */
   exitCode: number | null;
-  error: string | null;
+  /**
+   * Why the job failed, was cancelled or was interrupted.
+   */
+  error: JobText | null;
   createdAt: UtcTimestamp;
   startedAt: OptionalUtcTimestamp;
   finishedAt: OptionalUtcTimestamp;
 }
 /**
- * The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.
- */
-export interface JobProgress {
-  fraction: number | null;
-  message: JobText | null;
-}
-/**
- * The process of the job service that started the job. It reaps the job and writes its final status.
+ * The server process that started the job.
  */
 export interface ProcessIdentity {
   /**
@@ -110,17 +123,29 @@ export interface ProcessIdentity1 {
    */
   identity: string;
 }
+/**
+ * A tool call that recovers a job, which the service turns into an envelope next action.
+ */
+export interface ReRunCall {
+  /**
+   * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
+   */
+  tool: string;
+  arguments: {
+    [k: string]: unknown;
+  };
+}
 export interface JobHandle {
   jobId: JobId;
   kind: JobKind;
   /**
-   * The key the job runs under, or null. Required from 3.0.0.
+   * The key the job runs under, or null.
    */
-  idempotencyKey?: IdempotencyKey | null;
+  idempotencyKey: IdempotencyKey | null;
   /**
-   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. Required from 3.0.0.
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  inputsDigest?: string;
+  inputsDigest: string;
   status: JobStatus;
   progress: JobProgress;
   /**
@@ -138,7 +163,14 @@ export interface JobHandle {
   finishedAt: OptionalUtcTimestamp;
 }
 /**
- * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
+ * The last progress the job reported: the same fraction and message as a provider $/progress notification. Both are null until the first report.
+ */
+export interface JobProgress {
+  fraction: number | null;
+  message: JobText | null;
+}
+/**
+ * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning.
  */
 export interface JobSettings {
   /**
@@ -154,17 +186,9 @@ export interface JobSettings {
    */
   max_running_jobs?: number;
   /**
-   * Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
-   */
-  max_arguments_bytes?: number;
-  /**
    * Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
    */
   log_max_bytes?: number;
-  /**
-   * Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
-   */
-  result_max_bytes?: number;
   /**
    * Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.
    */
@@ -173,85 +197,4 @@ export interface JobSettings {
    * Milliseconds the start transaction may hold the journal's writer. Past it the transaction rolls back, nothing is spawned, and the start answers jobs.journal_busy.
    */
   writer_hold_ms?: number;
-}
-/**
- * A tool call that recovers a job, which the service turns into an envelope next action.
- */
-export interface ReRunCall {
-  /**
-   * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
-   */
-  tool: string;
-  arguments: {
-    [k: string]: unknown;
-  };
-}
-export interface JobJournalEntry {
-  jobId: JobId;
-  /**
-   * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
-   */
-  tool: string;
-  kind: JobKind;
-  /**
-   * The starting call's arguments, the idempotency key included.
-   */
-  arguments: {
-    [k: string]: unknown;
-  };
-  idempotencyKey: IdempotencyKey | null;
-  /**
-   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
-   */
-  inputsDigest: string;
-  status: JobStatus;
-  /**
-   * The host the job ran on. An entry of another host cannot be checked.
-   */
-  host: string;
-  owner: ProcessIdentity2;
-  /**
-   * The job's supervisor, judged and never signalled. Null while queued.
-   */
-  process: ProcessIdentity1 | null;
-  /**
-   * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
-   */
-  logPath: string;
-  /**
-   * The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
-   */
-  resultPath: JobFilePath | null;
-  /**
-   * The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not.
-   */
-  resultSha256: string | null;
-  /**
-   * What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start.
-   */
-  recoveryAction: ReRunCall | null;
-  /**
-   * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
-   */
-  exitCode: number | null;
-  /**
-   * Why the job failed, was cancelled or was interrupted.
-   */
-  error: JobText | null;
-  createdAt: UtcTimestamp;
-  startedAt: OptionalUtcTimestamp;
-  finishedAt: OptionalUtcTimestamp;
-}
-/**
- * A process id with its start identity. The kernel reuses ids, so a pid proves nothing once its process is gone: the process runs only while some process has that pid and that identity. On Linux the identity is the boot id and the start time, elsewhere ps lstart.
- */
-export interface ProcessIdentity2 {
-  /**
-   * At most the largest pid_t, 2^31 - 1.
-   */
-  pid: number;
-  /**
-   * The boot id and the start time on Linux, ps lstart elsewhere.
-   */
-  identity: string;
 }

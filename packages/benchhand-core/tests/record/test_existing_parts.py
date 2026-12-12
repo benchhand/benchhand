@@ -4,7 +4,8 @@
 
 """existing.interface_missing (spec 006 FR-009), ported from prototype #333 (merge 2ef059f8): existing equipment
 is what the product mounts onto, so an interface joins each existing part to a product part. The half that
-refuses an operation installing existing equipment (`existing.installed`, FR-008) is bead bhn-jv5p's."""
+refuses an operation installing existing equipment (`existing.installed`, FR-008) is ported too, from the same
+merge, narrowed to the plan: a place or a disassemble may move existing equipment."""
 
 from __future__ import annotations
 
@@ -124,8 +125,52 @@ def test_interface_missing_existing_equipment_joined_only_to_other_equipment_is_
 
 def test_interface_missing_existing_equipment_named_by_its_occurrence(lamp_arm: Path) -> None:
     """Ported from #333's test_existing_equipment_named_by_its_occurrence, its `placed` half (2ef059f8): an
-    `@occurrence` end counts as its occurrence's part number. (Its `installed` half is bead bhn-jv5p's.)"""
+    `@occurrence` end counts as its occurrence's part number. Its `installed` half is the test after the next."""
     assert codes(with_mount(lamp_arm, (PRODUCT, "@mount"), occurrence=True)) == []
+
+
+def press(part: str, into: str) -> Any:
+    """#333's `mount` step: a press fit of `part` into `into` across the mount interface IF-900, appended."""
+    step = {
+        "id": "mount",
+        "kind": "press_fit",
+        "part": part,
+        "into": into,
+        "interface": "IF-900",
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "seated", "features": ["bearing_face", "seat_floor"]},
+    }
+    return lambda document: document["operations"].append(step)
+
+
+@pytest.mark.parametrize(
+    ("part", "into", "expected"),
+    [
+        pytest.param(PRODUCT, MOUNT, [], id="receives a part"),
+        pytest.param(MOUNT, PRODUCT, ["existing.installed"], id="installed"),
+    ],
+)
+def test_existing_installed_equipment_receives_a_part_but_is_never_installed(
+    lamp_arm: Path, part: str, into: str, expected: list[str]
+) -> None:
+    """Ported from #333's test_existing_equipment_receives_a_part_but_is_never_installed (2ef059f8): existing
+    equipment may be a step's receiver, and a press fit of it is `existing.installed` (FR-008, narrowed: a place or
+    a disassemble may move it)."""
+    with_mount(lamp_arm, (PRODUCT, MOUNT))
+    edit(lamp_arm, "assembly.yaml", press(part, into))
+    assert codes(lamp_arm) == expected
+
+
+def test_existing_installed_equipment_named_by_its_occurrence(lamp_arm: Path) -> None:
+    """Ported from #333's test_existing_equipment_named_by_its_occurrence, its `installed` half (2ef059f8): a press
+    fit of the `@mount` occurrence is `existing.installed`, at its step, naming no record value."""
+    with_mount(lamp_arm, (PRODUCT, "@mount"), occurrence=True)
+    edit(lamp_arm, "assembly.yaml", press("@mount", PRODUCT))
+    assert codes(lamp_arm) == ["existing.installed"]
+    [found] = [item for item in validate(lamp_arm) if item.code == "existing.installed"]
+    assert (found.severity, found.path, found.subject) == (Severity.error, documents.ASSEMBLY.path, "mount")
+    assert "mount" not in found.message
+    assert MOUNT not in found.message
 
 
 def test_interface_missing_an_occurrence_end_of_existing_equipment_alone_does_not_make_the_interface(

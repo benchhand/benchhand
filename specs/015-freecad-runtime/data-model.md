@@ -40,7 +40,7 @@ Rules beyond the schema, checked by `versions.py` at load:
 | `freecadcmd` | relative to the install folder, `/` separators, no drive and no `..` segment |
 | `installed_at` | spec 004's `Timestamp` |
 
-A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed (FR-012).
+A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed. Superseded by ADR-0026; see FR-012 (removed): the lookup checks no ownership, ancestry or install-relative path.
 
 ## Probe report (`contracts/env/freecad-probe.tsp`, new, 0.1.0)
 
@@ -65,7 +65,7 @@ A folder without a valid record is not an install. A record whose executable res
   - `Refused`: the candidate, its version and status, and a fix naming the supported versions and the managed download;
   - `Absent`: no candidate, and the fix `benchhand setup`.
 
-  Each carries the findings for skipped managed installs (FR-012).
+  Each carries the findings for skipped managed installs (superseded by ADR-0026; FR-012 is removed: none is skipped for ownership or a writable folder).
 
 Order and selection (FR-005, FR-006, FR-042):
 
@@ -152,12 +152,14 @@ One record per platform and run: the platform, the result, the run's URL and the
 
 ## Limits (`contracts/config/benchhand.tsp`, `freecad` table, minor)
 
-| Entry | Default | Ceiling | Project may raise |
-| --- | --- | --- | --- |
-| `freecad.version_read_timeout_s` | 15 | 240 | no |
-| `freecad.probe_timeout_s` | 120 | 1,920 | no |
-| `freecad.addon_fetch_timeout_s` | 600 | 9,600 | no |
-| `freecad.addon_fetch_max_bytes` | 536,870,912 | 8,589,934,592 | no |
+| Entry | Default | Ceiling |
+| --- | --- | --- |
+| `freecad.version_read_timeout_s` | 15 | 240 |
+| `freecad.probe_timeout_s` | 120 | 1,920 |
+| `freecad.addon_fetch_timeout_s` | 600 | 9,600 |
+| `freecad.addon_fetch_max_bytes` | 536,870,912 | 8,589,934,592 |
+
+Precedence is plain within each ceiling (spec 009 FR-074); the earlier "Project may raise" column, all "no", is superseded by ADR-0026.
 
 The defaults are estimates, measured when the runtime lands (ADR-0024 Consequences; bead `bhn-3muc.1`).
 
@@ -167,7 +169,7 @@ All under `freecad.`, with severity and a fix:
 
 - `freecad.absent` and `freecad.unsupported_version`;
 - `freecad.unusable_override` (FR-006);
-- `freecad.cache_unsafe` and `freecad.cache_untrusted` (FR-012, from the prior branch);
+- `freecad.cache_unsafe` and `freecad.cache_untrusted` (FR-012, from the prior branch). Superseded by ADR-0026: FR-012 is removed and these two codes are not raised;
 - `freecad.download_digest_mismatch`, `freecad.download_limit` and `freecad.extract_refused` (FR-015 to FR-017);
 - `freecad.addon_digest_mismatch`, `freecad.addon_fetch_failed` and `freecad.addon_extract_refused` (FR-020, FR-021);
 - `freecad.lock_abi_mismatch`, naming the lock's ABI and FreeCAD's (FR-046);

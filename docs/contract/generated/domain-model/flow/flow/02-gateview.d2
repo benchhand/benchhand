@@ -1,0 +1,78 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_flow__GateView": {
+  class: aggregate
+  label: "GateView"
+  "flow_flow__GateView": {
+    class: owned
+    label: "GateView  «type»"
+    shape: sql_table
+    "gate": "gate_id" { constraint: "req" }
+    "transition": "GateTransition"
+    "version": "version" { constraint: "req" }
+    "items": "GateViewItem[]" { constraint: "req" }
+    "migrated_decisions": "GateViewMigratedDecision[]" { constraint: "req" }
+    "evidence_blockers": "GateViewEvidenceBlocker[]" { constraint: "req" }
+    "incomplete_scope": "GateViewIncompleteItem[]" { constraint: "req" }
+    "evidence_sha256": "sha256"
+    "listing_sha256": "sha256" { constraint: "req" }
+  }
+  "flow_flow__GateTransition": {
+    class: owned
+    label: "GateTransition  «type»"
+    shape: sql_table
+    "from": "stage" { constraint: "req" }
+    "to": "stage" { constraint: "req" }
+  }
+  "flow_flow__GateViewItem": {
+    class: owned
+    label: "GateViewItem  «type»"
+    shape: sql_table
+    "kind": "ApprovedItemKind" { constraint: "req" }
+    "id": "string" { constraint: "req" }
+    "status": "GateViewItemStatus = changed|added|removed|unreadable" { constraint: "req" }
+    "baseline": "GateViewBaseline"
+    "fingerprint": "sha256"
+    "diff": "string" { constraint: "req" }
+    "truncated": "boolean" { constraint: "req" }
+  }
+  "flow_flow__GateViewBaseline": {
+    class: owned
+    label: "GateViewBaseline  «type»"
+    shape: sql_table
+    "decision": "decision" { constraint: "req" }
+    "version": "version" { constraint: "req" }
+    "fingerprint": "sha256" { constraint: "req" }
+  }
+  "flow_flow__GateViewMigratedDecision": {
+    class: owned
+    label: "GateViewMigratedDecision  «type»"
+    shape: sql_table
+    "id": "decision" { constraint: "req" }
+    "migrated_gate": "GateTransition" { constraint: "req" }
+  }
+  "flow_flow__GateViewEvidenceBlocker": {
+    class: owned
+    label: "GateViewEvidenceBlocker  «type»"
+    shape: sql_table
+    "decision": "decision" { constraint: "req" }
+    "evidence_sha256": "sha256" { constraint: "req" }
+  }
+  "flow_flow__GateViewIncompleteItem": {
+    class: owned
+    label: "GateViewIncompleteItem  «type»"
+    shape: sql_table
+    "kind": "ApprovedItemKind" { constraint: "req" }
+    "id": "string" { constraint: "req" }
+    "path": "project_path"
+  }
+}
+
+"aggregate__flow_flow__GateView"."flow_flow__GateView"."transition" -> "aggregate__flow_flow__GateView"."flow_flow__GateTransition": "transition [0..1]" { class: composition }
+"aggregate__flow_flow__GateView"."flow_flow__GateViewItem"."baseline" -> "aggregate__flow_flow__GateView"."flow_flow__GateViewBaseline": "baseline [0..1]" { class: composition }
+"aggregate__flow_flow__GateView"."flow_flow__GateView"."items" -> "aggregate__flow_flow__GateView"."flow_flow__GateViewItem": "items [0..*]" { class: composition }
+"aggregate__flow_flow__GateView"."flow_flow__GateViewMigratedDecision"."migrated_gate" -> "aggregate__flow_flow__GateView"."flow_flow__GateTransition": "migrated_gate [1]" { class: composition }
+"aggregate__flow_flow__GateView"."flow_flow__GateView"."migrated_decisions" -> "aggregate__flow_flow__GateView"."flow_flow__GateViewMigratedDecision": "migrated_decisions [0..*]" { class: composition }
+"aggregate__flow_flow__GateView"."flow_flow__GateView"."evidence_blockers" -> "aggregate__flow_flow__GateView"."flow_flow__GateViewEvidenceBlocker": "evidence_blockers [0..*]" { class: composition }
+"aggregate__flow_flow__GateView"."flow_flow__GateView"."incomplete_scope" -> "aggregate__flow_flow__GateView"."flow_flow__GateViewIncompleteItem": "incomplete_scope [0..*]" { class: composition }

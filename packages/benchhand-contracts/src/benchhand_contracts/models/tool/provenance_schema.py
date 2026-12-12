@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
-from typing import Annotated
+from typing import Annotated, Literal
 from . import registry_schema
 
 
@@ -75,7 +75,7 @@ class ProvenanceContracts(ContractModel):
 
 class BenchhandProvenanceStampProvisional1(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent, with no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -86,9 +86,9 @@ class BenchhandProvenanceStampProvisional1(ContractModel):
     """
     A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
     """
-    tool_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    unknown_tool: Literal[True] | None = None
     """
-    The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+    True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it
     """
     benchhand_version: Annotated[str, Field(min_length=1)]
     """
@@ -115,7 +115,7 @@ class BenchhandProvenanceStampProvisional1(ContractModel):
 
 class BenchhandProvenanceStampProvisional2(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent, with no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -126,9 +126,9 @@ class BenchhandProvenanceStampProvisional2(ContractModel):
     """
     A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
     """
-    tool_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    unknown_tool: Literal[True]
     """
-    The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name
+    True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it
     """
     benchhand_version: Annotated[str, Field(min_length=1)]
     """

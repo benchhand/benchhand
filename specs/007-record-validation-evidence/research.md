@@ -205,7 +205,13 @@ needs no route-kind change.
 
 ## R12. The acceptance digest's canonical JSON (ledger item [004])
 
-**Decision**: `record/evidence/digest.py` keeps its `canonical_sha`, which uses sorted keys, no whitespace, UTF-8
+**Decision** (superseded by bhn-aebo): `record/evidence/digest.py` has no canonical JSON of its own. Its
+`acceptance_digest` and `expected_digest` call `fingerprints.digest`, the one canonical JSON helper of record
+evidence: sorted keys, no whitespace, UTF-8, and a `ValueError` for NaN and Infinity. The helper doesn't move to
+spec 011's RFC 8785 `digest.py`. On every input the old `canonical_sha` accepted, the two gave the same hex, so
+no stored digest changed.
+
+History: `record/evidence/digest.py` keeps its `canonical_sha`, which uses sorted keys, no whitespace, UTF-8
 and no NaN (`digest.py:33`). It doesn't move to spec 011's RFC 8785 `digest.py`.
 
 **Rationale**: `evidence_sha256` must reproduce the prototype's digest, so that a prototype freeze still verifies
@@ -268,6 +274,8 @@ the findings, and a copy is a second shape (checklist item 4).
 
 ## R16. Tunable limits (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `record` and `evidence` tables in
   `benchhand.toml`. Its default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default
@@ -289,15 +297,15 @@ the findings, and a copy is a second shape (checklist item 4).
   | `evidence.max_hashed_bytes` | 1 GiB | 16 GiB | no | FR-041 |
   | `evidence.job_threshold_packets` | 200 | 3,200 | no | FR-044 |
   | `evidence.job_threshold_bytes` | 256 MiB | 4 GiB | no | FR-044 |
-  | `evidence.git_timeout_s` | 10 | 160 | no | FR-042 |
-  | `evidence.git_max_output_bytes` | 1 MiB | 16 MiB | no | FR-042 |
 
+- *Superseded by ADR-0026, cut 8 (007 FR-041): validate and the assessment read text through the fixed 4 MiB text cap and the bounded YAML loader, with no separate BOM byte or row bounds. A `bom.csv` over the cap is refused as a whole. The paragraph below stays as history.*
 - **The `bom.csv` bounds** (owner, 2026-12-02, bead `bhn-7cwl`): the BOM is parsed into rows, so it takes a
   byte bound and a row bound, each its own entry. Both are estimates, sized from two real records: the lamp-arm
   record's `bom.csv` is 1,809 bytes and 11 rows, and the test project's is 5,372 bytes and 22 rows. The defaults
   sit about 390 times (bytes) and 227 times (rows) above the larger. 5,000 rows is the part-folder bound's
   number, since the BOM holds one row per part; 2 MiB holds 5,000 rows of about 400 bytes, so the row bound
   binds first on a real BOM. A project may lower each and never raise it.
+- *Superseded by ADR-0026, cut 8 (007 FR-041): the YAML depth of 64 and the 1,000 alias expansions are fixed for every caller, and `record.max_document_bytes`, `record.max_document_depth`, `evidence.yaml_aliases` and `record.yaml_aliases` are retired. The paragraph below stays as history.*
 - **Shared entries**: the shared YAML reader takes each bound from its caller. `record.max_document_bytes`
   and `record.max_document_depth` are also what spec 005's checks pass. The alias bound is the caller's
   own: validate and the assessment pass `evidence.yaml_aliases` (1,000, FR-041), and spec 005 passes

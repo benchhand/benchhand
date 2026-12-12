@@ -22,7 +22,8 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 6. Collect the user's feedback. Change the shared scene only after the user approves.
 7. When the user says "commit batch", check the scene again and save one screenshot for each live variant. Hand the batch to the flow for its commit.
 8. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
-9. After the decision is recorded, save the chosen variant as the scene's `chosen` value, and then export the handoff for layout. Where the gate asks, the decision is the user's approval. Where it does not, it is your own selection decision. The handoff check fails for a scene with no chosen variant. Never export a handoff before the chosen variant is named and its decision is recorded.
+9. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it. The variant gate needs that checked handoff, and the handoff check fails for a scene with no chosen variant.
+   Then call `flow.transition`, which records the gate decision itself. Where the gate asks, pass the user's approval. Where it does not, give your selection reason in chat.
 10. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
 
 The preview proves neither CAD validity nor manufacturability. Do not model fits, fasteners, fillets or tolerances here. That is the detail stage.
@@ -58,6 +59,18 @@ approval:
 
 Report the scene path, the number of live and retired variants, whether the gate is pending or passed with the chosen id, and the viewer URL while it runs. After the gate, report the handoff path with its node and joint counts.
 
+## Tools
+
+- `concept.add_variant`
+- `concept.set_primitive`
+- `concept.check`
+- `concept.snapshot`
+- `preview.serve`
+- `preview.stop`
+- `record.write_decision`
+- `flow.gate_packet`
+- `flow.transition`
+
 ## Variant unit
 
 You are a `cad-concept-designer`. You write one variant, and you ask the user nothing. You change no shared workflow state and make no gate decision.
@@ -69,3 +82,9 @@ You are a `cad-concept-designer`. You write one variant, and you ask the user no
 5. Check the scene, and fix every error.
 6. Do not model fits, fasteners, fillets or tolerances.
 7. Send your final report: the absolute path of the scene, the nodes and joints it holds, and the open dependencies. Each file path goes on its own line, as an absolute path.
+
+### Tools
+
+- `concept.add_variant`
+- `concept.set_primitive`
+- `concept.check`

@@ -1,0 +1,9 @@
+{"kind": "launch", "tree": "t0"}
+{"after": "t0", "approvals": {}, "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [], "status": "pending", "warm": true}, "kind": "call", "seconds": 0.4, "status": "pending", "tool": "model.build"}
+{"kind": "trace", "runtime": "freecad-runtime", "step": "build"}
+{"after": "t0", "approvals": {}, "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [], "payload": {"status": "succeeded"}, "status": "ok", "warm": true}, "kind": "call", "seconds": 0.4, "status": "ok", "tool": "jobs.status"}
+{"after": "t0", "approvals": {}, "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [], "payload": {"path": "exports/bracket.step", "sha256": "abababababababababababababababababababababababababababababababab"}, "status": "ok", "warm": true}, "kind": "call", "seconds": 0.4, "status": "ok", "tool": "model.export"}
+{"after": "t0", "approvals": {}, "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [], "payload": {"volume_mm3": 1200.0}, "status": "ok", "warm": true}, "kind": "call", "seconds": 0.4, "status": "ok", "tool": "model.inspect"}
+{"at": 1030.0, "breach": null, "exit": 0, "kind": "host_end", "readable": true, "session": true, "traceback": false, "tree": "t0", "turns": 5}
+{"kind": "end", "reason": "done"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

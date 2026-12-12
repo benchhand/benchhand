@@ -95,3 +95,14 @@ Evidence has five separate facets:
 Bind each claim to a requirement, a subject, a configuration and a condition. None of these establishes physical function, print success, strength, accuracy, service life or compliance: a CAD preview, a solid model, an envelope fit, a heuristic, nominal motion, a check exit code, an FEA result, the name of a material family, or a coupon test that has not run. A physical claim needs the as-built configuration, a suitable protocol and a calibrated instrument.
 
 Dispatch the checks from each part's declared operation, process, material state, component and function. Check every step of a route with several processes, including the transfer, the allowance and the access. A catalogue purchase needs a sourced identity, dimensions, ratings, compatibility, mounting and availability, and it needs no check of made-part geometry. Outsourced work made to a drawing still needs a route review. An unsupported route gives unknown coverage, never a fallback process or a pass.
+
+## Tools
+
+- `project.questions`
+- `project.record_profile`
+- `project.check_profile`
+- `record.add_requirement`
+- `record.add_part`
+- `record.add_interface`
+- `record.add_evidence`
+- `record.write_decision`

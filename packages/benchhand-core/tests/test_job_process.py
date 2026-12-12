@@ -11,23 +11,29 @@ a call), parents killed outright, and programs that cannot start.
 from __future__ import annotations
 
 import os
+import select
 import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
+from contextlib import suppress
 from pathlib import Path
+from typing import IO
 
 import pytest
-from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
+from job_support import FAMILY, LEAVER, LINGERER, STARTUP_SECONDS, python, running, wait_until
 
 
 def spawn(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
     log = open(tmp_path / "out.log", "ab")  # noqa: SIM115 - the child holds its own copy
     try:
-        return SupervisedProcess(argv, cwd=tmp_path, env=os.environ, output=log, grace_seconds=grace_seconds)
+        return SupervisedProcess(
+            argv, cwd=tmp_path, env=os.environ, output=BoundedLog(log), grace_seconds=grace_seconds
+        )
     finally:
         log.close()
 
@@ -57,8 +63,26 @@ def test_a_process_left_by_a_command_that_ended_dies_without_the_owner_doing_any
     tmp_path: Path, pids: Pids
 ) -> None:
     marker = tmp_path / "grandchild"
-    spawn(python(LEAVER, str(marker)), tmp_path)  # nobody polls, reaps or terminates it
-    assert wait_until(marker.exists, 30)
+    # nobody polls, reaps or terminates it
+    spawn(python(LEAVER, str(marker)), tmp_path)
+    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
+    grandchild = int(marker.read_text())
+    pids.known.append(grandchild)
+    pids.assert_gone(grandchild)
+
+
+def test_the_pid_is_never_visible_empty_or_partial_while_the_command_writes_it(
+    tmp_path: Path, pids: Pids
+) -> None:
+    marker = tmp_path / "grandchild"
+    handshake = tmp_path / "handshake"
+    spawn(python(LEAVER, str(marker), str(handshake)), tmp_path)
+    opened = Path(f"{handshake}.opened")
+    assert wait_until(opened.exists, STARTUP_SECONDS), "the command never opened its pid output"
+    # the command holds its output open and has written nothing: a reader must not find a pid file yet
+    assert not marker.exists(), f"{marker} is visible before the pid is written: {marker.read_text()!r}"
+    Path(f"{handshake}.go").touch()
+    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
     grandchild = int(marker.read_text())
     pids.known.append(grandchild)
     pids.assert_gone(grandchild)
@@ -69,10 +93,10 @@ def test_the_group_dies_when_its_parent_is_killed_outright(tmp_path: Path, pids:
     parent_code = textwrap.dedent(f"""
         import os, sys, time
         from pathlib import Path
-        from benchhand_core.jobs.process import SupervisedProcess
+        from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
         log = open({str(tmp_path / "parent.log")!r}, "ab")
         process = SupervisedProcess([sys.executable, "-c", {FAMILY!r}, {str(marker)!r}],
-                                    cwd=Path({str(tmp_path)!r}), env=os.environ, output=log)
+                                    cwd=Path({str(tmp_path)!r}), env=os.environ, output=BoundedLog(log))
         print(process.pid, flush=True)
         time.sleep(600)
     """)
@@ -135,9 +159,229 @@ def test_a_program_is_found_through_a_relative_path_entry_of_the_jobs_cwd(tmp_pa
     log = open(tmp_path / "out.log", "ab")  # noqa: SIM115 - the child holds its own copy
     try:
         process = SupervisedProcess(
-            ["tool"], cwd=cwd, env={**os.environ, "PATH": "bin"}, output=log, grace_seconds=0.5
+            ["tool"], cwd=cwd, env={**os.environ, "PATH": "bin"}, output=BoundedLog(log), grace_seconds=0.5
         )
     finally:
         log.close()
     assert wait_until(process.exited, 30)
     assert process.terminate() == 7
+
+
+def spawn_piped(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
+    return SupervisedProcess(argv, cwd=tmp_path, env=os.environ, output=None, grace_seconds=grace_seconds)
+
+
+ECHO = (
+    "import sys; line = sys.stdin.readline();"
+    " print('out:' + line.strip(), flush=True); print('err:' + line.strip(), file=sys.stderr, flush=True)"
+)
+
+
+def test_pipes_mode_gives_the_caller_stdin_and_separate_stdout_and_stderr(tmp_path: Path) -> None:
+    process = spawn_piped(python(ECHO), tmp_path)
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    process.stdin.write(b"hello\n")
+    process.stdin.flush()
+    assert process.stdout.readline() == b"out:hello\n"
+    assert process.stderr.readline() == b"err:hello\n"
+    assert wait_until(process.exited, 30)
+    assert process.terminate() == 0
+    assert process.stdout.read() == b""  # the supervisor and its group are gone: both ends are at their end
+    assert process.stderr.read() == b""
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        pipe.close()
+
+
+CLOSES_STDOUT_THEN_WAITS_FOR_A_LINE = (
+    "import os, sys; os.close(1); line = sys.stdin.readline(); os._exit(0 if line == 'go\\n' else 3)"
+)
+CLOSES_STDIN_THEN_WAITS = "import os, sys, time; os.close(0); print('closed', flush=True); time.sleep(30)"
+PIPE_WAIT_SECONDS = 10.0
+
+
+def readable(pipe: IO[bytes]) -> bool:
+    """Whether `pipe` has data or its end within the wait: a bounded check, so a regression fails instead of hanging."""
+    return bool(select.select([pipe], [], [], PIPE_WAIT_SECONDS)[0])
+
+
+def test_pipes_mode_shows_the_caller_the_end_of_stdout_when_the_command_closes_it_before_it_exits(
+    tmp_path: Path,
+) -> None:
+    """Review r1 of #295: the supervisor and its anchor held copies of the command's pipe ends, so a command that
+    closes stdout and waits on stdin never showed the caller the end, and a caller waiting for it never sent the line."""
+    process = spawn_piped(python(CLOSES_STDOUT_THEN_WAITS_FOR_A_LINE), tmp_path)
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    try:
+        assert readable(process.stdout), "no end of stdout while the command waits on stdin"
+        assert process.stdout.read() == b""
+        assert not process.exited()  # the command is still waiting for its line
+        process.stdin.write(b"go\n")
+        process.stdin.flush()
+        assert wait_until(process.exited, 30)
+        assert process.terminate() == 0
+    finally:
+        process.terminate()
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            pipe.close()
+
+
+def test_pipes_mode_gives_the_caller_a_broken_pipe_when_the_command_closes_stdin(tmp_path: Path) -> None:
+    process = spawn_piped(python(CLOSES_STDIN_THEN_WAITS), tmp_path)
+    assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    try:
+        assert readable(process.stdout)
+        assert process.stdout.readline() == b"closed\n"
+        with pytest.raises(BrokenPipeError):
+            process.stdin.write(b"late\n")
+            process.stdin.flush()
+    finally:
+        process.terminate()
+        for pipe in (process.stdout, process.stderr):
+            pipe.close()
+        with suppress(BrokenPipeError):
+            process.stdin.close()
+
+
+# The real supervisor, run from a copy of its own script that pauses the supervisor (not its anchor) right after
+# `_release_stdio()`, the call that lets go of the owner's pipes. The supervisor runs in a child process by path, so a
+# monkeypatch cannot reach it; swapping `SUPERVISOR_SCRIPT` for this wrapper is the smallest seam that does.
+PAUSED_SUPERVISOR = textwrap.dedent("""
+    import importlib.util, os, sys, time
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("supervisor_under_test", {real!r})
+    supervisor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(supervisor)
+    supervisor_pid = os.getpid()
+    release = supervisor._release_stdio
+    def paused_release():
+        release()
+        if os.getpid() == supervisor_pid:
+            Path(os.environ["PAUSED_AT_RELEASE"]).write_text("paused")
+            go = Path(os.environ["RESUME_AFTER_RELEASE"])
+            deadline = time.monotonic() + 60
+            while not go.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+    supervisor._release_stdio = paused_release
+    supervisor.supervise(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:])
+""")
+NOT_STARTED_WINDOW_SECONDS = 1.0
+
+
+def test_pipes_mode_lets_go_of_the_owner_pipes_before_it_reports_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#295: with the supervisor held inside its release of stdio, the owner has no "started" line yet, so its
+    constructor has not returned. Reported first, an owner could proceed while the supervisor still held the pipes."""
+    from benchhand_core.jobs import process as process_module
+
+    wrapper = tmp_path / "paused_supervisor.py"
+    wrapper.write_text(PAUSED_SUPERVISOR.format(real=str(process_module.SUPERVISOR_SCRIPT)))
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
+    paused, resume = tmp_path / "paused", tmp_path / "resume"
+    env = {**os.environ, "PAUSED_AT_RELEASE": str(paused), "RESUME_AFTER_RELEASE": str(resume)}
+    launched: list[SupervisedProcess] = []
+    failures: list[BaseException] = []
+
+    def launch() -> None:
+        try:
+            launched.append(SupervisedProcess(python("pass"), cwd=tmp_path, env=env, output=None))
+        except BaseException as error:  # noqa: BLE001 - handed to the test thread
+            failures.append(error)
+
+    launcher = threading.Thread(target=launch)
+    launcher.start()
+    try:
+        assert wait_until(paused.exists, STARTUP_SECONDS), "the supervisor never reached its release of stdio"
+        launcher.join(NOT_STARTED_WINDOW_SECONDS)
+        assert launcher.is_alive(), 'the owner read "started" before the supervisor let go of its pipes'
+        resume.write_text("go")
+        launcher.join(STARTUP_SECONDS)
+        assert not failures and len(launched) == 1
+        process = launched[0]
+        assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+        assert readable(process.stdout)
+        assert process.stdout.read() == b""
+    finally:
+        resume.write_text("go")
+        launcher.join(STARTUP_SECONDS)
+        for started in launched:
+            started.terminate()
+            for pipe in (started.stdout, started.stderr):
+                if pipe is not None:
+                    pipe.close()
+            if started.stdin is not None:
+                with suppress(BrokenPipeError):
+                    started.stdin.close()
+
+
+def test_the_default_mode_has_no_pipes(tmp_path: Path) -> None:
+    process = spawn(python("pass"), tmp_path)
+    assert (process.stdin, process.stdout, process.stderr) == (None, None, None)
+    process.terminate()
+
+
+def test_pipes_mode_ends_the_group_that_ignores_sigterm_when_terminated(tmp_path: Path, pids: Pids) -> None:
+    marker = tmp_path / "pids"
+    process = spawn_piped(python(FAMILY, str(marker)), tmp_path)
+    child, grandchild = pids.family(marker)
+    assert process.terminate() == -signal.SIGKILL
+    pids.assert_gone(child, grandchild)
+    for pipe in (process.stdin, process.stdout, process.stderr):
+        assert pipe is not None
+        pipe.close()
+
+
+def test_pipes_mode_group_dies_when_its_parent_is_killed_outright(tmp_path: Path, pids: Pids) -> None:
+    marker = tmp_path / "pids"
+    parent_code = textwrap.dedent(f"""
+        import os, sys, time
+        from pathlib import Path
+        from benchhand_core.jobs.process import SupervisedProcess
+        process = SupervisedProcess([sys.executable, "-c", {FAMILY!r}, {str(marker)!r}],
+                                    cwd=Path({str(tmp_path)!r}), env=os.environ, output=None)
+        print(process.pid, flush=True)
+        time.sleep(600)
+    """)
+    parent = subprocess.Popen(
+        [sys.executable, "-c", parent_code], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    assert parent.stdout is not None
+    try:
+        supervisor = int(parent.stdout.readline())
+        pids.known.append(supervisor)
+        child, grandchild = pids.family(marker)
+        os.killpg(parent.pid, signal.SIGKILL)
+    finally:
+        parent.wait()
+        parent.stdout.close()
+    pids.assert_gone(supervisor, child, grandchild)
+
+
+def test_a_missing_program_raises_in_pipes_mode_too(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        spawn_piped(["benchhand-no-such-program"], tmp_path)
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_reader_that_fails_closes_the_pipe_so_the_writer_is_not_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review r2 of #274: if the bounded copy raises, the reader still closes the pipe's read end, so a worker
+    writing to it gets a broken pipe instead of blocking on a full one."""
+    from benchhand_core.jobs import supervisor
+
+    def fails(source_fd: int, log_fd: int, max_bytes: int) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(supervisor, "_copy_bounded", fails)
+    read_fd, write_fd = os.pipe()
+    source = os.fdopen(read_fd, "rb")
+    reader = threading.Thread(target=supervisor._copy_then_close, args=(source, 1, 10))
+    reader.start()
+    reader.join(5)
+    assert not reader.is_alive()
+    assert source.closed
+    with pytest.raises(BrokenPipeError):
+        for _ in range(64):
+            os.write(write_fd, b"x" * 65536)
+    os.close(write_fd)

@@ -16,7 +16,7 @@ The plan gives the `kernel` provider kind real hook contracts, two built-in kern
 
 1. **K1, the contracts.** The kernel hook params and results, the tool inputs and descriptors, the version-diff result, the part build record, the kernel settings table and the internal child-job contracts. This is what other specs block on, so it lands first and alone.
 2. **K2, the part SDK** (`benchhand-sdk`). It needs no host and no provider, so it runs in parallel with K3.
-3. **K3, the kernel provider package**: header parsing, the worker pool, the write guard, quiet OCCT logs and the stdout capture.
+3. **K3, the kernel provider package**: header parsing, the worker pool, quiet OCCT logs and the stdout capture.
 4. **K4, the build**, in two halves. K4a is the `kernel/build` hook in the provider, with its `parts` and `assemble` stages. K4b is `model.build` in the server: its build coordinator runs one child job per provider and one for the assembly, then writes the staged build.
 5. **K5, export** (STL and the 3MF writer). **K6, inspect.** **K7, diff.** These three can run in parallel once K4a lands.
 6. **K8, the standalone script** (FR-050), and the closing end-to-end build.
@@ -124,7 +124,6 @@ providers/kernel/                     # one distribution, benchhand-kernel; a uv
 │   ├── provider.py                   # hook registration on benchhand-provider
 │   ├── header.py                     # the model.py inline script header (FR-008)
 │   ├── pool.py                       # the per-part worker pool (FR-018)
-│   ├── guard.py                      # the write guard (FR-011, FR-056; ruling D2)
 │   ├── quiet.py                      # OCCT printers to $/log (FR-012)
 │   ├── capture.py                    # part stdout and stderr, the report hook (FR-013)
 │   ├── build.py, readback.py, manufacture.py, fonts.py
@@ -226,7 +225,7 @@ What each block holds:
   - the distribution `benchhand-kernel`, two manifests and two locks, with the MPL-2.0 licence and the PyPI metadata (FR-063);
   - the inline header parser (FR-008) and the kernel adapters;
   - the worker pool, with results in request order (FR-018);
-  - the write guard and its refusal test (FR-011, FR-056);
+  - the worker's working directory is `outDir` (FR-011, FR-056); the write guard and its test are superseded by ADR-0026;
   - quiet OCCT logs, beads `bhn-bjed` and `bhn-8ru` (FR-012);
   - the stdout and stderr capture, bead `bhn-i7m` (FR-013);
   - the pins, bead `bhn-s63`, and the bd_warehouse row audit (FR-009);
@@ -238,7 +237,7 @@ What each block holds:
   - the `assemble` stage: the product and scene files from the tree message and the verified geometry of every leaf, whichever kernel built the part or whether it was reused, bead `bhn-cpd` (research R17);
   - the GLB-to-STEP agreement, and the solid and validity read-back;
   - the manufacturing state, fonts and the error location.
-- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, FR-057, FR-058's host half, FR-059 to FR-062, and FR-056's descriptor text):
+- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, FR-057, FR-058's host half, and FR-059 to FR-062):
   - the descriptor;
   - the budget and completeness checks before dispatch;
   - the part key on spec 010's environment key behind `STUB(bhn-cy83)`, the one eligibility rule for both caches, and reuse (research R4);
@@ -285,7 +284,7 @@ New cases with no prototype oracle:
 - the opt-in guards with the study's B1 and B2 control cases (SC-007; beads `bhn-0ml`, `bhn-96l`);
 - the coplanar Boolean warning (bead `bhn-a7y`);
 - the OCCT banner test, which writes a STEP file and finds no banner byte and no ANSI escape on stderr (SC-006);
-- the write guard, and the stdout capture by part (IR-219);
+- the stdout capture by part (IR-219);
 - the GLB node mesh check (IR-158), and the product and scene trees (IR-227);
 - the diff's status and verdict (IR-201), and a small valid intersection (IR-125);
 - the standalone script (FR-050).
@@ -401,10 +400,10 @@ The owner decided the one open decision on 2026-12-03.
 The lead ruled on the plan at `1a37c5e7` on 2026-12-03.
 
 - **Approved as written**: the delivery order K1 to K8 with the lamp-arm end-to-end test, the flag `kernel-tools` off until that test passes, the contract list and the bead map. `bhn-8ru` is marked as a duplicate of `bhn-bjed` with a note and a related edge. It stays open until the lead confirms.
-- **D2, the write guard: accepted.** A Python audit hook in the kernel worker refuses each write, rename, remove and `chdir` outside the run folder, and each subprocess start, before the model runs (research R9). Its stated limit is in spec FR-056, and the same words go into the `model.build` descriptor's `description`: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." K3's test `providers/kernel/tests/kernel/test_guard.py::test_a_write_outside_the_run_folder_is_refused` shows the refusal, with `kernel.write_refused` and the part failed.
+- **D2, the write guard: accepted, then superseded by ADR-0026; see FR-056.** The guard is not built. The original ruling follows as history. A Python audit hook in the kernel worker refuses each write, rename, remove and `chdir` outside the run folder, and each subprocess start, before the model runs (research R9). Its stated limit is in spec FR-056, and the same words go into the `model.build` descriptor's `description`: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." K3's test `providers/kernel/tests/kernel/test_guard.py::test_a_write_outside_the_run_folder_is_refused` shows the refusal, with `kernel.write_refused` and the part failed.
 - **Kernel pins**: spec 010's environment key is the single source (spec A-12). Spec 015's `RuntimeReport` only reports what is installed and pins nothing. See X13.
 - **`benchhand` depends on `benchhand-sdk`**: approved. Both are MPL-2.0 (spec A-13; research R15).
-- **`kernel.build_workers`**: a registry entry with default 4, minimum 1 and ceiling 64, which is 16 times the default (ADR-0024 decision 7). It is an estimate. A project's file may lower it and never raise it. The pool caps it at use by the CPU count and the number of parts. It stays a constant marked `STUB(bhn-ektj)` until the entry lands (research R11).
+- **`kernel.build_workers`**: a registry entry with default 4, minimum 1 and ceiling 64, which is 16 times the default (ADR-0024 decision 7). It is an estimate. Precedence is plain within the ceiling (ADR-0024, amendment). The pool caps it at use by the CPU count and the number of parts. It stays a constant marked `STUB(bhn-ektj)` until the entry lands (research R11).
 
 ## Rulings on plan review round 1
 

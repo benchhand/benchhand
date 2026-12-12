@@ -43,7 +43,7 @@
           "cached": false
         },
         {
-          "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+          "unknown_tool": true,
           "benchhand_version": "0.3.0",
           "inputs": [],
           "providers": [],
@@ -183,7 +183,7 @@
         {
           "example": 1,
           "mutation": "remove-property",
-          "pointer": "/tool_sha256",
+          "pointer": "/unknown_tool",
           "instance": {
             "benchhand_version": "0.3.0",
             "inputs": [],
@@ -196,7 +196,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+            "unknown_tool": true,
             "benchhand_version": "0.3.0",
             "inputs": [],
             "providers": [],
@@ -207,9 +207,9 @@
         {
           "example": 1,
           "mutation": "wrong-type",
-          "pointer": "/tool_sha256",
+          "pointer": "/unknown_tool",
           "instance": {
-            "tool_sha256": 12345,
+            "unknown_tool": "not-a-boolean",
             "benchhand_version": "0.3.0",
             "inputs": [],
             "providers": [],

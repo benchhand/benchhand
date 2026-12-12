@@ -23,7 +23,7 @@ from benchhand_contracts.models.record.common_schema import Obligation
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import BuiltVersion
-from benchhand_core.record.evidence.digest import MANIFEST
+from benchhand_core.record.evidence.digest import MANIFEST, citation_mismatch
 from benchhand_core.record.evidence.obligations import (
     location,
     obligation_anchor,
@@ -208,33 +208,43 @@ def _fingerprinted(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgem
     return None
 
 
-def _cited(entry: JsonMap) -> dict[str, object]:
-    claimed = {mapping(a).get("path"): mapping(a).get("sha256") for a in items(entry.get("artifacts"))}
+def _cited(entry: JsonMap) -> list[tuple[str, object]]:
+    """Every (path, sha256) the entry claims; two claims on one path are both kept, so a matching one never
+    hides a mismatched one."""
+    claimed = [(mapping(a).get("path"), mapping(a).get("sha256")) for a in items(entry.get("artifacts"))]
     bundle = entry.get("bundle")
     if isinstance(bundle, Mapping):
-        claimed[f"{bundle.get('path')}/{MANIFEST}"] = bundle.get("manifest_sha256")
-    return {str(path): sha for path, sha in claimed.items()}
+        claimed.append((f"{bundle.get('path')}/{MANIFEST}", bundle.get("manifest_sha256")))
+    # the entry's source and its criterion's source cite a file below design/ (paths.py `_structured`)
+    for source in (entry.get("source"), mapping(entry.get("criterion")).get("source")):
+        artifact = mapping(source).get("artifact")
+        if isinstance(artifact, str):
+            claimed.append((f"{documents.DESIGN}/{artifact}", mapping(source).get("sha256")))
+    return [(str(path), sha) for path, sha in claimed]
+
+
+def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """A cited bundle whose manifest reads with another sha256 than the entry cites, or does not read, is not the
+    bundle the entry names: whatever its result, the entry credits nothing (FR-034, FR-039)."""
+    found = citation_mismatch(entry, ctx.built.files)
+    if found is None:
+        return None
+    ident = entry.get("id")
+    finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
+    shown = "does not match" if found.read is not None else "that does not read"
+    return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
 
 
 def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
     """Cited bytes that changed make the evidence stale; evidence sealed for another version needs an
     approving impact decision (evidence.py:991-1005)."""
     ident, label = entry.get("id"), ctx.built.label
-    bundle = entry.get("bundle")
-    if isinstance(bundle, Mapping):
-        path = str(bundle.get("path"))
-        problems = ctx.built.bundle_seals.get(path, (f"{path} was not verified",))
-        if problems:
-            message = f"{ident} cites {path}, which fails its seal: {'; '.join(problems)}"
-            finding = entry_finding("evidence.bundle_seal", index, message)
-            reason = f"stale: {ident} cites {path}, which fails its seal"
-            return EntryJudgement("stale", (reason,), (finding,))
     claimed = _cited(entry)
     files = ctx.built.files
-    drifted = sorted(path for path, sha in claimed.items() if getattr(files.get(path), "sha256", None) != sha)
+    drifted = sorted({path for path, sha in claimed if getattr(files.get(path), "sha256", None) != sha})
     if drifted:
         return EntryJudgement("stale", (f"stale: {ident} cites {', '.join(drifted)}, which changed",))
-    cited = [*claimed]
+    cited = [path for path, _ in claimed]
     if isinstance(entry.get("bundle"), Mapping):
         cited.append(str(entry["bundle"].get("path")))
     foreign = sorted({owner for path in cited if (owner := owning_version(path)) not in (None, label)})
@@ -261,6 +271,9 @@ def judge_entry(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement
         about = obligation.id if obligation else None
         found = tuple(entry_finding(p.code, index, f"{ident}: {p.message}", about) for p in refused)
         return EntryJudgement("unknown", (f"{ident} cites files the record cannot hold",), found)
+    cited = _citation(entry, index, ctx)
+    if cited is not None:
+        return cited
     if result in ("planned", "unknown"):
         return EntryJudgement(str(result), (f"{ident} is {result}",))
     if result == "waived":

@@ -1,0 +1,52 @@
+...@../../classes
+direction: right
+
+"aggregate__version_seal__VersionSealPayload": {
+  class: aggregate
+  label: "VersionSealPayload"
+  "version_seal__VersionSealPayload": {
+    class: owned
+    label: "VersionSealPayload  «type»"
+    shape: sql_table
+    "version": "version" { constraint: "req" }
+    "path": "version_folder" { constraint: "req" }
+    "manifest_sha256": "sha256" { constraint: "req" }
+    "build_digest": "sha256" { constraint: "req" }
+    "carried": "carried_entry[]" { constraint: "req" }
+    "not_carried": "not_carried_entry[]" { constraint: "req" }
+    "managed_files_restored": "managed_file = .benchhand/.gitignore|.benchhand/.gitattribu…" { constraint: "req" }
+    "staging_removed": "JobId[]" { constraint: "req" }
+    "staging_retained_bytes": "integer" { constraint: "req" }
+    "recovered": "recovered_seal"
+  }
+  "version_seal__carried_entry": {
+    class: owned
+    label: "carried_entry  «type»"
+    shape: sql_table
+    "kind": "BundleKind" { constraint: "req" }
+    "subject": "carried_subject" { constraint: "req" }
+    "staged_manifest_sha256": "sha256" { constraint: "req" }
+    "sealed_path": "sealed_check_path" { constraint: "req" }
+  }
+  "version_seal__not_carried_entry": {
+    class: owned
+    label: "not_carried_entry  «type»"
+    shape: sql_table
+    "kind": "BundleKind" { constraint: "req" }
+    "subject": "carried_subject" { constraint: "req" }
+    "staged_manifest_sha256": "sha256" { constraint: "req" }
+    "reason": "not_carried_reason = other_build|changed_input|manifest_unv…" { constraint: "req" }
+    "changed_inputs": "ProjectPath[1..*]"
+  }
+  "version_seal__recovered_seal": {
+    class: owned
+    label: "recovered_seal  «type»"
+    shape: sql_table
+    "version": "version" { constraint: "req" }
+    "completed": "recovery_step = claim|carried_checks|managed_files|staging_…" { constraint: "req" }
+  }
+}
+
+"aggregate__version_seal__VersionSealPayload"."version_seal__VersionSealPayload"."carried" -> "aggregate__version_seal__VersionSealPayload"."version_seal__carried_entry": "carried [0..*]" { class: composition }
+"aggregate__version_seal__VersionSealPayload"."version_seal__VersionSealPayload"."not_carried" -> "aggregate__version_seal__VersionSealPayload"."version_seal__not_carried_entry": "not_carried [0..*]" { class: composition }
+"aggregate__version_seal__VersionSealPayload"."version_seal__VersionSealPayload"."recovered" -> "aggregate__version_seal__VersionSealPayload"."version_seal__recovered_seal": "recovered [0..1]" { class: composition }

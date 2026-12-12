@@ -10,6 +10,7 @@ from typing import TypedDict, Unpack
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import FindingArgument, Severity
+from benchhand_contracts.validation import json_pointer
 
 __all__ = ["Finding", "Severity", "argument", "error", "info", "pointer", "warning"]
 
@@ -66,5 +67,6 @@ def argument(
 
 
 def pointer(*parts: str | int) -> str:
-    """The JSON Pointer (RFC 6901) of the path `parts` into a document."""
-    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+    """The JSON Pointer (RFC 6901) of the path `parts` into a document. A key that can't be written as I-JSON,
+    such as one that holds a lone surrogate, ends the pointer at the object that holds it."""
+    return json_pointer(parts)

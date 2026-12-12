@@ -461,7 +461,7 @@ class TestNeverInstalledPacket:
             json.dumps(check_packet(expected, report), indent=1), encoding="utf-8"
         )
         seal(bundle, version_manifest_sha256=version_sha)
-        built = read_built_version(root, record, "v1", shipped_guidelines=None)
+        built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
         result = assess(record, built, TODAY).model_dump(mode="json", by_alias=True, exclude_none=True)
         return expected, result
 
@@ -500,9 +500,8 @@ class TestNeverInstalledPacket:
         assert self.results(result)["assembly.order@product"] == "pass"
 
 
-# The step kind record/assembly 1.2.0 added (spec 006 B4) before this module knows it: bhn-b120 teaches it hold and
-# removes it from this set.
-SCHEMA_ONLY_KINDS = frozenset({"hold"})
+# A step kind the published schema has before this module knows it. None now: bhn-b120 taught `hold`, the last.
+SCHEMA_ONLY_KINDS: frozenset[str] = frozenset()
 
 
 class TestSchemaParity:

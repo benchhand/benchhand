@@ -56,8 +56,7 @@ action.
 ### `ServerSettings`, the `server` table
 
 Source: `contracts/config/benchhand.tsp`, a minor bump (C3). Each field is a limit entry in spec 009's registry,
-owner `014-mcp-server`, `project may raise` false (FR-040): a project's file may lower any of them, and only the
-user's file or `--limit` may raise one (ADR-0024, decision 5). The ceiling is the registry's derived one, 16 times the
+owner `014-mcp-server` (FR-040). Precedence is plain within the ceiling: each later layer, a project's file included, overrides the earlier ones (ADR-0024, amendment). Superseded by ADR-0026; see FR-040: the earlier `project may raise` flag and the rule that only the user's file or `--limit` could raise a limit are gone. The ceiling is the registry's derived one, 16 times the
 default, which matches the spec's numbers.
 
 | Entry | Unit | Default | Minimum | Ceiling | FR |

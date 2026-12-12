@@ -1,0 +1,1 @@
+{"format": "benchhand.record-txn.journal/1", "entries": [{"destination": "design/product.yaml", "size": 16, "sha256": "a6fb2fa69f8641fa73dc63be230d0942e854e97da6215c49fb03915edf2dedf6"}, {"destination": "design/parts/LMP-0099/part.yaml", "size": null, "sha256": null}]}

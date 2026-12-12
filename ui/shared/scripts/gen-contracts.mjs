@@ -149,9 +149,22 @@ function refAliases(schema, code) {
   return aliases.length ? `${aliases.join("\n")}\n` : "";
 }
 
+// `x-dimension` (spec 005, FR-053) is an annotation to the types, and Ajv registers it as one (FR-086). The
+// compiler copies a $ref's type into a new numbered type when the $ref has a sibling keyword, so the types are
+// compiled without it: a quantity property keeps the shared Quantity or QuantityFact type.
+function withoutDimension(node) {
+  if (Array.isArray(node)) return node.map(withoutDimension);
+  if (node === null || typeof node !== "object") return node;
+  return Object.fromEntries(
+    Object.entries(node)
+      .filter(([key]) => key !== "x-dimension")
+      .map(([key, value]) => [key, withoutDimension(value)]),
+  );
+}
+
 async function typesFor(relPath, schema) {
   // Refs resolve from the file's own directory, never from the $id host.
-  const code = await compile(wrapped(relPath, schema), WRAPPER, {
+  const code = await compile(wrapped(relPath, withoutDimension(schema)), WRAPPER, {
     bannerComment: "",
     cwd: path.dirname(path.join(schemasDir, relPath)),
     declareExternallyReferenced: true,

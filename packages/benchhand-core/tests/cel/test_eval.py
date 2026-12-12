@@ -58,7 +58,6 @@ from benchhand_core.cel.host import (
     _verified_bundle_program,
 )
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, ScopeRefused
-from benchhand_core.flow.limits import DEFAULT_LIMITS
 from benchhand_core.record.finding import Finding
 from contracts_gen.cel_scopes import Location, _Refusal, _untyped_values, message_name
 from google.protobuf import descriptor_pb2
@@ -1020,10 +1019,10 @@ def test_eval_unknown(host: CelHost, expression: str, message: str) -> None:
 
 
 def test_eval_unknown_iteration_budget(host: CelHost) -> None:
-    """cel-expr-python's comprehension budget runs out on a list of ``flow.max_activation_entries`` entries,
-    which the flow's activation bound admits."""
+    """cel-expr-python's comprehension budget runs out on a list of 10,000 entries. The flow puts no bound on an
+    activation list (spec 001, FR-063), so the budget is what stops the comprehension."""
     program = _program(host, ScopeSlot.stage_check, "version.fast_checks.all(c, c.current)")
-    entries = DEFAULT_LIMITS.max_activation_entries
+    entries = 10_000
 
     def checks(count: int) -> list[dict[str, object]]:
         return [{"id": f"check.c{index}", "status": "pass", "current": True} for index in range(count)]

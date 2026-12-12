@@ -350,7 +350,7 @@ def test_the_overview_lists_every_arrow_it_draws() -> None:
     refs = ref_counts(contracts)
     rows = overview_rows(model, refs)
     source = render_overview(model, plan, refs)
-    assert len(rows) == len(re.findall(r"^\S.* -> ", source, re.MULTILINE)) == 39
+    assert len(rows) == len(re.findall(r"^\S.* -> ", source, re.MULTILINE)) == 43
     assert any(row.target.endswith("(library)") for row in rows)
     assert all(re.fullmatch(r"\d+ refs?", row.cardinality) for row in rows)
     assert len(re.findall(r'"1 ref"', source)) == sum(1 for row in rows if row.cardinality == "1 ref")

@@ -1,0 +1,223 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The fuzz profiles and the budget counter (spec 017 FR-028, research R1, plan "The CI and nightly split").
+
+``ci`` runs 25 examples per target, derandomized, on every PR; ``nightly`` runs 200 with a random seed that its
+run records; ``round`` runs each target's budget from the spec's Fuzz budgets table, which the dry run freezes.
+``tests/fuzz/conftest.py`` registers the three and loads the one ``HYPOTHESIS_PROFILE`` names.
+
+A target's budget counts only generated examples checked against every oracle that applies. An example with an
+applicable oracle left unobserved is ``incomplete`` and counts nothing. A corpus replay, a shrink step, a skipped
+example and the second run of O6 count toward no budget. Each cell, a tool, a path parameter or a matrix cell,
+keeps its own count: a failing cell records the failure and goes on."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from release_eval.oracles import OracleId, OracleResult, Outcome
+
+PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
+DEFAULT_PROFILE = "ci"
+CAP_SECONDS = {"F1": 30 * 60, "F2": 60 * 60}
+"""The wall-clock cap of the spec's Fuzz budgets: F1's per tool, F2's for the whole target, starting values the
+dry run freezes (FR-028)."""
+PROFILE_EXAMPLES = {"ci": 25, "nightly": 200}
+ROUND_BUDGETS: dict[tuple[str, str], int] = {
+    ("F1", "valid"): 1000,
+    ("F1", "invalid"): 1000,
+    ("F2", "document"): 2000,
+    ("F3", "document"): 1000,
+    ("F4", "expression"): 2000,
+    ("F4", "rule_list_or_bundle"): 200,
+    ("F5", "path"): 500,
+    ("F6", "random"): 500,
+    ("F7", "matrix"): 0,
+    ("F8", "interleaving"): 200,
+    ("F8", "two_session"): 50,
+    ("F9", "service_kill"): 200,
+    ("F9", "child_kill"): 50,
+    ("F10", "race"): 200,
+}
+"""The generated examples per cell at the ``round`` profile, by target and cell kind, from the spec's Fuzz
+budgets: F1 valid and invalid argument sets per tool; F2 and F3 documents per file kind; F4 expressions per scope
+profile, and mutated rule lists or bundles; F5 per path parameter; F6 its random combinations beyond the full
+matrix; F7 its matrix alone; F8 random interleavings per write tool, and two-session runs; F9 service kills and
+child kills; F10 start-cancel races. The dry run freezes them before rc.10."""
+
+
+def register_profiles(settings: Any) -> None:
+    """Register ``ci``, ``nightly`` and ``round`` on hypothesis's ``settings``, each on hypothesis's own defaults
+    whatever profile is loaded. The harness keeps no example database: a reproducer lives in its round's scratch
+    or, once its fix is reviewed, the corpus (FR-030)."""
+    base = {"parent": settings.get_profile("default"), "deadline": None, "database": None}
+    settings.register_profile("ci", max_examples=PROFILE_EXAMPLES["ci"], derandomize=True, **base)
+    settings.register_profile("nightly", max_examples=PROFILE_EXAMPLES["nightly"], derandomize=False, **base)
+    settings.register_profile("round", max_examples=max(ROUND_BUDGETS.values()), derandomize=False, **base)
+
+
+def load_profile(settings: Any, environ: Mapping[str, str]) -> str:
+    """Load the profile ``HYPOTHESIS_PROFILE`` names, ``ci`` when unset, and give its name."""
+    name = environ.get(PROFILE_VARIABLE, DEFAULT_PROFILE)
+    settings.load_profile(name)
+    return name
+
+
+def target_budget(profile: str, target: str, kind: str) -> int:
+    """The examples one cell of ``target`` and ``kind`` runs at ``profile``."""
+    if (target, kind) not in ROUND_BUDGETS:
+        raise KeyError(f"{target} has no {kind} cells")
+    if profile == "round":
+        return ROUND_BUDGETS[target, kind]
+    return PROFILE_EXAMPLES[profile]
+
+
+class ExampleSource(StrEnum):
+    generated = "generated"
+    corpus_replay = "corpus_replay"
+    shrink = "shrink"
+    skipped = "skipped"
+    o6_second_run = "o6_second_run"
+
+
+class ExampleStatus(StrEnum):
+    counted = "counted"
+    incomplete = "incomplete"
+    not_counted = "not_counted"
+
+
+@dataclass(frozen=True)
+class Deadline:
+    """A wall-clock cap's end, on the monotonic clock: checked between examples, and each call is bounded by what
+    is left of it (FR-028)."""
+
+    at: float
+
+    @classmethod
+    def after(cls, seconds: float) -> Deadline:
+        return cls(time.monotonic() + seconds)
+
+    def left(self) -> float:
+        return max(self.at - time.monotonic(), 0.0)
+
+    @property
+    def passed(self) -> bool:
+        return self.left() == 0.0
+
+    def bound(self, seconds: float) -> float:
+        """A call's deadline: its own ``seconds``, or what is left of the cap when that is less."""
+        return min(seconds, self.left())
+
+
+def observed_all(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
+    observed = {oracle for oracle, result in results.items() if result.outcome is not Outcome.incomplete}
+    return set(applicable) <= observed
+
+
+def _any_failed(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
+    return any(oracle in results and results[oracle].outcome is Outcome.failed for oracle in applicable)
+
+
+@dataclass
+class CellBudget:
+    """One cell's budget and what it has spent."""
+
+    cell: str
+    budget: int
+    counted: int = 0
+    incomplete: int = 0
+    failed: int = 0
+    exhausted: bool = False
+    """The generator gave every distinct input it can before the budget ran out, so the cell is complete with
+    ``counted`` inputs rather than short of its budget (lead ruling on bhn-ma9cz). A cap hit or any other early
+    stop leaves it False."""
+    capped: bool = False
+    """The cell's wall-clock cap ended its generation before its count (FR-028)."""
+    replayed: int = 0
+    replay_incomplete: int = 0
+    """Corpus replays with an applicable oracle left unobserved: each fails the cell, and none counts."""
+    replay_failed: int = 0
+
+    def record(
+        self,
+        source: ExampleSource,
+        applicable: Collection[OracleId],
+        results: Mapping[OracleId, OracleResult],
+    ) -> ExampleStatus:
+        if source is ExampleSource.corpus_replay:
+            self.replayed += 1
+            self.replay_incomplete += not observed_all(applicable, results)
+            self.replay_failed += _any_failed(applicable, results)
+            return ExampleStatus.not_counted
+        if source is not ExampleSource.generated:
+            return ExampleStatus.not_counted
+        if not observed_all(applicable, results):
+            self.incomplete += 1
+            return ExampleStatus.incomplete
+        self.counted += 1
+        if _any_failed(applicable, results):
+            self.failed += 1
+        return ExampleStatus.counted
+
+    @property
+    def unspent(self) -> int:
+        """What a cap left of the budget, reported when the target stops short (FR-028)."""
+        return max(self.budget - self.counted, 0)
+
+    @property
+    def spent(self) -> bool:
+        """The cell ran its whole budget, or every distinct input when its input space ran out first; a cell its
+        cap stopped is neither."""
+        return self.unspent == 0 or (self.exhausted and not self.capped)
+
+    @property
+    def passed(self) -> bool:
+        """No generated example and no replay failed, and no replay left an oracle unobserved."""
+        return self.failed == 0 and self.replay_failed == 0 and self.replay_incomplete == 0
+
+    def report(self) -> dict[str, Any]:
+        """The cell's line in the run's budget report: an exhausted cell names its count of distinct inputs and
+        reports nothing unspent."""
+        exhausted = self.exhausted and not self.capped
+        return {
+            "budget": self.budget,
+            "counted": self.counted,
+            "incomplete": self.incomplete,
+            "failed": self.failed,
+            "unspent": 0 if exhausted else self.unspent,
+            "exhausted": {"distinct_inputs": self.counted} if exhausted else None,
+            "capped": self.capped,
+            "replayed": self.replayed,
+            "replay_incomplete": self.replay_incomplete,
+            "replay_failed": self.replay_failed,
+        }
+
+
+@dataclass
+class BudgetCounter:
+    """The cells of one fuzz run, each independent of the others."""
+
+    cells: dict[str, CellBudget] = field(default_factory=dict)
+
+    def cell(self, name: str, budget: int) -> CellBudget:
+        return self.cells.setdefault(name, CellBudget(name, budget))
+
+    def complete(self) -> bool:
+        """Budget completion: every cell spent its budget, or exhausted its input space, with no incomplete
+        example. A failure doesn't make a run incomplete."""
+        return all(cell.spent and cell.incomplete == 0 for cell in self.cells.values())
+
+    def clean(self) -> bool:
+        """The run's verdict (FR-043, item 5, for this run): at least one cell, the budget complete, and no cell
+        with a failure or an incomplete replay."""
+        return bool(self.cells) and self.complete() and all(cell.passed for cell in self.cells.values())
+
+    def report(self) -> dict[str, dict[str, Any]]:
+        """Each cell's line of the budget report, by cell name."""
+        return {name: cell.report() for name, cell in sorted(self.cells.items())}
