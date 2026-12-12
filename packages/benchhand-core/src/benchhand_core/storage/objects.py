@@ -45,7 +45,7 @@ from typing import Protocol
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
-from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder
+from benchhand_core.storage.atomic import make_dirs, sync_fd, sync_folder
 from benchhand_core.storage.inside import NotRegularFileError, sha256_regular
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -127,7 +127,7 @@ def _copy_synced(source: Path, destination: Path) -> None:
             os.fchmod(fd, _READ_ONLY)  # the umask can only narrow the mode `os.open` was given
             with os.fdopen(fd, "wb", closefd=False) as writer:
                 shutil.copyfileobj(reader, writer)
-            sync_file(fd)
+            sync_fd(fd)
         except BaseException:
             destination.unlink(missing_ok=True)
             raise
