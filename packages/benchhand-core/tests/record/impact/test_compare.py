@@ -1060,6 +1060,13 @@ def test_a_cited_envelope_parts_geometry_stales_access_evidence_and_not_order_ev
 STEP_ARTIFACT = "parts/LMP-0011/sources/ring.step"
 
 
+def read_current(root: Path) -> Side:
+    """The record at `root` as the current side, which reads each cited file's bytes as they are now."""
+    found = current_side(root, load_record(root))
+    assert isinstance(found, Side), found
+    return found
+
+
 def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stales_access_evidence(
     lamp_arm: Path,
 ) -> None:
@@ -1084,7 +1091,7 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
             bought_geometry={"step": {"origin": "supplier", "artifact": STEP_ARTIFACT, "sha256": digest}}
         ),
     )
-    side = read_side(lamp_arm)
+    side = read_current(lamp_arm)
     subject = {"assembly_operation": "press_head_pin"}
     write_ledger(
         lamp_arm,
@@ -1094,9 +1101,9 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
         | {"fingerprints": dict(side.access_fingerprints()["op:press_head_pin"])},
         ledger_entry(side, "EV-002", "assembly.order@op:press_head_pin", subject, level="process_planned"),
     )
-    before = read_side(lamp_arm)
+    before = read_current(lamp_arm)
     step.write_bytes(b"ISO-10303-21; ring v2")
-    after = read_side(lamp_arm)
+    after = read_current(lamp_arm)
     result = compared(lamp_arm, before, after)
     assert result.status == "impact"
     assert result.changed == {}
