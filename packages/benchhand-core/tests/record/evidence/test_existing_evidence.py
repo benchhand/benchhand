@@ -218,19 +218,25 @@ OPEN_FIT = {
     [
         (("decided", "readback"), ["fit_open"]),
         (("readback", "decided"), ["fit_open"]),
+        (("unexpected", "readback"), ["fit_open"]),
+        (("readback", "unexpected"), ["fit_open"]),
         (("readback",), []),
     ],
 )
 def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
     lamp_arm: Path, write_packet: WritePacket, ledger: tuple[str, ...], still_open: list[str]
 ) -> None:
-    """006 FR-059 (review r1 of ac3dd31e, P1): EV-901 names a record-decided row and, in another row, passes
-    cad.readback. A resolved disposition citing EV-901 as replacement evidence leaves the critical finding open
+    """006 FR-059 and FR-060 (review r1 of ac3dd31e, P1; #195 review, P0): EV-901 names a record-decided row,
+    or an obligation the record doesn't expect, and, in another row, passes cad.readback. A resolved disposition citing EV-901 as replacement evidence leaves the critical finding open
     in either row order, and the readback row keeps its own credit. With the readback row alone, the same
     disposition resolves the finding."""
     sha = mounted(lamp_arm)
     bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
-    rows = {"decided": decided_row(lamp_arm, sha), "readback": ledger_entry(lamp_arm, sha, id="EV-901")}
+    rows = {
+        "decided": decided_row(lamp_arm, sha),
+        "unexpected": ledger_entry(lamp_arm, sha, id="EV-901", obligation=NAMED),
+        "readback": ledger_entry(lamp_arm, sha, id="EV-901"),
+    }
     write_ledger(lamp_arm, *(rows[name] for name in ledger))
     disposition = {
         "finding": "fit_open",

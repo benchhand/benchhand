@@ -238,8 +238,8 @@ def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
         _finding(code, "warning", EVIDENCE, _REFUSED_MESSAGES[code], pointer=pointer, subject=ident)
     )
     state.entry_results[ident] = "unknown"
-    if code == "evidence.record_decided":
-        state.decided_ids.add(ident)
+    # Either refusal bars the id as replacement evidence, whatever other rows share it (FR-059, FR-060).
+    state.decided_ids.add(ident)
 
 
 def _unread_inputs(state: _State) -> None:
