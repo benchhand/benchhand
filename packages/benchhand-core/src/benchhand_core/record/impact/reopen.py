@@ -15,7 +15,7 @@ and gives three things:
 - the recheck window, which is the stages a gate treats as not passed. These are the reopened stages, and for an
   incomplete comparison also the window of its unread inputs (FR-070, FR-076). When both sides were read, the
   selection document opens the stages whose gate reads the selection, a guideline file opens each stage at or
-  before `flow.stage` whose `recheck_domains` names `source`, and any other input every stage at or before
+  before `flow.stage` whose `recheck_domains` names `source` (none when no stage names it), and any other input every stage at or before
   `flow.stage`; when a side was not read, every unread input opens every stage at or before `flow.stage`. Each
   unread input gets one `recheck.comparison_incomplete` finding;
 - after design freeze, the affected parts (FR-028): the changed, added and removed parts, plus every part that a
@@ -167,14 +167,24 @@ def _selection_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]
     return tuple(stage for stage in STAGES if stage in stages)
 
 
+def _guideline_window(flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
+    """Each stage at or before `flow_stage` whose `recheck_domains` names `source`, which is none when no stage
+    names it: a guideline file feeds `source` alone, so it never opens the other stages (FR-070)."""
+    return tuple(
+        stage
+        for stage in _up_to(flow_stage)
+        if table.recheck_domains.get(stage, frozenset()) & GUIDELINE_DOMAINS
+    )
+
+
 def _input_window(path: str, flow_stage: Stage, table: StageTable) -> tuple[Stage, ...]:
     """The stages one unread input of two sides that were read opens: for the selection document every stage
     whose gate reads the selection, for a guideline file each stage at or before `flow_stage` that names
-    `source`, and for any other input every stage at or before `flow_stage` (fail closed)."""
+    `source` (`_guideline_window`), and for any other input every stage at or before `flow_stage` (fail closed)."""
     if _is_selection(path):
         return _selection_window(flow_stage, table)
     if is_guideline_input(path):
-        return recheck_window(GUIDELINE_DOMAINS, flow_stage, table)
+        return _guideline_window(flow_stage, table)
     return _up_to(flow_stage)
 
 

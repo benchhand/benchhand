@@ -362,6 +362,23 @@ def _unloaded(snapshot: str, manifest: Mapping[str, Any], record: Record) -> lis
     ]
 
 
+def _lost_guidelines(tree: LegacyTree, sealed: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
+    """A `record.missing` finding for each guideline copy the manifest of the sealed version at `sealed` lists
+    that its snapshot lacks: the copy is unread, never an empty folder, so the comparison proves no `source`
+    change (FR-070)."""
+    folder = PurePosixPath("record", *_GUIDELINE_INPUT)
+    listed = sorted(key for key in manifest.get("files") or {} if PurePosixPath(key).parent == folder)
+    return tuple(
+        error(
+            "record.missing",
+            path,
+            f"the version's manifest lists {key.removeprefix('record/')}, which is missing",
+        )
+        for key in listed
+        if is_guideline_input(path := f"{sealed}/{key}") and tree.kind(path) is None
+    )
+
+
 def _snapshot_side(root: Path, tree: LegacyTree, current: Record, version: str) -> Side | NoSide:
     sealed = f"{SEALED_ROOT}/versions/{version}"
     snapshot = f"{sealed}/record"
@@ -381,6 +398,7 @@ def _snapshot_side(root: Path, tree: LegacyTree, current: Record, version: str) 
     found = _side(record, version_geometry(manifest.data), since)
     if isinstance(found, NoSide):
         return _in_snapshot(snapshot, found.findings, since)
+    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, manifest.data)))
     folder = f"{snapshot}/{PurePosixPath(*_GUIDELINE_INPUT)}"
     return _with_guidelines(found, WorkingTree(root, tree), folder, copies=True)
 

@@ -50,6 +50,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record import documents
+from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.guideline_files import load_shipped
 from benchhand_core.record.evidence.guidelines import record_digests
 from benchhand_core.record.evidence.reader import current_geometry
@@ -66,7 +67,7 @@ from benchhand_core.record.store import load_record, read_record
 
 from ..evidence.conftest import build
 from .test_compare import assembly, compared, document, known, part, since_v1
-from .test_sides import tree
+from .test_sides import SNAPSHOT, tree
 
 PROJECT_SETS = Path(documents.GUIDELINES_DIR)
 
@@ -223,6 +224,16 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def projection(side: Side, pn: str) -> dict[str, Any]:
+    """The values the fingerprints of part `pn` of `side` digest, per domain (the production projection)."""
+    return fp._Values(side.record_view(), side.inventory, side.geometry).values(pn)
+
+
+def guideline_sources(side: Side, pn: str) -> dict[str, str]:
+    """The guideline entries of the `source` values of part `pn` of `side`."""
+    return {key: sha for key, sha in projection(side, pn)["source"].items() if key.startswith("guideline:")}
+
+
 # --- test_guideline_staleness.py, Staleness ---------------------------------------------------------------------
 
 
@@ -231,7 +242,7 @@ def test_a_loaded_record_carries_the_digest_of_each_applicable_set_by_profile(ts
     path = put(tst / PROJECT_SETS, "generic", guideline("fdm.generic"))
     digests = current(tst).record_view().guideline_digests
     expected = {"fdm.generic@1": sha256(path)}
-    assert digests["tst_printer"] == {"mat_a": expected, "mat_b": expected, "petg": expected}
+    assert digests["tst_printer"] == {"": expected, "mat_a": expected, "mat_b": expected, "petg": expected}
 
 
 def test_checking_a_record_carries_the_same_digests(tst: Path) -> None:
@@ -281,13 +292,15 @@ def test_editing_a_set_that_cannot_apply_leaves_the_fingerprints_alone(tst: Path
 def test_a_project_set_that_shadows_a_shipped_set_changes_the_source_fingerprint(
     tst: Path, tmp_path: Path
 ) -> None:
-    """Oracle: test_guideline_staleness.py Staleness.test_a_project_set_that_shadows_a_shipped_set_changes_the_source_fingerprint."""
-    shipped = tmp_path / "shipped"
-    put(shipped, "generic", guideline("fdm.generic", 0.8, revision=1))
-    found = impact_of(
-        tst, lambda: put(tst / PROJECT_SETS, "generic", guideline("fdm.generic", 0.8, revision=2)), shipped
-    )
-    assert found.changed[PART_A] == ("source",)
+    """Oracle: test_guideline_staleness.py Staleness.test_a_project_set_that_shadows_a_shipped_set_changes_the_source_fingerprint.
+    The part's `source` folds in the shipped set before, and the project set alone once it shadows it."""
+    shipped = put(tmp_path / "shipped", "generic", guideline("fdm.generic", 0.8, revision=1))
+    before = current(tst, shipped.parent)
+    project = put(tst / PROJECT_SETS, "generic", guideline("fdm.generic", 0.8, revision=2))
+    after = current(tst, shipped.parent)
+    assert guideline_sources(before, PART_A) == {"guideline:fdm.generic@1": sha256(shipped)}
+    assert guideline_sources(after, PART_A) == {"guideline:fdm.generic@2": sha256(project)}
+    assert compared(tst, before, after).changed[PART_A] == ("source",)
 
 
 def test_removing_the_last_set_changes_the_source_fingerprint_back(tst: Path) -> None:
@@ -353,9 +366,13 @@ def locate(root: Path, locator: str) -> None:
 
 def test_a_source_without_a_locator_fingerprints_as_it_did_before_the_field_existed(tst: Path) -> None:
     """Oracle: test_guideline_staleness.py Fingerprints.test_a_source_without_a_locator_fingerprints_as_it_did_before_the_field_existed.
-    The fingerprints read the source as the record states it, with no `locator` key added."""
-    capabilities = current(tst).record_view().capabilities
-    assert "locator" not in capabilities["tst_printer"]["parameters"]["nozzle_diameter"]["sources"][0]
+    The `capability` fingerprint reads the source as the record states it, with no `locator` key added."""
+    side = current(tst)
+    values = projection(side, PART_A)
+    (profile,) = values["capability"]["profiles"]
+    assert profile["id"] == "tst_printer"
+    assert "locator" not in profile["parameters"]["nozzle_diameter"]["sources"][0]
+    assert side.fingerprints()[PART_A]["capability"] == fp.digest(values["capability"])
 
 
 def test_a_source_locator_is_part_of_the_fingerprint_when_stated(tst: Path) -> None:
@@ -486,6 +503,20 @@ def test_a_set_with_no_material_scope_stales_every_part_on_the_profile(tst: Path
     }
 
 
+def test_a_set_for_a_material_the_record_lacks_stales_exactly_the_parts_of_unknown_or_missing_material(
+    tst: Path,
+) -> None:
+    """FR-029: with every material profile of the record stating its family (pa, pc and petg), a set scoped to abs
+    alone applies to none of them, yet an edit of it stales each part whose material is unknown or the record
+    lacks, a component's included, and leaves the parts of known materials fresh."""
+    document(
+        tst,
+        "manufacturing/materials.yaml",
+        lambda data: data["profiles"][0].update(material_family=known("petg")),
+    )
+    assert stale(tst, "abs", "fdm.material.abs", material_family=["abs"]) == {PART_N, PART_U, PART_G, PART_X}
+
+
 def test_an_edit_under_one_capability_profile_leaves_a_part_on_another_fresh(tst: Path) -> None:
     """Oracle: test_guideline_material_staleness.py MaterialStaleness.test_an_edit_under_one_capability_profile_leaves_a_part_on_another_fresh.
     PART_O is of material A too, but its 0.8 mm nozzle profile never resolves through the set."""
@@ -504,6 +535,7 @@ def test_the_record_digests_nest_profile_then_material_and_keep_an_empty_name_wi
     digests = side.record_view().guideline_digests
     both = ["fdm.generic@1", "fdm.material.pa@1"]
     assert {name: sorted(refs) for name, refs in digests["tst_printer"].items()} == {
+        "": both,
         "mat_a": both,
         "mat_b": ["fdm.generic@1"],
         "petg": both,
@@ -537,3 +569,19 @@ def test_a_sealed_version_reads_its_own_copies_so_only_an_edit_since_the_build_c
         PART_X,
     }
     assert found.changed[PART_A] == ("source",)
+
+
+def test_a_sealed_copy_its_manifest_lists_and_the_snapshot_lost_is_unread_never_an_empty_folder(
+    tst: Path,
+) -> None:
+    """A guideline copy the sealed version's manifest lists but its snapshot lacks did not read: with the set gone
+    from the current record too, the comparison is incomplete and names the lost copy, never unchanged (FR-070)."""
+    put(tst / PROJECT_SETS, "pa", guideline("fdm.material.pa", 0.8, material_family=["pa"]))
+    build(tst)
+    (tst / PROJECT_SETS / "pa.yaml").unlink()
+    lost = f"{SNAPSHOT}/{PROJECT_SETS.relative_to(documents.DESIGN)}/pa.yaml"
+    (tst / lost).unlink()
+    found = since_v1(tst)
+    assert (found.status, dict(found.changed)) == ("incomplete", {})
+    printed = tuple(sorted({"LMP-0001", "LMP-0004", *TST_PARTS}))
+    assert found.incomplete == (UnreadInput(lost, printed),)

@@ -604,6 +604,23 @@ def test_an_unread_guideline_of_two_read_sides_opens_the_stages_that_name_source
     assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
 
 
+def test_an_unread_guideline_opens_no_stage_when_no_stage_names_source(lamp_arm: Path) -> None:
+    """The window of an unread guideline file is the stages that name `source`: under a flow where none does, it
+    is empty and never widens to every stage at or before flow.stage, and the finding still names the file
+    (FR-070)."""
+    unread = "design/manufacturing/guidelines/fdm.yaml"
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ("LMP-0001",)),))
+    no_source = replace(
+        TEST_FLOW,
+        recheck_domains={stage: domains - {"source"} for stage, domains in TEST_FLOW.recheck_domains.items()},
+    )
+    found = reopen(impact, side, side, no_source)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (None, ())
+    assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
+
+
 def test_a_refused_guideline_gives_an_incomplete_verdict_with_its_window_and_names_its_subjects(
     lamp_arm: Path,
 ) -> None:
