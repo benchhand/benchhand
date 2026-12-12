@@ -1,0 +1,5 @@
+{"kind": "launch", "tree": "t0"}
+{"at": 1030.0, "breach": null, "exit": 1, "kind": "host_end", "readable": false, "session": true, "traceback": false, "tree": "t0", "turns": 2}
+{"kind": "blocked", "reason": "the host's output doesn't read as its event stream"}
+{"kind": "end", "reason": "blocked"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

@@ -1360,9 +1360,18 @@ def test_a_unit_joining_step_that_shows_no_joint_fails_its_joint_end(
     assert "J-404" not in mine.message
 
 
-def test_a_joint_end_isnt_judged_without_the_records_joints() -> None:
+def test_a_unit_joining_step_without_the_records_joints_is_unknown_never_passed() -> None:
+    """FR-024, fail closed: without the record's joints, the joint a unit-installing fasten verifies may not have the
+    unit's base as its part end, so its order outcome is unknown with no finding."""
     record, steps = joined_unit("@mag-a")
-    assert ops.SUB_BUILD_JOINT_END not in codes(order(steps, record, facts=False))
+    report = order(steps, record, facts=False)
+    assert codes(report, "fasten-unit") == []
+    row = report.outcome("assembly.order@op:fasten-unit")
+    assert (row["outcome"], row["uncertainty"]) == (
+        "unknown",
+        "the record's joints weren't given, so whether the joint the unit-installing step verifies has the unit's "
+        "base as its part end is unknown",
+    )
 
 
 # --------------------------------------------------------------------------- existing equipment (FR-007, FR-008)

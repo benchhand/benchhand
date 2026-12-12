@@ -30,6 +30,7 @@ from benchhand_core.record.selection.digest import (
     input_digest,
     is_current,
 )
+from benchhand_core.record.selection.occurrences import placement
 from benchhand_core.record.store import load_record
 
 Edit = Callable[[Path], None]
@@ -216,6 +217,49 @@ def test_changing_only_an_occurrence_binding_makes_the_old_assessment_not_curren
     assert is_current(record) is False
 
 
+def place_base_sub(data: dict[str, Any]) -> None:
+    """base_sub, which holds the assembly_zero base plate LMP-0001, is moved 10 mm along x."""
+    data["subassemblies"][0]["placement"] = {"translation_mm": [10, 0, 0]}
+
+
+def nest_in_a_cycle(data: dict[str, Any]) -> None:
+    """base_sub and arm_sub each name the other as their parent, and nothing else changes."""
+    data["subassemblies"][0]["parent"] = "arm_sub"
+    data["subassemblies"][1]["parent"] = "base_sub"
+
+
+def assert_refused_and_stale(root: Path) -> None:
+    """The edit refuses the inventory, so the requirements lose their parts, and the recorded assessment that
+    read the accepted inventory is stale."""
+    record = load_record(root)
+    assert placement(record).inventory.refused is True
+    assert is_current(record) is False
+    finding = assessment_stale(record)
+    assert finding is not None
+    assert (finding.code, finding.severity) == ("selection.assessment_stale", Severity.error)
+
+
+def test_a_placement_only_edit_makes_the_assessment_stale(assessed: Path) -> None:
+    """A non-identity placement on the subassembly of an assembly_zero part refuses the inventory's bindings."""
+    assert placement(load_record(assessed)).inventory.refused is False
+    document(assessed, "assembly.yaml", place_base_sub)
+    assert_refused_and_stale(assessed)
+
+
+def test_a_subassembly_parent_only_edit_makes_the_assessment_stale(assessed: Path) -> None:
+    """A cycle of parent links leaves its occurrences with no composed placement, so the inventory is refused."""
+    assert placement(load_record(assessed)).inventory.refused is False
+    document(assessed, "assembly.yaml", nest_in_a_cycle)
+    assert_refused_and_stale(assessed)
+
+
+def test_a_model_frame_only_edit_makes_the_assessment_stale(assessed: Path) -> None:
+    """The ring LMP-0011, placed three times, is modelled assembly_zero instead of part_local."""
+    assert placement(load_record(assessed)).inventory.refused is False
+    document(assessed, "parts/LMP-0011/part.yaml", lambda data: data.update(model_frame="assembly_zero"))
+    assert_refused_and_stale(assessed)
+
+
 def test_a_colour_change_keeps_the_assessment_current(assessed: Path) -> None:
     before = current_digest(assessed)
     part(assessed, lambda data: data["intent"].update(color="#FF8000"))
@@ -283,11 +327,15 @@ SCOPE_EDITS: dict[str, Edit] = {
     "parts.*.make_buy": lambda root: part(root, to_buy),
     "parts.*.procurement.mode": lambda root: part(root, to_catalog),
     "parts.*.transparency": lambda root: part(root, lambda d: d.update(transparency="translucent")),
+    "parts.*.model_frame": lambda root: part(root, lambda d: d.update(model_frame="part_local")),
     "assembly.occurrences.*.id": lambda root: document(
         root, "assembly.yaml", lambda d: d["occurrences"][0].update(id="ring-changed")
     ),
     "assembly.occurrences.*.PN": lambda root: document(
         root, "assembly.yaml", lambda d: d["occurrences"][0].update(PN="LMP-0010")
+    ),
+    "assembly.occurrences.*.placement": lambda root: document(
+        root, "assembly.yaml", lambda d: d["occurrences"][0]["placement"].update(translation_mm=[0, 0, 22])
     ),
     "assembly.subassemblies.*.id": lambda root: document(
         root, "assembly.yaml", lambda d: d["subassemblies"][0].update(id="changed_sub")
@@ -298,6 +346,10 @@ SCOPE_EDITS: dict[str, Edit] = {
     "assembly.subassemblies.*.occurrences": lambda root: document(
         root, "assembly.yaml", lambda d: d["subassemblies"][1]["occurrences"].pop()
     ),
+    "assembly.subassemblies.*.parent": lambda root: document(
+        root, "assembly.yaml", lambda d: d["subassemblies"][1].update(parent="base_sub")
+    ),
+    "assembly.subassemblies.*.placement": lambda root: document(root, "assembly.yaml", place_base_sub),
 }
 
 # Each edit changes the one field DIGEST_EXCLUDED names, on a confirmed choice, and nothing else.

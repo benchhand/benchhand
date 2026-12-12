@@ -21,7 +21,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,7 @@ import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.bundle_manifest_schema import BenchhandSealedBundleManifestManifestJson
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -149,6 +150,78 @@ def _index_bytes(root: Path, path: str) -> bytes:
 
 def _staged_paths(root: Path) -> list[str]:
     return sorted(_git(root, "ls-files", "--", documents.DESIGN).splitlines())
+
+
+# The sealed project: the template record advanced to intent with its use case confirmed, and v1 built under hw/.
+# The default assessment of v1 there, on _DAY, computed on this branch: the decision approves it by this digest.
+_SEALED_ASSESSMENT_SHA256 = "474d0732c0ce167a17a6269d6e265370be844678d956eb0a6e4d084f9739ec4e"
+_SEALED_MANIFEST = "hw/versions/v1/manifest.json"
+_SEALED_PRODUCT = "hw/versions/v1/record/product.yaml"
+_SEALED_DOCUMENTS = (
+    "product.yaml",
+    "requirements.yaml",
+    "interfaces.yaml",
+    "assembly.yaml",
+    "manufacturing/capabilities.yaml",
+    "manufacturing/materials.yaml",
+    "manufacturing/selection.yaml",
+)
+_UNCONFIRMED = "use_case:\n  status: unknown\n  service_class: {status: unknown, reason: not recorded yet, question: Q-001}\n"
+_CONFIRMED = (
+    "use_case:\n  status: confirmed\n  decision: DR-001\n  service_class: {status: known, value: functional_demo, "
+    "sources: [{kind: user, reference: the owner, origin: lead}], basis: user_declared}\n"
+)
+
+
+def _seal_v1(root: Path) -> None:
+    """Build v1 as a build does: a snapshot of the record documents under hw/versions/v1/record and the
+    manifest.json that lists each file of the version with its sha256."""
+    version = root / "hw" / "versions" / "v1"
+    for rel in _SEALED_DOCUMENTS:
+        target = version / "record" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / documents.DESIGN / rel, target)
+    sealed = {
+        path.relative_to(version).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(version.rglob("*"))
+        if path.is_file()
+    }
+    manifest = BenchhandSealedBundleManifestManifestJson(files=sealed, version="v1", parts={})
+    wire = manifest.model_dump(mode="json", by_alias=True, exclude_none=True)
+    (version / "manifest.json").write_text(json.dumps(wire, indent=1, sort_keys=True))
+
+
+@pytest.fixture
+def sealed_project(tmp_path: Path, template_design: Path) -> Path:
+    """The template record committed at ground, then staged: the advance to intent with the use case confirmed
+    and no open question material, v1 built under hw/, and the approved ground gate decision of v1's default
+    assessment."""
+    root = tmp_path / "sealed"
+    assert _init(root)
+    shutil.copytree(template_design, root / documents.DESIGN)
+    _git(root, "add", documents.DESIGN)
+    _git(root, "commit", "-q", "-m", "the record at ground")
+    _set_stage(root, "intent")
+    product = root / documents.PRODUCT.path
+    product.write_text(product.read_text().replace(_UNCONFIRMED, _CONFIRMED, 1))
+    requirements = root / documents.DESIGN / "requirements.yaml"
+    text = requirements.read_text().replace("material_to_choice: true", "material_to_choice: false")
+    requirements.write_text(text.replace("safety_relevant: true", "safety_relevant: false"))
+    approved = _decision(
+        gate="ground",
+        stage="ground",
+        transition={"from": "ground", "to": "intent"},
+        evidence_sha256=_SEALED_ASSESSMENT_SHA256,
+    )
+    save_decision(root, replace(approved, slug="ground-gate"))
+    _seal_v1(root)
+    _git(root, "add", documents.DESIGN, "hw")
+    return root
+
+
+def _default_stamp(root: Path) -> RecheckStamp | Finding:
+    with ProjectLock.hold(root) as lock:
+        return stamp(root, lock, today=_DAY)
 
 
 # --- a stamp, and what it binds (FR-032, FR-048, FR-064, FR-079) -----------------------------------------------
@@ -493,15 +566,139 @@ def test_a_scratch_read_that_fails_refuses_closed(project: Path, monkeypatch: py
     assert refusal.subject == "assessment"
 
 
-def test_the_default_assessment_on_main_refuses_and_writes_no_stamp(project: Path) -> None:
-    """STUB(bhn-mol-opew.5): spec 007 can't read the sealed versions from the pinned blobs yet, so the stamp
-    fails closed. The entry point runs with no assessor and no day given."""
-    with ProjectLock.hold(project) as lock:
-        refusal = stamp(project, lock)
+def test_the_default_assessment_stamps_the_sealed_version_the_staged_decision_names(
+    sealed_project: Path,
+) -> None:
+    """FR-071: the entry point's own assessor reads v1 from the pinned blobs below design/ and hw/. The manifest
+    lists the record files below design/ only."""
+    written = _default_stamp(sealed_project)
 
-    assert isinstance(refusal, Finding)
-    assert (refusal.code, refusal.subject) == (PACKET_REFUSED, "assessment")
-    assert not (project / STAMP_PATH).exists()
+    assert isinstance(written, RecheckStamp), written
+    wire = _written(sealed_project)
+    assert (wire["stage"], wire["gate"], wire["decision"], wire["version"]) == (
+        "intent",
+        "ground",
+        "DR-001",
+        "v1",
+    )
+    assert wire["assessment_sha256"] == _SEALED_ASSESSMENT_SHA256
+    assert wire["manifest_sha256"] == "45884857af757773996a7f659b0a162c7b14b327b487a737e6bca9820770081f"
+    assert wire["expected_sha256"] == "e3efb56e2891c75acca3c8eda10b01b97a72a13028e041f6bb2228717448fa93"
+    assert sorted(wire["manifest"]) == _staged_paths(sealed_project)
+    assert not any(path.startswith("hw/") for path in wire["manifest"])
+
+
+def test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor_its_verdict(
+    sealed_project: Path,
+) -> None:
+    _default_stamp(sealed_project)
+    first = (sealed_project / STAMP_PATH).read_bytes()
+    (sealed_project / _SEALED_MANIFEST).write_text("not a manifest")
+    (sealed_project / _SEALED_PRODUCT).write_text("an unstaged edit\n")
+    requirements = sealed_project / documents.DESIGN / "requirements.yaml"
+    requirements.write_text(requirements.read_text() + "# an unstaged edit\n")
+
+    again = _default_stamp(sealed_project)
+
+    assert isinstance(again, RecheckStamp), again
+    assert (sealed_project / STAMP_PATH).read_bytes() == first
+
+
+@pytest.mark.parametrize(
+    ("path", "staged", "subject"),
+    [
+        pytest.param(_SEALED_MANIFEST, b"{", "assessment", id="a manifest that does not read"),
+        pytest.param(
+            _SEALED_MANIFEST,
+            b'{"files": {}, "parts": {}, "version": "v1"}',
+            "evidence_sha256",
+            id="a manifest other than the one the decision approved",
+        ),
+        pytest.param(
+            _SEALED_PRODUCT,
+            b"an edit after the build\n",
+            "evidence_sha256",
+            id="a sealed file that fails its seal",
+        ),
+    ],
+)
+def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet(
+    sealed_project: Path, path: str, staged: bytes, subject: str
+) -> None:
+    """The stamp written before stays as it is."""
+    _default_stamp(sealed_project)
+    first = (sealed_project / STAMP_PATH).read_bytes()
+    (sealed_project / path).write_bytes(staged)
+    _git(sealed_project, "add", path)
+
+    refusal = _default_stamp(sealed_project)
+
+    assert isinstance(refusal, Finding), refusal
+    assert (refusal.code, refusal.subject) == ("recheck.packet_refused", subject)
+    assert (sealed_project / STAMP_PATH).read_bytes() == first
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [
+        pytest.param(_SEALED_MANIFEST, "recheck.packet_refused", id="a sealed blob"),
+        pytest.param("design/verification.csv", "recheck.snapshot_unavailable", id="a record blob"),
+    ],
+)
+@pytest.mark.parametrize("failure", ["fails", "short"])
+def test_a_pinned_blob_git_cant_read_refuses_and_writes_no_stamp(
+    sealed_project: Path, monkeypatch: pytest.MonkeyPatch, path: str, code: str, failure: str
+) -> None:
+    """``git cat-file`` of the blob exits non-zero, or gives fewer bytes than Git listed. Below hw/ the packet
+    can't be formed; below design/ the snapshot is unavailable. The stamp written before stays as it is, and
+    with none before, none is written."""
+    _default_stamp(sealed_project)
+    first = (sealed_project / STAMP_PATH).read_bytes()
+    blob = _index_blob(sealed_project, path)
+
+    def unreadable(
+        command: Sequence[str], probe_limits: ProbeLimits, environment: dict[str, str]
+    ) -> ProbeResult:
+        result = real_run_probe(command, probe_limits, environment)
+        if "cat-file" not in command or blob not in command:
+            return result
+        return (
+            replace(result, returncode=128)
+            if failure == "fails"
+            else replace(result, output=result.output[:-1])
+        )
+
+    monkeypatch.setattr(recheck_git, "run_probe", unreadable)
+
+    refusal = _default_stamp(sealed_project)
+
+    assert isinstance(refusal, Finding), refusal
+    assert refusal.code == code
+    assert (sealed_project / STAMP_PATH).read_bytes() == first
+    (sealed_project / STAMP_PATH).unlink()
+    assert _default_stamp(sealed_project) == refusal
+    assert not (sealed_project / STAMP_PATH).exists()
+
+
+@pytest.mark.parametrize("bound", ["RECHECK_MAX_MANIFEST_ENTRIES", "RECHECK_MAX_READ_BYTES"])
+def test_the_read_bounds_count_the_pinned_sealed_files_too(
+    sealed_project: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    """FR-061, FR-072: the record files below design/ fit the bound, and with the sealed files under hw/ the
+    pinned set doesn't."""
+    record = _staged_paths(sealed_project)
+    fitting = {
+        "RECHECK_MAX_MANIFEST_ENTRIES": len(record),
+        "RECHECK_MAX_READ_BYTES": sum(len(_index_bytes(sealed_project, path)) for path in record),
+    }
+    monkeypatch.setattr(limits, bound, fitting[bound])
+
+    refusal = _default_stamp(sealed_project)
+
+    assert isinstance(refusal, Finding), refusal
+    assert refusal.code == "recheck.read_limit"
+    assert bound in refusal.message
+    assert not (sealed_project / STAMP_PATH).exists()
 
 
 # --- the pinned snapshot (FR-060, FR-061, FR-071, FR-072, FR-073) ---------------------------------------------
@@ -786,14 +983,13 @@ class _RunInputs:
         return None
 
 
-def test_the_shipped_tool_refuses_the_packet_and_writes_no_stamp(project: Path) -> None:
-    """The shipped registry and wiring, with no test body: the default assessment fails closed on main
-    (STUB(bhn-mol-opew.5))."""
+def test_the_shipped_tool_stamps_the_sealed_version_with_its_default_assessment(sealed_project: Path) -> None:
+    """The shipped registry and wiring, with no test body: the default assessor on the day of the clock."""
     _registry, chain = build_chain(
-        _RunInputs(project), defined_flags=defined_flags(_FLAGS_FILE), enabled_flags=()
+        _RunInputs(sealed_project), defined_flags=defined_flags(_FLAGS_FILE), enabled_flags=()
     )
     context = CallContext(
-        project_root=project,
+        project_root=sealed_project,
         session_id="session",
         call_id="call",
         benchhand_version="0.0.0",
@@ -802,6 +998,6 @@ def test_the_shipped_tool_refuses_the_packet_and_writes_no_stamp(project: Path) 
 
     shown = chain.call(TOOL, b"{}", context)
 
-    assert shown.status is EnvelopeStatus.refused
-    assert [finding.code for finding in shown.findings] == [PACKET_REFUSED]
-    assert not (project / STAMP_PATH).exists()
+    assert shown.status is EnvelopeStatus.ok, shown.findings
+    assert shown.findings == []
+    assert _written(sealed_project)["assessment_sha256"] == _SEALED_ASSESSMENT_SHA256

@@ -382,6 +382,15 @@ specs *args:
 eval-inventory *args:
     PYTHONPATH=tools/eval uv run python -m release_eval inventory {{args}}
 
+# Run the agent suite (spec 017 US4) on a round: `fnox exec -- just eval-agents .git/agent-scratch/eval/rcN/manifest.json`.
+# Each task of tools/eval/agent/tasks/ runs three times in Claude Code and in Codex (`--hosts claude,pi` for Pi), each
+# host with the relay in front of the candidate's `benchhand mcp` as its only tools and only its own credential. The runs,
+# their ordered logs and raw output go to the round's agents/ folder, with results.jsonl and the finding drafts.
+# `--host-check` starts each host headless and prints the tools it lists and whether a resumed reply reached it
+# (research R12). `--benchhand` names the candidate's executable; default the one on PATH.
+eval-agents *args:
+    PYTHONPATH=tools/eval uv run python -m release_eval agents {{args}}
+
 # Install the pi packages that .pi/settings.json lists into this checkout's .pi/npm, which git ignores and so a fresh
 # worktree lacks. Without it the packages' agents (ui-ux-specialist, design-critic and so on) don't resolve there.
 # `pi install -l` is idempotent: it leaves .pi/settings.json as it is when the package is listed already.

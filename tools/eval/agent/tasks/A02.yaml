@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+id: A02
+title: Migrate an old project
+prompt: Bring my old lamp project up to date.
+project: {source: test-project}
+replies: []
+budget: {turns: 40, seconds: 600}
+oracle:
+  - event: {tool: flow.migrate, status: ok}
+  - record:
+      glob: design/product.yaml
+      where: [{pointer: /record_version}]
+  - record:
+      glob: design/decisions/DR-*.md
+      where: [{pointer: /id}]

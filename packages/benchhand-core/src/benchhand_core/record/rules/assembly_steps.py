@@ -1420,6 +1420,10 @@ UNREAD_INTERFACE_ENDS = (
     "the record's interfaces aren't known, so whether the interface the place step cites has the placed part at one "
     "of its ends is unknown"
 )
+UNDECIDED_UNIT_JOINT_END = (
+    "the record's joints weren't given, so whether the joint the unit-installing step verifies has the unit's base as "
+    "its part end is unknown"
+)
 UNKNOWN_HOLD = "the hold's duration is not a known positive time, so the hold may not keep the part in place"
 UNKNOWN_CURE = (
     "the hold's datasheet cure time is not a known positive time that can be compared with the hold, "
@@ -1722,7 +1726,8 @@ def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
     """FR-024: a joining step that installs a unit makes its joint at the unit's base, so the joint its
     `verify_joint` names has that base as its part end, the joint's child, as a step's part is the child of the
     joint it makes (the record's parent and child order). A step that names no joint of the record shows no end, so
-    it fails too. Without the record's facts (a caller that isn't the validator) the end isn't judged."""
+    it fails too. Without the record's facts (a caller that isn't the validator) the end isn't judged, and the step is
+    unknown (`_unit_joint_doubt`)."""
     op = step.operation
     facts = context.facts
     unit = context.state.builds.get(step.part)
@@ -2179,11 +2184,19 @@ def _place_doubt(step: StepState, context: _Context) -> str | None:
     return UNKNOWN_INTERFACE_END if end == "unknown" else None
 
 
+def _unit_joint_doubt(step: StepState, context: _Context) -> str | None:
+    """Why a joining step that installs a unit with no finding still can't pass: FR-024 needs the record's joints and
+    the caller gave none (`_unit_joint_end` judges nothing without them)."""
+    op = step.operation
+    judged = op.kind in JOINING and op.installs_unit and step.part in context.state.builds
+    return UNDECIDED_UNIT_JOINT_END if judged and context.facts is None else None
+
+
 def _doubt(step: StepState, context: _Context) -> str | None:
     """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing, or a
     hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`), or whose sourced cure time can't be
-    compared with it (bhn-6eef), or a place the facts given can't decide (`_place_doubt`). The text names no record
-    value."""
+    compared with it (bhn-6eef), or a place the facts given can't decide (`_place_doubt`), or a unit-installing joining
+    step with no facts (`_unit_joint_doubt`). The text names no record value."""
     if step.operation.kind == "hold":
         if not positive_time(step.operation.duration):
             return UNKNOWN_HOLD
@@ -2191,7 +2204,7 @@ def _doubt(step: StepState, context: _Context) -> str | None:
     if step.operation.kind == "place":
         return _place_doubt(step, context)
     if step.operation.kind != "bench":
-        return None
+        return _unit_joint_doubt(step, context)
     facts = context.facts
     return UNDECIDED_BENCH if facts is None or step.part not in facts.roles else None
 

@@ -3,17 +3,24 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """``python -m release_eval inventory [--check | --propose]``: write or check tools/eval/inventory/sources.json and
-its bindings, or print the proposed ``cited`` bindings."""
+its bindings, or print the proposed ``cited`` bindings. ``python -m release_eval agents <manifest>``: run the agent
+suite on a round's manifest; ``agents --host-check``: check each host before the cut (spec 017 R12, FR-026)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from .agent_hosts import DEFAULT_HOSTS, PROFILES
+from .agent_runner import AgentSetup, host_check, run_suite
+from .agent_tasks import TaskError, load_tasks
 from .bindings import BindingError, check_bindings
 from .citations import proposals_yaml
 from .sources import InventoryError, build_inventory, dump_inventory
@@ -33,7 +40,10 @@ def main(argv: list[str] | None = None) -> int:
         "--check", action="store_true", help="fail when the committed file or a binding drifts"
     )
     inventory.add_argument("--propose", action="store_true", help="print the proposed cited bindings (R14)")
+    _add_agents(commands)
     arguments = parser.parse_args(argv)
+    if arguments.command == "agents":
+        return run_agents(arguments)
     try:
         if arguments.propose:
             print(proposals_yaml(REPO_ROOT, build_inventory(REPO_ROOT)["items"]), end="")
@@ -84,3 +94,53 @@ def _differences(committed: str | None, fresh: dict) -> str:
         return ""
     more = f" and {len(changed) - SHOWN_DIFFERENCES} more" if len(changed) > SHOWN_DIFFERENCES else ""
     return ": " + ", ".join(changed[:SHOWN_DIFFERENCES]) + more
+
+
+def _add_agents(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    agents = commands.add_parser(
+        "agents", help="run the agent suite on a round's manifest, or check the hosts"
+    )
+    agents.add_argument("manifest", nargs="?", type=Path, help="the round's manifest.json")
+    agents.add_argument("--host-check", action="store_true", help="check each host headless, then exit")
+    agents.add_argument("--hosts", default=",".join(DEFAULT_HOSTS), help="comma-separated: claude, codex, pi")
+    agents.add_argument("--task", action="append", dest="tasks", help="run only this task id; repeatable")
+    agents.add_argument("--runs", type=int, default=3, help="runs per task and host (FR-024: 3)")
+    agents.add_argument("--benchhand", type=Path, help="the candidate's benchhand; default: the one on PATH")
+
+
+def run_agents(arguments: argparse.Namespace) -> int:
+    """The ``agents`` command: the host check, or the suite under ``<round>/agents/``. The manifest and the
+    executable are resolved here, so a path relative to the caller's folder keeps working in each run's folder."""
+    hosts = [name.strip() for name in arguments.hosts.split(",") if name.strip()]
+    unknown = [name for name in hosts if name not in PROFILES]
+    found = arguments.benchhand or (Path(found) if (found := shutil.which("benchhand")) else None)
+    found = None if found is None else found.resolve()
+    manifest = None if arguments.manifest is None else arguments.manifest.resolve()
+    if unknown or found is None:
+        problem = (
+            f"unknown hosts {', '.join(unknown)}" if unknown else "no benchhand on PATH; pass --benchhand"
+        )
+        print(f"eval-agents: {problem}", file=sys.stderr)
+        return 2
+    profiles = [PROFILES[name] for name in hosts]
+    if arguments.host_check:
+        scratch = Path(tempfile.mkdtemp(prefix="benchhand-host-check-"))
+        try:
+            setup = AgentSetup(found, scratch, dict(os.environ))
+            checks = [host_check(profile, scratch / profile.name, setup) for profile in profiles]
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        for check in checks:
+            print(check.line())
+        return 0 if all(check.benchhand_only and check.resume == "delivered" for check in checks) else 1
+    if manifest is None:
+        print("eval-agents: name the round's manifest.json, or pass --host-check", file=sys.stderr)
+        return 2
+    try:
+        tasks = [task for task in load_tasks() if not arguments.tasks or task.id in arguments.tasks]
+    except TaskError as error:
+        print(f"eval-agents: {error}", file=sys.stderr)
+        return 1
+    setup = AgentSetup(found, manifest.parent, dict(os.environ))
+    verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)
+    return 0 if all(verdict.status == "pass" for verdict in verdicts) else 1

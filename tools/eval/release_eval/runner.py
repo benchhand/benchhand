@@ -146,10 +146,12 @@ class ChildLimits:
 
 @dataclass(frozen=True)
 class Placement:
-    """Where a child runs: its working directory, inside the round's scratch root (FR-002, FR-005)."""
+    """Where a child runs: its working directory, inside the round's scratch root (FR-002, FR-005), and its
+    environment: ``env`` replaces ``child_environment()`` for a child that gets only named variables (FR-047)."""
 
     scratch_root: Path
     cwd: Path
+    env: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -312,7 +314,7 @@ class ContainedChild:
         self.process = subprocess.Popen(
             [str(part) for part in argv],
             cwd=placement.cwd,
-            env=child_environment(),
+            env=child_environment() if placement.env is None else dict(placement.env),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
