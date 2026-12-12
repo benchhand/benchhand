@@ -324,6 +324,7 @@ def build_f08_run(
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F8", index),
             seed=seed,
             deadline=deadline,
+            skip_unobserved=True,
         )
 
     return FuzzRun("F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS), make)

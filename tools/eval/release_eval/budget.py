@@ -153,6 +153,9 @@ class CellBudget:
     replay_incomplete: int = 0
     """Corpus replays with an applicable oracle left unobserved: each fails the cell, and none counts."""
     replay_failed: int = 0
+    skipped: int = 0
+    """Generated examples a cell that skips unobserved ones left out: none counts, none is incomplete, and each
+    leaves the budget to a later example."""
 
     def record(
         self,
@@ -195,7 +198,9 @@ class CellBudget:
         """The cell's line in the run's budget report: an exhausted cell names its count of distinct inputs and
         reports nothing unspent."""
         exhausted = self.exhausted and not self.capped
+        skipped = {"skipped": self.skipped} if self.skipped else {}
         return {
+            **skipped,
             "budget": self.budget,
             "counted": self.counted,
             "incomplete": self.incomplete,

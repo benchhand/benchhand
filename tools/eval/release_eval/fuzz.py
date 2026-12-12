@@ -236,6 +236,15 @@ class CapReached(Exception):
     """Raised in the generation loop once the cell's cap has passed, which ends hypothesis's drawing."""
 
 
+class BudgetCounted(Exception):
+    """Raised in the generation loop of a cell that skips unobserved examples once its count reached its budget."""
+
+
+SKIP_ALLOWANCE = 2
+"""A cell that skips unobserved examples draws up to this many times its budget, so it can leave as many out as it
+counts; one that still lacks its count then is unspent, which fails it."""
+
+
 @dataclass
 class FuzzCell:
     """One independent cell of a target, its budget and the failures it recorded."""
@@ -254,6 +263,10 @@ class FuzzCell:
     deadline: Deadline | None = None
     """The cell's wall-clock cap, checked before each generated example; past it generation ends, the rest stay
     unspent, and ``finish`` keeps each failing input as found."""
+    skip_unobserved: bool = False
+    """A generated example that leaves an applicable oracle unobserved is skipped, not counted and not incomplete,
+    and generation goes on until the count reaches the budget; the cap still ends it, and what is then uncounted
+    leaves the cell unspent. A failure the example showed is kept."""
 
     def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
         """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
@@ -268,6 +281,12 @@ class FuzzCell:
             self.sources.append(ExampleSource.skipped)
             self._record_failure(judged, value, index)
             raise CapReached
+        if source is ExampleSource.generated and self._skipped(index, judged):
+            self.sources.append(ExampleSource.skipped)
+            self.budget.skipped += 1
+            self.generated += 1
+            self._record_failure(judged, value, index)
+            return judged
         self.sources.append(source)
         self.budget.record(source, self.applicable(index), judged.results)
         if source is ExampleSource.generated:
@@ -283,6 +302,9 @@ class FuzzCell:
             failure = dataclasses.replace(judged.failure, input=value, seed=self.seed, twin=sampled)
             self.failures.append((failure, judged.detail))
 
+    def _skipped(self, index: int, judged: Judged) -> bool:
+        return self.skip_unobserved and not observed_all(self.applicable(index), judged.results)
+
     def _cut_by_cap(self, index: int, judged: Judged) -> bool:
         """The cap passed during the example and left an applicable oracle unobserved."""
         if self.deadline is None or not self.deadline.passed:
@@ -294,13 +316,17 @@ class FuzzCell:
         is judged and recorded; none raises, so the cell spends its whole budget, unless its cap passes first,
         which ends the drawing."""
 
-        @settings(max_examples=self.budget.budget, phases=[Phase.generate], database=None)
+        draws = self.budget.budget * (SKIP_ALLOWANCE if self.skip_unobserved else 1)
+
+        @settings(max_examples=draws, phases=[Phase.generate], database=None)
         @seed(self.seed)
         @given(strategy)
         def examples(value: Any) -> None:
             if self.deadline is not None and self.deadline.passed:
                 self.budget.capped = True
                 raise CapReached
+            if self.skip_unobserved and self.budget.counted >= self.budget.budget:
+                raise BudgetCounted
             self.run(value, ExampleSource.generated)
 
         stops: list[str | None] = []
@@ -308,7 +334,7 @@ class FuzzCell:
         try:
             with statistics_collector.with_value(lambda stats: stops.append(stats.get("stopped-because"))):
                 examples()
-        except CapReached:
+        except (CapReached, BudgetCounted):
             return
         self.budget.exhausted = stops[-1:] == [EXHAUSTED]
 
