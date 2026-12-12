@@ -172,7 +172,7 @@ def test_a_product_place_with_no_retainer_stays_unknown(lamp_arm: Path) -> None:
     assert row["reasons"] == ["assembly operation place-link: what retains the placed part"]
 
 
-def test_a_benchs_access_row_is_not_applicable_because_it_moves_nothing(lamp_arm: Path) -> None:
+def test_the_access_row_of_a_bench_is_not_applicable_because_it_moves_nothing(lamp_arm: Path) -> None:
     bench = step("bench-base", "bench", BASE, sub_build="base_sub")
     row = statuses(lamp_arm, [bench])["assembly.access@op:bench-base"]
     assert (row["result"], row["sources"], row["reasons"]) == (

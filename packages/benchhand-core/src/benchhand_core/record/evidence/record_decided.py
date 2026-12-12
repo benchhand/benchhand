@@ -81,7 +81,8 @@ def _step_row(step: Mapping[str, Any], places: Mapping[str, Placement]) -> tuple
         return f"assembly.access@op:{ident}", Decided(NOT_APPLICABLE, BENCH_REASON)
     if kind == "hold" and not step.get("tools"):
         return f"assembly.access@op:{ident}", Decided(NOT_APPLICABLE, HOLD_REASON)
-    reason = _place_reason(places[ident]) if kind == "place" and ident in places else None
+    place = places.get(ident) if kind == "place" and isinstance(ident, str) else None
+    reason = None if place is None else _place_reason(place)
     return None if reason is None else (f"assembly.joint@op:{ident}", Decided(NOT_APPLICABLE, reason))
 
 
@@ -107,6 +108,8 @@ def held_parts(places: Mapping[str, Placement], placed: Inventory) -> dict[str, 
     held: dict[str, set[str]] = {}
     for place in places.values():
         occurrence = placed.occurrences.get(place.held) if place.held is not None else None
-        for retainer in place.retainers if occurrence is not None else ():
+        if occurrence is None:
+            continue
+        for retainer in place.retainers:
             held.setdefault(retainer, set()).add(occurrence.pn)
     return {retainer: tuple(sorted(pns)) for retainer, pns in held.items()}

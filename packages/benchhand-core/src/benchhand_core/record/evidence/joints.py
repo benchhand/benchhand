@@ -259,8 +259,6 @@ def joint_results(
         outcomes = {f.outcome for f in found}
         outcome = "fail" if "fail" in outcomes else "unknown" if "unknown" in outcomes else "pass"
         reason = "; ".join(f.text for f in found if f.outcome == outcome) or JOINT_METHOD
-        results[f"assembly.joint@op:{op.get('id')}"] = (
-            outcome,
-            _covering(reason, (held or {}).get(op.get("id"), ())),
-        )
+        ident = str(op.get("id"))
+        results[f"assembly.joint@op:{ident}"] = (outcome, _covering(reason, (held or {}).get(ident, ())))
     return results
