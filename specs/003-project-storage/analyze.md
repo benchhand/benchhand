@@ -6,6 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Analyze: 003-project-storage
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any lease, fence, pin, no-follow, private-mode (0600, 0700, umask), redaction or URL-userinfo-warning mechanism named below, and the spec, research and data model govern. The text stays as history._
+
 The analyze step applied every review finding to the spec and the task graph, on 2026-11-28. The inputs were
 `plan-review.md` (C1 to C8 and S1 to S9), `task-review.md` (T1 to T14), the cross-spec ledger's 003 section
 and its lead and owner decisions, and the spec 011 conformance checklist. The live tasks are the children of

@@ -1,0 +1,778 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 004
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S004-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A job leaves a journal entry, and no per-job files
+  bound_sha256: 5e368da5229e6294442febcbc6c65a0f53e68e6067bd98e31ecc8d747e1eb94c
+
+- id: S004-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a running server
+    when: a job starts
+    then: the journal has an entry for it before `start` returns,
+      with its kind, arguments, arguments digest, owner identity
+      and start time.
+  bound_sha256: f07b099983da423fb0ed91aeb804e9c9d9f5161480dc700c4ee31ca94050a545
+
+- id: S004-US1-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a running job
+    when: it exits 0
+    then: its entry records the finish, the exit code and the result
+      location, and `status` answers `succeeded`.
+  bound_sha256: 915cdfcb95f92a814ad0f44dd4ba4569a9b88f1a2e02cd40f4475e329d614831
+
+- id: S004-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a running job
+    when: it exits non-zero
+    then: its entry records the failure and the error text, and
+      `status` answers `failed`.
+  bound_sha256: 81fd8a379a922626df1fa5471b8f30140e27ac5d0856244195640bb466d1ea04
+
+- id: S004-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: the state database file is deleted while jobs run
+    when: a job is started, asked about or cancelled
+    then: the call still works from memory, and only replay and
+      restart answers are lost.
+  bound_sha256: cd4a1452d90b8da13d5163ef31ea267757377ca375f7a704632511adde172f30
+
+- id: S004-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A restart tells the agent what was interrupted
+  bound_sha256: 4da35345607d5e58f708c535308dbe9e6d6262c8e5ee374926ba345338a24653
+
+- id: S004-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a journal entry that has a start and no finish or failure,
+      and whose owner process is gone
+    when: '`status` is asked after a restart'
+    then: it answers `interrupted` with the re-run call as its next
+      action.
+  bound_sha256: 7534bfc1c0573953c9ae0f3fcc204acd776a8e35ee65a07de840d075c51c933e
+
+- id: S004-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: that answer
+    when: the agent makes the re-run call
+    then: the job starts again with the same kind and arguments.
+  bound_sha256: 9ab4372d75649cc2e44169dcd63f013a6731490774ca8363ef13eac8aa977617
+
+- id: S004-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: two servers on the same project
+    when: the second asks about a job the first still runs
+    then: it does not answer `interrupted`.
+  bound_sha256: 520bc9c9b40033edf42032aa38ca61599d19f4d6dd62b2fcead1b75e91c686fe
+
+- id: S004-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: the owner's pid was reused by another process
+    when: the entry is judged
+    then: the service treats the owner as gone, and signals nothing.
+  bound_sha256: 9119108b6a4da1eb9b6accc23d7ba26d122034daf991b9e80db16ace935d9d3b
+
+- id: S004-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A repeated start replays instead of running twice
+  bound_sha256: bba6b5bd59b984d5d6d1257f4a93cd3a6f2534f610e64c884b90283a5d8eef13
+
+- id: S004-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job started with a key that runs or succeeded
+    when: '`start` is called again with the same key and the same
+      inputs'
+    then: it returns the existing job's handle and starts no second
+      process.
+  bound_sha256: f7c773334824894571b586f4b8367a49560df962c4d284205109b81de871cc9f
+
+- id: S004-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: that key
+    when: '`start` is called with the same key and different inputs'
+    then: the result is `refused`, with a reason that names the
+      key and a `next_actions` entry.
+  bound_sha256: 160b77620f01e3eb543da4ce4e4877b0412dbd5502d3c9a3944f5a3555d3f281
+
+- id: S004-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: two concurrent starts with the same key and inputs
+    when: both run
+    then: exactly one process starts.
+  bound_sha256: bf42d37b17c4e7e5119d1ee6a6e913b1a91ebe0ae220e69d569ebdd2cc19f2c0
+
+- id: S004-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a start whose program can't be launched
+    when: it fails
+    then: the key is still free for a later start.
+  bound_sha256: 24be54e5dad2be5c9e8ca46230b4aa9d9444d6e0eb6be22eec68d6920ca0e4ad
+
+- id: S004-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a key whose job ended `failed`, `cancelled` or `interrupted`
+    when: '`start` is called with the same key and inputs'
+    then: a fresh run starts under that key.
+  bound_sha256: 809a33fc76c39cd702fd551804a85f301cace34072a949a80f175f7e270153a6
+
+- id: S004-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A dropped call or a disconnect does not lose the job
+  bound_sha256: f6be5318e5862f840138b694742b7dd927bd96e87c0ce5e43238bbccc092c422
+
+- id: S004-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job started by a call that was dropped
+    when: '`status` is asked by id'
+    then: the job is reported.
+  bound_sha256: 053f8257f4e7ff7ffad8e90b4a0443b3f1d3a595999a068f7b012f0e2dda9172
+
+- id: S004-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job that succeeded while no client was connected
+    when: a new connection asks for the result
+    then: it gets the result.
+  bound_sha256: 84e68420c882d08ff8bbf08b2bec0f37e11e0ff704482a17bc0f87c7957201fd
+
+- id: S004-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the server ends
+    when: the session closes
+    then: no job process survives.
+  bound_sha256: f868b2a62f71f982d789cf7f3af7d87e6db7496ee74ebac390ebc1ac896951f5
+
+- id: S004-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a running job
+    when: '`jobs.cancel` is called by its id'
+    then: the job ends with status `cancelled`, and a second call
+      returns the same status.
+  bound_sha256: dee7da7ace8a6c8a08c91d67a4830690d15ddbc7e16351ba3ac00c87c081acf9
+
+- id: S004-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A killed build leaves no staging folder behind
+  bound_sha256: c0d76817f7ea86d8a36860797f35d6daf3feb157928ebecf8a3bd73d0890a628
+
+- id: S004-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a staging folder that is not marked complete and whose
+      job's process is gone
+    when: the service starts
+    then: the folder is removed.
+  bound_sha256: 53f65f21df7bb7d98276387018d8bb71b9e0e26504ed996040759c7a3acc0be9
+
+- id: S004-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a staging folder whose job still runs
+    when: the service starts
+    then: the folder stays.
+  bound_sha256: 60fb491d8f999ad386d8115c8c435209e0ab0219b2d497de6382149ac6defee0
+
+- id: S004-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a folder that the service can't judge
+    when: it starts
+    then: the folder stays and the start report names it.
+  bound_sha256: 8f965045459d435263d3b86ba28f453b7febd61629a805af6f45bebd2e66504c
+
+- id: S004-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: the removal
+    when: it ends
+    then: every sealed version is unchanged.
+  bound_sha256: c30c8e3a48737f0f43d1eee28ce620de407abeddc8aff386d21525d8d4d0f577
+
+- id: S004-US5-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a staging folder that is marked complete and whose job
+      has ended
+    when: the service starts
+    then: the folder stays for spec 003 to snapshot and remove.
+  bound_sha256: b885bb58e3710b35a7cece76d802c7c123b4ad7b9b7a1af34649f56a4d937da8
+
+- id: S004-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A long job resumes from its checkpoints
+  bound_sha256: 989e13a602110e99bbc6d365608bce2f74d23fc17863749e8d3cb5efe811324e
+
+- id: S004-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a job that recorded six of ten units before it was interrupted
+    when: the same inputs run again
+    then: only the four missing units run, and the result reports
+      six resumed.
+  bound_sha256: 095147eda9a52e2abaf2788a9c4024bea14f21f71eb178c7f3f589a5e666dcd5
+
+- id: S004-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: recorded units
+    when: the inputs or the producing code differ
+    then: none of them is reused.
+  bound_sha256: 61de8884d3b407441eefb527b26c4cb1c71e6e029da81387b296c9afb61857aa
+
+- id: S004-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the checkpoints are deleted
+    when: the job runs again
+    then: every unit runs and the result is the same.
+  bound_sha256: 52ee33f704b854e9e7dcea10f18dada1ef238744868e02baac996347f875f6f3
+
+- id: S004-EDGE-1-f28771
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The state database is missing, torn or read-only at
+      start. The service runs from memory and reports that the journal
+      is unavailable. A database that another server holds locked
+      past the writer wait at start is a transient failure (FR-007).
+      The journal stays on, and the start report names the start-time
+      work it skipped. The next start runs that work.
+  bound_sha256: f287713389aa1e0e54fe12aa16d0611844a2c158bcd5b6c71817555de71d9c9e
+
+- id: S004-EDGE-2-8e3b5d
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A journal write fails when a job ends. The job's real
+      outcome stays in memory and the service retries the write,
+      as the built service does.
+  bound_sha256: 8e3b5d1a7bd7dccd2d4d6f9e43f7206bcfc9f6d5504cf16b7a8f9fea98d60725
+
+- id: S004-EDGE-3-53acf5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A keyed start arrives while the journal is unavailable.
+      The service refuses it, because it can't promise there is
+      no duplicate.
+  bound_sha256: 53acf559e6355611c7ca86f18589d1378e24273c443ad4665ca806a5c48f2018
+
+- id: S004-EDGE-4-15574f
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An entry was written by a server on another host (the
+      database sits on a synced or shared folder). The service can't
+      judge it and says so. It answers `unverifiable`, not `interrupted`.
+  bound_sha256: 15574fb677c65cc6409bc64dbb1178cf784fc0502785889c4d1411ba31fda242
+
+- id: S004-EDGE-5-dfc3d1
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: The server is killed during a start. Before the commit,
+      nothing is journaled and nothing was spawned, so the job is
+      unknown. After the commit and before the spawn, the entry
+      is `queued` with no process, a gone owner and a free fence,
+      so it answers `interrupted` (FR-050). After the spawn, the
+      worker holds the job's fence until its whole group has exited,
+      so no other service judges the job or starts a replacement
+      while any of it runs (FR-014).
+  bound_sha256: dfc3d1cd7f599b6b361a3aa19f34d18d6eb8864498ad365a0b6ed987dad020be
+
+- id: S004-EDGE-6-879418
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A key is sent again after its entry was pruned for
+      age. It starts a new job.
+  bound_sha256: 8794180cc27769d744fcec23531a6dd1832b2b4dc72039bddc882d8de9e61b49
+
+- id: S004-EDGE-7-ab0c9b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Leftover per-job files from a build before this change
+      are in the run folder. The service never reads, judges or
+      deletes them. The start report names the folder once, with
+      the action to delete it (lead decision 004-Q1).
+  bound_sha256: ab0c9b89308ce610ce0dc6c2133b90209c29c6379e3d434b83614d2255cdf170
+
+- id: S004-EDGE-8-cff60b
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Many jobs are journaled over weeks. The journal has
+      a size limit.
+  bound_sha256: cff60bf476f8885389e263aa0b0cb37456bcd7baec8a50d17a5f1b0066b9d10b
+
+- id: S004-EDGE-9-a604ad
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A checkpoint exists for inputs that differ from the
+      new run's. The run ignores it.
+  bound_sha256: a604ad419c28eb3891b895e8c5a535a80b7b23254ae8301643e4da0d56a263b0
+
+- id: S004-EDGE-10-6bb362
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A staging folder's name matches the pattern but belongs
+      to a process that the service can't identify. It stays, and
+      the start report names it with a safe action.
+  bound_sha256: 6bb36293ee13576755e17f327386abaea02e28e9a08553573a4d70804f39ed47
+
+- id: S004-FR-001
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_recovery.py::test_a_second_service_of_the_project_leaves_the_first_ones_jobs
+  bound_sha256: e89e946ebd6b072ca3bff4354e20afc9179f1e6530f829df7ec54d8ecc0e9fe6
+
+- id: S004-FR-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The service MUST NOT write a per-job JSON record
+      file. The journal replaces `.benchhand/runs/<jobId>.json`
+      (ADR-0023 §7, bead bhn-5qa).
+  bound_sha256: 48b74252c58f25a35ae08882059f684f9d8fa24d6ffc98fa9b25cef980726613
+
+- id: S004-FR-003
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_journal.py
+  bound_sha256: 6be38af3161f10470529f99600ee504bff48906b71c4605b26b5adb40df41545
+
+- id: S004-FR-004
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_journal.py
+  bound_sha256: 0f5ca8d89aedb47cdb7ec5e64f72c9eb99aac9e69e728ff31f7481175eae4314
+
+- id: S004-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_journal.py
+  bound_sha256: 52790547cd27671cafbb52d15c960715b1acf24f5409ed6d383c856e28a8d3ce
+
+- id: S004-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_journal.py
+  bound_sha256: 6c59b138340dd50713cad2fde8c2cf70f7508f8f34dd9c30fadbed5a196964a5
+
+- id: S004-FR-007
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_service_fallback.py::test_a_reset_by_a_reconnect_after_a_busy_start_is_taken_once_and_not_in_the_start_report
+  bound_sha256: 6119111e9ea9948fdd9288ca88c06deccf1c95ba004460ec53bda6ca22526de1
+
+- id: S004-FR-008
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_recovery.py::test_a_stale_job_whose_interruption_the_journal_only_queued_is_not_cancelled_until_written
+  bound_sha256: 7c46424ca4f6c172949c99e801f3456413e67eb0c82393a0215c2a5c0a124c94
+
+- id: S004-FR-009
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_journal.py
+  bound_sha256: 87c5cf596dd140f439788a9b34ccfd72f867bdcdaa463f533da7b0999033f31c
+
+- id: S004-FR-010
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_journal.py
+  bound_sha256: b273debbdfc3501a286e686c22eeb1dfcb59fd533ef1c9e90596ffba4b2cb016
+
+- id: S004-FR-011
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_an_interrupted_job_answers_with_the_call_that_started_it
+  bound_sha256: 4da6e9ea0569e8c9664a75add59d8991bddc09a79ad62f827c89ae52b1d6ae03
+
+- id: S004-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_an_interrupted_job_answers_with_the_call_that_started_it
+  bound_sha256: 4204f4d633c634e20afe34c9fd360f63cf4bf57fc72d30827568b260a56d32f7
+
+- id: S004-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_job_of_a_second_live_service_is_refused_with_owned_elsewhere_and_keeps_running
+  bound_sha256: 45ebf7a57f58754f53242c63ca3e1a0d909db061638d6dc3a1818c2d8a4a33ad
+
+- id: S004-FR-014
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py
+  bound_sha256: c6919e38a11baca4dee29cbd80ff66e74f8d2ac578fe8393c49ab3fd56bc976a
+
+- id: S004-FR-015
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py::test_judging_rows_sends_no_signal
+  bound_sha256: 390da4825c0988f8aa591a0c0212a32cdd254cc3770c0d3d281009747cc7cd82
+
+- id: S004-FR-016
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py::test_an_entry_of_another_host_answers_unverifiable_and_its_row_stays_as_written
+  bound_sha256: 4f9bd0bd2836f9c615385a638e8e65a2987578c361c520c1fc8e51e4cbbb254a
+
+- id: S004-FR-017
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py::test_an_unknown_id_gives_the_unknown_job_answer
+  bound_sha256: e774cde014f9bde4ec7ae88589f2fa29b85d99af31daee15c2998fda754d5f47
+
+- id: S004-FR-018
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py::test_a_row_that_turns_final_while_it_is_judged_answers_the_committed_row
+  bound_sha256: fcc441745a67707bbfb85935d259aa4316ce43113f06c8dc39ea5855d0939f19
+
+- id: S004-FR-019
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py
+  bound_sha256: f540783f423e408bd1d51810c238bdeb75660a8aa10a01538a4a048a85a5b7c4
+
+- id: S004-FR-020
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py
+  bound_sha256: 841877b7b2327fcbbd9cfb228dc3d4619b76b5826c5e4d780fa2cbf133e228a6
+
+- id: S004-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_replay_answers_the_running_job_then_the_succeeded_job
+  bound_sha256: 8d367a58cb73ae352b88aede6082fbd2cf36eccd1a492040b0c73f3560482f50
+
+- id: S004-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_the_same_key_with_other_inputs_or_another_tool_is_refused_with_key_conflict_and_starts_nothing
+  bound_sha256: 1e7b307cd45068dac8c2c0c57d199a2061237b894a77ca9c7f23d3fbd8ab97db
+
+- id: S004-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_twenty_concurrent_keyed_starts_with_the_same_inputs_start_exactly_one_process
+  bound_sha256: 4642376599d086b9b2903a7df40508c8a119aeb92bc0f607980dcb58e199193d
+
+- id: S004-FR-024
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_retry_whose_confirmed_start_fails_to_launch_answers_launch_failed
+  bound_sha256: 9982c861cae7e5cddf0c51b40ef7f92b2383e97c5d2f5b4e1be8e4b491f82b2f
+
+- id: S004-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_a_keyed_start_while_the_journal_is_unavailable_is_refused_with_the_same_keyed_start_first
+  bound_sha256: 0a307f13550b26601fd0e023a1996e8904dfae7a4297ba815fd1df53432ae9aa
+
+- id: S004-FR-026
+  kind: cited
+  test: tests/test_contracts.py::test_the_seal_key_field_is_spec_004_s_idempotency_key_by_reference_alone
+  bound_sha256: 6f8019659d6fd76660912ba98d40e869a484aa33c2735b5335e2417291770e34
+
+- id: S004-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_a_key_with_no_row_starts_a_new_job_and_after_the_database_is_rebuilt_an_earlier_key_starts_fresh
+  bound_sha256: 18a1479720f64dcc0eaa09355ef5d064fc394dbfe67549d03c1e80070348d50e
+
+- id: S004-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_a_key_whose_job_failed_or_was_cancelled_starts_a_fresh_run_and_the_old_job_keeps_its_request_key
+  bound_sha256: 7f11b0c11e42214a8bafa2126b063e4f3e4183ffd24782f113e253740b2e3ff9
+
+- id: S004-FR-029
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_job_whose_starting_caller_was_abandoned_runs_on_and_a_second_caller_fetches_it_by_id
+  bound_sha256: 9c862ec8d211f211b4a0317f489bbe296c39b915a6af0008f5a2bab6b9f6a3e5
+
+- id: S004-FR-030
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_job_whose_starting_caller_was_abandoned_runs_on_and_a_second_caller_fetches_it_by_id
+  bound_sha256: 139f342cc49355a2c139605647fd38acfca8c9e481550ebeee8e900a2d64dd72
+
+- id: S004-FR-031
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py
+  bound_sha256: e7fc41cb69aaf1388d0ceeddec43da0951676e13e05a05aa6fa947213a9fa701
+
+- id: S004-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_fresh_service_answers_a_finished_jobs_recorded_final_status
+  bound_sha256: df2c79dc61737055065454d115c83a2f8b885e1c496cb08f6de16fed158f3ae5
+
+- id: S004-FR-033
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: 12898a2321d62f7d804eaf2d4afba1ad231b9c74c273eaf4816be0cc3b880f2a
+
+- id: S004-FR-034
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: fcff93b28ee8f3025527280b9a58bd85617c7347745defef64568328d9bb8b40
+
+- id: S004-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: 6362e4cd44523754bc54c6b2bea203b025d00eef66625f61406786cee6e8d6d2
+
+- id: S004-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: 849e88540b46ef796dcaec3b503efa528c71ccac552e33148699c7ec3117b11d
+
+- id: S004-FR-037
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: 8b0779a1955a7e4eb3541df1f2b362cef445bcb0c516cd40d2316c647213d3fe
+
+- id: S004-FR-038
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: aa11af41375fcadbd61e5165b78882ee5d0c045014caf7092f8324c0f7a44d83
+
+- id: S004-FR-039
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_checkpoints.py
+  bound_sha256: 45153a3c66b1d275e545f4c0ba85621c9cd34a80f13d1959b7f061e38bf6fb92
+
+- id: S004-FR-040
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_checkpoints.py::test_a_changed_inputs_digest_or_code_digest_reuses_nothing
+  bound_sha256: 404b4a210b07ebcdb9b9406738b6f132a7f984362e3beda16b44f9fccdf8014e
+
+- id: S004-FR-041
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_checkpoints.py::test_an_emptied_store_runs_every_unit_and_the_result_is_equal
+  bound_sha256: d11cb588451a1d140b3fae312d63405eb67e4db6578f598738ca28ff118ba9f1
+
+- id: S004-FR-042
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_checkpoints.py::test_a_unit_recorded_in_this_run_is_done_but_not_resumed
+  bound_sha256: d06634ba59bbfdcc715a86bf07032685d84e57cf6ce8ad2668ca77f9a1ed26fd
+
+- id: S004-FR-043
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '`contracts/jobs/` MUST gain the `interrupted`
+      status, the `idempotency_key` field and the inputs digest,
+      and MUST lose anything that only the per-job files needed.
+      Each step MUST carry a version bump and a migration note (Constitution
+      II, ADR-0017, `docs/contract/versioning.md`). The additions
+      land first, and the removal of `JobRecord` lands with the
+      service that stops using it (task-level review T1).'
+  bound_sha256: 26795b24bf1d62dd8e761a51694a97fa799a6cd495b344d42bf42b45c1d465a0
+
+- id: S004-FR-044
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_twenty_concurrent_keyed_starts_with_the_same_inputs_start_exactly_one_process
+  bound_sha256: 9bfb134ababe453c40043e129f5b9252c6abe59497ffda9c06dd1a85a5d9f6ae
+
+- id: S004-FR-045
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The service MUST keep every built behaviour of
+      the job lifecycle: - the process group and its anchor; - the
+      TERM, grace and KILL cancel; - progress, the result path and
+      the environment variables; - reaping and closing; - the identity
+      rules. The existing tests MUST pass, ported to the journal
+      where they read the per-job files (Constitution VIII, Current
+      state).'
+  bound_sha256: a6a967c75ee09fd8c7eef53c5d7e12ddbafb2777b6c0348b5941738a5220ffac
+
+- id: S004-FR-046
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py
+  bound_sha256: 2f1617fb1b78cad5071a530ea049f08c8f8c79f75e9e581cb94f71c226dafc4d
+
+- id: S004-FR-047
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_cancel_job_twice_answers_cancelled_both_times_and_a_fresh_service_keeps_it
+  bound_sha256: f6ff26e7f682ca6d6a34487f06a889f8c2f4cb6712e443a4dcbac07392fd2c09
+
+- id: S004-FR-048
+  kind: cited
+  test: tests/test_contracts_gen.py::test_python_and_ajv_validators_agree_on_edge_cases
+  bound_sha256: 1f4c0e957e2129b579a5873e4062da76670be2e3177cfd5c8a90b32ae89ab74a
+
+- id: S004-FR-049
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_a_part_unit_reads_the_result_of_a_long_build_with_the_job_result_tool
+  bound_sha256: 35b4584e363bcce27aeb82507e7b8d77849e880d7a24733f30a26e523eabb659
+
+- id: S004-FR-050
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_an_identity_probe_that_fails_at_launch_is_launch_failed_and_the_legacy_start_raises_it
+  bound_sha256: ac47aad978fcb2707f3437e82cee6dfc0559507af1c7bab559c276848107a282
+
+- id: S004-FR-051
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_result.py
+  bound_sha256: e5b81b79c8508394fd2e1cb79d5117bbdcf2d22735f7a99444771704dbcb69f5
+
+- id: S004-FR-052
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py
+  bound_sha256: b7406c8d02a144f05cf21d49da3fca798b460820d355280c5d4cb4e401f5013c
+
+- id: S004-FR-053
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Removed (ADR-0026; owner, item 66 via item 62).
+      Job logs and result files carry what the provider wrote. The
+      host doesn''t scan for secrets or replace values in logs,
+      progress, error text or results. The job log (`<jobId>.log`)
+      records the worker''s output text as written, up to the log
+      bound of FR-055. Past the bound the log ends with one fixed
+      line, `benchhand: log truncated at <N> bytes`, and nothing
+      more. The output file and the finalised result file are user
+      data: raw files with default modes, not written through spec
+      003''s log writer. - Superseded by security cut (owner item
+      62).'
+  bound_sha256: 86a5e710722d44695aafd3fb0d6d2ed49411592183f8daa6223861be1a0d9f23
+
+- id: S004-FR-054
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_kinds.py
+  bound_sha256: f063e664af763da52fcded9d6757eabafc5f5159963906cbf3d6a8636e77546f
+
+- id: S004-FR-055
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_a_keyed_start_judges_the_claim_holder_whose_service_died_after_this_one_opened
+  bound_sha256: 51a917cad0db798b260ebd9b57ce6b31af6181a8b2602fc7ac6a6b187db5de58
+
+- id: S004-FR-056
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_work.py
+  bound_sha256: 77a32746116dfd1fe3799912ba1b7a7a10cd343055c351a993fcf0783cd98f1c
+
+- id: S004-FR-057
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_result.py::test_a_job_started_through_the_chain_and_interrupted_is_not_finalised_and_writes_no_completion_entry
+  bound_sha256: e629710ac9ee61d93b44484be3b2f002996d73d2d7711d32c8772c4f5e56808f
+
+- id: S004-FR-058
+  kind: cited
+  test: packages/benchhand-contracts/tests/test_checked.py::test_a_timestamp_keeps_its_exact_string_on_the_wire
+  bound_sha256: 27bebb6d6b039068e6fb5c0734a203926975e53481ef232fb82e71c4cca5226c
+
+- id: S004-FR-059
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_result.py
+  bound_sha256: 78115703a0fed228153135b29e753643f061979ccce2a4c61caecd1f1b34fd91
+
+- id: S004-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: After any number of jobs, the project's run folder
+      holds zero per-job record files written by this service. Every
+      job started while the journal was available has exactly one
+      journal entry until its entry is pruned (critique C6).
+  bound_sha256: 917d13178eabdc60c490e09e7326785f4a46244ee7999600d878ec195af6d81b
+
+- id: S004-SC-002
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_twenty_concurrent_keyed_starts_with_the_same_inputs_start_exactly_one_process
+  bound_sha256: 37585d94e1038496bcbf044c91d6ea27d1d1280d54fb4f72da53bcb3b474a284
+
+- id: S004-SC-003
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_the_same_key_with_other_inputs_or_another_tool_is_refused_with_key_conflict_and_starts_nothing
+  bound_sha256: 04aff40f141bd2d3675db179873142096779d1bcdf4dd13724ca1ab14aa35c15
+
+- id: S004-SC-004
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py::test_a_killed_services_running_jobs_answer_interrupted_with_the_call_that_started_them
+  bound_sha256: 419497c2d707efcd0381f37b50cbe32551df79eaabfbe64f10626ceb90c99458
+
+- id: S004-SC-005
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_interrupted.py::test_a_job_of_a_second_live_service_is_never_interrupted
+  bound_sha256: e679125ffbc2955f64f75a0971f474273aa021d0f7de1c296bb82c60815037bd
+
+- id: S004-SC-006
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_staging.py::test_after_a_service_is_killed_mid_build_the_next_start_removes_only_its_stale_folder
+  bound_sha256: 5b7782d63c63187db34dd91c35aa194e3347967a66fb64742b120a5f94f067d3
+
+- id: S004-SC-007
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_keys.py::test_a_key_with_no_row_starts_a_new_job_and_after_the_database_is_rebuilt_an_earlier_key_starts_fresh
+  bound_sha256: 52bca8dba92a80008306efa6c7a2bcf419548fba496fbca6b0236991271277f8
+
+- id: S004-SC-008
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_checkpoints.py::test_an_interrupted_run_resumes_its_recorded_units_and_equals_a_run_from_scratch
+  bound_sha256: c92665d22ce64421ac416d774ae5e02ffbdf6b2e99018ef9d24f7b1cc24bc591
+
+- id: S004-SC-009
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_sc_009_the_p95_of_1000_status_calls_over_10000_journal_rows_is_under_200_ms
+  bound_sha256: c8d08a471bd82bca8b004610072aacb5319005d4013392f7c51dc3d50a0bba28
+
+- id: S004-SC-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every test of the job service that passes on `main`
+      before this change passes after it, or is replaced by a test
+      of the same behaviour against the journal.
+  bound_sha256: 77fe94f1bfd38b6b363bf13c0f60871d9c781f5283884d401bb2ac308f9970ff
+
+- id: S004-SC-011
+  kind: cited
+  test: packages/benchhand-core/tests/test_job_kinds.py
+  bound_sha256: 9b4d4d573f2cf0b25e8193244ac2ea2b6ef41dc2d13dd1dfe969b958a555adcf

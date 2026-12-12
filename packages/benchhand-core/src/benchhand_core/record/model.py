@@ -79,7 +79,7 @@ class Decision:
     @property
     def approves(self) -> bool:
         """Whether citing this decision approves: a gate approved or a design accepted."""
-        status = (self.front.kind, self.front.status.value)
+        status = (self.front.kind, getattr(self.front.status, "value", None))
         return status in (("gate", "approved"), ("design", "accepted"))
 
 

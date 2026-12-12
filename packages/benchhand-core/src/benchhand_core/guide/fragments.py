@@ -2,69 +2,44 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Guide fragments: a ``FlowGuideFragment`` resolved to a file and a heading, read only inside the shipped guide
-folder (spec 008, B5; FR-021, FR-050, FR-052; research R15; security review S3, CWE-22 and CWE-59; critique C7).
+"""Guide fragments: a ``FlowGuideFragment`` resolved to a file and a heading, read by name from the shipped guide
+resources (spec 008, B5; FR-021, FR-050, FR-052; ADR-0026).
 
 A fragment such as ``guides/parts.md#part-unit`` is a path relative to the shipped ``flow.yaml`` and an optional
 heading anchor. ``resolve`` splits the two after checking the fragment against the contract's
 ``FlowGuideFragment`` pattern, so ``..``, an absolute path or a stray character is refused before any file is
-looked at. ``GuideReader`` then opens the file, or the tool notes ``tools.md``, and slices the section under the
-heading.
-
-Containment builds on spec 011's. The package folder and every folder above it are the trusted install, such as
-a site-packages or virtual-environment path that may itself be a link, so the package folder is pinned once, at
-the first read in the process, and that descriptor serves every later read of the flow, a fragment or the tool
-notes: a package path swapped afterwards is never looked at again. Everything below the pin is opened without
-following a link: the guide folder beneath the pin one part at a time, and the file beneath the guide folder's
-descriptor the same way, every part with ``O_NOFOLLOW`` through ``open_beneath`` and ``open_folder_beneath``.
-No part of the path below the package folder may be a link, so no name is checked and then opened again: a
-guide folder, an ancestor of it below the package folder, or a file swapped for a link at any moment fails the
-open, and nothing outside is opened. ``O_NONBLOCK`` keeps a FIFO from blocking the open, and ``fstat`` must show
-a regular file before a byte is read, so any other file is refused once it is open. A fragment path has no
-``..``, ``.`` or empty part, which containment refuses even without the contract's pattern. Each read path
-reported is the file's true place in the package.
+read. ``GuideReader`` then reads the file, or the tool notes ``tools.md``, by name from the package resources
+with ``importlib.resources`` and slices the section under the heading.
 
 Each file read goes once to the reader's sink as a ``ReportedInput`` of spec 011 under the named root
 ``package``, its path relative to the package folder. The ``flow.guide`` binding (bead ``bhn-itwi``) hands them
-to the call's ``ToolReport``. A path that leaves the folder, a link out, a missing or unreadable file, or a
-heading the file lacks raises ``FragmentInvalid``: status ``error`` with ``guide.fragment_invalid``, whose
-message is fixed and quotes no path, heading, file content or OS error text, only the errno name. No default
-text stands in. The shipped flow is not a guide file, so a failed read of it carries spec 011's
-``InputOutsideRoots`` or the ``OSError`` itself, which the guide service maps.
-
-Stated limits, for one person on their own machine (spec 003, FR-063). Each needs control of the package tree:
-
-- A hard link in the guide folder to a file elsewhere is read as that file, as no open can tell it apart.
-- A device node in the guide folder is opened before ``fstat`` refuses it, and a device driver may ignore
-  ``O_NONBLOCK``, so that open can block.
-- A guide file's size is not bounded: it is package data, not user input.
+to the call's ``ToolReport``. A missing or unreadable file, or a heading the file lacks, raises
+``FragmentInvalid``: status ``error`` with ``guide.fragment_invalid``, whose message is fixed and quotes no path,
+heading, file content or OS error text, only the errno name. No default text stands in. A failed read of the
+shipped flow raises the ``OSError`` itself, which the guide service maps.
 """
 
 from __future__ import annotations
 
 import errno
-import os
+import hashlib
 import posixpath
 import re
-import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
-import benchhand_core
 from benchhand_core.flow.loader import FLOW_SCHEMA
-from benchhand_core.middleware.containment import (
-    InputOutsideRoots,
-    NamedRoot,
-    open_beneath,
-    open_folder_beneath,
-)
-from benchhand_core.middleware.step import InputHandle, ReportedInput
+from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.middleware.step import ReportedInput
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES as MAX_GUIDE_BYTES
+from benchhand_core.storage.inside import FileOverCapError, read_regular
 
 __all__ = [
     "FRAGMENT_INVALID",
@@ -88,12 +63,10 @@ TOOL_NOTES = "tools.md"
 """The tool notes, one heading per tool name, in the guide folder (FR-032)."""
 
 _GUIDES = "guides"
-_PIN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _FRAGMENT_DEF = f"{FLOW_SCHEMA}#/$defs/FlowGuideFragment"
 _FRAGMENT_SUBJECT = "guide fragment"
 _NOTES_SUBJECT = "tool notes"
 _NOT_A_FRAGMENT = "A guide fragment is not a Markdown file under guides/ with an optional heading anchor."
-_OUTSIDE = "A guide file is not a regular file inside the shipped guide folder."
 _UNREADABLE = "A guide file could not be read ({errno})."
 _NOT_TEXT = "A guide file is not UTF-8 text."
 _NO_HEADING = "A guide file holds no heading for the anchor it was asked for."
@@ -130,15 +103,15 @@ class FragmentTarget:
 
 @dataclass(frozen=True)
 class GuidePackage:
-    """The package folder, the named root ``package``, and the shipped flow's path inside it."""
+    """The package resource folder, the named root ``package``, and the shipped flow's path inside it."""
 
-    root: Path
+    root: Traversable
     flow: str = SHIPPED_FLOW
 
     @classmethod
     def shipped(cls) -> GuidePackage:
         """The installed ``benchhand_core`` package and its shipped flow."""
-        return cls(root=Path(benchhand_core.__file__).parent)
+        return cls(root=files("benchhand_core"))
 
     @property
     def guides(self) -> str:
@@ -206,12 +179,11 @@ class GuideReader:
     def __init__(self, package: GuidePackage, sink: PackageReadSink) -> None:
         self._package = package
         self._sink = sink
-        self._read: dict[str, bytes] = {}
+        self._read_files: dict[str, bytes] = {}
 
     def flow(self) -> bytes:
-        """The bytes of the shipped flow, opened beneath the pinned package folder with no part a link. A refusal
-        raises spec 011's ``InputOutsideRoots``, and an OS error its ``OSError``."""
-        return self._read_beneath("", self._package.flow)
+        """The bytes of the shipped flow. A failed read raises its ``OSError``."""
+        return self._read("", self._package.flow)
 
     def fragment(self, fragment: str) -> str:
         """The text of ``fragment``: the section under its anchor, or the whole file without one."""
@@ -225,9 +197,7 @@ class GuideReader:
 
     def _guide_text(self, file: str, subject: str) -> str:
         try:
-            data = self._read_beneath(self._package.guides, file)
-        except InputOutsideRoots:
-            raise FragmentInvalid(subject, _OUTSIDE) from None
+            data = self._read(self._package.guides, file)
         except OSError as failure:
             name = errno.errorcode.get(failure.errno or 0, "OSError")
             raise FragmentInvalid(subject, _UNREADABLE.format(errno=name)) from None
@@ -236,50 +206,30 @@ class GuideReader:
         except UnicodeDecodeError:
             raise FragmentInvalid(subject, _NOT_TEXT) from None
 
-    def _read_beneath(self, folder: str, file: str) -> bytes:
-        """Open ``file`` beneath the package's ``folder`` (the package folder itself for ``""``), no part a link,
-        read it whole, and report it the first time under ``package`` at its path in the package."""
+    def _read(self, folder: str, file: str) -> bytes:
+        """Read ``file`` in the package's ``folder`` (the package folder itself for ``""``) by name, and report it
+        the first time under ``package`` at its path in the package."""
         reported = posixpath.join(folder, file)
-        with self._folder(folder) as held, InputHandle(open_beneath(held, file)) as handle:
-            if reported in self._read:
-                return self._read[reported]
-            data = handle.read()
-            digest = handle.hexdigest()
-        self._read[reported] = data
-        self._sink(ReportedInput(root=NamedRoot.package, path=reported, sha256=digest))
+        if reported in self._read_files:
+            return self._read_files[reported]
+        data = _read_capped(self._package.root.joinpath(*reported.split("/")))
+        self._read_files[reported] = data
+        self._sink(
+            ReportedInput(root=NamedRoot.package, path=reported, sha256=hashlib.sha256(data).hexdigest())
+        )
         return data
 
-    @contextmanager
-    def _folder(self, folder: str) -> Iterator[int]:
-        """A descriptor of the package's ``folder``: the package folder's pin, or ``folder`` opened beneath it part
-        by part with no part a link. The block's end closes the descriptor it opened, after an error too, and
-        never the pin."""
-        package = _pinned(self._package.root)
-        if not folder:
-            yield package
-            return
-        guides = open_folder_beneath(package, folder)
-        try:
-            yield guides
-        finally:
-            os.close(guides)
 
-
-_PINS: dict[str, int] = {}
-"""The pinned package folders of the process, by absolute path: a descriptor opened at the first read and held
-until the process ends, never closed, so no read can find it closed under it."""
-_PINS_LOCK = threading.Lock()
-
-
-def _pinned(root: Path) -> int:
-    """The process's descriptor of the package folder ``root``, opened at its first use and reused from then on.
-    The open follows links: the folder and its ancestors are the trusted install. An open that fails pins
-    nothing, and its ``OSError`` propagates."""
-    key = os.path.abspath(root)
-    with _PINS_LOCK:
-        if key not in _PINS:
-            _PINS[key] = os.open(key, _PIN_FLAGS)
-        return _PINS[key]
+def _read_capped(resource: Traversable) -> bytes:
+    """A packaged file's bytes, at most `MAX_GUIDE_BYTES`. On disk it must be a regular file, read without
+    blocking; a link to one is followed. A resource that isn't on disk, such as one in a zip, is read up to the cap."""
+    if isinstance(resource, Path):
+        return read_regular(resource, MAX_GUIDE_BYTES)
+    with resource.open("rb") as stream:
+        data = stream.read(MAX_GUIDE_BYTES + 1)
+    if len(data) > MAX_GUIDE_BYTES:
+        raise FileOverCapError(Path(resource.name), MAX_GUIDE_BYTES)
+    return data
 
 
 def _section_of(text: str, anchor: str, subject: str) -> str:

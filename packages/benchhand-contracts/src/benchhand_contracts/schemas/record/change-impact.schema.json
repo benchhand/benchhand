@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
+  "title": "benchhand change impact (flow.impact payload), provisional",
+  "description": "Provisional: the payload of flow.impact, computed and never stored (spec 013, FR-020 to FR-028, FR-056, FR-057, FR-070). It compares an earlier record state with the current one over spec 007's domain fingerprints: the changed domains per subject, the subjects added and removed, the obligations and evidence made stale with their domains, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and the affected parts. Each list and map is sorted by its key and cut at a fixed bound; truncated names each cut list with the count left out, and a reader treats a non-empty truncated as an incomplete result. The in-process result is never cut",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "since",
+    "status",
+    "incomplete",
+    "recheck",
+    "changed",
+    "additions",
+    "removals",
+    "stale_obligations",
+    "stale_evidence",
+    "carry_forward",
+    "selection",
+    "affected_parts",
+    "truncated",
+    "findings"
+  ],
+  "properties": {
+    "since": {
+      "description": "The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload",
+      "$ref": "#/$defs/impact_since"
+    },
+    "status": {
+      "description": "unchanged only when both sides were read in full and no domain, addition, removal or selection input changed; incomplete when a side couldn't be read",
+      "$ref": "#/$defs/impact_status"
+    },
+    "incomplete": {
+      "description": "Each input that couldn't be read, with the subjects it might affect; empty unless status is incomplete",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unread_input"
+      }
+    },
+    "recheck": {
+      "$ref": "#/$defs/recheck_window"
+    },
+    "changed": {
+      "description": "The changed domains of each subject",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/subject_key"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "manufacturing-evidence.schema.json#/$defs/fingerprint_domain"
+        }
+      }
+    },
+    "additions": {
+      "description": "Subjects only on the current side",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/subject_key"
+      }
+    },
+    "removals": {
+      "description": "Subjects only on the earlier side",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/subject_key"
+      }
+    },
+    "stale_obligations": {
+      "description": "The changed domains each stale obligation depends on",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/obligation_id"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "manufacturing-evidence.schema.json#/$defs/fingerprint_domain"
+        }
+      }
+    },
+    "stale_evidence": {
+      "description": "The changed domains each stale evidence entry depends on, or unrecorded when it recorded no fingerprints",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/evidence_id"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/stale_evidence_domain"
+        }
+      }
+    },
+    "carry_forward": {
+      "description": "Evidence that may carry forward: candidates only, never accepted",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/carry_forward_candidate"
+      }
+    },
+    "selection": {
+      "$ref": "#/$defs/selection_comparison"
+    },
+    "proposed_recheck_from": {
+      "description": "The stage the recheck proposes to restart from; never later than the recorded recheck_from",
+      "$ref": "common.schema.json#/$defs/stage"
+    },
+    "affected_parts": {
+      "description": "After freeze only: the changed parts and their dependents",
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/pn"
+      }
+    },
+    "truncated": {
+      "description": "Each cut list of this payload, with the count of entries left out",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/truncated_list"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "../common/finding.schema.json"
+      }
+    }
+  },
+  "examples": [
+    {
+      "since": {
+        "version": "v1",
+        "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "status": "impact",
+      "incomplete": [],
+      "recheck": {
+        "status": "complete",
+        "stages": [
+          "detail"
+        ]
+      },
+      "changed": {
+        "TST-0001": [
+          "material",
+          "geometry"
+        ]
+      },
+      "additions": [
+        "TST-0002"
+      ],
+      "removals": [
+        "IF-001"
+      ],
+      "stale_obligations": {
+        "cad.readback@TST-0001": [
+          "geometry"
+        ]
+      },
+      "stale_evidence": {
+        "EV-001": [
+          "material"
+        ],
+        "EV-002": [
+          "unrecorded"
+        ]
+      },
+      "carry_forward": [
+        {
+          "evidence": "EV-003",
+          "note": "the finish did not change"
+        }
+      ],
+      "selection": {
+        "compared": true,
+        "changed": false
+      },
+      "proposed_recheck_from": "detail",
+      "affected_parts": [],
+      "truncated": {},
+      "findings": []
+    }
+  ],
+  "$defs": {
+    "impact_status": {
+      "enum": [
+        "unchanged",
+        "impact",
+        "incomplete"
+      ]
+    },
+    "recheck_status": {
+      "enum": [
+        "complete",
+        "incomplete"
+      ]
+    },
+    "subject_key": {
+      "description": "A fingerprinted subject, as spec 007's fingerprints.subject_key forms it: a PN, an interface id, op:<assembly operation id>, a requirement id or product",
+      "type": "string",
+      "pattern": "^([A-Z]{2,5}-[0-9]{4}|IF-[0-9]{3}|op:[a-z][a-z0-9_-]*|REQ-[0-9]{3}|product)$"
+    },
+    "stale_evidence_domain": {
+      "anyOf": [
+        {
+          "$ref": "manufacturing-evidence.schema.json#/$defs/fingerprint_domain"
+        },
+        {
+          "const": "unrecorded"
+        }
+      ]
+    },
+    "truncated_list": {
+      "enum": [
+        "incomplete",
+        "changed",
+        "additions",
+        "removals",
+        "stale_obligations",
+        "stale_evidence",
+        "carry_forward",
+        "affected_parts",
+        "findings"
+      ]
+    },
+    "impact_since": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "$ref": "common.schema.json#/$defs/version"
+        },
+        "manifest_sha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "unread_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "subjects"
+      ],
+      "properties": {
+        "input": {
+          "description": "The project-relative path of the input; it can name a .benchhand/sealed path, so it isn't a Common.project_path",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/subject_key"
+          }
+        }
+      }
+    },
+    "recheck_window": {
+      "description": "The window a gate treats as not passed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "stages"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/recheck_status"
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/stage"
+          }
+        }
+      }
+    },
+    "carry_forward_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence",
+        "note"
+      ],
+      "properties": {
+        "evidence": {
+          "$ref": "common.schema.json#/$defs/evidence_id"
+        },
+        "note": {
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    },
+    "selection_comparison": {
+      "description": "Each side's selection input digest of its own inputs, never a recorded digest. compared is false when either side has no selection record or its inputs can't be read",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "compared"
+      ],
+      "properties": {
+        "compared": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

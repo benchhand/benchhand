@@ -60,6 +60,7 @@ from benchhand_core.jobs.supervisor import (
     ENVIRONMENT_VARIABLE,
     HOST_VARIABLES,
     INHERITED_VARIABLES,
+    PIPES,
     executable,
 )
 
@@ -256,10 +257,11 @@ class ProviderProcess:
         environment = provider_environment(host_variables or {})
         read_fd, write_fd = os.pipe()
         try:
-            # STUB(bhn-iqe2): SupervisedProcess has no pipes mode yet (ledger 010-M2), so this starts
-            # the supervisor itself with SupervisedProcess's arguments; swap to the pipes mode.
+            # STUB(bhn-iqe2): SupervisedProcess has a pipes mode now, but not provider mode's status
+            # records and exact environment, so this starts the supervisor itself in its PIPES output
+            # mode; swap to SupervisedProcess once it offers them.
             self._popen = subprocess.Popen(
-                supervisor_argv(grace_seconds, write_fd, self.command, provider=True),
+                supervisor_argv(grace_seconds, write_fd, PIPES, self.command, provider=True),
                 cwd=project_root,
                 env={**environment, ENVIRONMENT_VARIABLE: json.dumps(environment)},
                 stdin=subprocess.PIPE,

@@ -25,8 +25,12 @@ from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.profile import (
     EXTENSION_INVENTORY,
     MAX_ARTIFACT_BYTES,
+    ProfileRefused,
     manifest_digest,
+    profile_canonical_json,
     profile_digest,
+    read_scope_declaration,
+    read_scope_profile,
 )
 
 from .conftest import GATE, rewrite_manifest
@@ -146,7 +150,7 @@ def test_manifest_past_its_size_bound_is_refused(profiles: Path) -> None:
     assert (profiles / f"{scope}.binpb").stat().st_size < size
     refused = _refusal(scope, max_artifact_bytes=size - 1)
     assert _codes(refused) == [LIMIT_EXCEEDED]
-    assert "cel.max_artifact_bytes" in refused.findings[0].message
+    assert "MAX_ARTIFACT_BYTES" in refused.findings[0].message
     assert refused.findings[0].message.startswith(f"benchhand_contracts/cel/{scope}.profile.json: ")
     CelHost(SCOPES, max_artifact_bytes=size).load(scope)
 
@@ -207,7 +211,7 @@ def test_manifest_nested_past_its_depth_bound_is_refused_before_it_is_decoded(
     manifest.write_text('{"container": ' + _nested(levels) + "}", encoding="utf-8")
     refused = _refusal()
     assert _codes(refused) == [LIMIT_EXCEEDED]
-    assert "cel.max_json_depth" in refused.findings[0].message
+    assert "MAX_JSON_DEPTH" in refused.findings[0].message
 
 
 def test_the_depth_scan_skips_brackets_inside_strings(profiles: Path) -> None:
@@ -283,3 +287,43 @@ def test_refusal_names_the_packaged_file_never_a_host_path(profiles: Path) -> No
 def test_a_name_that_isnt_a_scope_name_never_reaches_the_file_system(profiles: Path) -> None:
     with pytest.raises(ValueError, match="not a scope name"):
         CelHost(SCOPES).load(f"../cel/{GATE}")
+
+
+class _UnreadableRoot:
+    """A packaged-data root that fails the test when anything opens a file through it."""
+
+    def joinpath(self, *descendants: str) -> object:
+        raise AssertionError(f"a file was opened: {descendants}")
+
+
+@pytest.mark.parametrize("bound", [-2, 0, True, 1.5, "8"])
+@pytest.mark.parametrize("read", [read_scope_profile, read_scope_declaration])
+def test_an_artifact_bound_that_isnt_a_positive_int_is_refused_before_any_file_is_opened(
+    read: object, bound: object
+) -> None:
+    with pytest.raises(ValueError, match="max_artifact_bytes"):
+        read(_UnreadableRoot(), GATE, max_artifact_bytes=bound)  # type: ignore[operator]
+
+
+@pytest.mark.parametrize("bound", [-2, 0, True, 1.5])
+@pytest.mark.parametrize("encode", [profile_canonical_json, profile_digest])
+def test_a_json_depth_bound_that_isnt_a_positive_int_is_refused(encode: object, bound: object) -> None:
+    with pytest.raises(ValueError, match="max_json_depth"):
+        encode({"a": 1}, "manifest.json", max_json_depth=bound)  # type: ignore[operator]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "pointer"),
+    [
+        ({"a": {"café": 1}}, "/a/café"),
+        ({"a": {"k\ud800": 1}}, "/a"),
+        ({"a": [{"é": 1.5}]}, "/a/0/é"),
+    ],
+    ids=["non-ascii-key", "lone-surrogate-key", "non-ascii-key-below-an-array"],
+)
+def test_a_refusal_points_at_the_key_as_the_manifest_spells_it_or_at_its_object(
+    manifest: dict[str, object], pointer: str
+) -> None:
+    with pytest.raises(ProfileRefused) as refused:
+        profile_digest(manifest, "manifest.json")  # type: ignore[arg-type]
+    assert refused.value.finding.pointer == pointer

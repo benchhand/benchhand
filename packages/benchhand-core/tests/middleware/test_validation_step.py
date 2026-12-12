@@ -12,9 +12,14 @@ the packaged ``registry.json`` holds, so it reaches the real tools once Phase 3 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
-from collections.abc import Iterator
+import re
+import subprocess
+import sys
+import types
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from pathlib import Path
@@ -30,8 +35,12 @@ from benchhand_contracts.models.envelope.envelope_schema import (
     Verdict,
 )
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
-from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
-from benchhand_contracts.validation import redacted_pointer
+from benchhand_contracts.models.tool.descriptor_schema import (
+    BenchhandToolDescriptorProvisional,
+    StageGateClass,
+)
+from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
+from benchhand_contracts.models.version.seal_schema import VersionSealPayload
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -42,10 +51,13 @@ from benchhand_core.middleware import (
     Envelope,
     InputModelMissing,
     JsonObject,
+    StageAllowed,
+    StageDecision,
     Surface,
     ToolRegistry,
     findings,
     parse_arguments,
+    validation,
 )
 from benchhand_core.middleware.chain import ChainSteps, PassThroughStep, _steps_for
 from benchhand_core.middleware.descriptors import defined_flags
@@ -61,13 +73,21 @@ from benchhand_core.middleware.validation import (
 )
 from benchhand_core.record.finding import Finding, Severity
 from contracts_gen.normalise import LiftedTool
+from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
 from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError, create_model
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from .conftest import CONTRACTS, assert_findings_match_contract, encoded, no_argument_schemas, tool_descriptor
+
+
+def json_pointer(parts: Sequence[str | int]) -> str:
+    """The expected pointer of ``parts``, written out here so a test asserts the pointer and not the helper that
+    builds it. Every key these tests use is plain text."""
+    return "".join(f"/{part}" for part in parts)
+
 
 ENVELOPE_TOOL = "stand_in.envelope"
 DESCRIPTOR_TOOL = "stand_in.descriptor"
@@ -177,10 +197,20 @@ class Tools:
         return self.stand_ins if name in STAND_IN_INPUTS else self.registered
 
     def call(self, name: str, raw: bytes, project: Path | None = None) -> Envelope:
-        """Call ``name`` from ``mcp``, or from ``cli`` when it is an admin tool, which only ``cli`` reaches."""
+        """Call ``name`` from ``mcp``, or from ``cli`` when it is an admin tool, which only ``cli`` reaches. The
+        stage check lets every call run, so a seal tool reaches validation; the policy tests cover refusals."""
         registry = self.registry_of(name)
         surface = Surface.mcp if name in registry.view(Surface.mcp) else Surface.cli
-        return registry.chain(ChainSlots()).call(name, raw, context(project, surface))
+        slots = ChainSlots(stage_check=AnyStage())
+        return registry.chain(slots).call(name, raw, context(project, surface))
+
+
+class AnyStage:
+    """A stage check that lets a tool of any class run at any stage."""
+
+    def check(self, context: CallContext, stage_gate_class: StageGateClass) -> StageDecision:
+        del context, stage_gate_class
+        return StageAllowed()
 
 
 @pytest.fixture(scope="module")
@@ -246,7 +276,7 @@ def test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_vio
     assert expected
     assert result.status is EnvelopeStatus.error
     assert argued(result.findings) == [
-        (findings.VALIDATION_ARGUMENT_INVALID, v.public_pointer, v.schema_path) for v in expected
+        (findings.VALIDATION_ARGUMENT_INVALID, v.pointer, v.schema_path) for v in expected
     ]
     assert len(result.findings) == len(expected)
     assert all(finding.severity is Severity.error for finding in result.findings)
@@ -323,7 +353,7 @@ def test_a_boolean_sent_as_a_string_is_a_finding_and_never_reaches_the_model_as_
     assert argued(result.findings) == [
         (
             findings.VALIDATION_ARGUMENT_INVALID,
-            redacted_pointer(ENVELOPE_ID, ["warm"]),
+            json_pointer(["warm"]),
             f"{ENVELOPE_ID}#/properties/warm/type",
         )
     ]
@@ -340,12 +370,11 @@ def test_an_integer_outside_i_json_is_not_json_with_its_pointer_and_the_input_id
     assert argued(result.findings) == [
         (
             findings.VALIDATION_ARGUMENT_NOT_JSON,
-            redacted_pointer(ENVELOPE_ID, ["payload", "count"]),
+            json_pointer(["payload", f"count_{SEED}"]),
             ENVELOPE_ID,
         )
     ]
     assert_findings_match_contract(result.findings)
-    assert SEED not in result.model_dump_json()
     assert str(value) not in result.model_dump_json()
     assert tools.bodies.calls == []
 
@@ -397,7 +426,7 @@ def test_the_step_refuses_values_outside_i_json_the_parser_never_gives(
     stand_in_folder: Path, arguments: JsonObject, parts: list[str | int]
 ) -> None:
     step, call = direct_step(stand_in_folder)
-    pointer = redacted_pointer(ENVELOPE_ID, parts)
+    pointer = json_pointer(parts)
 
     refusal = step.check(VALID_ENVELOPE | arguments, call)
 
@@ -416,8 +445,7 @@ def test_every_value_outside_i_json_is_reported_in_document_order(stand_in_folde
 
     assert refusal is not None
     assert [f.argument.pointer for f in refusal.findings if f.argument] == [
-        redacted_pointer(ENVELOPE_ID, parts)
-        for parts in (["warm_reason"], ["payload", "a"], ["payload", "b", 0])
+        json_pointer(parts) for parts in (["warm_reason"], ["payload", "a"], ["payload", "b", 0])
     ]
 
 
@@ -542,7 +570,7 @@ def test_a_payload_its_contract_refuses_gives_error_with_no_payload(tools: Tools
         ("tool.note", Severity.info),
     ]
     output = tools.stand_ins.schemas(ENVELOPE_TOOL).output_schema
-    where = redacted_pointer(output["$id"], ["payload", "read_only"], registry=_registry_of(output))
+    where = json_pointer(["payload", "read_only"])
     assert where.endswith("/read_only")
     assert f"at {where} (rule {output['$id']}#/$defs/" in result.findings[0].message
     assert "The tool ran" in result.findings[0].message
@@ -556,7 +584,159 @@ def test_a_valid_payload_leaves_the_result_as_the_body_gave_it(tools: Tools) -> 
     result = tools.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE))
 
     assert result.provenance is not None
-    assert without_stamp(result) == ok(PAYLOAD)
+    assert without_stamp(result).model_dump() == ok(PAYLOAD).model_dump()
+
+
+PARTS_TOOL = "version.parts"
+DIGEST = "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7"
+SEALED_PARTS: JsonObject = {
+    "version": "v4",
+    "path": ".benchhand/sealed/versions/v4",
+    "manifest_sha256": DIGEST,
+    "build_digest": DIGEST,
+    "parts": [
+        {
+            "pn": "LMP-0001",
+            "rev": "X2",
+            "outputs": [{"path": "build/parts/LMP-0001.step", "sha256": DIGEST, "present": True}],
+        }
+    ],
+    "assembly_outputs": [],
+}
+
+
+def _with_output_path(path: str) -> JsonObject:
+    part = {**SEALED_PARTS["parts"][0], "outputs": [{"path": path, "sha256": DIGEST, "present": True}]}
+    return {**SEALED_PARTS, "parts": [part]}
+
+
+@pytest.mark.parametrize(
+    ("payload", "model_accepts"),
+    [
+        pytest.param(_with_output_path(f"build/{SEED}\u0000.step"), False, id="nul-in-output-path"),
+        pytest.param(_with_output_path(f"build/{SEED}/../../.git"), True, id="dot-dot-in-output-path"),
+        pytest.param({**SEALED_PARTS, "path": "hw/versions/v4"}, True, id="prototype-path-with-build-digest"),
+        pytest.param(
+            {k: v for k, v in SEALED_PARTS.items() if k != "build_digest"},
+            True,
+            id="sealed-path-without-digest",
+        ),
+    ],
+)
+def test_a_version_parts_payload_its_published_schema_refuses_is_withheld(
+    tools: Tools, payload: JsonObject, model_accepts: bool
+) -> None:
+    output = tools.registered.schemas(PARTS_TOOL).output_schema
+    model_refusal = None
+    try:
+        VersionPartsPayload.model_validate(payload)
+    except ValidationError as refusal:
+        model_refusal = refusal
+    tools.bodies.result[PARTS_TOOL] = ok(payload)
+
+    result = tools.call(PARTS_TOOL, encoded({}))
+
+    # The `not` and `if`/`else` rules are in the published schema only; the generated model passes those payloads.
+    assert len(tools.bodies.calls) == 1
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert f"(rule {output['$id']}#/$defs/" in result.findings[0].message
+    assert SEED not in result.model_dump_json()
+    assert_findings_match_contract(result.findings)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+    assert (model_refusal is None) is model_accepts
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(SEALED_PARTS, id="sealed"),
+        pytest.param(
+            {
+                "version": "v1",
+                "path": "hw/versions/v1",
+                "manifest_sha256": DIGEST,
+                "parts": [{"pn": "LMP-0001", "outputs": []}],
+            },
+            id="prototype",
+        ),
+    ],
+)
+def test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given(
+    tools: Tools, payload: JsonObject
+) -> None:
+    tools.bodies.result[PARTS_TOOL] = ok(payload)
+
+    result = tools.call(PARTS_TOOL, encoded({"version": "v4"}))
+
+    assert result.status is EnvelopeStatus.ok
+    assert without_stamp(result).model_dump() == ok(payload).model_dump()
+
+
+SEAL_TOOL = "version.seal"
+SEALED_V4: JsonObject = {
+    "version": "v4",
+    "path": ".benchhand/sealed/versions/v4",
+    "manifest_sha256": DIGEST,
+    "build_digest": DIGEST,
+    "carried": [
+        {
+            "kind": "analysis",
+            "subject": "assembly",
+            "staged_manifest_sha256": DIGEST,
+            "sealed_path": ".benchhand/sealed/analysis/v4/assembly",
+        }
+    ],
+    "not_carried": [
+        {"kind": "checks", "subject": "LMP-0001", "staged_manifest_sha256": DIGEST, "reason": "other_build"}
+    ],
+    "managed_files_restored": [],
+    "staging_removed": ["build-01JDQ3"],
+    "staging_retained_bytes": 0,
+}
+
+
+def _with_versions_kind(field: str) -> JsonObject:
+    entry = {**SEALED_V4[field][0], "kind": "versions"}
+    return {**SEALED_V4, field: [entry]}
+
+
+@pytest.mark.parametrize(
+    ("payload", "rule"),
+    [
+        pytest.param(_with_versions_kind("carried"), "carried_entry/then", id="versions-carried"),
+        pytest.param(
+            _with_versions_kind("not_carried"), "not_carried_entry/allOf/0/then", id="versions-not-carried"
+        ),
+    ],
+)
+def test_a_version_seal_payload_its_published_schema_refuses_is_withheld(
+    tools: Tools, payload: JsonObject, rule: str
+) -> None:
+    output = tools.registered.schemas(SEAL_TOOL).output_schema
+    # The `if`/`then` and `not` rules are in the published schema only; the generated model passes the payload.
+    VersionSealPayload.model_validate(payload)
+    tools.bodies.result[SEAL_TOOL] = ok(payload)
+
+    result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))
+
+    assert len(tools.bodies.calls) == 1
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert f"{rule}/properties/kind/not)" in result.findings[0].message
+    assert_findings_match_contract(result.findings)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+def test_a_version_seal_payload_its_schema_accepts_reaches_the_caller_as_given(tools: Tools) -> None:
+    tools.bodies.result[SEAL_TOOL] = ok(SEALED_V4)
+
+    result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))
+
+    assert result.status is EnvelopeStatus.ok
+    assert without_stamp(result).model_dump() == ok(SEALED_V4).model_dump()
 
 
 class AddsAnInvalidFinding(PassThroughStep):
@@ -585,8 +765,7 @@ def test_a_chain_added_part_that_breaks_the_contract_is_dropped_with_a_warning_n
         Severity.warning,
         "chain.provenance",
     )
-    output = registry.schemas(ENVELOPE_TOOL).output_schema
-    where = redacted_pointer(output["$id"], ["findings", 0, "code"], registry=_registry_of(output))
+    where = json_pointer(["findings", 0, "code"])
     assert f"at {where} (rule " in warning.message
     assert_findings_match_contract(result.findings)
 
@@ -652,9 +831,8 @@ def bundled_violations(tools: Tools, result: Envelope) -> list[Any]:
 
 
 def output_pointer(tools: Tools, *parts: str | int) -> str:
-    """The redacted pointer of ``parts`` in a result of the envelope stand-in."""
-    output = tools.stand_ins.schemas(ENVELOPE_TOOL).output_schema
-    return redacted_pointer(output["$id"], parts, registry=_registry_of(output))
+    """The pointer of ``parts`` in a result of the envelope stand-in."""
+    return json_pointer(parts)
 
 
 def test_a_wrong_type_and_a_missing_argument_give_exactly_two_findings(tools: Tools) -> None:
@@ -678,10 +856,10 @@ def test_a_noncharacter_in_a_string_or_a_key_is_not_json(tools: Tools, noncharac
     in_key = tools.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE | {"payload": {f"k{noncharacter}": 1}}))
 
     assert argued(in_value.findings) == [
-        (findings.VALIDATION_ARGUMENT_NOT_JSON, redacted_pointer(ENVELOPE_ID, ["warm_reason"]), ENVELOPE_ID)
+        (findings.VALIDATION_ARGUMENT_NOT_JSON, json_pointer(["warm_reason"]), ENVELOPE_ID)
     ]
     assert argued(in_key.findings) == [
-        (findings.VALIDATION_ARGUMENT_NOT_JSON, redacted_pointer(ENVELOPE_ID, ["payload", "*"]), ENVELOPE_ID)
+        (findings.VALIDATION_ARGUMENT_NOT_JSON, json_pointer(["payload", "*"]), ENVELOPE_ID)
     ]
     assert tools.bodies.calls == []
 
@@ -701,7 +879,7 @@ def test_a_number_the_model_would_read_back_as_another_is_refused_before_the_bod
 
     assert violations(ENVELOPE_ID, parsed) == []
     assert argued(result.findings) == [
-        (findings.VALIDATION_ARGUMENT_NOT_JSON, redacted_pointer(ENVELOPE_ID, ["payload", "n"]), ENVELOPE_ID)
+        (findings.VALIDATION_ARGUMENT_NOT_JSON, json_pointer(["payload", "n"]), ENVELOPE_ID)
     ]
     assert b"1000000000000000" not in result.model_dump_json().encode()
     assert tools.bodies.calls == []
@@ -739,6 +917,118 @@ def test_a_root_model_input_is_built_and_reaches_the_body() -> None:
     [call] = seen
     assert isinstance(call.input, KernelBuildParams)
     assert call.input.model_dump(mode="json", by_alias=True) == instance
+
+
+def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "benchhand_contracts.models.tool.collision_schema"
+    module = types.ModuleType(name)
+    vars(module).update(
+        Root=create_model("Root", __module__=name), Other=create_model("Other", __module__=name)
+    )
+    monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: {"$defs": {"sealed_part": {}}})
+
+    with pytest.raises(InputModelMissing):
+        input_model(f"{CONTRACTS}tool/collision.schema.json")
+
+
+def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
+    # emits FooBar, FooBar1 and FOOBAR, so no class name tells the root from a definition.
+    schema = {
+        "title": "FOOBAR",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/fooBar"}},
+        "$defs": {
+            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "fooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    }
+    source = tmp_path / "in" / "collision.schema.json"
+    source.parent.mkdir()
+    source.write_text(json.dumps(schema), encoding="utf-8")
+    generated = tmp_path / "out"
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
+    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
+    name = "benchhand_contracts.models.tool.collision_schema"
+    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    assert {"FooBar", "FooBar1", "FOOBAR"} <= set(vars(module))
+    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
+
+    with pytest.raises(InputModelMissing, match="collide"):
+        input_model(f"{CONTRACTS}tool/collision.schema.json")
+
+
+def _generate_collision_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: dict[str, Any]
+) -> None:
+    """Generate ``schema`` with the pinned generator and install it as ``tool.collision_schema``."""
+    source = tmp_path / "in" / "collision.schema.json"
+    source.parent.mkdir()
+    source.write_text(json.dumps(schema), encoding="utf-8")
+    generated = tmp_path / "out"
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
+    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
+    name = "benchhand_contracts.models.tool.collision_schema"
+    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
+
+
+def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_construction(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pinned generator emits FooBar for foo_bar and FooBar1 for FooBar, so a chain that bound the class
+    # named after #/$defs/FooBar would validate against the wrong model.
+    schema = {
+        "title": "Root",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/FooBar"}},
+        "$defs": {
+            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "FooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    }
+    _generate_collision_module(monkeypatch, tmp_path, schema)
+    module = sys.modules["benchhand_contracts.models.tool.collision_schema"]
+    assert {"FooBar", "FooBar1"} <= set(vars(module))
+    schemas = no_argument_schemas("example.kernel")
+    schemas.input.id = f"{CONTRACTS}tool/collision.schema.json#/$defs/FooBar"
+
+    with pytest.raises(InputModelMissing, match="collide"):
+        Chain(
+            {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+            schemas={"example.kernel": schemas},
+        )
+
+
+def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
+    inputs = _registered_inputs()
+    assert inputs
+    for schema_id in inputs.values():
+        document, _, fragment = schema_id.partition("#")
+        model = input_model(schema_id)
+        if fragment:
+            assert model.__name__ == fragment.rsplit("/", 1)[-1]
+        else:
+            assert model.__name__.lower() == re.sub(
+                r"[^0-9a-z]", "", validation.schema_at(document)["title"].lower()
+            )
 
 
 class AddsAFinding(PassThroughStep):
@@ -784,6 +1074,23 @@ def test_each_of_two_equal_findings_keeps_its_own_owner(tools: Tools) -> None:
     )
     assert f"at {output_pointer(tools, 'findings', 1, 'code')} (rule " in warning.message
     assert bundled_violations(tools, result) == []
+
+
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+def test_a_finding_with_a_malformed_severity_added_before_the_cut_reaches_outbound_validation(
+    tools: Tools,
+) -> None:
+    # bhn-lplr r1: the builder's ordering once raised on an unhashable severity outside step containment.
+    bad = ContractFinding.model_construct(
+        code="chain.provenance.bad", severity=[], subject="chain.provenance", message="broken"
+    )
+    tools.bodies.result[ENVELOPE_TOOL] = ok(PAYLOAD)
+
+    result = provenance_chain(tools, bad).call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE), context())
+
+    assert result.status is EnvelopeStatus.ok
+    assert [finding.code for finding in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert result.findings[0].subject == "chain.provenance"
 
 
 @pytest.mark.parametrize(
@@ -993,7 +1300,7 @@ def test_a_timestamp_finer_than_the_model_holds_is_not_json(stand_in_folder: Pat
     assert violations(ENVELOPE_ID, sent) == []
     assert refusal is not None
     assert argued(refusal.findings) == [
-        (findings.VALIDATION_ARGUMENT_NOT_JSON, redacted_pointer(ENVELOPE_ID, ["payload", "at"]), ENVELOPE_ID)
+        (findings.VALIDATION_ARGUMENT_NOT_JSON, json_pointer(["payload", "at"]), ENVELOPE_ID)
     ]
     assert (call.arguments, call.input) == (None, None)
 

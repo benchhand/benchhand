@@ -6,6 +6,10 @@
 
 default: check
 
+# Hypothesis writes its unicode and constants caches to `.hypothesis/` in the working directory even with
+# `database=None`, and `reuse lint` running beside the tests flags them. Every recipe keeps them outside the tree.
+export HYPOTHESIS_STORAGE_DIRECTORY := env("TMPDIR", "/tmp") / "benchhand-hypothesis"
+
 # The tools pinned in mise.toml are not on PATH until mise is activated. Without this guard the recipe fails
 # with a bare "command not found" (exit 127).
 [private]
@@ -17,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-wheel contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -178,6 +182,11 @@ test-durations:
     uv run pytest -n auto --store-durations --clean-durations --durations-path tests/.test_durations
     echo >> tests/.test_durations
 
+# The fuzz targets of the release eval (spec 017) at HYPOTHESIS_PROFILE, `ci` by default: serially, without
+# pytest-xdist, so the corpus replay item runs before any generation. The other test recipes leave them out.
+test-fuzz:
+    uv run pytest -p no:xdist -m fuzz tests/fuzz
+
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest -m wheel
@@ -211,10 +220,13 @@ contracts: contracts-toolchain contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen generate
 
 # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
-# from a fresh run, and a breaking change without a major bump.
+# from a fresh run, a breaking change without a major bump, and a changed contract without the x-version
+# bump and history sentence that it needs (`contracts_gen bump`, against the base branch).
 contracts-check: contracts-validate contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
+    PYTHONPATH=tools/gen uv run python -m contracts_gen bump
+    uv run pytest -q -p no:cacheprovider packages/benchhand-contracts/tests/test_schema_self_contained.py
 
 # The contract errors that need no regeneration: unformatted TypeSpec, a TypeSpec warning, a schema that fails
 # meta-validation or lint. The pre-commit hook runs this; drift (a full regeneration) is `contracts-drift`.
@@ -281,8 +293,9 @@ contracts-lint:
     report=$({{bin}}/jsonschema lint --json --resolve {{schemas}} --only required_properties_in_properties {{schemas}} || [ $? -eq 2 ])
     PYTHONPATH=tools/gen uv run python -m contracts_gen lint-allowed <<< "$report"
 
-# CI: regenerate in place and fail if any generated file changed. Locally `contracts-check` compares a fresh
-# run in a scratch directory instead, so it passes before the regenerated files are committed.
+# CI: regenerate in place and fail if any generated file changed, then run the version-bump gate. Locally
+# `contracts-check` compares a fresh run in a scratch directory instead, so it passes before the regenerated
+# files are committed.
 contracts-drift: contracts
     #!/usr/bin/env bash
     set -euo pipefail
@@ -293,6 +306,7 @@ contracts-drift: contracts
         exit 1
     fi
     echo "contracts: no drift"
+    PYTHONPATH=tools/gen uv run python -m contracts_gen bump
 
 # Migration evidence (ADR-0017), on demand and not a CI gate: it compares the published schemas with the
 # hand-written ones at the migration base 41598c2, which a later contract change will rightly differ from.
@@ -367,6 +381,24 @@ capabilities *args:
 # register, and with `--write` regenerate docs/specs/phase-2.md from them. Offline and fast.
 specs *args:
     PYTHONPATH=tools/specs uv run python -m capability_specs {{args}}
+
+# Regenerate tools/eval/inventory/sources.json: one source item for each user story, acceptance scenario, edge case, FR
+# and SC of specs 001 to 016, each issue of the register, each bullet of the design plan's Verification section and each
+# test module of the prototype's skills in reference/ (spec 017 FR-006 to FR-008), then report the binding drift against
+# tools/eval/inventory/bindings/ (FR-009). With `--check` it regenerates in memory and fails on any difference from the
+# committed file, a broken binding, an unbound item, an orphan binding or a changed digest. With `--propose` it prints
+# the `cited` bindings that the tests' citations propose (research R14). Offline; reads only this checkout.
+eval-inventory *args:
+    PYTHONPATH=tools/eval uv run python -m release_eval inventory {{args}}
+
+# Run the agent suite (spec 017 US4) on a round: `fnox exec -- just eval-agents .git/agent-scratch/eval/rcN/manifest.json`.
+# Each task of tools/eval/agent/tasks/ runs three times in Claude Code and in Codex (`--hosts claude,pi` for Pi), each
+# host with the relay in front of the candidate's `benchhand mcp` as its only tools and only its own credential. The runs,
+# their ordered logs and raw output go to the round's agents/ folder, with results.jsonl and the finding drafts.
+# `--host-check` starts each host headless and prints the tools it lists and whether a resumed reply reached it
+# (research R12). `--benchhand` names the candidate's executable; default the one on PATH.
+eval-agents *args:
+    PYTHONPATH=tools/eval uv run python -m release_eval agents {{args}}
 
 # Install the pi packages that .pi/settings.json lists into this checkout's .pi/npm, which git ignores and so a fresh
 # worktree lacks. Without it the packages' agents (ui-ux-specialist, design-critic and so on) don't resolve there.

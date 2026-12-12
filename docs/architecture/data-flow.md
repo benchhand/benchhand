@@ -43,31 +43,35 @@ sequenceDiagram
   participant S as MCP server, jobs.* tools, Phase 3
   participant PH as Provider host, open phase
   participant J as JobService, on main
-  participant St as RecordStore, .benchhand/runs/, on main
+  participant St as JobJournal, the jobs table of .benchhand/state.sqlite, on main
   participant Sup as supervisor.py, on main
   participant C as Job command
 
   H->>S: a tool whose work can run past about 30 s
-  S->>J: start(JobSpec: kind, argv, cwd, env, result_path)
-  J->>St: write JobRecord, status queued
+  S->>J: start(JobStart: tool, arguments, JobSpec, recovery action)
+  alt the journal is available
+    J->>St: commit the row, status queued, and read it back
+  else the journal is off, or its writer is busy
+    J->>J: the job lives in memory only, and no row is written for it
+  end
   J->>Sup: SupervisedProcess(argv)
   Sup->>C: start in a process group of its own, with BENCHHAND_JOB_ID and BENCHHAND_JOB_RESULT
   Sup-->>J: started, on the status fd
-  J->>St: status running, with the process identity
+  J->>St: status running, with the process identity, when the job has a row
   J-->>S: JobHandle: job_id, status running
   S-->>H: job handle
   opt progress
     PH->>J: report_progress(job_id, fraction, message) for a provider $/progress
-    J->>St: progress
+    J->>J: progress, held in memory only
   end
   H->>S: jobs.status(job_id)
   S->>J: status(job_id)
-  J->>J: reap: an ended job gets its final record
+  J->>J: reap: an ended job gets its final row
   J-->>S: JobHandle: status, progress
   alt cancel
     H->>S: cancel, through a jobs.* tool the plan doesn't name
     S->>J: cancel(job_id)
-    alt the record is already terminal
+    alt the job has already ended
       J-->>S: JobHandle with its final status, unchanged
     else a live job this service owns
       alt its supervisor still runs
@@ -79,7 +83,7 @@ sequenceDiagram
         J->>St: status succeeded for exit 0, else failed
         J-->>S: JobHandle: the status it wrote, succeeded or failed
       end
-    else another process owns it, its owner is gone but its supervisor runs, or another host recorded it
+    else another process owns it, its owner is gone but its supervisor runs, or another host journaled it
       J-->>S: JobError, and nothing is signalled
     else nothing runs it any more
       J->>St: status cancelled
@@ -268,7 +272,7 @@ sequenceDiagram
 - **Settled: a freeze without a digest.** `read_built_version` or `assess` can refuse, and on `main` that path ends at a refused acceptance with no `evidence_sha256`. The owner decided on 2026-11-28 that a freeze requires `evidence_sha256` and is refused when the assessment refuses (`docs/contract/flow.md:74`).
 - **Settled: 30 s.** Work that can run past about 30 s returns a job handle (ADR-0018). Plan section 11 and provider-protocol section 8 said about 50 s until 2026-11-26 and now follow ADR-0018.
 - **Settled: provider request to job.** The owner decided on 2026-11-28 that a long provider call becomes a `JobService` job. Its work is one request on a connection that the host keeps open, and no command starts a provider of its own. The request runs through spec 004's `JobWork` seam, by the lead's decision 004-Q2 (`specs/010-provider-runtime/spec.md:44`).
-- **Open: the cancel tool.** The plan names `jobs.start`, `jobs.status` and `jobs.result`, and `jobs.*` for Phase 3; no cancel tool name.
+- **Settled: the cancel tool.** The owner decided on 2026-11-28 (spec 004, clarify) that `jobs.cancel` joins `jobs.start`, `jobs.status` and `jobs.result`. The plan names the first three and `jobs.*` for Phase 3, and no cancel tool. The catalogue plans it for Phase 3, with no flag (`contracts/jobs/tools.tsp:74`).
 - **Open: release refusals.** The plan names refusal checks and the acceptance digest against the freeze, and section 12a names the context and tooling refusal. It doesn't list the rest.
 - **Settled: migrate entry point.** The owner decided on 2026-11-27 that the first release offers no migration and no MCP tool for it. The CLI subcommand stays on `main` behind the `record-migration` flag, which is off. The plan's CLI list (D1) still has no `record migrate` (open question `cli-command-list`).
 - None of these are in the plan's [Open questions](../design-plan.md#open-questions).
@@ -281,7 +285,7 @@ sequenceDiagram
   - ADRs: [0011](../adr/0011-guidance-from-server.md), [0013](../adr/0013-provider-protocol.md), [0014](../adr/0014-flow-rules-cel.md), [0017](../adr/0017-contracts.md), [0018](../adr/0018-baseline-and-no-forms.md), each under "Decision".
   - Code on `main`: `benchhand_core/record/store.py` (`save_document`, `save_decision`: typed YAML, CSV and decision documents only).
 - (b) Long job:
-  - Code on `main`: `benchhand_core/jobs/service.py` (`JobService`, `JobSpec`; `cancel` and `_cancel_unowned` for the cancellation branches, `result` and `handle_of` for the optional result), `jobs/process.py` (`SupervisedProcess`), `jobs/supervisor.py`, `jobs/store.py` (`RecordStore`), `contracts/jobs/job.tsp` (`JobRecord`, `JobHandle`, `JobStatus`).
+  - Code on `main`: `benchhand_core/jobs/service.py` (`JobService`, `JobStart`, `JobSpec`; `cancel` and `_cancel_unowned` for the cancellation branches, `result` and `_handle` for the optional result), `jobs/process.py` (`SupervisedProcess`), `jobs/supervisor.py`, `jobs/journal.py` (`JobJournal`), `contracts/jobs/job.tsp` (`JobJournalEntry`, `JobHandle`, `JobStatus`).
   - `docs/design-plan.md`: [11. Adaptive interaction layer (D8)](../design-plan.md#11-adaptive-interaction-layer-d8) (the long-jobs row, the tasks adapter behind a flag), [Steps (phased)](../design-plan.md#steps-phased) (Phases 3 and 5); [Decisions](../design-plan.md#decisions), D4.
   - `docs/contract/provider-protocol.md`: [5. Notifications from the provider](../contract/provider-protocol.md#5-notifications-from-the-provider).
 - (c) Evidence and freeze:

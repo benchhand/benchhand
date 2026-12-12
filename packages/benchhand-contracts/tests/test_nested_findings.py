@@ -89,11 +89,17 @@ def test_a_nested_finding_built_from_the_generated_model_is_refused_too(case: st
         EvidenceAssessment.model_validate(_assessment(nested))
 
 
-def test_a_refusal_of_a_nested_finding_names_its_place_and_not_its_value() -> None:
-    with pytest.raises(ContractRefusal) as refused:
-        EvidenceAssessment.model_validate(_assessment(VALID_FINDING, BASE | {"message": "SECRET-VALUE"}))
-    assert "SECRET-VALUE" not in str(refused.value)
-    assert "/findings/1" in str(refused.value)
+@pytest.mark.parametrize("case", ["path with argument", "no path, no argument, no subject"])
+def test_a_refusal_of_a_nested_finding_names_its_place_and_not_its_value(case: str) -> None:
+    # The path-plus-argument violation is the one whose raw diagnostic quotes the whole finding, marker included.
+    marked = BREAKING[case] | {"message": "SECRET-VALUE"}
+    with pytest.raises(ContractRefusal) as in_envelope:
+        Envelope.model_validate(_envelope(VALID_FINDING, marked))
+    with pytest.raises(ContractRefusal) as in_assessment:
+        EvidenceAssessment.model_validate(_assessment(VALID_FINDING, marked))
+    for refused in (in_envelope, in_assessment):
+        assert "SECRET-VALUE" not in str(refused.value)
+        assert "/findings/1" in str(refused.value)
 
 
 def test_a_valid_nested_finding_passes_in_both_models() -> None:

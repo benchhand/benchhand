@@ -35,14 +35,13 @@ Fields are numbered from 1 in the order of the schema's ``properties``, without 
 named by its full name, so no proto3 scope lookup is involved.
 
 The bytes of each descriptor set are committed and under the drift check, so the generator refuses any ``buf``
-but ``BUF_VERSION``, which ``mise.toml`` pins. A descriptor set larger than ``cel.max_artifact_bytes``, the
-bound the host and the cel-go tool read it with (FR-048), refuses its scope with ``cel.limit.exceeded`` before
+but ``BUF_VERSION``, which ``mise.toml`` pins. A descriptor set larger than ``MAX_ARTIFACT_BYTES``, the
+fixed bound the host and the cel-go tool read it with (FR-048), refuses its scope with ``cel.limit.exceeded`` before
 any descriptor set is written.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from collections.abc import Sequence
@@ -51,7 +50,7 @@ from pathlib import Path
 
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_core.cel.limits import ENTRIES
+from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
 
 from .cel_scopes import (
     LIMIT_EXCEEDED,
@@ -68,24 +67,6 @@ BUF_VERSION = "1.75.0"
 BUF_COMMAND = "buf"
 BUF_TIMEOUT_SECONDS = 120
 """How long one ``buf build`` may run. A generator setting, like D2's render timeout, and not a CEL limit."""
-MAX_ARTIFACT_BYTES = ENTRIES["cel.max_artifact_bytes"].default
-"""The largest descriptor set the host and the cel-go tool read (FR-048), so the largest one written: the default
-of the registry's entry ``cel.max_artifact_bytes``, from the models a previous run generated. Only a direct
-caller's default; a generation run passes ``artifact_limit`` of the schemas it just emitted."""
-CEL_SETTINGS_SCHEMA = "cel/settings.schema.json"
-"""The published cel settings schema, below the schemas folder, whose ``CelLimits`` gives the bound."""
-
-
-def artifact_limit(schemas_dir: Path) -> int:
-    """The default of ``cel.max_artifact_bytes`` in the cel settings schema below ``schemas_dir``: the bound a
-    generation run writes within, read from the schema the same run emitted, so a lowered default holds at once."""
-    schema = json.loads((schemas_dir / CEL_SETTINGS_SCHEMA).read_text(encoding="utf-8"))
-    value = schema["$defs"]["CelLimits"]["properties"]["max_artifact_bytes"].get("default")
-    if type(value) is not int or value < 1:
-        raise ValueError("cel.max_artifact_bytes has no positive integer default in the cel settings schema")
-    return value
-
-
 PROTO_DIR = "proto"
 DESCRIPTOR_SET_SUFFIX = ".binpb"
 WRAPPERS_PROTO = "google/protobuf/wrappers.proto"
@@ -157,7 +138,7 @@ def _too_large(index: int, scope: TypedScope, size: int, bound: int) -> Finding:
         path=SCOPE_FILE,
         pointer=f"/scopes/{index}",
         message=(
-            f"the descriptor set of scope {scope.name} is {size} bytes, past cel.max_artifact_bytes ({bound})"
+            f"the descriptor set of scope {scope.name} is {size} bytes, past the fixed artifact bound ({bound})"
         ),
         action=_LIMIT_ACTION,
     )

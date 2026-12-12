@@ -129,7 +129,7 @@ The owner decided these on 2026-11-27.
    - the tool refuses an explanation whose checked type isn't `string`.
 
    Recorded in ADR-0020 ("The restricted cel-policy profile", amended 2026-11-27), `contracts/flow/rules.tsp` and `docs/contract/flow.md`. The fixture's dispatch list carries the prototype's "no handler for ..." text.
-6. **The engine supplies the interval-acceptance citation from the record.** `GateDecisionRequest` gets no new field. The fixture's `answer.cites` stays as a test stand-in. Recorded in `docs/contract/flow.md` ("Gate decisions") and in the `GateDecisionRequest` description in `contracts/flow/flow.tsp`.
+6. **The engine supplies the interval-acceptance citation from the record.** The transition request gets no field for it. The fixture's `answer.cites` stays as a test stand-in. Recorded in `docs/contract/flow.md` ("Gate decisions") and in the `TransitionRequest` description in `contracts/flow/flow.tsp`. Superseded by `bhn-e8i` (flow/flow 0.5.0 removes `GateDecisionRequest`). History: "`GateDecisionRequest` gets no new field. [...] Recorded in `docs/contract/flow.md` ("Gate decisions") and in the `GateDecisionRequest` description in `contracts/flow/flow.tsp`."
 7. **A migrated decision without an approval scope needs confirmation at the next human gate.** It doesn't count as covering the whole stage. This is a Phase 2 requirement. How the confirmation is recorded is a Phase 2 design question, and no mechanics are approved. Recorded in ADR-0019 ("Amendment, 2026-11-27") and `docs/contract/record-migration.md` (decided default 4).
 
 ## Verification on the test project

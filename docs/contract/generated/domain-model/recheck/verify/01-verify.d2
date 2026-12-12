@@ -1,0 +1,27 @@
+...@../../classes
+direction: right
+
+"recheck_verify": {
+  class: document
+  label: "verify  «document»"
+  shape: sql_table
+  "mode": "RecheckMode = staged|committed" { constraint: "req" }
+  "required": "boolean" { constraint: "req" }
+  "status": "RecheckStatus = pass|not_required|fail" { constraint: "req" }
+  "changed_inputs": "project_path[]" { constraint: "req" }
+  "changed_inputs_omitted": "integer" { constraint: "req" }
+  "findings": "finding[]" { constraint: "req" }
+}
+"recheck_verify__RecheckVerifyArguments": {
+  class: owned
+  label: "RecheckVerifyArguments  «type»"
+  shape: sql_table
+  "committed": "boolean"
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/01-finding.svg"
+}
+
+"recheck_verify"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

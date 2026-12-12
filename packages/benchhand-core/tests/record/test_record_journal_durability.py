@@ -2,45 +2,38 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The record transaction's crash ordering, swept (spec 005, FR-006, FR-081, SC-017; PR #184 review r4, sweep (a)).
+"""The record transaction's crash outcomes (spec 005, FR-006, FR-081, SC-017; ADR-0026 cut 15).
 
-Every namespace change of the journal lifecycle is flushed into its folder before the step that depends on it: the
-journal's staging, naming and retirement, the generation's bump, each target's replacement, creation and removal,
-each folder made on the way, and the removal of what a killed writer left. Each test notes every `os.fsync`, rename,
-unlink, rmdir and mkdir, by the device and inode of the folder it acts in, and checks three orders (`unflushed`):
-
-- a change in `.benchhand/record-txn/` is flushed there before any change in another folder, so the journal is on
-  disk before the first target changes, and its retirement before anything inside the discard is removed;
-- every change in a target's folder is flushed there before the journal is retired, so no power loss keeps a target
-  change and loses the journal that undoes it;
-- a folder made is flushed into its parent before anything changes inside it that a later step depends on.
-
-A writer is killed at each change, before its flush, by a fault injected at that exact call (`os._exit` in a child
-process), never by timing, and the next writer is checked the same way, starting from the change the killed one
-left unflushed. Every test runs on a copy of the migrated lamp-arm record in tmp_path."""
+A writer, or a recovery, is killed at one step by a fault injected at that exact call (`os._exit` in a child
+process), never by timing. The next store open must then leave one committed state: every target as it was, from
+the journal it restores, or every target new, once the killed writer had renamed its journal away. A target
+edited between the kill and the recovery is never overwritten: the recovery refuses with
+`record.recovery_conflict` and changes nothing. A sync that fails after the commit rename gives
+`record.commit_unconfirmed` and no rollback. A `/1` journal, as the previous release wrote it, is restored.
+Every test runs on a copy of the migrated lamp-arm record in tmp_path, which has no `.benchhand/` yet."""
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError
+from benchhand_core.record.errors import RecordError, RecordTransactionError, WorkLimit
+from benchhand_core.storage import atomic
 
 from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
 
-Ident = tuple[int, int]  # a folder by its device and inode
-CRASHED = 17  # the exit status of a writer killed at its crash point
+CRASHED = 17  # the exit status of a process killed at its crash point
 _LEFTOVER = (store._DISCARD_PREFIX, store._STAGING_PREFIX)
+JOURNAL_1 = Path(__file__).parent / "journal_fixtures" / "v1" / "journal"
 
 _CRASHER = r"""
 import json, os, sys
@@ -50,132 +43,34 @@ from benchhand_core.record import store
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 kind, name, when = plan["crash"]
-real = getattr(os, kind)
+kinds = ["rename", "replace"] if kind == "rename" else [kind]  # write_atomic renames by os.replace
 
 def hit(args):
     shown = os.path.basename(str(args[1] if kind == "rename" else args[0]))
     return shown.startswith(name) if name.endswith("-") else shown == name
 
-def crashing(*args, **kwargs):
-    if hit(args) and when == "before":
-        os._exit(17)
-    found = real(*args, **kwargs)
-    if hit(args) and when == "after":
-        os._exit(17)
-    return found
+def crashing(real):
+    def crashed(*args, **kwargs):
+        if hit(args) and when == "before":
+            os._exit(17)
+        found = real(*args, **kwargs)
+        if hit(args) and when == "after":
+            os._exit(17)
+        return found
+    return crashed
 
-setattr(os, kind, crashing)
-with store.RecordTransaction(root, targets=list(plan["writes"])) as transaction:
-    for path, text in plan["writes"].items():
-        transaction.write(path, text)
+for each in kinds:
+    setattr(os, each, crashing(getattr(os, each)))
+if plan["writes"] is None:
+    store.recover(root)
+else:
+    with store.RecordTransaction(root) as transaction:
+        for path, text in plan["writes"].items():
+            transaction.write(path, text)
 """
-"""A writer of `plan["writes"]`, killed by `os._exit` right before or right after its first `os.<kind>` call on the
-name `plan["crash"]` gives (a name ending in `-` is a prefix), so before that change's own flush."""
-
-
-def _folder_of(dir_fd: int | None, path: Any) -> Ident:
-    """The folder a call of `path`, relative to `dir_fd` when given, acts in."""
-    found = os.fstat(dir_fd) if dir_fd is not None else os.stat(os.path.dirname(os.path.abspath(path)))
-    return found.st_dev, found.st_ino
-
-
-def _entry(dir_fd: int | None, path: Any) -> Ident:
-    """The entry `path` itself, relative to `dir_fd` when given, by a status that follows no link."""
-    found = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
-    return found.st_dev, found.st_ino
-
-
-def _ident(path: Path) -> Ident:
-    found = path.stat()
-    return found.st_dev, found.st_ino
-
-
-@dataclass
-class NamespaceLog:
-    """Every flush, `("fsync", what)`, and every namespace change, `(kind, folder, name, exempt, made, entry)`, in
-    order. A flush names the folder or file it flushed. A change is `exempt` when no later step depends on it: a
-    writer's own temporary, the making of a staging folder, or a file or folder of a staging folder or a discard.
-    `made` is the folder an mkdir made. `entry` is the file or folder a rename named, or a removal removed, by its
-    device and inode. `transient` are the staging folders and discards."""
-
-    events: list[tuple[Any, ...]] = field(default_factory=list)
-    transient: set[Ident] = field(default_factory=set)
-
-
-def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = ()) -> NamespaceLog:
-    """Note every `os.fsync`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process from now on.
-    `transient` are the leftovers of a killed writer, staging folders or discards, known before the log starts."""
-    log = NamespaceLog(transient=set(transient))
-    real = {kind: getattr(os, kind) for kind in ("fsync", "rename", "unlink", "rmdir", "mkdir")}
-
-    def fsync(fd: int) -> None:
-        log.events.append(("fsync", _folder_of(fd, None)))
-        real["fsync"](fd)
-
-    def rename(
-        source: Any, target: Any, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
-    ) -> None:
-        folder = _folder_of(dst_dir_fd, target)
-        real["rename"](source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-        name, entry = os.path.basename(str(target)), _entry(dst_dir_fd, target)
-        if name.startswith(_LEFTOVER):
-            log.transient.add(entry)
-        log.events.append(("rename", folder, name, False, None, entry))
-
-    def removal(kind: str) -> Any:
-        def removed(path: Any, *, dir_fd: int | None = None) -> None:
-            folder = _folder_of(dir_fd, path)
-            name = os.path.basename(str(path))
-            exempt = folder in log.transient or name.endswith(".tmp") or name.startswith(_LEFTOVER)
-            entry = _entry(dir_fd, path)
-            real[kind](path, dir_fd=dir_fd)
-            log.events.append((kind, folder, name, exempt, None, entry))
-
-        return removed
-
-    def mkdir(path: Any, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
-        folder = _folder_of(dir_fd, path)
-        real["mkdir"](path, mode, dir_fd=dir_fd)
-        name, made = os.path.basename(str(path)), _entry(dir_fd, path)
-        staging = name.startswith(
-            store._STAGING_PREFIX
-        )  # named only by the rename to `journal`, which is flushed
-        if staging:
-            log.transient.add(made)
-        log.events.append(("mkdir", folder, name, staging, made, made))
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(os, "rename", rename)
-    monkeypatch.setattr(os, "unlink", removal("unlink"))
-    monkeypatch.setattr(os, "rmdir", removal("rmdir"))
-    monkeypatch.setattr(os, "mkdir", mkdir)
-    return log
-
-
-def unflushed(log: NamespaceLog, txn: Ident, pending: Iterable[Ident] = ()) -> list[str]:
-    """Each change made before a change it depends on was flushed into its folder, by the three orders of the
-    module docstring. `txn` is `.benchhand/record-txn/`. `pending` are folders a killed writer changed and never
-    flushed, which the log starts with."""
-    waiting = set(pending)
-    made: dict[Ident, Ident] = {}  # a folder an unflushed mkdir made, to the folder it was made in
-    found = []
-    for event in log.events:
-        if event[0] == "fsync":
-            waiting.discard(event[1])
-            made = {new: parent for new, parent in made.items() if parent != event[1]}
-            continue
-        kind, folder, name, exempt, new, _ = event
-        if txn in waiting and folder != txn:
-            found.append(f"{kind} of {name} before the flush of record-txn/")
-        if folder in made and not exempt:
-            found.append(f"{kind} of {name} before its folder's flush into its parent")
-        if kind == "rename" and name.startswith(store._DISCARD_PREFIX) and waiting - {txn}:
-            found.append(f"the journal retired before the flush of {len(waiting - {txn})} target folder(s)")
-        if not exempt:
-            waiting.add(folder)
-        if new is not None:
-            made[new] = folder
-    return found
+"""A writer of `plan["writes"]`, or a recovery when they are null, killed by `os._exit` right before or right
+after its first `os.<kind>` call on the name `plan["crash"]` gives (a name ending in `-` is a prefix). A `rename`
+is `os.rename` or `os.replace`."""
 
 
 def _new_part(root: Path) -> tuple[str, str]:
@@ -185,7 +80,7 @@ def _new_part(root: Path) -> tuple[str, str]:
 
 
 def _writes(root: Path) -> dict[str, str]:
-    """product.yaml and requirements.yaml replaced, and a new part created in a new part folder."""
+    """product.yaml and requirements.yaml replaced, and a new part created in a new part folder, in that order."""
     part, text = _new_part(root)
     return changed_pair(root) | {part: text}
 
@@ -195,13 +90,14 @@ def _txn(root: Path) -> Path:
 
 
 def _write(root: Path, writes: dict[str, str]) -> None:
-    with store.RecordTransaction(root, targets=list(writes)) as transaction:
+    with store.RecordTransaction(root) as transaction:
         for path, text in writes.items():
             transaction.write(path, text)
 
 
-def crash(root: Path, writes: dict[str, str], point: tuple[str, str, str]) -> None:
-    """Run a writer of `writes` in a child process that dies at `point`, and check that it did."""
+def crash(root: Path, writes: dict[str, str] | None, point: tuple[str, str, str]) -> None:
+    """Run a writer of `writes`, or a recovery when None, in a child process that dies at `point`, and check that
+    it did."""
     plan = {"writes": writes, "crash": list(point)}
     command = [sys.executable, "-c", _CRASHER, str(root), json.dumps(plan)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=WAIT, check=False)
@@ -209,706 +105,481 @@ def crash(root: Path, writes: dict[str, str], point: tuple[str, str, str]) -> No
 
 
 def leftovers(root: Path) -> list[str]:
+    if not _txn(root).exists():  # no write that passed staging ever ran here
+        return []
     return sorted(name for name in os.listdir(_txn(root)) if name.startswith(_LEFTOVER))
 
 
-def renamed(log: NamespaceLog) -> list[str]:
-    return [event[2] for event in log.events if event[0] == "rename"]
+def settled(root: Path) -> bool:
+    """No journal and nothing a killed writer left in `.benchhand/record-txn/`."""
+    return leftovers(root) == [] and not os.path.lexists(root / store.TXN_JOURNAL)
 
 
-def data_unflushed(log: NamespaceLog, names: Iterable[str]) -> list[str]:
-    """Sweep (a) a2: each rename onto one of `names` whose file's own data wasn't flushed, by an `os.fsync` of that
-    file, before the rename named it (`_replace_through`), so no power loss names a file whose bytes were lost."""
-    wanted = set(names)
-    return [
-        f"{event[2]} renamed before its data was flushed"
-        for index, event in enumerate(log.events)
-        if event[0] == "rename" and event[2] in wanted and ("fsync", event[5]) not in log.events[:index]
-    ]
+# --- a writer killed at each step ------------------------------------------------------------------------------
 
-
-def journal_flush_order(log: NamespaceLog) -> list[int]:
-    """Sweep (a) a6: the positions in the log of the first flush of each file of the journal, then of the staging
-    folder's flush, then of the rename that names it `journal` (`_fill_journal`, `_write_new`). The files are those
-    removed from the journal's own folder once it was retired."""
-    named = next(i for i, event in enumerate(log.events) if event[0] == "rename" and event[2] == "journal")
-    journal = log.events[named][5]
-    files = [event[5] for event in log.events if event[0] == "unlink" and event[1] == journal]
-    assert files, "the journal's files were removed with it"
-    flushes = [
-        log.events.index(("fsync", entry)) if ("fsync", entry) in log.events else -1 for entry in files
-    ]
-    folder = log.events.index(("fsync", journal)) if ("fsync", journal) in log.events else -1
-    return [*sorted(flushes), folder, named]
-
-
-# --- a writer that isn't killed -------------------------------------------------------------------------------
-
-
-def test_a_commit_flushes_each_namespace_change_before_the_step_that_depends_on_it(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A transaction that replaces product.yaml and requirements.yaml and creates a part in a new part folder, on a
-    project with no .benchhand/: every folder it makes, the journal, the generation, each target and the discard
-    is flushed into its folder before the step that depends on it, and the journal is named before the first
-    target is replaced and retired after the last."""
-    before = record_files(lamp_arm)
-    writes = _writes(lamp_arm)
-    log = namespace_log(monkeypatch)
-
-    _write(lamp_arm, writes)
-
-    assert unflushed(log, _ident(_txn(lamp_arm))) == []
-    names = renamed(log)
-    targets = [Path(path).name for path in writes]
-    assert data_unflushed(log, [*targets, "generation"]) == []
-    order = journal_flush_order(log)
-    assert -1 not in order and order == sorted(order), "each journal file, then staging, then the rename"
-    # three files (two targets' earlier bytes and the manifest), then staging's flush, then the rename
-    assert len(order) == 3 + 2
-    assert names[0] == "journal" and names[-1].startswith(store._DISCARD_PREFIX)
-    assert [name for name in names if name in targets] == targets
-    assert record_files(lamp_arm) == before | {path: text.encode() for path, text in writes.items()}
-    assert leftovers(lamp_arm) == []
-
-
-def test_a_roll_back_flushes_each_restore_before_the_journal_is_retired(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A transaction whose third write, the new part, fails at its rename after product.yaml and requirements.yaml
-    were replaced rolls back: each of the two by a rename of its earlier bytes, and the part, which never landed,
-    by a flush of its folder chain. Each restore is flushed into its folder before the journal is retired; the
-    failed write's own temporary, which nothing depends on, is removed unflushed."""
-    writes = _writes(lamp_arm)
-    before = record_files(lamp_arm)
-    part_name = Path(_new_part(lamp_arm)[0]).name
-    real_rename = os.rename
-
-    def failing(source: Any, target: Any, **folders: Any) -> None:
-        if os.path.basename(str(target)) == part_name:
-            raise OSError(errno.EIO, "the rename failed")
-        real_rename(source, target, **folders)
-
-    monkeypatch.setattr(os, "rename", failing)
-    log = namespace_log(monkeypatch)
-
-    with pytest.raises(RecordError):
-        _write(lamp_arm, writes)
-
-    assert unflushed(log, _ident(_txn(lamp_arm))) == []
-    names = renamed(log)
-    assert data_unflushed(log, [Path(PRODUCT).name, Path(REQUIREMENTS).name, "generation"]) == []
-    assert names.count(Path(PRODUCT).name) == 2 and names.count(Path(REQUIREMENTS).name) == 2
-    assert any(event[0] == "unlink" and event[2].endswith(".tmp") for event in log.events)
-    assert record_files(lamp_arm) == before
-    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-# --- the next writer, after a writer killed at each namespace change ------------------------------------------
-
-# Each crash point: the change the writer is killed at, before or after it; the folder it left unflushed; and
-# what the next writer finds: a journal it restores, a write that never reached a target, or a commit that stands.
+# what the next store open finds: a journal it restores, a write that never journalled, or a commit that stands.
 RESTORED, UNTOUCHED, COMMITTED = "restored", "untouched", "committed"
-CRASH_POINTS: dict[str, tuple[tuple[str, str, str], str | None, str]] = {
-    "staging-left-before-the-journal-is-named": (
-        ("rename", "journal", "before"),
-        store.TXN_FOLDER,
-        UNTOUCHED,
-    ),
-    "journal-named-before-its-flush": (("rename", "journal", "after"), store.TXN_FOLDER, RESTORED),
-    "generation-bumped-before-its-flush": (("rename", "generation", "after"), store.TXN_FOLDER, RESTORED),
-    "target-replaced-before-its-flush": (("rename", Path(PRODUCT).name, "after"), documents.DESIGN, RESTORED),
-    "folder-made-before-its-parent-flush": (("mkdir", "LMP-0099", "after"), documents.PARTS_DIR, RESTORED),
-    "journal-retired-before-its-flush": (
-        ("rename", store._DISCARD_PREFIX, "after"),
-        store.TXN_FOLDER,
-        COMMITTED,
-    ),
-    "discard-half-removed": (("unlink", store._MANIFEST_NAME, "after"), None, COMMITTED),
+PART = Path(documents.part("LMP-0099").path).name
+WRITER_CRASH_POINTS: dict[str, tuple[tuple[str, str, str], str]] = {
+    "state-folder-made": (("mkdir", "record-txn", "after"), UNTOUCHED),
+    "journal-written-not-named": (("rename", "journal", "before"), UNTOUCHED),
+    "journal-named": (("rename", "journal", "after"), RESTORED),
+    "first-target-replaced": (("rename", Path(PRODUCT).name, "after"), RESTORED),
+    "second-target-replaced": (("rename", Path(REQUIREMENTS).name, "after"), RESTORED),
+    "new-folder-made": (("mkdir", "LMP-0099", "after"), RESTORED),
+    "new-target-created": (("rename", PART, "after"), RESTORED),
+    "generation-bumped": (("rename", "generation", "after"), RESTORED),
+    "journal-renamed-away": (("rename", store._DISCARD_PREFIX, "after"), COMMITTED),
+    "discard-removed": (("unlink", store._DISCARD_PREFIX, "after"), COMMITTED),
 }
 
 
-@pytest.mark.parametrize("point", CRASH_POINTS.values(), ids=CRASH_POINTS.keys())
-def test_the_next_writer_after_a_crash_flushes_what_the_killed_one_left_before_it_acts_on_it(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, point: tuple[tuple[str, str, str], str | None, str]
+@pytest.mark.parametrize("point", WRITER_CRASH_POINTS.values(), ids=WRITER_CRASH_POINTS.keys())
+def test_a_save_killed_at_each_step_on_a_fresh_project_is_left_whole_or_absent_by_the_next_store_open(
+    lamp_arm: Path, point: tuple[tuple[str, str, str], str]
 ) -> None:
-    """FR-081's durability (PR #184 review r4, P1 and sweep (a)): a writer of product.yaml, requirements.yaml and a
-    new part is killed at a namespace change, before that change's own flush. The next store open flushes the
-    folder that change left unflushed before the step that depends on it, a removal inside a leftover staging
-    folder or discard included, so no power loss can undo the killed writer's change under the next one's work.
-    It then leaves one committed state: every target as it was, from the journal it restores, or every target
-    new, when the killed writer had retired its journal; and no staging folder or discard."""
-    change, left_unflushed, found = point
+    """FR-006, FR-081: a first save on a project with no .benchhand/, of product.yaml, requirements.yaml and a new
+    part in a new part folder, is killed at one step. The next store open restores every file as it was, while the
+    journal is named, or keeps every new file, once it was renamed away; and leaves no journal or leftover."""
+    change, found = point
+    assert not (lamp_arm / ".benchhand").exists()
     before = record_files(lamp_arm)
     writes = _writes(lamp_arm)
     crash(lamp_arm, writes, change)
-    transient = [_ident(_txn(lamp_arm) / name) for name in leftovers(lamp_arm)]
-    pending = [] if left_unflushed is None else [_ident(lamp_arm / left_unflushed)]
-    log = namespace_log(monkeypatch, transient)
 
     recovered = store.recover(lamp_arm)
 
-    assert unflushed(log, _ident(_txn(lamp_arm)), pending) == []
     assert [finding.code for finding in recovered] == (
         ["record.transaction_recovered"] if found == RESTORED else []
     )
     after = before | {path: text.encode() for path, text in writes.items()}
     assert record_files(lamp_arm) == (after if found == COMMITTED else before)
-    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
+    assert settled(lamp_arm)
+    assert "record.transaction_open" not in [error.code for error in store.read_record(lamp_arm).errors]
 
 
-def test_a_journal_write_that_fails_removes_its_staging_folder_and_touches_no_target(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Sweep (a), the staging folder's removal on a failed journal write (`_write_journal`): the manifest can't be
-    written, after the entries were. The staging folder, never named `journal`, is removed with the files in it,
-    which nothing depends on, and no target, generation or journal is written."""
-    _write(lamp_arm, {PRODUCT: (lamp_arm / PRODUCT).read_text() + "\n"})
-    before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-    writes = changed_pair(lamp_arm)
-    real_write_new = store._write_new
+# --- a recovery killed at each step ----------------------------------------------------------------------------
 
-    def failing(folder: int, name: str, data: bytes) -> None:
-        if name == store._MANIFEST_NAME:
-            raise OSError(errno.EIO, "the write failed")
-        real_write_new(folder, name, data)
-
-    monkeypatch.setattr(store, "_write_new", failing)
-    log = namespace_log(monkeypatch)
-
-    with pytest.raises(RecordError):
-        _write(lamp_arm, writes)
-
-    assert unflushed(log, _ident(_txn(lamp_arm))) == []
-    assert [event[0] for event in log.events if event[0] != "fsync"] == ["mkdir", "unlink", "unlink", "rmdir"]
-    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
-    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == before
-
-
-def test_a_restore_whose_folder_was_removed_flushes_the_chain_that_is_left_before_the_journal_is_retired(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Sweep (a), `_flush_present_chain`: a writer is killed once it has created a new part in a new part folder,
-    and the part folder is then removed by hand, unflushed. The restore of that part, absent before, finds its
-    folder gone and flushes the chain that is left, design/parts/ included, before the journal is retired, so no
-    power loss brings the part back with no journal left to undo it."""
-    before = record_files(lamp_arm)
-    writes = _writes(lamp_arm)
-    part = _new_part(lamp_arm)[0]
-    crash(lamp_arm, writes, ("rename", Path(part).name, "after"))
-    folder = (lamp_arm / part).parent
-    for name in os.listdir(folder):
-        os.unlink(folder / name)
-    os.rmdir(folder)
-    log = namespace_log(monkeypatch)
-
-    recovered = store.recover(lamp_arm)
-
-    assert unflushed(log, _ident(_txn(lamp_arm)), [_ident(lamp_arm / documents.PARTS_DIR)]) == []
-    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
-    assert record_files(lamp_arm) == before
-
-
-def test_a_discard_a_killed_writer_left_unflushed_is_flushed_before_its_first_file_is_removed(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r4, P1 (FR-081): a writer renames its settled journal to a discard and is killed before it
-    flushes that rename. The next writer flushes .benchhand/record-txn/ before it removes the first file of the
-    discard, so a power loss can never leave `journal` naming a folder it half emptied."""
-    crash(lamp_arm, _writes(lamp_arm), ("rename", store._DISCARD_PREFIX, "after"))
-    [discard] = leftovers(lamp_arm)
-    assert discard.startswith(store._DISCARD_PREFIX) and not (lamp_arm / store.TXN_JOURNAL).exists()
-    inside = _ident(_txn(lamp_arm) / discard)
-    log = namespace_log(monkeypatch, [inside])
-
-    assert store.recover(lamp_arm) == []
-
-    first_removal = next(index for index, event in enumerate(log.events) if event[0] == "unlink")
-    assert log.events[first_removal][1] == inside
-    assert ("fsync", _ident(_txn(lamp_arm))) in log.events[:first_removal]
-    assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION, store.TXN_LOCK]
-
-
-def test_a_restore_flushes_the_journals_folder_chain_before_its_first_rename_when_the_journal_was_never_flushed(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r5, P1 (FR-081, sweep (a) a7): a writer names its journal and is killed before it flushes
-    that rename, by a fault at that exact call, so no target was replaced. product.yaml is then edited by hand, so
-    the next writer's recovery really restores it: it renames the journalled bytes onto it. Before that first
-    restore rename, the recovery flushes the journal's whole folder chain, the project folder, .benchhand/ and
-    record-txn/, so a second power loss can never keep a part of the roll-back and lose the journal that finishes
-    it."""
-    before = record_files(lamp_arm)
-    crash(lamp_arm, _writes(lamp_arm), ("rename", "journal", "after"))
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir() and record_files(lamp_arm) == before
-    (lamp_arm / PRODUCT).write_text("# edited by hand\n", encoding="utf-8")
-    txn = _ident(_txn(lamp_arm))
-    chain = {_ident(lamp_arm), _ident(_txn(lamp_arm).parent), txn}
-    log = namespace_log(monkeypatch)
-
-    recovered = store.recover(lamp_arm)
-
-    restores = [
-        index for index, event in enumerate(log.events) if event[:1] == ("rename",) and event[1] != txn
-    ]
-    assert restores and log.events[restores[0]][2] == Path(PRODUCT).name, "the recovery restored product.yaml"
-    flushed = {event[1] for event in log.events[: restores[0]] if event[0] == "fsync"}
-    assert chain <= flushed, "the journal's folder chain is flushed before the first restore"
-    assert unflushed(log, txn, [txn]) == []
-    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
-    assert record_files(lamp_arm) == before
-    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-# --- sweep (a), a16: a save that makes the project folder itself ---------------------------------------------
-
-
-def _new_root_saves(source: Path) -> dict[str, Callable[[Path], object]]:
-    """Each save that makes its project folder when it is missing, of the lamp-arm record at `source`."""
-    record = store.load_record(source)
-    product = store.read_document(source, documents.PRODUCT)
-    decision = store.read_decision(source, sorted(os.listdir(source / documents.DECISIONS_DIR))[0])
-    return {
-        "save_record": lambda root: store.save_record(root, record),
-        "save_document": lambda root: store.save_document(root, documents.PRODUCT, product),
-        "save_decision": lambda root: store.save_decision(root, decision),
-    }
-
-
-@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
-def test_a_save_that_makes_its_project_folder_flushes_each_new_folder_into_its_parent_before_it_is_used(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
-) -> None:
-    """PR #184 review r5, sweep (a) a16: a save whose project folder, and the folder above it, don't exist makes
-    them. Each new folder is flushed into the folder it was made in before anything is made inside it, so no power
-    loss keeps the record or the journal written there and loses the project folder's own entry."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "new" / "project"
-    log = namespace_log(monkeypatch)
-
-    saves[save](root)
-
-    made = [event[2] for event in log.events if event[0] == "mkdir" and event[2] in ("new", "project")]
-    assert made == ["new", "project"]
-    assert unflushed(log, _ident(_txn(root))) == []
-    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-
-
-@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
-def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refused_and_makes_nothing_inside_it(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
-) -> None:
-    """Sweep (a) a16, by a fault between the mkdir and its flush: the flush of the folder the new project folder was
-    made in fails. The save is refused with a fixed message and the errno's name, and nothing is made inside the
-    project folder: no record folder, no journal and no lock."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    parent = _ident(tmp_path)
-    real_fsync = os.fsync
-
-    def fsync(fd: int) -> None:
-        if _folder_of(fd, None) == parent:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-
-    with pytest.raises(RecordError) as caught:
-        saves[save](root)
-
-    assert "(EIO)" in str(caught.value) and str(tmp_path) not in str(caught.value)
-    assert os.listdir(root) == []
-
-
-def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Ident) -> bool:
-    """Whether `parent`, the folder that holds the project folder `root`, was flushed before the first change made
-    inside `root`, of which there is one."""
-    first = next(index for index, event in enumerate(log.events) if event[0] != "fsync" and event[1] == root)
-    return ("fsync", parent) in log.events[:first]
-
-
-@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
-def test_a_save_retried_after_its_project_folder_s_flush_failed_flushes_that_folder_into_its_parent_first(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
-) -> None:
-    """PR #184 review r6, F3, sweep (a) a16: the first save makes the project folder and the flush of the folder it
-    is made in fails, so the save is refused and the folder stays, its entry not on disk. The retry finds it there
-    and makes nothing at its level, yet it flushes the folder above it before it makes anything inside it."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    parent = _ident(tmp_path)
-    real_fsync = os.fsync
-
-    def fsync(fd: int) -> None:
-        if _folder_of(fd, None) == parent:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    with pytest.raises(RecordError):
-        saves[save](root)
-    assert os.listdir(root) == []
-    monkeypatch.setattr(os, "fsync", real_fsync)
-    log = namespace_log(monkeypatch)
-
-    saves[save](root)
-
-    assert _parent_flushed_before_first_use(log, parent, _ident(root))
-    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-
-
-@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
-def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushed_flushes_it_into_its_parent_first(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
-) -> None:
-    """PR #184 review r6, F3, sweep (a) a16: another writer has made the project folder and not yet flushed the
-    folder above it (an mkdir with no flush). The save finds the folder there, yet it flushes the folder above it
-    before it makes anything inside it."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    os.mkdir(root)
-    log = namespace_log(monkeypatch)
-
-    saves[save](root)
-
-    assert _parent_flushed_before_first_use(log, _ident(tmp_path), _ident(root))
-    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-
-
-# --- r7, ruling D: a project under a parent the user can search but not read ---------------------------------
-
-_SEARCH_ONLY = 0o311
-_not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
-
-
-@pytest.fixture
-def fresh_made(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No folder recorded as made by an earlier test's refused save."""
-    monkeypatch.setattr(store, "_MADE_UNFLUSHED", set(), raising=False)
-
-
-@contextlib.contextmanager
-def search_only(folder: Path) -> Iterator[None]:
-    """`folder` searchable but not readable while the block runs, its mode restored after so cleanup works."""
-    mode = folder.stat().st_mode & 0o7777
-    folder.chmod(_SEARCH_ONLY)
-    try:
-        yield
-    finally:
-        folder.chmod(mode)
-
-
-def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: str) -> bool:
-    """Whether the refusal is the fixed project-folder finding with `errno_name`, naming no host path."""
-    (finding,) = caught.value.findings()
-    return (finding.code, finding.path, finding.message) == (
-        "record.error",
-        documents.DESIGN,
-        f"cannot be written: the system refused it ({errno_name})",
-    )
-
-
-@_not_as_root
-@pytest.mark.usefixtures("fresh_made")
-@pytest.mark.parametrize("save", ["save_record", "save_document"])
-def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
-    lamp_arm: Path, tmp_path: Path, save: str
-) -> None:
-    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011): a project saved once, whose parent then becomes
-    searchable but not readable, still saves. Only the flush of that parent is skipped."""
-    saves = _new_root_saves(lamp_arm)
-    parent = tmp_path / "parent"
-    parent.mkdir()
-    root = parent / "project"
-    saves["save_decision"](root)
-
-    with search_only(parent):
-        saves[save](root)
-        if save == "save_record":
-            assert store.load_record(root) == store.load_record(lamp_arm)
-        else:
-            assert store.read_document(root, documents.PRODUCT) == store.read_document(
-                lamp_arm, documents.PRODUCT
-            )
-        assert not (root / store.TXN_JOURNAL).exists()
-
-
-@_not_as_root
-@pytest.mark.usefixtures("fresh_made")
-@pytest.mark.parametrize("where", ["in-it", "below-it"])
-def test_a_save_that_makes_its_project_folder_under_a_search_only_folder_is_refused_and_makes_nothing(
-    lamp_arm: Path, tmp_path: Path, where: str
-) -> None:
-    """Ruling D rule 1: a save whose project folder doesn't exist, made in a search-only folder (`in-it`) or in a
-    readable folder that a search-only one holds (`below-it`), can't flush its chain. It is refused with the fixed
-    finding and makes nothing."""
-    saves = _new_root_saves(lamp_arm)
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    holder = locked if where == "in-it" else locked / "holder"
-    holder.mkdir(exist_ok=True)
-    root = holder / "project"
-
-    with search_only(locked), pytest.raises(RecordError) as caught:
-        saves["save_record"](root)
-
-    assert _refused_unwritable(caught, "EACCES")
-    assert os.listdir(holder) == []
-
-
-@pytest.mark.usefixtures("fresh_made")
-@pytest.mark.parametrize("failing", ["open", "fsync"])
-def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
-) -> None:
-    """Ruling D rule 2 skips only EACCES or EPERM from opening the parent: EIO from that open, or from its flush,
-    refuses the save with the fixed finding before anything is made inside."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    root.mkdir()
-    parent = _ident(tmp_path)
-    real_open, real_fsync = os.open, os.fsync
-
-    def open_(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
-        if failing == "open" and dir_fd is None and Path(path) == tmp_path:
-            raise OSError(errno.EIO, "the open failed")
-        return real_open(path, flags, mode, dir_fd=dir_fd)
-
-    def fsync(fd: int) -> None:
-        if failing == "fsync" and _folder_of(fd, None) == parent:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "open", open_)
-    monkeypatch.setattr(os, "fsync", fsync)
-
-    with pytest.raises(RecordError) as caught:
-        saves["save_record"](root)
-
-    assert _refused_unwritable(caught, "EIO")
-    assert os.listdir(root) == []
-
-
-@_not_as_root
-@pytest.mark.usefixtures("fresh_made")
-def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_once_its_parent_is_search_only(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ruling D rule 3: the first save makes the project folder and the flush of its parent fails. The parent then
-    becomes search-only. The retry finds the folder, but this process made it and never linked it durably, so it
-    is not a project that already existed: it is refused with EACCES and makes nothing inside."""
-    saves = _new_root_saves(lamp_arm)
-    parent = tmp_path / "parent"
-    parent.mkdir()
-    root = parent / "project"
-    held = _ident(parent)
-    real_fsync = os.fsync
-
-    def fsync(fd: int) -> None:
-        if _folder_of(fd, None) == held:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    with pytest.raises(RecordError):
-        saves["save_record"](root)
-    monkeypatch.setattr(os, "fsync", real_fsync)
-
-    with search_only(parent), pytest.raises(RecordError) as caught:
-        saves["save_record"](root)
-
-    assert _refused_unwritable(caught, "EACCES")
-    assert os.listdir(root) == []
-
-
-# --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------
-
-
-def _dangle(path: Path) -> None:
-    """Make `path` a dangling link to a name beside it, after the folder it is in is made."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.symlink_to(f"gone-{path.name}")
-
-
-def _saves(root: Path, batches: list[dict[str, str]]) -> list[str]:
-    """The codes each batch of writes refuses with, each in its own transaction, or `written`."""
-    found = []
-    for writes in batches:
-        try:
-            _write(root, writes)
-        except RecordError as refusal:
-            found.extend(finding.code for finding in refusal.findings())
-        else:
-            found.append("written")
-    return found
-
-
-# Each absence branch of the store's reads, where a missing entry gives None, False or no names, and the dangling
-# link that would pass for that absence if the read followed it: what a save, the reader and the next recovery give.
-DANGLING: dict[str, tuple[str, list[str]]] = {
-    # `_open_regular` (no-follow open): the target's earlier bytes, journalled as absent when missing
-    "target": (PRODUCT, ["record.path_refused", "written"]),
-    # `_open_folder` (no-follow open of a folder): the walk to a target, `_earlier` and `_restore`
-    "target-folder": (str(Path(documents.part("LMP-0099").path).parent), ["written", "record.path_refused"]),
-    # `_exists` (lstat) and `_read_journal`: whether a journal is there to restore
-    "journal": (store.TXN_JOURNAL, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
-    # `_read_regular` of the generation: a missing counter is 0
-    "generation": (store.TXN_GENERATION, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
-    # `walk_to` with create off: a project with no record-txn/ has no journal (`settle_journal`, the reader)
-    "record-txn": (store.TXN_FOLDER, ["record.path_refused"] * 2),
+RECOVERY_CRASH_POINTS: dict[str, tuple[str, str, str]] = {
+    "first-target-restored": ("rename", Path(PRODUCT).name, "after"),
+    "second-target-restored": ("rename", Path(REQUIREMENTS).name, "after"),
+    "new-target-removed": ("unlink", PART, "after"),
+    "generation-bumped": ("rename", "generation", "after"),
+    "journal-renamed-away": ("rename", store._DISCARD_PREFIX, "after"),
 }
 
 
-@pytest.mark.parametrize("case", DANGLING.values(), ids=DANGLING.keys())
-def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_never_absent(
-    lamp_arm: Path, case: tuple[str, list[str]]
+@pytest.mark.parametrize("point", RECOVERY_CRASH_POINTS.values(), ids=RECOVERY_CRASH_POINTS.keys())
+def test_a_recovery_killed_at_each_step_is_finished_by_the_next_store_open(
+    lamp_arm: Path, point: tuple[str, str, str]
 ) -> None:
-    """PR #184 review r4, sweep (b), fail closed (FR-080, FR-081): each read of the journal lifecycle that takes a
-    missing entry for an absent file, folder or journal opens or stats it without following a link, so only an
-    entry that isn't there is absent. A dangling link at each of them is refused: the save that meets it writes
-    nothing through it, the reader reports the record unread rather than settled, and the link's target is never
-    created."""
-    at, refused = case
-    _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
-    batches = [changed_pair(lamp_arm), dict([_new_part(lamp_arm)])]  # product.yaml and a new part
-    link = lamp_arm / at
-    if link.is_dir() and not link.is_symlink():
-        os.rename(link, lamp_arm / "moved-away")
-    elif link.exists():
-        link.unlink()
-    _dangle(link)
+    """FR-081: a writer is killed once every target is written, so all three are in their after-state. The
+    recovery that follows is killed at one step, leaving some targets restored and some not. Each target then
+    holds its earlier bytes or its after-state, so the next store open is no conflict: it finishes the restore,
+    or finds it finished, and leaves every file as it was before the save."""
+    before = record_files(lamp_arm)
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "generation", "after"))
+    crash(lamp_arm, None, point)
 
-    assert _saves(lamp_arm, batches) == refused
-    read = store.read_record(lamp_arm)
-    if at.startswith(".benchhand/"):
-        assert read.errors and read.product is None
-        fd = os.open(lamp_arm, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            with pytest.raises(RecordError):  # the write boundary's settle, under its flow lock
-                store.settle_journal(fd, lamp_arm)
-        finally:
-            os.close(fd)
-    assert link.is_symlink() and not (link.parent / f"gone-{link.name}").exists()
+    store.recover(lamp_arm)
+
+    assert record_files(lamp_arm) == before
+    assert settled(lamp_arm)
+    assert store.recover(lamp_arm) == []
 
 
-def test_a_dangling_decision_folder_is_refused_by_the_allocator_never_listed_as_empty(lamp_arm: Path) -> None:
-    """PR #184 review r4, sweep (b): the allocator lists the decision files and the boundary's commits without
-    following a link (`_listing`), and an absent folder holds no id. A dangling link at design/decisions/ is
-    refused, so no id below the ones the link hides is reused."""
-    decisions = lamp_arm / documents.DECISIONS_DIR
-    os.rename(decisions, lamp_arm / "moved-away")
-    _dangle(decisions)
-
-    with pytest.raises(RecordError) as caught:
-        store.next_decision_id(lamp_arm)
-
-    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
-
-
-def test_a_dangling_commits_folder_is_refused_by_the_allocator_never_listed_as_no_commits(
+def test_a_restore_whose_new_folder_was_removed_finds_the_file_absent_and_retires_the_journal(
     lamp_arm: Path,
 ) -> None:
-    """PR #184 review r5, sweep (b) b11: the allocator also lists the write boundary's commits (spec 001, FR-061),
-    where an absent folder means no commit. A dangling link at .benchhand/flow/commits/ is refused, so no id a
-    commit there holds is given again."""
-    assert store.next_decision_id(lamp_arm) == "DR-011"  # past the record's own decisions
-    commits = lamp_arm / store.FLOW_COMMITS
-    assert not os.path.lexists(commits)
-    _dangle(commits)
+    """A writer is killed once it has created a new part in a new part folder, and the part folder is then
+    removed by hand. The part was absent before, and is absent again, so the recovery has nothing to restore for
+    it: it restores the rest and retires the journal."""
+    before = record_files(lamp_arm)
+    part = _new_part(lamp_arm)[0]
+    crash(lamp_arm, _writes(lamp_arm), ("rename", PART, "after"))
+    shutil.rmtree((lamp_arm / part).parent)
 
-    with pytest.raises(RecordError) as caught:
-        store.next_decision_id(lamp_arm)
+    recovered = store.recover(lamp_arm)
 
-    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
-    assert commits.is_symlink() and not (commits.parent / f"gone-{commits.name}").exists()
+    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+    assert record_files(lamp_arm) == before
+    assert settled(lamp_arm)
 
 
-def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is_written(
+def test_a_journal_whose_folder_sync_fails_once_it_is_named_is_retired_and_touches_no_target(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PR #184 review r5, sweep (b) b6: `_bump_generation` reads the generation without following a link, and a
-    missing one counts as 0. A dangling link there is refused with record.path_refused at that read, in the
-    transaction's first bump: no replacement of the generation is even started (`_replace_through`, whose own
-    mode check would refuse the link one step later), no target is written, and no counter is written through the
-    link."""
-    _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
-    generation = lamp_arm / store.TXN_GENERATION
-    generation.unlink()
-    _dangle(generation)
-    bumps: list[str] = []
-    real_bump = store._bump_generation
+    """PR #250 review r1, P2 (FR-081): the journal is renamed into place, and the sync of .benchhand/record-txn/
+    that follows fails (EIO). No target was touched, so the save is refused and the published journal retired: no
+    journal or leftover is left, every record file is as it was, and a reader finds no open transaction."""
+    _write(lamp_arm, {PRODUCT: (lamp_arm / PRODUCT).read_text() + "\n"})
+    before = tree(lamp_arm, documents.DESIGN)
+    real = atomic.sync_folder
+    txn = _txn(lamp_arm)
+    failed: list[Path] = []
 
-    def bump(walk: Any) -> None:
-        try:
-            real_bump(walk)
-        except RecordError as refusal:
-            bumps.extend(finding.code for finding in refusal.findings())
-            raise
-        bumps.append("bumped")
+    def failing(folder: Path) -> None:
+        if folder == txn and (txn / "journal").is_file() and not failed:
+            failed.append(folder)
+            raise OSError(errno.EIO, "the sync failed")
+        real(folder)
 
-    written: list[str] = []
-    real_write_target, real_replace = store._write_target, store._replace_through
+    monkeypatch.setattr(atomic, "sync_folder", failing)
 
-    def write_target(root: Path, path: str, text: str | bytes) -> None:
-        written.append(path)
-        real_write_target(root, path, text)
+    with pytest.raises(RecordError) as caught:
+        _write(lamp_arm, changed_pair(lamp_arm))
+    monkeypatch.undo()
 
-    def replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
-        written.append(path)
-        real_replace(fds, folders, name, path, text)
+    assert failed == [txn]
+    assert (caught.value.code, caught.value.path) == ("record.error", store.TXN_JOURNAL)
+    assert settled(lamp_arm)
+    assert tree(lamp_arm, documents.DESIGN) == before
+    assert "record.transaction_open" not in [error.code for error in store.read_record(lamp_arm).errors]
 
-    monkeypatch.setattr(store, "_bump_generation", bump)
-    monkeypatch.setattr(store, "_write_target", write_target)
-    monkeypatch.setattr(store, "_replace_through", replace_through)
-    before = record_files(lamp_arm)
 
-    with pytest.raises(RecordError):
+def test_a_save_whose_journal_would_pass_its_fixed_cap_is_refused_before_anything_is_written(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a save whose serialized journal would be past MAX_JOURNAL_BYTES, the cap a
+    recovery reads, is refused with record.transaction_too_large before the journal or any target is written, so
+    a crash can never leave a journal the next store open can't read. The cap is lowered here."""
+    before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", 1024)
+
+    with pytest.raises(RecordTransactionError) as caught:
         _write(lamp_arm, changed_pair(lamp_arm))
 
-    assert bumps[0] == "record.path_refused", "the first bump refuses"
-    assert written == [], "the read refused it: no generation replacement was started and no target written"
-    assert record_files(lamp_arm) == before
-    assert generation.is_symlink() and not (generation.parent / f"gone-{generation.name}").exists()
+    assert (caught.value.code, caught.value.path) == ("record.transaction_too_large", store.TXN_JOURNAL)
+    assert settled(lamp_arm)
+    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == before
+
+
+def test_a_staged_file_past_the_text_cap_a_recovery_reads_is_refused_when_it_is_staged(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a recovery reads a target within the text cap to recognise its after-state,
+    so `RecordTransaction.write` refuses a text whose UTF-8 bytes pass that cap with record.too_large, and the
+    save writes nothing. The cap is lowered here, and the text, of a new part, is within it in characters but not
+    in bytes."""
+    store.recover(lamp_arm)  # makes .benchhand/lock, and no journal folder
+    before = tree(lamp_arm)
+    part = _new_part(lamp_arm)[0]
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
+
+    with pytest.raises(RecordError) as caught:
+        _write(lamp_arm, {part: "é" * 33})
+
+    assert (caught.value.code, caught.value.path) == ("record.too_large", part)
+    assert settled(lamp_arm)
+    assert tree(lamp_arm) == before
+
+
+@pytest.mark.parametrize("prefix", _LEFTOVER)
+def test_a_leftover_that_links_to_a_folder_outside_is_unlinked_and_the_folder_is_left_alone(
+    lamp_arm: Path, tmp_path: Path, prefix: str
+) -> None:
+    """PR #242 review r1, P1 (FR-080): the clean-up of what a killed writer left in record-txn/ descends only into a
+    real folder. A discard or staging name that is a link to a folder outside the project is unlinked itself, never
+    followed, so the folder it leads to and its files stay as they were."""
+    _txn(lamp_arm).mkdir(mode=store.TXN_FOLDER_MODE, parents=True)  # the journal folder an earlier write made
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "0").write_bytes(b"a file outside the project\n")
+    (outside / "manifest.json").write_bytes(b"{}")
+    link = _txn(lamp_arm) / f"{prefix}{'0' * 16}"
+    link.symlink_to(outside, target_is_directory=True)
+
+    assert store.recover(lamp_arm) == []
+
+    assert tree(outside) == {"0": b"a file outside the project\n", "manifest.json": b"{}"}
+    assert not os.path.lexists(link) and leftovers(lamp_arm) == []
+
+
+# --- an edit between the kill and the recovery ------------------------------------------------------------------
+
+
+def _edit_replaced(root: Path) -> str:
+    """product.yaml, which the killed writer replaced, edited by hand: neither its earlier bytes nor its
+    after-state."""
+    (root / PRODUCT).write_text("# edited by hand\n", encoding="utf-8")
+    return PRODUCT
+
+
+def _edit_created(root: Path) -> str:
+    """The new part, which the killed writer created, edited by hand."""
+    part = _new_part(root)[0]
+    (root / part).write_text("# edited by hand\n", encoding="utf-8")
+    return part
+
+
+def _delete_replaced(root: Path) -> str:
+    """product.yaml, which existed before and after, deleted by hand."""
+    (root / PRODUCT).unlink()
+    return PRODUCT
+
+
+@pytest.mark.parametrize("edit", [_edit_replaced, _edit_created, _delete_replaced])
+def test_an_edit_between_a_kill_and_the_recovery_gives_recovery_conflict_and_changes_nothing(
+    lamp_arm: Path, edit: Callable[[Path], str]
+) -> None:
+    """FR-081, ADR-0026 risk 4: a writer is killed once every target is written, and one target is then edited or
+    deleted by hand. The next store open, and every save, refuses with record.recovery_conflict naming that path,
+    and changes nothing: every file and the journal stay byte for byte. A reader reports the transaction open.
+    Once the journal is deleted by hand, as the fix says, the edit stands and saves go on."""
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "generation", "after"))
+    edited = edit(lamp_arm)
+    left = tree(lamp_arm)  # every file, the journal included
+
+    with pytest.raises(RecordTransactionError) as on_open:
+        store.recover(lamp_arm)
+    with pytest.raises(RecordTransactionError) as on_write:
+        store.save_document_text(
+            lamp_arm, documents.ASSEMBLY, (lamp_arm / documents.ASSEMBLY.path).read_text()
+        )
+
+    for caught in (on_open, on_write):
+        assert (caught.value.code, caught.value.path) == ("record.recovery_conflict", store.TXN_JOURNAL)
+        assert edited in caught.value.message
+        assert f"delete {store.TXN_JOURNAL}" in caught.value.message
+    assert tree(lamp_arm) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
+    assert [error.code for error in store.read_record(lamp_arm).errors] == ["record.transaction_open"]
+
+    (lamp_arm / store.TXN_JOURNAL).unlink()
+    assert store.recover(lamp_arm) == []
+    assert tree(lamp_arm) == {path: data for path, data in left.items() if path != store.TXN_JOURNAL}
+
+
+@pytest.mark.parametrize("edited", [PRODUCT, documents.part("LMP-0099").path], ids=["replaced", "created"])
+def test_an_edit_saved_after_the_recovery_check_and_before_its_restore_gives_recovery_conflict_and_stands(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a writer is killed once every target is written, so each passes the
+    recovery's all-target check. A target, one the writer replaced or one it created, is then edited after that
+    check and just before its own restore. The restore rereads it, finds neither its earlier bytes nor its
+    after-state, and stops with record.recovery_conflict: the journal stays and the edit stands."""
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "generation", "after"))
+    real = store._refuse_conflicts
+
+    def edit_after_check(root: Path, entries: list[store.Journalled]) -> None:
+        real(root, entries)
+        (root / edited).write_bytes(b"# edited after the check\n")
+
+    monkeypatch.setattr(store, "_refuse_conflicts", edit_after_check)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert (caught.value.code, caught.value.path) == ("record.recovery_conflict", store.TXN_JOURNAL)
+    assert edited in caught.value.message
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
+    assert (lamp_arm / edited).read_bytes() == b"# edited after the check\n"
+
+
+# --- the commit point -------------------------------------------------------------------------------------------
+
+
+def test_a_sync_that_fails_after_the_commit_rename_gives_commit_unconfirmed_and_keeps_the_save(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-081: the journal is renamed away, and the sync of .benchhand/record-txn/ that follows fails (EIO). The
+    save gives record.commit_unconfirmed, not a rollback: every target holds its new bytes, no journal is left, and
+    the next store open restores nothing."""
+    writes = _writes(lamp_arm)
+    before = record_files(lamp_arm)
+    real = store.sync_folder
+    txn = _txn(lamp_arm)
+
+    def failing(folder: Path) -> None:
+        renamed_away = any(name.startswith(store._DISCARD_PREFIX) for name in os.listdir(txn))
+        if folder == txn and renamed_away:
+            raise OSError(errno.EIO, "the sync failed")
+        real(folder)
+
+    monkeypatch.setattr(store, "sync_folder", failing)
+
+    with pytest.raises(RecordError) as caught:
+        _write(lamp_arm, writes)
+    monkeypatch.undo()
+
+    assert (caught.value.code, caught.value.path) == ("record.commit_unconfirmed", store.TXN_JOURNAL)
+    assert record_files(lamp_arm) == before | {path: text.encode() for path, text in writes.items()}
+    assert settled(lamp_arm)
+    assert store.recover(lamp_arm) == []
+
+
+# --- a journal of the previous release, format /1 ----------------------------------------------------------------
+
+
+def _with_journal_1(root: Path) -> Path:
+    """`root` as the previous release's writer left it, killed once it replaced design/product.yaml: the /1
+    journal of journal_fixtures/v1, written by that release, which records product.yaml's earlier bytes and the
+    new part LMP-0099 as absent before."""
+    shutil.copytree(JOURNAL_1, root / store.TXN_JOURNAL)
+    (root / PRODUCT).write_bytes(b"# edited since the kill\n")
+    part = root / documents.part("LMP-0099").path
+    part.parent.mkdir(parents=True)
+    part.write_bytes(b"after part\n")
+    return root / store.TXN_JOURNAL
+
+
+def test_a_journal_1_written_by_the_previous_release_is_restored(lamp_arm: Path) -> None:
+    """ADR-0026 cut 15: a /1 journal records no after-state, so it is restored as before, without the conflict
+    check: product.yaml gets its journalled earlier bytes back, over any edit since, and the new part is removed."""
+    manifest = json.loads((JOURNAL_1 / "manifest.json").read_bytes())
+    assert manifest["format"] == "benchhand.record-txn.journal/1"
+    _with_journal_1(lamp_arm)
+
+    recovered = store.recover(lamp_arm)
+
+    assert [(finding.code, finding.path) for finding in recovered] == [
+        ("record.transaction_recovered", store.TXN_JOURNAL)
+    ]
+    assert (lamp_arm / PRODUCT).read_bytes() == b"earlier product\n"
+    assert not (lamp_arm / documents.part("LMP-0099").path).exists()
+    assert settled(lamp_arm)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_journal_1_removes_a_created_file_it_cant_read(lamp_arm: Path) -> None:
+    """A /1 entry for a file the save created needs no read: the part is removed even when it is unreadable,
+    since its folder allows the removal."""
+    _with_journal_1(lamp_arm)
+    part = lamp_arm / documents.part("LMP-0099").path
+    part.chmod(0o200)
+
+    recovered = store.recover(lamp_arm)
+
+    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+    assert not part.exists()
+    assert (lamp_arm / PRODUCT).read_bytes() == b"earlier product\n"
+
+
+def test_a_journal_1_whose_earlier_copy_has_another_length_is_unrecoverable_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """A /1 journal's earlier copy of product.yaml is cut short: its length differs from the manifest's, so the
+    recovery refuses with record.transaction_unrecoverable and changes nothing."""
+    journal = _with_journal_1(lamp_arm)
+    (journal / "0").write_bytes(b"earlier\n")
+    left = tree(lamp_arm)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert tree(lamp_arm) == left | {".benchhand/lock": b""}  # the recovery took the project lock
+
+
+def _write_journal_1(root: Path, sizes: list[int]) -> None:
+    """A /1 journal of product.yaml and requirements.yaml, whose manifest records `sizes`, with an earlier copy of
+    each, cut to 3,000 bytes."""
+    journal = root / store.TXN_JOURNAL
+    journal.mkdir(parents=True)
+    entries = []
+    for index, (path, size) in enumerate(zip([PRODUCT, REQUIREMENTS], sizes, strict=False)):
+        entries.append({"destination": path, "size": size, "sha256": None})
+        (journal / str(index)).write_bytes(b"x" * min(size, 3000))
+    manifest = {"format": "benchhand.record-txn.journal/1", "entries": entries}
+    (journal / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 @pytest.mark.parametrize(
-    "target", [PRODUCT, documents.part("LMP-0099").path], ids=["existing-file", "new-file"]
+    ("sizes", "cap"),
+    [([2**70], store.MAX_JOURNAL_BYTES), ([3000, 3000], 4096)],
+    ids=["one-past-the-platform-range", "total-past-the-cap"],
 )
-def test_a_target_swapped_for_a_dangling_link_just_before_its_late_mode_check_is_refused_and_never_replaced(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: str
+def test_a_journal_1_whose_sizes_pass_the_fixed_read_cap_is_unrecoverable_and_changes_nothing(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, sizes: list[int], cap: int
 ) -> None:
-    """PR #184 review r5, sweep (b) b9: `_replace_through` checks the target's mode again, without following a
-    link, just before the rename, where a missing target means a new file. The target is swapped for a dangling
-    link right before that late check. It is refused with record.path_refused there, and nothing replaces the link
-    or bumps the generation from then on: the rename never lands on the link and its target is never created."""
-    writes = _writes(lamp_arm)
-    name = Path(target).name
-    link = lamp_arm / target
-    real_mode, real_unlink = store._target_mode, os.unlink
-    seen: list[str] = []
-    marker: list[int] = []
+    """PR #250 review r1, P1 (FR-081): a /1 manifest records an earlier copy past the journal's fixed read cap,
+    one past the platform's integer range, or copies each within the cap whose total passes it (the cap lowered
+    here). The recovery refuses with record.transaction_unrecoverable before it reads a copy, and changes
+    nothing."""
+    _write_journal_1(lamp_arm, sizes)
+    left = tree(lamp_arm)
+    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", cap)
 
-    def target_mode(folder: int, entry: str, path: str) -> int | None:
-        if entry == name:
-            seen.append("check")
-            if len(seen) == 2:  # the late check, in the same `_replace_through`
-                with contextlib.suppress(FileNotFoundError):
-                    real_unlink(entry, dir_fd=folder)
-                os.symlink(f"gone-{name}", entry, dir_fd=folder)
-                marker.append(len(log.events))
-        try:
-            return real_mode(folder, entry, path)
-        except RecordError as refusal:
-            seen.extend(finding.code for finding in refusal.findings())
-            raise
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
 
-    monkeypatch.setattr(store, "_target_mode", target_mode)
-    log = namespace_log(monkeypatch)
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert tree(lamp_arm) == left | {".benchhand/lock": b""}
 
-    with pytest.raises(RecordError):
-        _write(lamp_arm, writes)
 
-    assert seen[:3] == ["check", "check", "record.path_refused"], "the late check refuses the link"
-    after = log.events[marker[0] :]
-    assert [event[2] for event in after if event[0] == "rename" and event[2] in (name, "generation")] == []
-    assert link.is_symlink() and not (link.parent / f"gone-{name}").exists()
+def test_a_journal_2_whose_earlier_copy_is_not_ascii_is_unrecoverable_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a /2 journal's earlier copy is text that isn't ASCII, which base64 decoding
+    refuses with a ValueError. The recovery refuses with record.transaction_unrecoverable and changes nothing."""
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "generation", "after"))
+    journal = lamp_arm / store.TXN_JOURNAL
+    document = json.loads(journal.read_bytes())
+    document["entries"][0]["earlier"] = "éééé"
+    journal.write_text(json.dumps(document), encoding="utf-8")
+    left = tree(lamp_arm)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert tree(lamp_arm) == left
+
+
+def test_a_journal_1_discard_a_killed_writer_left_is_synced_before_its_first_file_is_removed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081), after PR #184 review r4: a /1 journal renamed to a discard, a folder, by a
+    writer killed before it synced that rename. The next store open syncs .benchhand/record-txn/ before it removes
+    the discard's first file, so a power loss can never bring back `journal` naming a folder it half emptied."""
+    _txn(lamp_arm).mkdir(mode=store.TXN_FOLDER_MODE, parents=True)  # the journal folder an earlier write made
+    txn = _txn(lamp_arm)
+    discard = txn / f"{store._DISCARD_PREFIX}{'0' * 16}"
+    shutil.copytree(JOURNAL_1, discard)
+    events: list[tuple[str, Path]] = []
+    real_sync, real_unlink = store.sync_folder, os.unlink
+
+    def sync(folder: Path) -> None:
+        events.append(("sync", folder))
+        real_sync(folder)
+
+    def unlink(path: Any, *args: Any, **kwargs: Any) -> None:
+        events.append(("unlink", Path(path).parent))
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(store, "sync_folder", sync)
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    assert store.recover(lamp_arm) == []
+    monkeypatch.undo()
+
+    first_removal = events.index(("unlink", discard))
+    assert ("sync", txn) in events[:first_removal]
+    assert settled(lamp_arm)
+
+
+def test_a_journal_1_restored_whose_retiring_sync_fails_keeps_its_discard_until_the_next_open(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a /1 journal is restored and renamed away, and the sync of
+    .benchhand/record-txn/ that follows fails (EIO). The discard, a folder, stays whole, since emptying it before
+    that rename is on disk could bring back a half-emptied journal; the next store open syncs and removes it."""
+    _with_journal_1(lamp_arm)
+    txn = _txn(lamp_arm)
+    real = store.sync_folder
+
+    def failing(folder: Path) -> None:
+        if folder == txn and any(name.startswith(store._DISCARD_PREFIX) for name in os.listdir(txn)):
+            raise OSError(errno.EIO, "the sync failed")
+        real(folder)
+
+    monkeypatch.setattr(store, "sync_folder", failing)
+
+    assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
+    monkeypatch.undo()
+
+    [discard] = leftovers(lamp_arm)
+    assert discard.startswith(store._DISCARD_PREFIX)
+    assert tree(JOURNAL_1) == tree(txn / discard)
+    assert store.recover(lamp_arm) == []
+    assert settled(lamp_arm)

@@ -26,11 +26,16 @@ from benchhand_core.jobs.process import (
     read_start,
     supervisor_argv,
 )
-from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE, START_FAILED, SUPERVISOR_SCRIPT
+from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE, PIPES, START_FAILED, SUPERVISOR_SCRIPT
 from job_support import STARTUP_SECONDS, python
 
-# Prints its environment's names, one per line, and writes the marker file it was given.
-PRINTER = "import os, sys; open(sys.argv[1], 'w').write('\\n'.join(sorted(os.environ)))"
+# Prints its environment's names, one per line, and writes the marker file it was given. macOS's own
+# interpreter adds __CF_USER_TEXT_ENCODING to every process it starts, so the printer cannot see whether
+# the supervisor did and leaves it out.
+PRINTER = (
+    "import os, sys; "
+    "open(sys.argv[1], 'w').write('\\n'.join(sorted(n for n in os.environ if n != '__CF_USER_TEXT_ENCODING')))"
+)
 PATH_ONLY = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
 
 
@@ -51,7 +56,9 @@ def supervise(
     started: list[subprocess.Popen[bytes]], command: list[str], env: Mapping[str, str], *, provider: bool
 ) -> tuple[subprocess.Popen[bytes], bytes]:
     """Run `command` under the supervisor to its end. Its status and everything on the status fd."""
-    return run_supervisor(started, lambda fd: supervisor_argv(0.5, fd, command, provider=provider), env)
+    return run_supervisor(
+        started, lambda fd: supervisor_argv(0.5, fd, PIPES, command, provider=provider), env
+    )
 
 
 def run_supervisor(
@@ -147,7 +154,7 @@ CALLER = textwrap.dedent("""
     spec.loader.exec_module(supervisor)
     bad = {"nul": "a\\0b", "unencodable": "a\\ud800b"}[sys.argv[4]]
     command = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w')", sys.argv[3], bad]
-    supervisor.supervise(os.getppid(), 0.5, int(sys.argv[2]), command, provider=True)
+    supervisor.supervise(os.getppid(), 0.5, int(sys.argv[2]), supervisor.Start(supervisor.PIPES, command, True))
 """)
 
 

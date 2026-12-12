@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The corpus replay of every fuzz target (spec 017 FR-030, SEC-008): one test item, which runs before any
+generation because the fuzz targets run serially and this file is collected first (lead ruling on bhn-ma9cz).
+The committed corpus replays for every cell of every target, then the open findings' reproducers. Any failed or
+incomplete replay fails this item; the generation items don't look at replays."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from release_eval.budget import BudgetCounter
+from release_eval.fuzz import DebugWorker, replay_roots, replay_targets
+from test_f01_tool_arguments import SPEC_014, CellContext, build_f01_run, stdio_caller
+from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
+
+pytestmark = pytest.mark.fuzz
+
+
+def test_every_target_s_corpus_replays_before_any_generation(
+    request: pytest.FixtureRequest,
+    debug_worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    volatile = request.getfixturevalue("o6_volatile_fields")
+    seed: int = request.getfixturevalue("fuzz_seed")
+    counter = BudgetCounter()
+    stdio = (
+        stdio_caller(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
+        if SPEC_014
+        else None
+    )
+    context = CellContext(volatile, counter, seed, request.getfixturevalue("round_dir"))
+    runs = [
+        build_f01_run(context, debug_worker, seed_project, tmp_path_factory, stdio),
+        build_f02_run(
+            debug_worker,
+            seed_project,
+            tmp_path_factory,
+            RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
+        ),
+    ]
+    try:
+        problems = replay_targets(runs, replay_roots(os.environ))
+    finally:
+        if stdio is not None:
+            stdio.close()
+
+    assert problems == {}

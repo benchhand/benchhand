@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+PS_TIMEOUT_SECONDS = 5  # a `ps` that hangs makes the identity unknown, which callers judge unverifiable
+
 
 class Unsupported(RuntimeError):
     """This platform cannot tell what a process identity needs."""
@@ -70,7 +72,12 @@ def _ps_snapshot(pid: int) -> _Snapshot | None:
             text=True,
             env={**os.environ, "LC_ALL": "C"},
             check=False,
+            timeout=PS_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired as error:
+        raise Unsupported(
+            f"`ps` did not answer in {PS_TIMEOUT_SECONDS} s: process identities unavailable"
+        ) from error
     except OSError as error:
         raise Unsupported(f"no /proc and no usable ps ({error}): process identities unavailable") from error
     fields = result.stdout.split()  # the start time's words, then the state

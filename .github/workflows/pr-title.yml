@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# yamllint disable rule:line-length
+#
+# A pull request's title becomes its squash commit's subject on main, and release-please builds the changelog and the
+# next candidate's version from those subjects (release-please.yml, ADR-0027). A title that isn't a Conventional
+# Commit is dropped from both, so this check fails it. A hold goes on a label, not in the title.
+name: pr-title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  conventional-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # The title reaches the script through env only, never as `${{ }}` in `run:`, so it can't inject shell.
+      - name: The title is a Conventional Commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          pattern='^(feat|fix|perf|refactor|docs|chore|test|ci|build|style|revert|spec|design)(\([^()[:space:]]+\))?!?: [^[:space:]].*$'
+          if [[ ! "${TITLE}" =~ ${pattern} ]]; then
+            echo "::error::The title must be a Conventional Commit, type(scope)!: subject, with the type one of feat, fix, perf, refactor, docs, chore, test, ci, build, style, revert, spec or design. The scope and the ! are optional. Put a hold on a label, not in the title."
+            exit 1
+          fi

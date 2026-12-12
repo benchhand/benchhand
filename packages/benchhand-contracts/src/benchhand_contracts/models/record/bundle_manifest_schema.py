@@ -49,7 +49,7 @@ class VersionPart(ContractModel):
 
 class BenchhandSealedBundleManifestManifestJson(ContractModel):
     """
-    The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote, and only such a path. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
+    The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote, and only such a path, and only such a manifest may carry a null version_manifest_sha256. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
@@ -87,9 +87,9 @@ class BenchhandSealedBundleManifestManifestJson(ContractModel):
     """
     The keys of files that are generated object-store binaries, which a clone may lack. Each must be a key of files and never a path under record/: a tool rule, not a schema rule
     """
-    version_manifest_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    version_manifest_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     """
-    A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest
+    A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/<V>/manifest.json. It is never the build digest. The prototype's publisher wrote null for a bundle bound to no version, such as a concept screenshot, so the schema accepts null; a manifest that names its kind never carries null
     """
     parts: dict[str, VersionPart] | None = None
     """

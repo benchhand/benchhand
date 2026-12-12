@@ -23,6 +23,7 @@ direction: right
     "form": "text_fact"
     "dimensions": "text_fact"
     "thickness": "quantity_fact"
+    "coating": "text_fact"
     "state": "text"
     "supplier": "text"
   }
@@ -76,7 +77,7 @@ direction: right
 }
 
 "aggregate__record_part__setup"."record_part__setup__stock"."material_profile" -> "stub__record_common__fact_open": "material_profile [0..1]" { class: association }
-"aggregate__record_part__setup"."record_part__setup__stock" -> "stub__record_common__text_fact": "grade, form, dimensions [0..1]" { class: association }
+"aggregate__record_part__setup"."record_part__setup__stock" -> "stub__record_common__text_fact": "grade, form, dimensions, coating [0..1]" { class: association }
 "aggregate__record_part__setup"."record_part__setup__stock"."thickness" -> "stub__record_common__quantity_fact": "thickness [0..1]" { class: association }
 "aggregate__record_part__setup"."record_part__setup"."stock" -> "aggregate__record_part__setup"."record_part__setup__stock": "stock [0..1]" { class: composition }
 "aggregate__record_part__setup"."record_part__setup__workholding"."method" -> "stub__record_common__text_fact": "method [1]" { class: association }

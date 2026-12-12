@@ -2,36 +2,29 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Spec 009's own limits, declared for the limit registry (FR-077; research R16): the probe bounds of
-``doctor`` (FR-066), the managed download's bounds of ``setup`` (FR-068), and the walk bounds and list count of
-``rules compile`` (FR-069).
+"""Spec 009's fixed bounds (FR-066, FR-068 and FR-069; research R16; ADR-0024, ADR-0026): the probe bounds of
+``doctor`` and the managed download's bounds of ``setup``. Each was a ``doctor.*`` or ``setup.*`` setting once;
+each is now a constant at its old default (security cut S24). The ``rules.*`` walk bounds are retired with no
+constant: the walk of ``rules compile`` has no entry, depth or list-count bound (FR-069; ADR-0024, amendment).
+``benchhand.toml`` holds no ``doctor``, ``setup`` or ``rules`` table.
 
-Each entry's default and minimum come from its generated settings field in ``config/benchhand``; each ceiling is
-derived (ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for the walk depth. A project's file may
-lower each one and raise none (FR-074)."""
+Only the probe bounds are read today. The download and extraction bounds are for code that isn't built yet: the
+managed FreeCAD download (spec 009 FR-068; spec 015)."""
 
 from __future__ import annotations
 
-from types import MappingProxyType
+PROBE_TIMEOUT_S = 5.0
+"""A probe's time limit, in seconds. ``env/probe.py`` reads it."""
+PROBE_MAX_OUTPUT_BYTES = 65_536
+"""A probe's output cap, in bytes: 64 KiB. ``env/probe.py`` reads it."""
 
-from benchhand_contracts.models.config.benchhand_schema import DoctorSettings, RulesSettings, SetupSettings
-
-from benchhand_core.config import LimitEntry, LimitUnit
-
-OWNER = "009"
-
-LIMITS: tuple[LimitEntry, ...] = (
-    LimitEntry("doctor.probe_timeout_s", OWNER, DoctorSettings, LimitUnit.seconds),
-    LimitEntry("doctor.probe_max_output_bytes", OWNER, DoctorSettings, LimitUnit.bytes),
-    LimitEntry("setup.download_timeout_s", OWNER, SetupSettings, LimitUnit.seconds),
-    LimitEntry("setup.download_max_bytes", OWNER, SetupSettings, LimitUnit.bytes),
-    LimitEntry("setup.extract_max_bytes", OWNER, SetupSettings, LimitUnit.bytes),
-    LimitEntry("setup.extract_max_entries", OWNER, SetupSettings, LimitUnit.entries),
-    LimitEntry("rules.max_walk_entries", OWNER, RulesSettings, LimitUnit.entries),
-    LimitEntry("rules.max_walk_depth", OWNER, RulesSettings, LimitUnit.levels),
-    LimitEntry("rules.max_lists", OWNER, RulesSettings, LimitUnit.entries),
-)
-"""The nine entries of research R16, in its order. The registry loads them; this module registers nothing."""
-
-ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
-"""Each entry by its name."""
+DOWNLOAD_TIMEOUT_S = 1800
+"""The longest the managed download may take, in seconds: 30 minutes. Bound for the managed download (FR-068), not
+built yet."""
+DOWNLOAD_MAX_BYTES = 2_147_483_648
+"""The most bytes the managed download may fetch: 2 GiB. Bound for the managed download (FR-068), not built yet."""
+EXTRACT_MAX_BYTES = 8_589_934_592
+"""The most bytes the extraction of a download may write: 8 GiB. Bound for the extraction (FR-068), not built yet."""
+EXTRACT_MAX_ENTRIES = 200_000
+"""The most archive entries the extraction of a download may write. Bound for the extraction (FR-068), not built
+yet."""

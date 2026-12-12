@@ -1,0 +1,291 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The installed-build runner's cleanup, output bounds and scratch containment (spec 017 FR-002, FR-048 to
+FR-050): every child starts with a cleared environment in scratch, every group it launched is reaped on timeout,
+cap breach and interruption, a failed cleanup stops the lane, a noisy child keeps bounded output and stops its step
+at the scratch total, and a path that resolves outside scratch is refused before the source changes."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from release_eval import runner
+from release_eval.oracles import (
+    CaseKind,
+    OracleId,
+    Outcome,
+    applicable_oracles,
+    bounded,
+    case_status,
+    declared_limit,
+)
+from release_eval.runner import (
+    Breach,
+    ChildLimits,
+    CleanupFailedError,
+    Lane,
+    LaneStoppedError,
+    OutsideScratchError,
+    Placement,
+    process_table,
+    resolve_in_scratch,
+)
+
+CAP = 1 << 30
+SLEEPER_WITH_GRANDCHILD = (
+    "import subprocess, sys, time\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "print(child.pid, flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+@pytest.fixture
+def placement(tmp_path: Path) -> Placement:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    return Placement(scratch, scratch)
+
+
+def alive(pid: int) -> bool:
+    return any(process.pid == pid and not process.zombie for process in process_table())
+
+
+def grandchild_of(child: runner.ContainedChild) -> int:
+    """The pid the child printed first, read through its session pipe."""
+    return int(child.request(b"", deadline_seconds=30).stdout)
+
+
+def test_a_benchhand_child_gets_a_cleared_environment_and_the_candidate_interpreter(
+    placement: Placement, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidate = tmp_path / "candidate"
+    subprocess.run(["uv", "venv", "--quiet", "--python", sys.executable, candidate], check=True)
+    monkeypatch.setenv("PYTHONPATH", "/checkout/packages/benchhand-core/src")
+    monkeypatch.setenv("VIRTUAL_ENV", "/checkout/.venv")
+    report = "import json, os, sys; print(json.dumps([sys.prefix, os.getcwd(), os.environ.get('PYTHONPATH'), os.environ.get('VIRTUAL_ENV')]))"
+
+    with Lane().start([candidate / "bin" / "python", "-c", report], placement, ChildLimits(CAP)) as child:
+        prefix, cwd, pythonpath, virtual_env = json.loads(child.run(deadline_seconds=30).stdout)
+
+    assert Path(prefix).resolve() == candidate.resolve()
+    assert Path(cwd).resolve() == placement.scratch_root.resolve()
+    assert pythonpath is None
+    assert virtual_env is None
+
+
+def test_a_child_must_start_in_scratch(placement: Placement, tmp_path: Path) -> None:
+    outside = Placement(placement.scratch_root, tmp_path)
+
+    with pytest.raises(OutsideScratchError):
+        Lane().start([sys.executable, "-c", "pass"], outside, ChildLimits(CAP))
+
+
+def test_a_timeout_reaps_every_process_the_child_launched(placement: Placement) -> None:
+    with Lane().start([sys.executable, "-c", SLEEPER_WITH_GRANDCHILD], placement, ChildLimits(CAP)) as child:
+        run = child.run(deadline_seconds=1)
+
+    grandchild = int(run.stdout.split()[0])
+    assert run.breach is Breach.deadline
+    assert not alive(child.process.pid)
+    assert not alive(grandchild)
+
+
+def test_an_interruption_reaps_every_process_the_child_launched(placement: Placement) -> None:
+    argv = [sys.executable, "-c", SLEEPER_WITH_GRANDCHILD]
+    child = Lane().start(argv, placement, ChildLimits(CAP), session=True)
+    grandchild = 0
+    with pytest.raises(KeyboardInterrupt), child:
+        grandchild = grandchild_of(child)
+        raise KeyboardInterrupt
+
+    assert grandchild
+    assert not alive(child.process.pid)
+    assert not alive(grandchild)
+
+
+def test_a_failed_cleanup_stops_the_lane_and_starts_no_replacement(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+    monkeypatch.setattr(runner, "_signal_processes", lambda group, processes: None)
+    monkeypatch.setattr(runner, "REAP_SECONDS", 0.3)
+    try:
+        with pytest.raises(CleanupFailedError):
+            child.run(deadline_seconds=0.3)
+        assert lane.stopped is not None
+
+        with pytest.raises(LaneStoppedError):
+            lane.start([sys.executable, "-c", "pass"], placement, ChildLimits(CAP))
+    finally:
+        os.killpg(child.group, 9)
+        child.process.wait(10)
+
+
+def test_a_failed_process_listing_still_kills_the_group_and_stops_the_lane(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+
+    def failing_ps() -> list[runner.Process]:
+        raise subprocess.CalledProcessError(1, ["ps"])
+
+    monkeypatch.setattr(runner, "process_table", failing_ps)
+    with pytest.raises(CleanupFailedError, match="ps failed"):
+        child.reap()
+    monkeypatch.undo()
+
+    assert child.process.poll() is not None
+    with pytest.raises(LaneStoppedError):
+        lane.start([sys.executable, "-c", "pass"], placement, ChildLimits(CAP))
+
+
+def test_a_request_to_a_child_that_stops_reading_meets_its_deadline(placement: Placement) -> None:
+    started = time.monotonic()
+    with Lane().start(
+        [sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP), session=True
+    ) as child:
+        run = child.request(b"x" * (4 << 20), deadline_seconds=1)
+
+    assert run.breach is Breach.deadline
+    assert time.monotonic() - started < 15
+    assert not alive(child.process.pid)
+
+
+def test_a_session_child_s_many_short_lines_keep_bounded_output(placement: Placement) -> None:
+    chatty = "import sys, time\nsys.stdout.write('x\\n' * 100000)\nsys.stdout.flush()\ntime.sleep(60)\n"
+    limits = ChildLimits(CAP, output_bound_bytes=1024)
+
+    with Lane().start([sys.executable, "-c", chatty], placement, limits, session=True) as child:
+        time.sleep(1)
+        run = child.request(b"", deadline_seconds=30)
+
+    assert run.stdout == b"x"
+    assert run.dropped_bytes > 90000
+
+
+def test_a_session_child_that_streams_skipped_lines_without_end_meets_its_deadline(
+    placement: Placement,
+) -> None:
+    streamer = (
+        "import sys\n"
+        'note = \'{"jsonrpc": "2.0", "method": "notifications/progress"}\\n\' * 1000\n'
+        "while True:\n    sys.stdout.write(note)\n"
+    )
+    limits = ChildLimits(CAP, output_bound_bytes=64 << 10)
+
+    skipped = itertools.count()
+
+    def slow_skip(line: bytes) -> bool:
+        if next(skipped) % 64 == 0:
+            time.sleep(0.01)
+        return False
+
+    started = time.monotonic()
+    with Lane().start([sys.executable, "-c", streamer], placement, limits, session=True) as child:
+        run = child.request(b"", deadline_seconds=2, accept=slow_skip)
+
+    assert run.breach is Breach.deadline
+    assert time.monotonic() - started < 15
+    assert run.stdout == b""
+    assert run.dropped_bytes > 0
+    assert not alive(child.process.pid)
+    assert not runner.launched_processes(process_table(), child.group)
+
+
+def test_a_noisy_child_keeps_bounded_output(placement: Placement) -> None:
+    noisy = "import sys\nfor _ in range(2000):\n    sys.stdout.write('x' * 4096)\n    sys.stderr.write('y' * 4096)\n"
+    limits = ChildLimits(CAP, output_bound_bytes=1024)
+
+    with Lane().start([sys.executable, "-c", noisy], placement, limits) as child:
+        run = child.run(deadline_seconds=60)
+
+    assert run.returncode == 0
+    assert run.stdout == b"x" * 1024
+    assert run.stderr == b"y" * 1024
+    assert run.dropped_bytes == 2 * (2000 * 4096 - 1024)
+
+
+def test_a_noisy_child_stops_its_step_at_the_scratch_total_and_leaves_its_case_incomplete(
+    placement: Placement,
+) -> None:
+    writer = "import time\nwith open('noise.log', 'wb') as log:\n    while True:\n        log.write(b'z' * 65536)\n        log.flush()\n        time.sleep(0.001)\n"
+    limits = ChildLimits(CAP, output_bound_bytes=1024, scratch_total_bytes=2 << 20)
+
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
+        run = child.run(deadline_seconds=60)
+
+    assert run.breach is Breach.scratch_total
+    assert run.stdout == b""
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
+    assert (placement.scratch_root / "noise.log").is_file()
+    o2 = bounded(run, declared_limit("selection.assess", None))
+    assert o2.outcome is Outcome.incomplete
+    applicable = applicable_oracles(CaseKind.simple)
+    assert case_status(applicable, {OracleId.O2: o2}) is Outcome.incomplete
+
+
+def test_a_child_that_writes_past_the_scratch_total_and_exits_at_once_stops_the_lane(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "SCRATCH_SAMPLE_SECONDS", 3600.0)
+    writer = "import time\ntime.sleep(2)\nopen('big.bin', 'wb').write(b'z' * (3 << 20))\n"
+    limits = ChildLimits(CAP, scratch_total_bytes=2 << 20)
+
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
+        run = child.run(deadline_seconds=60)
+
+    assert run.returncode == 0
+    assert run.breach is Breach.scratch_total
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
+
+
+def test_a_child_that_writes_past_the_scratch_total_and_then_hangs_fails_o2_and_stops_the_lane(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "SCRATCH_SAMPLE_SECONDS", 3600.0)
+    writer = "import time\ntime.sleep(1)\nopen('big.bin', 'wb').write(b'z' * (3 << 20))\ntime.sleep(60)\n"
+    limits = ChildLimits(CAP, scratch_total_bytes=2 << 20)
+
+    lane = Lane()
+    with lane.start([sys.executable, "-c", writer], placement, limits) as child:
+        run = child.run(deadline_seconds=3)
+
+    assert run.breach is Breach.deadline
+    assert bounded(run, declared_limit("selection.assess", None)).outcome is Outcome.failed
+    assert not alive(child.process.pid)
+    with pytest.raises(LaneStoppedError, match="scratch"):
+        lane.start([sys.executable, "-c", "pass"], placement, limits)
+
+
+def test_a_damage_path_through_a_link_back_to_its_source_is_refused_before_the_source_changes(
+    tmp_path: Path, placement: Placement
+) -> None:
+    source = tmp_path / "benchhand-test-project" / "design" / "project.yaml"
+    source.parent.mkdir(parents=True)
+    source.write_text("name: lamp\n")
+    copy = placement.scratch_root / "copy" / "design"
+    copy.mkdir(parents=True)
+    (copy / "project.yaml").symlink_to(source)
+
+    with pytest.raises(OutsideScratchError):
+        resolve_in_scratch(placement.scratch_root, copy / "project.yaml").write_text("")
+
+    assert source.read_text() == "name: lamp\n"
+    inside = copy / "kept.yaml"
+    assert resolve_in_scratch(placement.scratch_root, inside) == inside.resolve()

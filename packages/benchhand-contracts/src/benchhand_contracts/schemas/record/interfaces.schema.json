@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json",
   "title": "benchhand interfaces record (design/interfaces.yaml)",
   "description": "The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.",
-  "x-version": "1.0.1",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -556,15 +556,24 @@
               "$ref": "common.schema.json#/$defs/text_fact"
             },
             "load": {
+              "x-dimension": "force",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "speed": {
+              "x-dimension": [
+                "speed",
+                "frequency"
+              ],
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "duty": {
               "$ref": "common.schema.json#/$defs/text_fact"
             },
             "life": {
+              "x-dimension": [
+                "time",
+                "cycle_count"
+              ],
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "evidence": {
@@ -584,15 +593,22 @@
           "minProperties": 1,
           "properties": {
             "axial": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "radial": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "angular": {
+              "x-dimension": "plane_angle",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "backlash": {
+              "x-dimension": [
+                "length",
+                "plane_angle"
+              ],
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "compliance": {
@@ -601,12 +617,15 @@
               "minProperties": 1,
               "properties": {
                 "axial": {
+                  "x-dimension": "length",
                   "$ref": "common.schema.json#/$defs/quantity_fact"
                 },
                 "radial": {
+                  "x-dimension": "length",
                   "$ref": "common.schema.json#/$defs/quantity_fact"
                 },
                 "angular": {
+                  "x-dimension": "plane_angle",
                   "$ref": "common.schema.json#/$defs/quantity_fact"
                 }
               }

@@ -478,6 +478,58 @@ def test_output_at_the_cap_is_read_and_one_byte_past_it_is_refused(size: int, ou
 
 
 @pytest.mark.parametrize(
+    ("script", "outcome"),
+    [
+        ("printf 'a\\0b\\0c\\0d\\0'", ProbeOutcome.done),
+        ("printf 'a\\0b\\0c\\0d\\0e\\0'; sleep 30", ProbeOutcome.output),
+        ("yes '' | tr '\\n' '\\0'", ProbeOutcome.output),
+    ],
+    ids=["below", "at-the-limit", "endless"],
+)
+def test_stdout_ends_the_probe_at_its_entry_limit_however_short_the_entries_are(
+    script: str, outcome: ProbeOutcome
+) -> None:
+    limits = ProbeLimits(20, 10**9, max_stdout_entries=5)
+
+    result = run_probe(["/bin/sh", "-c", script], limits, {"PATH": "/usr/bin:/bin"})
+
+    assert result.outcome is outcome
+
+
+@pytest.mark.parametrize(
+    ("script", "outcome"),
+    [
+        ("printf 'abcdef\\0gh\\0ij\\0kl\\0'", ProbeOutcome.done),
+        ("printf 'abcdef\\0gh\\0ij\\0kl\\0mnopqr\\0'; sleep 30", ProbeOutcome.output),
+    ],
+    ids=["below", "fifth-nul-in-a-later-read"],
+)
+def test_an_entry_split_across_reads_is_counted_once_and_the_child_is_cut_off_at_the_limit(
+    script: str, outcome: ProbeOutcome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With 4-byte reads, ``abcdef`` starts in one read and its NUL arrives in the next. The writer stays alive
+    after the fifth NUL, so an ``output`` outcome shows the entry count ended it, not EOF, the byte cap or the
+    time limit."""
+    monkeypatch.setattr(probe_module, "_READ_CHUNK", 4)
+    limits = ProbeLimits(20, 10**9, max_stdout_entries=5)
+
+    result = run_probe(["/bin/sh", "-c", script], limits, {"PATH": "/usr/bin:/bin"})
+
+    assert result.outcome is outcome
+
+
+def test_an_entry_limit_of_the_check_and_of_the_budget_gives_the_stricter_one() -> None:
+    def entries(count: int) -> ProbeLimits:
+        return ProbeLimits(5, 100, max_stdout_entries=count)
+
+    assert entries(3).within(entries(10)).max_stdout_entries == 3
+    assert entries(10).within(entries(3)).max_stdout_entries == 3
+    assert entries(3).within(ProbeLimits(5, 100)).max_stdout_entries == 3
+    assert ProbeLimits(5, 100).within(entries(3)).max_stdout_entries == 3
+    assert ProbeLimits(5, 100).within(ProbeLimits(5, 100)).max_stdout_entries is None
+
+
+@pytest.mark.parametrize(
     ("script", "outcome", "stdout"),
     [
         ("head -c 101 /dev/zero >&2", ProbeOutcome.output, None),

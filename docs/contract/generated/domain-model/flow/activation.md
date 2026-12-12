@@ -6,7 +6,7 @@ Provisional: the activations of the flow's CEL expressions, what each standalone
 
 ## Diagrams
 
-64 types in 7 diagrams.
+68 types in 8 diagrams.
 
 ### 1. `RecordFacts`
 
@@ -130,11 +130,23 @@ Relationships in diagram 6:
 | LightReviewFindings | composition via `items` | LightReviewFinding | 0..* |
 | LightReviewFacts | composition via `findings` | LightReviewFindings | 0..1 |
 
-### 7. `VoidScopeActivation`
+### 7. `ReapprovalScopeActivation`
 
-![Diagram 7 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/07-voidscopeactivation.svg)
+![Diagram 7 of flow/activation, ReapprovalScopeActivation: the table below lists its relationships](activation/07-reapprovalscopeactivation.svg)
 
 Relationships in diagram 7:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| ReapprovalScopeActivation | composition via `item` | ReapprovalItem | 1 |
+| ReapprovalChange | composition via `items` | ReapprovalChangedItem | 0..* |
+| ReapprovalScopeActivation | composition via `change` | ReapprovalChange | 1 |
+
+### 8. `VoidScopeActivation`
+
+![Diagram 8 of flow/activation, VoidScopeActivation: the table below lists its relationships](activation/08-voidscopeactivation.svg)
+
+Relationships in diagram 8:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -787,9 +799,53 @@ One light-review finding
 |---|---|---|---|
 | `severity` | `string` | yes | The reviewer's severity, such as MAJOR |
 
-### `VoidScopeActivation`
+### `ReapprovalScopeActivation`
 
 In diagram 7.
+
+Provisional: what reapproval_scope sees, evaluated once for each approved item in scope, once per approval and once per gate view, also when change.items is empty (spec 012, FR-030, FR-067). It gives a bool, true when the change affects the item. The selector only adds: an item whose own fingerprint differs is changed_since_approval whatever it gives. The gate activation gains no approvals
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `item` | `ReapprovalItem` | yes | The approved item the selector is evaluated for |
+| `change` | `ReapprovalChange` | yes | The change the item is judged against |
+
+### `ReapprovalItem`
+
+In diagram 7.
+
+One approved item in scope: its kind, its id and its fingerprint, as flow/flow's ApprovedItem holds them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `ApprovedItemKind` | yes |  |
+| `id` | `string` | yes | The item's id in the record, such as an interface id or a PN |
+| `fingerprint` | `sha256` | yes |  |
+
+### `ReapprovalChange`
+
+In diagram 7.
+
+The change: each approved item in scope whose fingerprint differs from its baseline, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `items` | `ReapprovalChangedItem[]` | yes |  |
+
+### `ReapprovalChangedItem`
+
+In diagram 7.
+
+One changed item: its kind and its id
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `ApprovedItemKind` | yes |  |
+| `id` | `string` | yes | The item's id in the record, such as an interface id or a PN |
+
+### `VoidScopeActivation`
+
+In diagram 8.
 
 What the VOID scope sees, evaluated once for each stage after the voided one
 
@@ -800,7 +856,7 @@ What the VOID scope sees, evaluated once for each stage after the voided one
 
 ### `VoidScopeStage`
 
-In diagram 7.
+In diagram 8.
 
 The stage the VOID scope is evaluated for
 
@@ -812,7 +868,7 @@ The stage the VOID scope is evaluated for
 
 ### `VoidedFacts`
 
-In diagram 7.
+In diagram 8.
 
 The VOID
 
@@ -823,7 +879,7 @@ The VOID
 
 ### `DispatchActivation`
 
-In diagram 7.
+In diagram 8.
 
 What the dispatch list sees: one obligation the process-check producer owns
 
@@ -834,7 +890,7 @@ What the dispatch list sees: one obligation the process-check producer owns
 
 ### `DispatchOperation`
 
-In diagram 7.
+In diagram 8.
 
 The route operation of a dispatched obligation
 
@@ -844,7 +900,7 @@ The route operation of a dispatched obligation
 
 ### `RigorActivation`
 
-In diagram 7.
+In diagram 8.
 
 What the rigor list sees
 
@@ -855,7 +911,7 @@ What the rigor list sees
 
 ### `RigorPolicy`
 
-In diagram 7.
+In diagram 8.
 
 The project's rigor policy
 
@@ -865,7 +921,7 @@ The project's rigor policy
 
 ### `FidelityActivation`
 
-In diagram 7.
+In diagram 8.
 
 What the fidelity list sees
 
@@ -876,7 +932,7 @@ What the fidelity list sees
 
 ### `StagePosition`
 
-In diagram 7.
+In diagram 8.
 
 A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0
 
@@ -887,7 +943,7 @@ A stage's position: its id and its index in the record's stage enum (record/comm
 
 ### `GateStateFacts`
 
-In diagram 7.
+In diagram 8.
 
 One gate's state. approved is derived from the gate's effective decisions
 

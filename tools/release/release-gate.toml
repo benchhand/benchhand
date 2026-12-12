@@ -30,42 +30,48 @@ cut = "bhn-ol7o"
 
 [[candidate]]
 n = 2
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-2a.md"
+acceptance = "acceptance-rc2"
 cut = "bhn-gqey"
 
 [[candidate]]
 n = 3
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-2b.md"
+acceptance = "acceptance-rc3"
 cut = "bhn-wguv"
 
 [[candidate]]
 n = 4
 summary = ""
 acceptance = ""
-cut = "bhn-0lyy"
+cut = "bhn-bn3w.2"
 
 [[candidate]]
 n = 5
 summary = ""
 acceptance = ""
-cut = "bhn-nc2h"
+cut = "bhn-0lyy"
 
 [[candidate]]
 n = 6
 summary = ""
 acceptance = ""
-cut = "bhn-vbr7"
+cut = "bhn-nc2h"
 
 [[candidate]]
 n = 7
 summary = ""
 acceptance = ""
-cut = "bhn-fq6s"
+cut = "bhn-vbr7"
 
 [[candidate]]
 n = 8
+summary = ""
+acceptance = ""
+cut = "bhn-fq6s"
+
+[[candidate]]
+n = 9
 summary = ""
 acceptance = ""
 cut = "bhn-2hx1"
@@ -74,3 +80,13 @@ cut = "bhn-2hx1"
 id = "acceptance-rc1"
 title = "rc.1 acceptance: the installed wheels migrate and validate the reference record"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc2"
+title = "rc.2 acceptance: the installed wheels run the record core on a design/ record"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc3"
+title = "rc.3 acceptance: the installed wheels run a tool call and jobs through the middleware chain"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]

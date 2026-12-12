@@ -1,6 +1,6 @@
 # ADR-0020: The CEL rule pipeline
 
-Status: accepted. Source: the owner, 2026-11-27, on `research/cel-neutral/REPORT.md` and `research/cel-k8s/REPORT.md`. It supersedes part of [ADR-0014](0014-flow-rules-cel.md): rule lists are cel-policy files compiled before load, not CEL checked at load, and the types "generated from the contracts" are a descriptor set and a profile manifest. It refines section 5 of [the plan](../design-plan.md). Amended 2026-11-27, at the Phase 0 and 1 gate: the owner decided the composition of providers' rule lists ("Open items"), and admitted `explanation` to the restricted profile ("The restricted cel-policy profile"). The supervisor proposed the rules that make it safe, and the owner confirmed them on 2026-11-27. Amended 2026-11-28, at the clarify step of spec 002 (`specs/002-cel-rules-pipeline/spec.md`, "Clarifications"): the owner chose the first profile's extensions ("The environment profile manifest"), one bundle per rule list, and the host's compile of a project's own lists ("Compilation and the rules bundle"). The owner also settled three open items ("Open items").
+Status: accepted. Source: the owner, 2026-11-27, on `research/cel-neutral/REPORT.md` and `research/cel-k8s/REPORT.md`. It supersedes part of [ADR-0014](0014-flow-rules-cel.md): rule lists are cel-policy files compiled before load, not CEL checked at load, and the types "generated from the contracts" are a descriptor set and a profile manifest. It refines section 5 of [the plan](../design-plan.md). Amended 2026-11-27, at the Phase 0 and 1 gate: the owner decided the composition of providers' rule lists ("Open items"), and admitted `explanation` to the restricted profile ("The restricted cel-policy profile"). The supervisor proposed the rules that make it safe, and the owner confirmed them on 2026-11-27. Amended 2026-11-28, at the clarify step of spec 002 (`specs/002-cel-rules-pipeline/spec.md`, "Clarifications"): the owner chose the first profile's extensions ("The environment profile manifest"), one bundle per rule list, and the host's compile of a project's own lists ("Compilation and the rules bundle"). The owner also settled three open items ("Open items"). Superseded in part by [ADR-0026](0026-threat-model.md) on 2026-12-06: the tampered-bundle cases of the supported-profile gate are now stale-bundle cases, and the substituted-payload case is dropped.
 
 ## Context
 
@@ -194,10 +194,10 @@ In CI, each engine passes the supported-profile cases of its role, for every pro
   - profile cases in which an enabled feature checks and an excluded one fails;
   - a refusal fixture for each excluded cel-policy feature, and for a list whose result type differs from its slot type;
   - explanation cases: a list with explanations compiles to an entry with a second CheckedExpr, and a list whose explanation has a result type other than `string` is refused at compile time;
-  - tampered-bundle cases on its bundles, all refused: another profile's digest, an edited source, a substituted payload and a checker not of record.
+  - stale-bundle cases on its bundles, all refused: an edited source, another profile's digest and a checker not of record.
 - **cel-expr-python:**
   - the same accept, reject, profile and presence cases, with the presence cases run through the activation path (parse a record, then evaluate);
-  - the tampered-bundle cases, refused by the host's verifier;
+  - the stale-bundle cases, refused by the host's verifier;
   - every CheckedExpr the cel-go tool shipped, evaluated to its expected value, including the second CheckedExpr of each entry that has explanations.
 - **Both checkers of record** check every standalone expression that benchhand ships. CI fails when they disagree on whether it checks, or on its output type.
 - **The cel-spec simple tests**, in protobuf JSON, run on both engines against a committed failure baseline. The suite starts as the research's subset, 1,640 of cel-spec's 2,344 simple tests. A missing engine, a new failure or a new pass fails the run. The scores are diagnostic data about that subset.

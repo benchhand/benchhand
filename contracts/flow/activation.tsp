@@ -21,7 +21,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.5.2")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -541,6 +541,35 @@ model VoidedFacts {
 
   /** The voided version */
   version: Records.Common.version;
+}
+
+/** Provisional: what reapproval_scope sees, evaluated once for each approved item in scope, once per approval and once per gate view, also when change.items is empty (spec 012, FR-030, FR-067). It gives a bool, true when the change affects the item. The selector only adds: an item whose own fingerprint differs is changed_since_approval whatever it gives. The gate activation gains no approvals */
+@extension("x-status", "provisional")
+model ReapprovalScopeActivation {
+  /** The approved item the selector is evaluated for */
+  item: ReapprovalItem;
+
+  /** The change the item is judged against */
+  change: ReapprovalChange;
+}
+
+/** One approved item in scope: its kind, its id and its fingerprint, as flow/flow's ApprovedItem holds them */
+model ReapprovalItem {
+  kind: ApprovedItemKind;
+  id: ApprovedItem.id;
+  fingerprint: ApprovedItem.fingerprint;
+}
+
+/** The change: each approved item in scope whose fingerprint differs from its baseline, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type) */
+model ReapprovalChange {
+  @uniqueItems
+  items: ReapprovalChangedItem[];
+}
+
+/** One changed item: its kind and its id */
+model ReapprovalChangedItem {
+  kind: ApprovedItemKind;
+  id: ApprovedItem.id;
 }
 
 /** What a stage-check condition sees (FR-045). The shipped release condition reads the release gate's approval from gates (FR-057) */

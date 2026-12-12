@@ -88,7 +88,7 @@ flowchart TB
     subgraph jobs["Job service: benchhand_core.jobs"]
       jobService["JobService: start, status, list_jobs,<br/>result, report_progress, cancel, reap"]:::impl
       supervisor["supervisor.py and SupervisedProcess<br/>own session, anchored process group"]:::impl
-      runStore["RecordStore<br/>run records under .benchhand/runs/"]:::impl
+      runStore["JobJournal<br/>the jobs table of .benchhand/state.sqlite"]:::impl
     end
 
     domain["fits, bom, motion: Phase 4 tools<br/>recheck, work: open, no phase in Steps"]:::open
@@ -115,8 +115,8 @@ flowchart TB
   providerHost -.->|"validates every message"| contracts
   jobService --> supervisor
   jobService --> runStore
-  jobService -->|"builds JobHandle from a JobRecord"| contracts
-  runStore -->|"JobRecord; validates JobId"| contracts
+  jobService -->|"builds JobHandle from a JobJournalEntry"| contracts
+  runStore -->|"JobJournalEntry; validates every row"| contracts
 
   style core fill:#fafafa,stroke:#9e9e9e,color:#1b1b1b
   style record fill:#f5f5f5,stroke:#9e9e9e,color:#1b1b1b

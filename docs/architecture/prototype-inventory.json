@@ -18448,7 +18448,7 @@
    "phase": 1,
    "status": "partial",
    "reason": "",
-   "note": "Ported: the occurrence inventory and placements. Left out: the drawing item resolver (`drawing_item`) for the drawing tools and the joint tree (`joint_tree`) for the motion tools, both Phase 4.",
+   "note": "Ported: the occurrence inventory and placements, and the validator's use of `joint_tree` (two parents and a cycle as `assembly.joint_tree`, a self joint as `assembly.joint_reference`). Left out: the drawing item resolver (`drawing_item`) for the drawing tools, and the motion tools' ordered joint tree, both Phase 4.",
    "inferred": true,
    "summary": "Kernel-free occurrence inventory of an assembly record: normalization and reference resolution.",
    "entry_points": [],

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/flow and flow/rules: they express the prototype's flow, and the gate-decision request follows ADR-0018."""
+"""flow/flow and flow/rules: they express the prototype's flow, and the transition request follows ADR-0018."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from rule_lists import NO_MATCH, explanation, first_match, holds
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 FLOW_ID = f"{CONTRACTS}flow/flow.schema.json"
 RULES_ID = f"{CONTRACTS}flow/rules.schema.json"
-REQUEST_ID = f"{FLOW_ID}#/$defs/GateDecisionRequest"
+REQUEST_ID = f"{FLOW_ID}#/$defs/TransitionRequest"
 PROTOTYPE = Path(__file__).parent / "fixtures/flow/prototype-412b5d9"
 RULE_KINDS = ("checks_by_iteration", "dispatch", "fidelity", "rigor")
 # The obligation families the prototype's process-check producer owns (dispatch.py OWNED_PREFIXES and
@@ -68,7 +68,8 @@ def _at(schema: dict[str, Any], pointer: str) -> Any:
 
 
 def _request() -> dict[str, Any]:
-    return copy.deepcopy(_schema()["$defs"]["GateDecisionRequest"]["examples"][0])
+    """The human-gate approval example: a version, the user's approval in chat and the listing digest."""
+    return copy.deepcopy(_schema()["$defs"]["TransitionRequest"]["examples"][1])
 
 
 @pytest.mark.parametrize(("contract", "pointer"), CEL_FIELDS)
@@ -360,32 +361,57 @@ def test_a_flow_without_gates_or_edges_is_refused(part: str) -> None:
     assert violations(FLOW_ID, {**_prototype_flow(), part: []})
 
 
-def test_a_gate_decision_through_a_form_is_refused() -> None:
-    assert violations(REQUEST_ID, {**_request(), "channel": "form"})
+def test_a_provisional_step_with_only_to_and_version_is_valid() -> None:
+    assert violations(REQUEST_ID, {"to": "parts", "version": "v3"}) == []
+
+
+def test_a_human_gate_approval_is_valid() -> None:
+    assert violations(REQUEST_ID, _request()) == []
+
+
+def test_a_void_with_the_users_approval_is_valid_and_without_it_is_refused() -> None:
+    void = {**_request(), "decision": "void"}
+    del void["listing_sha256"]
+    assert violations(REQUEST_ID, void) == []
+    del void["approval"]
+    assert violations(REQUEST_ID, void)
+
+
+def test_spec_001s_release_action_passes_request_validation() -> None:
+    # The stage check's release next action (spec 001, FR-057): to release, the frozen version, the release
+    # marker and the user's approval, with no listing_sha256 (spec 012, FR-062).
+    action = {
+        "to": "release",
+        "version": "v4",
+        "decision": {"gate": "release", "status": "approved"},
+        "approval": {"channel": "app", "by": "A. Owner", "quote": "Release v4."},
+    }
+    assert violations(REQUEST_ID, action) == []
+    # the stage check's action as the engine offers it: the user supplies the approval on replay
+    bare = {key: value for key, value in action.items() if key != "approval"}
+    assert violations(REQUEST_ID, bare) == []
+    assert violations(REQUEST_ID, {key: value for key, value in bare.items() if key != "to"})
+    assert violations(REQUEST_ID, {**action, "to": "parts"})
+    assert violations(REQUEST_ID, {**action, "decision": {"gate": "release", "status": "void"}})
+
+
+@pytest.mark.parametrize("channel", ["form", "auto"])
+def test_a_request_through_form_or_auto_is_refused(channel: str) -> None:
+    request = _request()
+    request["approval"]["channel"] = channel
+    assert [violation.pointer for violation in violations(REQUEST_ID, request)] == ["/approval/channel"]
 
 
 @pytest.mark.parametrize("missing", ["by", "quote"])
-def test_a_human_channel_names_who_decided_and_quotes_them(missing: str) -> None:
+def test_an_approval_names_who_decided_and_quotes_them(missing: str) -> None:
     request = _request()
-    del request[missing]
+    del request["approval"][missing]
     assert violations(REQUEST_ID, request)
 
 
-def test_an_auto_decision_quotes_nobody() -> None:
-    assert violations(REQUEST_ID, {**_request(), "channel": "auto"})
-
-
-def test_a_void_names_the_user_and_the_provisional_decision_it_withdraws() -> None:
-    void = {**_request(), "status": "void", "quote": "Don't freeze this."}
-    assert violations(REQUEST_ID, void) == []
-    del void["provisional"]
-    assert violations(REQUEST_ID, void)
-
-
-def test_a_void_through_channel_auto_is_refused() -> None:
-    # The interpreter records an automatic VOID itself; this request is the user's.
-    void = {"gate": "layout_freeze", "status": "void", "channel": "auto", "provisional": "DR-012"}
-    assert violations(REQUEST_ID, void)
+@pytest.mark.parametrize("field", ["accepts_intervals", "accepts", "intervals", "items"])
+def test_a_request_has_no_interval_citation_and_no_item_list(field: str) -> None:
+    assert violations(REQUEST_ID, {**_request(), field: "DR-019"})
 
 
 # Every character the gate request counts as whitespace: Python's str.isspace (Unicode White_Space and U+001C to
@@ -400,19 +426,21 @@ WHITESPACE = sorted(
 @pytest.mark.parametrize("field", ["by", "quote"])
 @pytest.mark.parametrize("blank", [" ", "\u0085", "\t\n", "\u00a0\u3000", "\ufeff", *WHITESPACE], ids=ascii)
 def test_a_name_or_quote_of_only_whitespace_is_no_answer(field: str, blank: str) -> None:
-    assert [violation.pointer for violation in violations(REQUEST_ID, {**_request(), field: blank})] == [
-        f"/{field}"
-    ]
+    request = _request()
+    request["approval"][field] = blank
+    assert [violation.pointer for violation in violations(REQUEST_ID, request)] == [f"/approval/{field}"]
 
 
 def test_by_and_quote_share_the_one_nonblank_text() -> None:
-    properties = _schema()["$defs"]["GateDecisionRequest"]["properties"]
+    properties = _schema()["$defs"]["TransitionApproval"]["properties"]
     assert properties["by"]["$ref"] == properties["quote"]["$ref"] == "#/$defs/NonblankText"
 
 
 @pytest.mark.parametrize("field", ["by", "quote"])
 def test_a_name_or_quote_with_one_visible_character_is_an_answer(field: str) -> None:
-    assert violations(REQUEST_ID, {**_request(), field: "\u0085\u3000y "}) == []
+    request = _request()
+    request["approval"][field] = "\u0085\u3000y "
+    assert violations(REQUEST_ID, request) == []
 
 
 # The prototype's check sets per iteration (skills/cad-flow/references/flow.md, "Checks by iteration"),
@@ -713,3 +741,138 @@ def test_the_prototype_rigor_list_refuses_a_profile_that_turns_a_check_off_under
     unmet = first_match(_prototype_rules("rigor"), data)
     assert (unmet == []) is holds
     assert all(isinstance(message, str) and message for message in unmet)
+
+
+SCOPE_ID = f"{FLOW_ID}#/$defs/ApprovalScope"
+ITEM_STATE_ID = f"{FLOW_ID}#/$defs/ApprovedItemState"
+GATE_VIEW_ID = f"{FLOW_ID}#/$defs/GateView"
+SHA = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+APPROVED_ITEM_KINDS = ["concept", "envelope", "interface", "joint", "part"]
+APPROVED_ITEM_KINDS += ["requirement", "verification", "variant", "scores"]
+
+
+def _example(name: str, index: int = 0) -> dict[str, Any]:
+    return copy.deepcopy(_schema()["$defs"][name]["examples"][index])
+
+
+def test_an_empty_approval_scope_is_valid() -> None:
+    assert violations(SCOPE_ID, {"items": []}) == []
+
+
+@pytest.mark.parametrize("kind", APPROVED_ITEM_KINDS)
+def test_each_of_the_nine_approved_item_kinds_is_in_a_scope(kind: str) -> None:
+    assert violations(SCOPE_ID, {"items": [{"kind": kind, "id": "REQ-001", "fingerprint": SHA}]}) == []
+
+
+def test_an_approved_item_of_another_kind_is_refused() -> None:
+    assert violations(SCOPE_ID, {"items": [{"kind": "drawing", "id": "D-1", "fingerprint": SHA}]})
+
+
+def test_an_approved_item_reapproves_its_baseline_decision() -> None:
+    item = {"kind": "part", "id": "LMP-0003", "fingerprint": SHA}
+    assert violations(SCOPE_ID, {"items": [{**item, "reapproves": "DR-013"}]}) == []
+    assert violations(SCOPE_ID, {"items": [{**item, "reapproves": "13"}]})
+
+
+@pytest.mark.parametrize("status", ["removed", "unreadable"])
+def test_a_removed_or_unreadable_item_state_has_no_fingerprint(status: str) -> None:
+    state = {**_example("ApprovedItemState"), "status": status}
+    assert violations(ITEM_STATE_ID, state)
+    del state["fingerprint"]
+    assert violations(ITEM_STATE_ID, state) == []
+
+
+@pytest.mark.parametrize("status", ["approved", "changed_since_approval"])
+def test_any_other_item_state_needs_its_fingerprint(status: str) -> None:
+    state = {**_example("ApprovedItemState"), "status": status}
+    assert violations(ITEM_STATE_ID, state) == []
+    del state["fingerprint"]
+    assert violations(ITEM_STATE_ID, state)
+
+
+def test_an_item_state_names_its_baseline_decision() -> None:
+    state = _example("ApprovedItemState", 1)
+    del state["decision"]
+    assert violations(ITEM_STATE_ID, state)
+
+
+def _view_item(status: str) -> dict[str, Any]:
+    (item,) = [item for item in _example("GateView")["items"] if item["status"] == status]
+    return item
+
+
+def test_the_gate_view_example_validates() -> None:
+    assert violations(GATE_VIEW_ID, _example("GateView")) == []
+
+
+def test_an_added_view_item_with_a_baseline_is_refused() -> None:
+    view = _example("GateView")
+    view["items"] = [{**_view_item("added"), "baseline": _view_item("changed")["baseline"]}]
+    assert violations(GATE_VIEW_ID, view)
+
+
+@pytest.mark.parametrize("status", ["changed", "removed", "unreadable"])
+def test_any_other_view_item_without_a_baseline_is_refused(status: str) -> None:
+    item = {**_view_item("removed"), "status": status}
+    if status == "changed":
+        item["fingerprint"] = SHA
+    view = {**_example("GateView"), "items": [item]}
+    assert violations(GATE_VIEW_ID, view) == []
+    del item["baseline"]
+    assert violations(GATE_VIEW_ID, view)
+
+
+@pytest.mark.parametrize("status", ["removed", "unreadable"])
+def test_a_removed_or_unreadable_view_item_has_no_fingerprint(status: str) -> None:
+    item = {**_view_item("removed"), "status": status}
+    view = {**_example("GateView"), "items": [item]}
+    assert violations(GATE_VIEW_ID, view) == []
+    item["fingerprint"] = SHA
+    assert violations(GATE_VIEW_ID, view)
+
+
+@pytest.mark.parametrize("status", ["changed", "added"])
+def test_a_changed_or_added_view_item_needs_its_fingerprint(status: str) -> None:
+    item = _view_item(status)
+    del item["fingerprint"]
+    assert violations(GATE_VIEW_ID, {**_example("GateView"), "items": [item]})
+
+
+def test_an_incomplete_scope_entry_is_a_kind_an_id_and_an_optional_path() -> None:
+    view = _example("GateView")
+    view["incomplete_scope"] = [{"kind": "joint", "id": "J-003"}]
+    assert violations(GATE_VIEW_ID, view) == []
+    view["incomplete_scope"] = [{"kind": "joint", "id": "J-003", "fingerprint": SHA}]
+    assert violations(GATE_VIEW_ID, view)
+
+
+def test_the_view_on_the_edgeless_release_gate_has_no_transition_and_no_evidence_digest() -> None:
+    view = {**_example("GateView"), "gate": "release"}
+    for field in ("transition", "evidence_sha256"):
+        del view[field]
+    assert violations(GATE_VIEW_ID, view) == []
+    del view["listing_sha256"]
+    assert violations(GATE_VIEW_ID, view)
+
+
+GATE_VIEW_SECTIONS = ["items", "migrated_decisions", "evidence_blockers", "incomplete_scope"]
+
+
+def test_the_four_gate_view_sections_are_marked_for_bounded_retrieval() -> None:
+    # spec 008's mark for a list the cut may shorten (FR-037, data-model "Payload marks for the cut"): every prefix
+    # must validate, so a marked list has no minItems or contains.
+    properties = _schema()["$defs"]["GateView"]["properties"]
+    marked = [name for name, schema in properties.items() if schema.get("x-bounded") is True]
+    assert marked == GATE_VIEW_SECTIONS
+    for name in marked:
+        assert properties[name]["type"] == "array"
+        assert not {"minItems", "contains", "minContains"} & properties[name].keys()
+
+
+@pytest.mark.parametrize("section", GATE_VIEW_SECTIONS)
+def test_every_prefix_of_a_gate_view_section_validates(section: str) -> None:
+    view = _example("GateView")
+    view["evidence_blockers"] = [{"decision": "DR-016", "evidence_sha256": SHA}]
+    whole = view[section]
+    for length in range(len(whole) + 1):
+        assert violations(GATE_VIEW_ID, {**view, section: whole[:length]}) == []

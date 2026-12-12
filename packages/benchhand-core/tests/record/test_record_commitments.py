@@ -61,7 +61,8 @@ def frozen(version: str, decision: str) -> dict[str, str]:
 
 def commitment_findings(root: Path) -> list[Finding]:
     findings = validate(root)
-    other = [finding for finding in findings if finding.code not in CODES]
+    # the freeze decision is in the 2.0.0 shape, with no transition: FR-063's warning has its own tests
+    other = [finding for finding in findings if finding.code not in CODES | {"decision.transition_missing"}]
     assert other == []
     return [finding for finding in findings if finding.code in CODES]
 

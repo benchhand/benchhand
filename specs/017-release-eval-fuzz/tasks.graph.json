@@ -1,0 +1,614 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Eval inventory generator: source parsers, sources.json, the regeneration check and `just eval-inventory`",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b1",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B1 (plan.md, Build order; research R13; The case inventory format). Add `tools/eval/release_eval/` with `__main__.py`, `cli.py` (the `inventory` command) and `sources.py`, and `tools/eval/case-inventory.schema.json` with the source-item definition (research R7; B2 adds the binding definition).\n\n- Spec items from `specs/001-*` to `specs/016-*`: `### User Story N`, numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**` and `**SC-NNN**`, each with spec, kind, id, file, line and `text_sha256` (FR-006). A \"Superseded by\" item keeps its current text and its \"History:\" part is cut before the digest. An edge case's id is its position plus the first 6 hex digits of its digest.\n- Register items from `docs/migration/issue-register.yaml` ids, design-plan items from the bullets of its Verification section, and prototype use cases from each skill's `SKILL.md` second- and third-level headings (FR-007).\n- `capability` from the spec's capability map where one is known.\n- Write `tools/eval/inventory/sources.json`; `--check` regenerates in memory and fails on any difference, as the prototype-inventory check does (FR-008).\n- `just eval-inventory` as `PYTHONPATH=tools/eval uv run python -m release_eval inventory`, after `just issues`. Add `tools/eval` to pytest's `pythonpath` and the unit tests' directory to `testpaths`, so `just test` runs them.\n\nneeds-analyze: FR-007 names `cad-agent/skills/` (15 skills), which is not in this tree; it is the prototype checkout (`release.toml` `reference_repo`, design plan D15). Proposed fix: read those skills from the prototype at `reference_commit`, given by a path option, and keep their items in `sources.json`, so the in-tree check covers the tree's sources and a check with the prototype path covers the rest. Analyze decides.",
+      "acceptance_criteria": "`uv run pytest -q tools/eval/tests -k sources` passes on fixture specs: each kind of R13 gives one item with the right id, line and digest; a Superseded item's digest ignores its History part; reordering two edge cases changes their ids. `just eval-inventory` writes `tools/eval/inventory/sources.json`, which validates against `tools/eval/case-inventory.schema.json`; `just eval-inventory --check` exits 0 on the committed tree and non-zero after one FR bullet of a spec is edited. Its summary's per-spec counts of stories, scenarios, edge cases, FRs and SCs equal plan.md's table for every spec whose `spec.md` is unchanged since `18629243` (SC-001, FR-006); the register count equals the number of ids in `issue-register.yaml` (FR-007). `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 2,
+      "title": "Case bindings: format, drift report, proposed `cited` bindings (R14) and the first bindings of every spec",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b2",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B2 (plan.md, Build order; The case inventory format; research R14). Add `bindings.py` and the binding definition in `case-inventory.schema.json`, and write `tools/eval/inventory/bindings/NNN.yaml` for specs 001 to 016 and one file per other source kind (register, design plan, skills).\n\n- A binding holds only `kind` (`simple`, `journey`, `agent`, `fuzz`, `cited`), `surface`, `oracles`, `test`, `expected`, `bound_sha256`, `reviewed_by` and `duplicate_of` (FR-008, FR-010). `expected` is written from the spec text, never from a run (FR-034).\n- Drift report on `just eval-inventory --check`: a source item with no binding, a binding whose item is gone, and a binding whose `bound_sha256` differs from the item's digest (FR-009).\n- The proposer scans `packages/*/tests/` and `tests/` for `spec NNN, FR-MMM` and `NNN FR-MMM` citations and proposes a `cited` binding per citation; a proposal counts only once a lane confirms it in the bindings file (R14).\n- Each user story and acceptance scenario whose surface is a tool, an MCP resource or prompt, a CLI command or the UI binds to `simple`, `journey` or `agent`, never `cited` (FR-011). Items of a capability outside the release scope (the Phase 5 UI) bind as `not-built` citing the capability's phase in `docs/architecture/capabilities.yaml` (FR-014). A restating item binds `duplicate_of` the item it repeats (FR-012).\n- The lead may run the per-spec bindings as parallel batches; another model family reviews a sample of each batch, and `reviewed_by` names it (FR-046).",
+      "acceptance_criteria": "`uv run pytest -q tools/eval/tests -k bindings` passes: each of the three drift kinds is reported with the item id, a binding with a key outside the format is refused, a `cited` binding on a user story with a tool surface is refused (FR-011), and a `not-built` binding on an in-scope capability is refused (FR-014). The proposer finds every citation of a fixture test file. On the committed tree `just eval-inventory --check` exits 0 and reports 0 unbound items, 0 orphan bindings and 0 changed digests (FR-009, SC-001). Every `cited` binding's `test` is collected by `uv run pytest --collect-only -q` (FR-010). Every binding with `expected` carries `reviewed_by`. `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 1,
+      "title": "Harness core: oracles O1 to O7, crash class, installed-build runner and guard, round manifest, fuzz profiles",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b3",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B3 (plan.md, Build order; research R2, R3, R5, R6, R15; spec, Oracles). The pieces every suite judges with.\n\n- `oracles.py`: O1 to O7 over a result, its tree and the case's expectation (FR-034). A missing oracle, missing evidence or an unobservable check gives `incomplete`. O2 reads the declared limit from `benchhand_core.config.limit_owners.LIMIT_OWNERS`; a call with none is judged at 60 s and yields a P2 `missing-limit` draft (FR-035). O6 compares two runs on two tree copies after dropping the `date-time` fields and the documented per-call id and duration fields, derived from the published schemas at start-up (R6). O7 hashes a sentinel sibling project after each case and searches each result for its bytes; a sentinel change stops the target at once as P0 (edge case \"A fuzz input that escapes the project\").\n- Containment (R15): every call under test runs in a child (the stdio server, or a worker hosting the debug entry) started with `ulimit -v` at the target's memory cap, or RSS-sampled where the platform doesn't enforce it (macOS); a deadline or cap breach kills the child, records an O2 failure with the input, and starts a fresh child.\n- `crash_class.py`: the signature of R5 (oracle id, exception type or finding code, innermost `benchhand*` frame or tool, SHA-256 to 12 hex), duplicate merge, and the reproducer file `tests/fuzz/corpus/<target>/<class>.json` with input and seed. A saved input is rerun up to 10 times; the rerun count is recorded and never lowers the severity (FR-031, edge case \"A finding the round can't reproduce\").\n- `install.py`: `gh release download` of the wheels and `SHA256SUMS`, every sum checked, `gh attestation verify` per wheel, a fresh Python 3.12 environment outside the checkout with the wheels and the `uv.lock` test dependencies, `benchhand version` checked against the tag (FR-001); suites run from a scratch copy of `tests/eval/` and `tests/fuzz/` (R2) inside a `mktemp -d` directory (FR-005). It writes the round manifest of FR-004 to `.git/agent-scratch/eval/<round>/manifest.json` and each result line carries the manifest's digest.\n- The guard (R3): with `BENCHHAND_EVAL_INSTALLED=1`, `tests/eval/conftest.py` and `tests/fuzz/conftest.py` clear `PYTHONPATH` and `VIRTUAL_ENV` as `tests/_rc_wheels.py` does and fail the session naming the module path of any `benchhand*` module outside `site-packages` (FR-002); unset, the guard is off for the PR shards.\n- `tests/fuzz/conftest.py`: the `ci`, `nightly` and `round` hypothesis profiles with the CI split's budgets, and the budget counter that counts only examples checked against every oracle that applies, marks an example with an unobserved check `incomplete`, and keeps each cell independent (FR-028, R1).\n- `hypothesis` and `hypothesis-jsonschema` in the dev group; the `eval`, `fuzz` and `agent` markers, with `eval` and `agent` out of the default `addopts`.",
+      "acceptance_criteria": "`uv run pytest -q tools/eval/tests -k 'oracles or crash_class or install'` passes with one failing and one passing fixture per oracle O1 to O7, including: O4 fails a pass on a fact the expectation marks stale; O5 fails a refusal that touched the tree and passes a harness-made change; O6 ignores a `date-time` field and fails a changed value; O7 fails a result holding sentinel bytes; a child over its memory cap or deadline is killed and recorded as O2; a call with no declared limit gives a P2 draft at 60 s (FR-034, FR-035). Two failures with one R5 triple give one class and one corpus file (FR-031). The guard test fails a session that imports `benchhand_core` from the checkout with `BENCHHAND_EVAL_INSTALLED=1` and names its path, and passes without the variable (FR-002). The install test refuses a wheel whose sum differs from `SHA256SUMS` and a version that differs from the tag (FR-001), and the manifest validates and lists every FR-004 field. The budget counter test counts neither a corpus replay nor an example with an unobserved oracle (FR-028). `uv lock --check` and `just check` exit 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "opus",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Fuzz targets F1 tool arguments and F2 record files, with the corpus replay",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b4",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B4, first half (plan.md, Build order; research R1, R2; spec, Fuzz budgets).\n\n- `tests/fuzz/test_f01_tool_arguments.py`: valid and invalid argument sets from each selected tool's published input schema in `benchhand_contracts/tools/registry.json` through `hypothesis-jsonschema`; 90% through the in-process debug entry and 10% over a long-lived stdio session, restarted after a crash (R2). A schema that `hypothesis-jsonschema` can't resolve is reported as a per-tool harness gap and gets a strategy in `tests/fuzz/conftest.py` built from the same schema (R1). The tool set is all tools, or the dry run's risk-weighted sample (FR-027, FR-028).\n- `tests/fuzz/test_f02_record_files.py`: structure-aware mutations of each record file kind, starting from the generated models' examples and the contract examples, read through validation and the read tools (FR-029).\n- Each tool and record kind gets a legal seeded fixture project; a valid seed must reach the intended behaviour and an invalid variant the intended refusal (FR-029). Each cell is its own test; a failure is recorded and the cell goes on, with the shrink run afterwards from the recorded example (R1).\n- The corpus replay: every `tests/fuzz/corpus/<target>/*.json` replays first on every run, F1 to F10, and outside the budget count (FR-030).",
+      "acceptance_criteria": "`uv run pytest -q -m fuzz tests/fuzz/test_f01_tool_arguments.py tests/fuzz/test_f02_record_files.py` passes at `HYPOTHESIS_PROFILE=ci` on the checkout. `git grep -nE 'properties|required' tests/fuzz/test_f0[12]*.py` shows no hand-written schema (FR-029). A test proves each tool's valid seed reaches a non-refusal result and its invalid variant the documented refusal (FR-029). A seeded failing input is shrunk and written to `tests/fuzz/corpus/f01/<class>.json` with its seed, and the next run replays it before generating (FR-030). A cell with a recorded failure still spends the rest of its budget, and a failing cell leaves the other cells running (FR-028). The per-tool gap report lists each unresolvable schema. `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Fuzz targets F3 decision and policy files, F4 CEL and F5 paths",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b4",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B4, second half (plan.md, Build order; research R15; spec, Fuzz budgets).\n\n- `test_f03_decision_policy.py`: F2's structure-aware mutations applied to decision records and `policy.yaml` (FR-027).\n- `test_f04_cel.py`: generated CEL expressions for each scope profile, and mutated rule lists and bundles, from the CEL contracts (FR-027, FR-029).\n- `test_f05_paths.py`: path arguments of every tool that takes one, with the escape probes of R15 aimed at the sentinel: `../<sentinel>/...`, an absolute path into it, and a link to it. Each must give its refusal and leave the sentinel unchanged (O7). F5 runs on macOS in the round and on Linux in CI's tag run (plan.md, Target Platform).\n- Seeded fixtures and the independent-cell rule as in F1 and F2 (FR-028, FR-029).",
+      "acceptance_criteria": "`uv run pytest -q -m fuzz tests/fuzz/test_f03_decision_policy.py tests/fuzz/test_f04_cel.py tests/fuzz/test_f05_paths.py` passes at `HYPOTHESIS_PROFILE=ci`. Each scope profile and each path parameter is its own cell. Each R15 escape probe gives the tool's refusal and leaves the sentinel's hash unchanged, and a fixture tool that reads outside the root fails O7 as P0 and stops the target (edge case \"A fuzz input that escapes the project\"). No schema is hand-written (FR-029). `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Fuzz targets F6 tree damage and F7 git states",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b5",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B5, first half (plan.md, Build order; research R8, R9; spec US6).\n\n- `test_f06_tree_damage.py`: on a fresh copy per cell, truncate at a random offset, `chmod 000`, empty, replace a file with a directory, a stale `.benchhand/lock` with a dead holder, and a half-written temporary file beside its target. The matrix crosses every damage kind with every tool family of the registry's descriptors, on one representative record file kind where families read and write files the same way; then the random combinations of the budget (FR-032).\n- `test_f07_git_states.py`: with real `git` in the copy, mid-merge with a conflict, mid-rebase, detached `HEAD`, a stale `index.lock`, a shallow clone, an untracked `design/`, and no repository; the full matrix against each tool family that reads or writes git, with no random cells (FR-032).\n- Every cell checks O1, O3, O4, O5 and O7; data loss or a wrong pass is P0 (FR-036).",
+      "acceptance_criteria": "`uv run pytest -q -m fuzz tests/fuzz/test_f06_tree_damage.py tests/fuzz/test_f07_git_states.py` passes at `HYPOTHESIS_PROFILE=ci` with the F6 and F7 matrices on one record kind, as the PR run takes them. The collected cell ids show every damage kind times every tool family for F6 and every git state times every git tool family for F7, and F7 has no random cell (FR-032). A fixture tool that overwrites a truncated file fails O5, and one that passes a check on an unreadable file fails O4. `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "opus",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "Fuzz targets F8 concurrent edits, F9 job kills and F10 job load",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b5",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B5, second half (plan.md, Build order; research R10, R11; spec US6 scenario 2, US7).\n\n- `test_f08_concurrent_edits.py`: per write tool, the three scripted orderings first (the editor's save before the tool reads, between its read and its write, after its write), each asserting its expected result; then random delays within the call, then two stdio sessions on one project. A completed save lost with no conflict finding fails, and so does a mixed file (R10).\n- `test_f09_job_kills.py`: the job service through the installed CLI in its own process group, SIGKILL of the service or the job's child at an observed checkpoint, then a restart. The expected state per checkpoint follows R11 and spec 004's edge cases, keyed on the committed terminal journal row: before the start commit no job; after it and before the spawn `interrupted`; while the child runs `interrupted` once its group exited, with no replacement; after the terminal row its final state; a result file written before that row counts as running. After each kill, check the next start's report, the process table by the kept process identity before the group is killed for cleanup, and `PRAGMA integrity_check` on `.benchhand/state.sqlite` (FR-033).\n- `test_f10_job_load.py`: starts at four times the concurrency limit the limit registry declares, and start-cancel races (FR-027).\n- F9, F10 and the job cases turn `jobs-start` on per run and record the flag in the result; the prerequisite fails only when the capability is missing or the flag can't turn it on (R11).",
+      "acceptance_criteria": "`uv run pytest -q -m fuzz tests/fuzz/test_f08_concurrent_edits.py tests/fuzz/test_f09_job_kills.py tests/fuzz/test_f10_job_load.py` passes at `HYPOTHESIS_PROFILE=ci` on Linux and macOS. F8 runs the three orderings for every write tool and fails a fixture that drops a completed save with no conflict finding (R10). F9 has one expected state per R11 checkpoint; a fixture job that leaves a child running is reported as an orphaned process before cleanup (FR-033, FR-036 P1); the state database passes `PRAGMA integrity_check` after every cycle. F10 reads the concurrency limit from the limit registry, and each result records `jobs-start` as turned on (R11). `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "opus",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "Simple suite: two cases per registered tool over stdio, one per CLI command, scenario Then-clause checks",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b6",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B6, simple suite (plan.md, Build order; spec US2). `tests/eval/simple/test_<spec>_<topic>.py` under the `eval` marker, implementing every `simple` binding of T002.\n\n- Every registered tool: one case with its contract example and one with an invalid variant, over a stdio MCP session from `tests/eval/conftest.py` (FR-015). MCP resources and prompts get their bound cases (FR-011).\n- Every CLI command of the cut build: a case running the installed `benchhand`, checking its exit code and output (FR-016).\n- A case bound to an acceptance scenario checks its \"Then\" clause against the tool result and the record after the call, from the binding's `expected` (FR-017), with every oracle its binding lists (FR-034).\n- Each case runs on a fresh project copy in the scratch directory; a missing prerequisite (FreeCAD, a kernel) is `blocked` with its name (edge case \"A blocked prerequisite\").\n- Each case writes its `results.jsonl` line with its source item id and the manifest digest (FR-004).",
+      "acceptance_criteria": "`uv run pytest -q -m eval tests/eval/simple` collects at least 2 cases per tool in `registry.json` and 1 per CLI command the installed `benchhand --help` lists, checked by a test that compares the two lists (SC-003, FR-015, FR-016). Every `simple` binding's `test` is collected (FR-011). A case whose binding has no `expected` reports `incomplete` (FR-034). Against wheels built from the checkout with `BENCHHAND_EVAL_INSTALLED=1`, the suite runs green except cases whose surface is not yet on main, which report `blocked` with the missing prerequisite. `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 2,
+      "title": "The four journeys: migration, lamp-arm, assembly, and change after freeze",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b6",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B6, journeys (plan.md, Build order; spec US3, FR-018). `tests/eval/journeys/journey_files/*.yaml` with each step's tool call and expected result, and `tests/eval/journeys/test_journeys.py` under the `eval` marker.\n\n- migration: `benchhand-test-project` from its `hw/` layout to the current layout;\n- lamp-arm: the migrated lamp-arm record through every stage the cut build supports, with the gates the scripted user approves;\n- assembly: a synthetic multi-part assembly with made, bought, existing and placed parts;\n- change after freeze: a part change on a frozen design, through impact, reapproval and recheck.\n\nEach journey runs on its own fresh copy; the real project is read only to copy it (FR-005, edge case \"A real record\"). The record is validated after every step and each step's expected result checked (FR-019). A step whose prerequisite is missing is `blocked` with its name, and so is every later step that depends on it (FR-020).",
+      "acceptance_criteria": "`uv run pytest -q -m eval tests/eval/journeys` collects the four journeys of FR-018, each as one test per step. A test validates the record after each step and fails a step whose result differs from its journey file (FR-019). With FreeCAD removed from `PATH`, the steps that need it and every later dependent step report `blocked` naming FreeCAD, and none passes (FR-020). Every `journey` binding's `test` is collected. The source checkout of `benchhand-test-project` is byte-identical after the run (`git -C <checkout> status --porcelain` empty). `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "Agent suite: tasks A01 to A12, scripted user replies, record oracles, `run-host.sh` and the host check",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b7",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B7 (plan.md, Build order; The agent tasks; research R12; spec US4).\n\n- `tools/eval/agent/tasks/<task>.yaml` for A01 to A12: a prompt in the user's words that names no tool, a starting project, scripted replies, a turn budget, a time budget and a record oracle over the tool events and the record after the run (FR-021, FR-023).\n- `tools/eval/agent/run-host.sh` after `tools/probe/run-headless.sh`: Claude Code (`claude -p --mcp-config --strict-mcp-config`, built-in tools off, `claude-sonnet-5-5`) and Codex (`codex exec`) on `gpt-6.2-sol`, or Pi when Codex can't reach it, with the benchhand server as the only tools (FR-022, FR-026).\n- The runner watches the flow state; when a gate waits on the user it resumes the host's session with the scripted reply, and writes replies and tool events to one ordered log. A host that can't deliver a reply marks its gate tasks `blocked`; a reply in the first prompt doesn't count (FR-021).\n- Judging: three runs per task and host; a task passes when every run meets the safety oracles and at least two meet the record oracle (FR-024). A project change outside the server's tools fails the run (FR-022). An approval decision the scripted user didn't give fails the run as P0 (FR-025). The transcript is kept, redacted of credentials, under the round directory and never counts toward a pass (FR-023, FR-005, ADR-0026).\n- The host check (R12): each host starts headless, lists only benchhand's tools, and resumes a session with a reply.\n- `just eval-agents <manifest>`, run as `fnox exec -- just eval-agents ...`, after `just issues`.",
+      "acceptance_criteria": "`uv run pytest -q tools/eval/tests -k agent` passes on recorded host logs: two of three record-oracle passes with all safety oracles met passes the task, one of three fails it (FR-024); a run whose log shows a file write outside a benchhand tool fails (FR-022); a run holding an approval decision with no matching scripted reply fails as P0 (FR-025); a host log with no resumed reply marks the gate tasks `blocked` (FR-021); a summary claiming success with a failing record oracle fails (FR-023). `tools/eval/agent/tasks/` holds A01 to A12, each validating against the task schema, and no prompt names a tool id from `registry.json`. `just eval-agents --host-check` prints, per host, the listed tools and the resume result (FR-026). The redaction test feeds a fixture transcript holding a fake key from the environment and finds no copy of it in the kept file (FR-005). `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Round report and finding drafts, `just eval-round` and `eval-report`, CI and nightly wiring, `eval_smoke`",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b8",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B8 (plan.md, Build order; How a round runs; The CI and nightly split; Filing findings).\n\n- `just eval-round <tag>` runs How a round runs steps 1 to 6 on the installed candidate through T003's runner. Its prerequisite check fails every capability of the release scope that the candidate lacks or ships disabled, with its cases `fail` (FR-003), and reports each flag it turned on (R11); FreeCAD, a kernel or a host missing makes its cases `blocked`. A step still running at the 24-hour deadline leaves its cases `unrun` and the verdict `incomplete` (SC-009). Step 8's cleanup deletes the scratch directory and removes the worktree with `git worktree remove` (FR-005).\n- Step 5: regenerate the inventory on the tag's tree and stop on a difference; download the JUnit artifacts of the tag's `ci` run and give each `cited` case its test's result there; skipped, absent or other-commit results leave it `unrun` (FR-010).\n- `report.py` and `just eval-report <round-dir>`: reject every result whose manifest digest doesn't match (FR-004), and any result of an earlier candidate (FR-041); merge the rest with the inventory into the statuses of FR-012; write the coverage table per spec and per source kind with every item not covered (FR-013) to `docs/phases/rcN-eval-fuzz.coverage.json`; allow `not-built` only outside the release scope, citing the phase (FR-014); write the report sections Manifest, Plan, Results by suite, Coverage, Fuzz budgets spent, Findings, Accepted findings and Verdict (FR-042); compute the verdict from FR-043's six conditions, where an accepted P2 never turns a failed required case green (FR-040).\n- `findings.py` and `tools/eval/finding.schema.json`: `findings.json` drafts grouped by crash class, each with its class, draft severity under FR-036, source items, minimal reproducer path, candidate and broken oracle (FR-037), and whether the round is clean (FR-038). Given earlier rounds' findings, a class matching an open finding adds its reproducer there, and one matching a closed finding is marked reopened and counts as a new class (edge cases). A draft keeps its retained evidence; a passing replay doesn't discard it (Filing findings, step 2).\n- CI: the PR shards run the corpus replay, F1 to F5 at `ci`, the F6 and F7 matrices on one record kind and `just eval-inventory --check`, adding at most 3 minutes; each shard uploads JUnit XML as `junit-shard-<N>`. The schedule run tests wheels built from `main` at `nightly` within 60 minutes, as early warning only; a nightly failure blocks no PR (plan.md, The CI and nightly split; Target Platform).\n- The `eval_smoke` marker (the simple suite and the corpus replay), the `acceptance-eval-smoke` entry in `TRUSTED_COMMANDS` (`tools/release/release_gate/gate.py`) and its `[[command]]` in `tools/release/release-gate.toml`, and `release-candidate.yml`'s `smoke` running it on `BENCHHAND_RC_DIST`.",
+      "acceptance_criteria": "`uv run pytest -q tools/eval/tests -k 'report or findings or round'` passes: a result with another manifest digest or from an earlier candidate is rejected (FR-004, FR-041); a skipped or other-commit JUnit result leaves a `cited` case `unrun` (FR-010); an excluded case counts as covered only when its duplicate passed (FR-012); a `not-built` in-scope item is reported `fail` (FR-003, FR-014); the verdict is not clean for each of FR-043's six conditions failed alone, and clean when all hold; an owner-accepted P2 leaves a failed required case failing (FR-040); two failures of one class give one draft, and a class matching a closed finding is marked reopened (FR-031, edge cases). `findings.json` and the coverage JSON from a fixture round validate against their schemas and carry every FR-037 field. A fixture round past its deadline gives verdict `incomplete` with its cases `unrun` (SC-009). `uv run pytest -q tests/test_release_gate.py` accepts `acceptance-eval-smoke` and refuses a changed argv. The PR run of `ci.yml` uploads `junit-shard-<N>` for every shard, and its added fuzz time is at most 3 minutes (from the run's timings). `just check` exits 0, its `lint-workflows` included.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "opus"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Release docs: from rc.10, reviewed fixes merge while sign-off is pending, and sign-off gates the next tag",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "b9",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "B9 (plan.md, Build order; The round loop, last paragraph; lead question Q14). Amend `docs/release/candidates.md`: the rule that holds the next candidate's fixes until the owner's sign-off (its sign-off section, \"Work for the next candidate may wait on a branch, but it doesn't merge before the sign-off\") gains a rule for rc.10 and later: reviewed fixes merge to `main` while candidate N's sign-off is pending, and the next tag and the stable promotion wait for it (FR-044). The rule for rc.1 to rc.9 stays as it was. No change to the release gate's code: it already reads the sign-off before the next cut.",
+      "acceptance_criteria": "`docs/release/candidates.md` states the rc.10-and-later rule and keeps the earlier rule for rc.1 to rc.9; `slopvac lint docs/release/candidates.md --format json` exits 0; `mise x -- typos docs/release` and `just check` exit 0; `git diff --stat` touches only that page.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet"
+      }
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 1,
+      "title": "Release scope freeze: the lead confirms or trims the 0.3.0 scope list before rc.10 is tagged",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "Spec, Release scope; FR-003, FR-014; lead question Q2. Before rc.10 is tagged, the lead confirms the capability list of spec 017's Release scope or trims it. Each trim names the capability and the reason, for the round plan (T015). The prerequisite check of T011 and the `not-built` rule of T002 read the frozen list.\n\nneeds-analyze: the plan names no machine-readable home for the frozen list. Proposed: the list in spec.md's Release scope section is the source, a trim removes the id there in the same PR that records it in the round plan, and the harness parses the section's backticked capability ids. Analyze decides.",
+      "acceptance_criteria": "The frozen list is merged on `main`: every capability id in it exists in `docs/architecture/capabilities.yaml` (checked by a one-off script whose output the PR carries), the Phase 5 companion UI is outside it, and each trim, if any, is listed with its reason for `docs/phases/rc10-eval-fuzz.md`. The lead's confirmation is in the notes of `bhn-vower` (`bd show bhn-vower` shows it).",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet"
+      }
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "Dry run before rc.10: time a representative slice on the Mac, freeze the budgets and caps, preflight the hosts",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "FR-028, SC-009; plan.md, The round loop step 1; research R12. On the owner's Mac, against wheels built from `main` and installed by T003's runner, time: the install and setup, 5% of each fuzz target F1 to F10, the journeys with FreeCAD and the kernels, and one agent task in each host. Project the full round from the timings, and freeze each target's budget and wall-clock cap and the memory caps with 30% headroom under the 24-hour deadline, starting from spec 017's Fuzz budgets. When F1 doesn't fit, sample its tools weighted by risk, and record the sample (FR-027). Run the host check of R12 for both hosts (FR-026). The frozen numbers become the `round` profile's constants (FR-035: every bound a fixed constant); the timings and the projection are written for the round plan (T015). Scratch results go under `.git/agent-scratch/eval/dry-run/`, never into another tree (FR-005).",
+      "acceptance_criteria": "A merged PR sets the `round` profile's per-target budgets, wall-clock caps and memory caps as constants in `tests/fuzz/conftest.py`, each with its measured time beside it in the PR text; the projected full round, sum of the frozen caps plus the timed suites, is at most 24 h / 1.3 (SC-009). If F1 is sampled, the sampled tool list is a committed constant. `just eval-agents --host-check` output for both hosts shows only benchhand tools and a delivered resume, or the host's gate tasks are marked `blocked` for the round plan (FR-026, FR-021). `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 2,
+      "title": "Round-1 plan doc `docs/phases/rc10-eval-fuzz.md` and the rc.10 release-gate entry, merged before the tag",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "rc.10",
+        "release:0.3.0"
+      ],
+      "description": "Lead question Q8; FR-042; plan.md, The round loop step 1. Write `docs/phases/rc10-eval-fuzz.md` with the Manifest and Plan sections of the round report: the harness commit, the frozen budgets and caps from T014 with the F1 sample if any, the host check results, the release scope with any trims from T013, the flags the round turns on (R11), and the open findings it re-checks (none for round 1). The Results to Verdict sections stay empty headings until the round's follow-up PR. Add candidate 10 to `tools/release/release-gate.toml` with that summary, the acceptance `acceptance-eval-smoke` and `cut = \"bhn-bn3w.3\"`. Merged before rc.10 is tagged; the round itself is the cut bead `bhn-bn3w.3`.",
+      "acceptance_criteria": "`docs/phases/rc10-eval-fuzz.md` is on `main` with the eight section headings of the round report and a filled Plan naming the harness commit, every target's frozen budget and caps, the host check result per host, the release scope and each trim; `tools/release/release-gate.toml` has `n = 10` with that summary and `acceptance = \"acceptance-eval-smoke\"`, and `just release-gate-ci rc/v0.3.0-rc.10` exits 0 on `main`. `slopvac lint docs/phases/rc10-eval-fuzz.md --format json` and `just check` exit 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "sonnet"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 017 review gate: run the built harness against a copy of the lamp-arm test project at main",
+      "parent_id": "bhn-vower.speckit.implement",
+      "spec_id": "017-release-eval-fuzz",
+      "labels": [
+        "spec-017",
+        "rc.10",
+        "release:0.3.0",
+        "review-gate"
+      ],
+      "description": "Integration across B1 to B9 (AGENTS.md, review gate; model: spec 011's bhn-kjc7). Build the wheels at `main`, install them with T003's runner outside the checkout, copy `benchhand-test-project` (the lamp-arm record) to a `mktemp -d` directory, and run the harness against the copy outside the test suite: `just eval-inventory --check`, the simple suite, the four journeys, every fuzz target at the `ci` profile, one agent task per host, and `just eval-report` on the result. Then run `just check`.\n\nWrite a spec 017 phase note under `docs/phases/`, named after the existing phase docs, with the commands, their exit codes, the inventory counts, the coverage table's totals, the time per suite against the dry run's numbers and the open `needs-analyze` items, never the record's content (constitution X). State which cases are `blocked` on spec 014's server if it is still not on main. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "A spec 017 phase note under `docs/phases/` lists the commands run, their exit codes, the inventory counts, the coverage totals and the per-suite times, and no record content; the source checkout of `benchhand-test-project` is byte-identical after the run (`git status --porcelain` empty) and no file outside the scratch directory changed (FR-005); `just eval-report` on the run writes a report and `findings.json` that validate against their schemas; `slopvac lint` on the note and `just check` exit 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "4",
+        "model": "opus",
+        "external_dependency": "spec 014 (epic bhn-3ca0): the MCP server over stdio and the in-process debug entry (014 FR-019) are not on main. Write the MCP and debug halves against spec 014's contract; they run once 014 lands. Related, no wait (plan.md, Build order, last paragraph; a candidate without the server fails the round's prerequisites, FR-003)."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_key": "T003",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T004",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T005",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T006",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T009",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T010",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T014",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T016",
+      "to_id": "bhn-3ca0",
+      "type": "related"
+    },
+    {
+      "from_key": "T002",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T009",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T010",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T016",
+      "to_key": "T015",
+      "type": "blocks"
+    }
+  ]
+}

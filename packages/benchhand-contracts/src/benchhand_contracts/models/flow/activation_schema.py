@@ -15,6 +15,7 @@ from ..record import (
     policy_schema,
     product_schema,
 )
+from . import flow_schema
 
 
 class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisional(RootModel[Any]):
@@ -829,6 +830,39 @@ class VoidedFacts(ContractModel):
     """
 
 
+class ReapprovalItem(ContractModel):
+    """
+    One approved item in scope: its kind, its id and its fingerprint, as flow/flow's ApprovedItem holds them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: flow_schema.ApprovedItemKind
+    id: Annotated[str, Field(min_length=1)]
+    """
+    The item's id in the record, such as an interface id or a PN
+    """
+    fingerprint: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
+class ReapprovalChangedItem(ContractModel):
+    """
+    One changed item: its kind and its id
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: flow_schema.ApprovedItemKind
+    id: Annotated[str, Field(min_length=1)]
+    """
+    The item's id in the record, such as an interface id or a PN
+    """
+
+
 class StaleFamilies(ContractModel):
     """
     The stale evidence families. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
@@ -1052,6 +1086,18 @@ class VoidScopeActivation(ContractModel):
     voided: VoidedFacts
 
 
+class ReapprovalChange(ContractModel):
+    """
+    The change: each approved item in scope whose fingerprint differs from its baseline, each once. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    items: list[ReapprovalChangedItem]
+
+
 class GateApprovalEntries(ContractModel):
     """
     Each gate's approval, by gate id. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
@@ -1193,6 +1239,25 @@ class EdgeActivation(ContractModel):
     critique: CritiqueFacts
     """
     A late fact (FR-060): the critique verdicts, read through FactReader.critique(). The engine always binds critique, as {} until their producer lands (Phase 4), so a guard checks each field with has(critique.mechanical)
+    """
+
+
+class ReapprovalScopeActivation(ContractModel):
+    """
+    Provisional: what reapproval_scope sees, evaluated once for each approved item in scope, once per approval and once per gate view, also when change.items is empty (spec 012, FR-030, FR-067). It gives a bool, true when the change affects the item. The selector only adds: an item whose own fingerprint differs is changed_since_approval whatever it gives. The gate activation gains no approvals
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    item: ReapprovalItem
+    """
+    The approved item the selector is evaluated for
+    """
+    change: ReapprovalChange
+    """
+    The change the item is judged against
     """
 
 

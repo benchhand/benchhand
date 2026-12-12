@@ -132,9 +132,9 @@ class MigrationCall:
     findings: tuple[Finding, ...]
     refused: bool = False
     records: tuple[Finding, ...] = ()
-    """What the write session's settle of a record journal found, `record.transaction_recovered` when it restored
-    one (spec 005, FR-081), reported apart from the call's own findings and from the preview, so it never changes
-    the preview's digest (PR #184 review r5, medium)."""
+    """What the call's settles found, `record.transaction_recovered` when it restored a journal (spec 005, FR-081),
+    reported apart from the call's own findings and from
+    the preview, so it never changes the preview's digest (PR #184 review r5, medium)."""
 
 
 def profile_unavailable() -> Finding:

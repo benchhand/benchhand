@@ -69,14 +69,14 @@
         {
           "time": "2026-03-02T09:16:40Z",
           "call_id": "c-9a0d3b61",
-          "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+          "unknown_tool": true,
           "status": "error",
           "finding_codes": [
             "chain.dispatch.unknown_tool"
           ],
           "duration_ms": 0,
           "provenance": {
-            "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+            "unknown_tool": true,
             "benchhand_version": "0.3.0",
             "inputs": [],
             "providers": [],
@@ -348,14 +348,14 @@
           "pointer": "/time",
           "instance": {
             "call_id": "c-9a0d3b61",
-            "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+            "unknown_tool": true,
             "status": "error",
             "finding_codes": [
               "chain.dispatch.unknown_tool"
             ],
             "duration_ms": 0,
             "provenance": {
-              "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+              "unknown_tool": true,
               "benchhand_version": "0.3.0",
               "inputs": [],
               "providers": [],
@@ -370,14 +370,14 @@
           "instance": {
             "time": "2026-03-02T09:16:40Z",
             "call_id": "c-9a0d3b61",
-            "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+            "unknown_tool": true,
             "status": "error",
             "finding_codes": [
               "chain.dispatch.unknown_tool"
             ],
             "duration_ms": 0,
             "provenance": {
-              "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+              "unknown_tool": true,
               "benchhand_version": "0.3.0",
               "inputs": [],
               "providers": [],
@@ -393,14 +393,14 @@
           "instance": {
             "time": 12345,
             "call_id": "c-9a0d3b61",
-            "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+            "unknown_tool": true,
             "status": "error",
             "finding_codes": [
               "chain.dispatch.unknown_tool"
             ],
             "duration_ms": 0,
             "provenance": {
-              "tool_sha256": "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+              "unknown_tool": true,
               "benchhand_version": "0.3.0",
               "inputs": [],
               "providers": [],
@@ -524,9 +524,7 @@
         {},
         {
           "retention_days": 90,
-          "budget_bytes": 268435456,
-          "rotate_bytes": 16777216,
-          "lock_wait_ms": 2000
+          "rotate_bytes": 16777216
         }
       ],
       "invalid": [
@@ -552,9 +550,7 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "retention_days": 90,
-            "budget_bytes": 268435456,
             "rotate_bytes": 16777216,
-            "lock_wait_ms": 2000,
             "x-conformance-unknown": true
           }
         },
@@ -564,9 +560,7 @@
           "pointer": "/retention_days",
           "instance": {
             "retention_days": "not-a-number",
-            "budget_bytes": 268435456,
-            "rotate_bytes": 16777216,
-            "lock_wait_ms": 2000
+            "rotate_bytes": 16777216
           }
         }
       ]

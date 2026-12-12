@@ -1230,6 +1230,16 @@ export interface Setup {
         })
       | FactUnknown
       | FactNotApplicable;
+    /**
+     * the stock's coating or film, "none" for uncoated stock; a cutting approval must name the same
+     */
+    coating?:
+      | (FactKnown & {
+          value?: string;
+          [k: string]: unknown;
+        })
+      | FactUnknown
+      | FactNotApplicable;
     state?: string;
     supplier?: string;
   };

@@ -34,8 +34,9 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules import roles
-from benchhand_core.record.rules.assembly import inventory
+from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs, stage_outputs
 from benchhand_core.record.store import load_record, read_record
@@ -69,7 +70,14 @@ def write_decision(root: Path, front: dict[str, Any], slug: str = "test") -> Non
 
 
 def found(findings: list[Finding]) -> set[tuple[str, str | None, str | None]]:
-    return {(finding.code, finding.path, finding.pointer) for finding in findings}
+    """The code, path and pointer of each finding but the warning of a gate decision in the 2.0.0 shape, which has no
+    transition (FR-063): these tests give their decisions that shape and judge other rules, and the warning has its
+    own tests in `test_decision_transitions.py`."""
+    return {
+        (finding.code, finding.path, finding.pointer)
+        for finding in findings
+        if finding.code != "decision.transition_missing"
+    }
 
 
 def test_the_lamp_arm_record_validates_with_no_findings(lamp_arm: Path) -> None:
@@ -396,7 +404,8 @@ def test_an_approved_gate_records_its_approval_unless_its_policy_mode_is_auto(
     expected = (
         {("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")} if blocks else set()
     )
-    assert found(validate(lamp_arm)) == expected
+    # the loaded flow declares `parts`: a policy entry for a gate it doesn't declare exempts nothing
+    assert found(validate(lamp_arm, asks_user={"parts": True})) == expected
 
 
 @pytest.mark.parametrize("policy", [None, {"policy_version": 1, "default": "chat", "decision": "DR-010"}])
@@ -433,6 +442,59 @@ def test_a_key_gate_decision_through_channel_auto_is_a_finding_whatever_the_poli
     assert gate in finding.message
     assert "DR-021" not in finding.message
     assert finding.subject == "DR-021"
+
+
+@pytest.mark.parametrize("gate", ["layout_freeze", "design_freeze"])
+def test_a_void_with_an_approval_through_channel_auto_is_one_finding(lamp_arm: Path, gate: str) -> None:
+    """FR-047: a VOID the user names carries the user's approval, and the engine's own VOID carries none."""
+    front = {
+        "kind": "gate",
+        "status": "void",
+        "gate": gate,
+        "stage": "layout",
+        "approval": {"channel": "auto"},
+    }
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+
+    findings = [item for item in validate(lamp_arm) if item.code == "decision.void_auto"]
+
+    assert [(item.path, item.pointer) for item in findings] == [
+        ("design/decisions/DR-021-test.md", "/approval/channel")
+    ]
+
+
+@pytest.mark.parametrize("gate", ["layout_freeze", "design_freeze"])
+def test_a_void_through_channel_auto_is_one_void_auto_finding_with_the_policy_past_a_work_bound(
+    lamp_arm: Path, gate: str
+) -> None:
+    """FR-047 holds whatever the policy says, or whether it could be read; a key gate adds no second finding."""
+    (lamp_arm / "design/policy.yaml").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
+    front = {
+        "kind": "gate",
+        "status": "void",
+        "gate": gate,
+        "stage": "layout",
+        "approval": {"channel": "auto"},
+    }
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+
+    findings = [item for item in validate(lamp_arm) if item.code == "decision.void_auto"]
+
+    assert [(item.path, item.pointer) for item in findings] == [
+        ("design/decisions/DR-021-test.md", "/approval/channel")
+    ]
+
+
+def test_a_void_with_a_person_approval_or_none_is_no_finding(lamp_arm: Path) -> None:
+    person = {"channel": "chat", "by": "the user", "quote": "Withdraw the freeze."}
+    front = {"kind": "gate", "status": "void", "gate": "layout_freeze", "stage": "layout"}
+    write_decision(lamp_arm, {"id": "DR-021", "title": "Withdrawn", "date": "2026-11-21", **front})
+    write_decision(
+        lamp_arm,
+        {"id": "DR-022", "title": "Withdrawn too", "date": "2026-11-21", **front, "approval": person},
+    )
+
+    assert found(validate(lamp_arm)) == set()
 
 
 def test_a_middle_gate_decision_through_channel_auto_is_fine_under_a_cited_auto_policy(
@@ -481,7 +543,7 @@ def test_a_render_default_other_than_shown_ghost_or_hidden_is_refused(lamp_arm: 
     assert part_findings == {("record.schema", "design/parts/LMP-0003/part.yaml", "/render")}
 
 
-CREDENTIAL_URL = "https://user:secret@example.com/x"  # gitleaks:allow (test literal: a seeded credential)
+REJECTED = "example-value"
 GENERATED_STEP = {
     "origin": "generated",
     "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
@@ -489,7 +551,7 @@ GENERATED_STEP = {
     "verified": {
         "kind": "test",
         "reference": "Overlay test report",
-        "url": CREDENTIAL_URL,
+        "url": REJECTED,
         "accessed": "2026-11-28",
     },
 }
@@ -497,31 +559,39 @@ GENERATED_STEP = {
 
 @pytest.mark.parametrize(
     ("part_number", "change", "pointer"),
-    [
-        pytest.param(
-            "LMP-0005",
-            lambda part: part.update(bought_geometry={"step": GENERATED_STEP}),
-            "/bought_geometry/step/verified/url",
-            id="verified-url-with-userinfo",
-        ),
-        pytest.param("LMP-0003", lambda part: part.update(rev="user:secret"), "/rev", id="legacy-revision"),
-    ],
+    [pytest.param("LMP-0003", lambda part: part.update(rev=REJECTED), "/rev", id="legacy-revision")],
 )
-def test_a_record_schema_refusal_names_the_pointer_and_quotes_no_value(
+def test_a_record_schema_refusal_names_the_pointer_and_quotes_the_rejected_scalar(
     lamp_arm: Path, part_number: str, change: Callable[[Any], None], pointer: str
 ) -> None:
-    """FR-082: a pattern refusal names the field by its pointer and the rule by its location, and never quotes
-    the rejected value, here a URL that carries a credential."""
+    """FR-082: a pattern refusal names the field by its pointer and the rule by its location, and quotes the
+    rejected scalar."""
     path = f"design/parts/{part_number}/part.yaml"
     edit(lamp_arm, path.removeprefix("design/"), change)
     findings = [finding for finding in validate(lamp_arm) if finding.path == path]
-    assert [(finding.code, finding.pointer) for finding in findings] == [("record.schema", pointer)]
+    assert {(finding.code, finding.pointer) for finding in findings} == {("record.schema", pointer)}
     with pytest.raises(RecordError) as raised:
         load_record(lamp_arm)
+    assert pointer in str(raised.value)
     for text in (findings[0].message, str(raised.value)):
-        assert pointer in str(raised.value)
-        assert "user" not in text, text
-        assert "secret" not in text, text
+        assert f"the value doesn't match the field's rule: \"{REJECTED}\" (record/" in text, text
+
+
+def test_a_record_url_refusal_names_the_pointer_and_quotes_nothing(lamp_arm: Path) -> None:
+    """A URL's value can hold userinfo, so no finding of a URL field quotes it, whichever rule refuses it."""
+    path = "design/parts/LMP-0005/part.yaml"
+    pointer = "/bought_geometry/step/verified/url"
+    edit(
+        lamp_arm,
+        "parts/LMP-0005/part.yaml",
+        lambda part: part.update(bought_geometry={"step": GENERATED_STEP}),
+    )
+    findings = [finding for finding in validate(lamp_arm) if finding.path == path]
+    assert {(finding.code, finding.pointer) for finding in findings} == {("record.schema", pointer)}
+    with pytest.raises(RecordError) as raised:
+        load_record(lamp_arm)
+    assert pointer in str(raised.value)
+    assert REJECTED not in str(raised.value) + "".join(finding.message for finding in findings)
 
 
 # --- BOM ------------------------------------------------------------------------------------------------
@@ -1109,7 +1179,9 @@ def test_csv_header_naming_reason_twice_still_reports_the_waived_row_lacking_its
         ("record.check_skipped", "info", MATRIX, 1, None, "reason"),
         ("verification.missing", "error", MATRIX, None, None, "REQ-004"),
     ]
-    assert findings[1].message.startswith("the row lacks its decision (record/verification-row.schema.json#/")
+    assert findings[1].message.startswith(
+        "'decision' is a required property (record/verification-row.schema.json#/"
+    )
     assert findings[3].message == "requirement REQ-004 has no verification row that meets its contract"
 
 
@@ -1212,14 +1284,16 @@ def test_a_matrix_row_that_breaks_its_contract_counts_toward_no_coverage_and_the
         ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None),
         ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
     ]
-    assert findings[0].message.startswith("the method cell breaks the row contract (record/verification-row")
+    assert findings[0].message.startswith(
+        "the value doesn't match the field's rule: \"X\" (record/verification-row"
+    )
 
 
 SEEDED_PATH = "/private/example"
 SECRET_MARKER = "SEEDED-MARKER-7f3a"
 
 
-def test_no_matrix_finding_quotes_a_cell(lamp_arm: Path) -> None:
+def test_a_matrix_finding_quotes_only_the_rejected_cell(lamp_arm: Path) -> None:
     seeded = f"{SEEDED_PATH}/{SECRET_MARKER}"
     header = ["requirement", "method", "criteria", "result", "evidence", "reason", "reason"]
     rows = [[*cells, "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
@@ -1235,14 +1309,13 @@ def test_no_matrix_finding_quotes_a_cell(lamp_arm: Path) -> None:
     findings = validate(lamp_arm)
 
     assert {"record.csv_row_width", "record.schema", "record.csv_columns"} <= {f.code for f in findings}
+    cells = {"/2/requirement", "/3/method", "/5/result", "/7/requirement"}
     for finding in findings:
-        text = finding.model_dump_json()
-        assert SEEDED_PATH not in text, text
-        assert SECRET_MARKER not in text, text
-    with pytest.raises(RecordError) as raised:
-        load_record(lamp_arm)
-    assert SEEDED_PATH not in str(raised.value)
-    assert SECRET_MARKER not in str(raised.value)
+        if finding.code == "record.schema" and finding.pointer in cells:
+            assert f'"{seeded}"' in finding.message, finding
+        else:
+            assert SECRET_MARKER not in finding.model_dump_json(), finding
+    assert cells <= {finding.pointer for finding in findings}
 
 
 def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quotes_no_cell(
@@ -1254,8 +1327,9 @@ def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quot
     edit_csv(lamp_arm, "verification.csv", rows)
     [finding] = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
     assert finding.pointer == "/0"
+    # the rule judges the whole row, an object, so no cell is quoted
     assert finding.message.startswith(
-        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+        "the value doesn't match the field's rule (record/verification-row.schema.json#/allOf/0"
     )
     assert SEEDED_PATH not in finding.model_dump_json()
     assert SECRET_MARKER not in finding.model_dump_json()
@@ -1265,7 +1339,11 @@ def assessed(root: Path) -> list[dict[str, Any]]:
     """The evidence assessment's findings on `root`'s record, built and sealed as v1 after its edits."""
     build(root)
     record = load_record(root)
-    result = assess(record, read_built_version(root, record, "v1", shipped_guidelines=None), date(2026, 6, 1))
+    result = assess(
+        record,
+        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
+        date(2026, 6, 1),
+    )
     return result.model_dump(mode="json", exclude_none=True)["findings"]
 
 
@@ -1304,7 +1382,7 @@ def test_a_justified_not_applicable_row_is_accepted_by_the_evidence_assessment_a
     ]
     # blank reason and decision cells count as absent, so the finding names the row's rule, not a cell
     assert findings[0].message.startswith(
-        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+        "the value doesn't match the field's rule (record/verification-row.schema.json#/allOf/0"
     )
     # the assessment takes only a complete record, so the row is never a stated result
     with pytest.raises(RecordSchemaError):
@@ -1360,8 +1438,8 @@ def test_a_waived_row_with_blank_reason_and_decision_cells_lacks_each_by_name(la
     set_row(lamp_arm, 2, "waived", "", "")
     findings = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
     assert [(finding.pointer, finding.message.split(" (")[0]) for finding in findings] == [
-        ("/2", "the row lacks its reason"),
-        ("/2", "the row lacks its decision"),
+        ("/2", "'reason' is a required property"),
+        ("/2", "'decision' is a required property"),
     ]
 
 
@@ -1414,14 +1492,15 @@ def test_a_row_citing_an_unknown_decision_with_a_broken_result_cell_names_one_sk
 def test_a_not_applicable_row_with_a_malformed_decision_id_is_the_reader_s_named_finding_and_raises_nothing(
     lamp_arm: Path,
 ) -> None:
-    """SC-004: the reader names the decision cell, and the unknown-decision rule never sees or quotes it."""
+    """SC-004: the reader names the decision cell and quotes it, and the unknown-decision rule never sees it."""
     set_row(lamp_arm, 2, "not_applicable", "", f"DR-4 {SECRET_MARKER}")
     findings = validate(lamp_arm)
     assert [shown(finding) for finding in findings] == [
         ("record.schema", "error", MATRIX, None, "/2/decision", None),
         ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
     ]
-    assert all(SECRET_MARKER not in finding.model_dump_json() for finding in findings)
+    assert f'"DR-4 {SECRET_MARKER}"' in findings[0].message
+    assert SECRET_MARKER not in findings[1].model_dump_json()
 
 
 def test_csv_header_naming_decision_twice_names_the_decision_reference_check_as_skipped(
@@ -1653,6 +1732,145 @@ def test_joint_ends_resolve_to_one_placed_occurrence_each(lamp_arm: Path) -> Non
     assert any("LMP-0010 is not placed in any subassembly" in message for message in messages)
 
 
+def rewire_joints(root: Path, *pairs: tuple[str, str]) -> None:
+    """Replace the lamp-arm joints with one per (parent, child) pair, each with a distinctive id."""
+
+    def rewire(assembly: dict[str, Any]) -> None:
+        kept = assembly["joints"][: len(pairs)]
+        assert len(kept) == len(pairs)
+        for index, (joint, (parent, child)) in enumerate(zip(kept, pairs, strict=True)):
+            joint.update(id=f"J-9{index:02d}", parent=parent, child=child)
+            joint.pop("coupling", None)
+        assembly["joints"] = kept
+
+    edit(root, "assembly.yaml", rewire)
+
+
+def tree_findings(root: Path) -> list[Finding]:
+    """The `assembly.joint_tree` findings; the inventory is not refused whatever they say."""
+    read = read_record(root)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    assert not placed.refused
+    return [finding for finding in validate(root) if finding.code == "assembly.joint_tree"]
+
+
+A, B, C, D = "LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004"
+
+
+def test_a_part_that_is_the_child_of_two_joints_is_one_joint_tree_finding_at_the_second(
+    lamp_arm: Path,
+) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+    findings = tree_findings(lamp_arm)
+    assert [(f.severity, f.path, f.pointer) for f in findings] == [
+        (Severity.error, documents.ASSEMBLY.path, "/joints/1/child")
+    ]
+    assert findings[0].message == "J-901: its child is already the child of another joint"
+
+
+def test_a_part_that_is_the_child_of_three_joints_gives_a_finding_at_the_second_and_the_third(
+    lamp_arm: Path,
+) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B), (D, B))
+    assert [f.pointer for f in tree_findings(lamp_arm)] == ["/joints/1/child", "/joints/2/child"]
+
+
+@pytest.mark.parametrize(
+    ("pairs", "first"),
+    [
+        # a joint below the cycle comes first in record order but is not in it
+        (((C, D), (B, C), (C, B)), 1),
+        (((A, D), (A, B), (B, C), (C, A)), 1),
+    ],
+    ids=["two-joint", "three-joint"],
+)
+def test_joints_forming_a_parent_child_cycle_give_one_finding_at_its_first_joint(
+    lamp_arm: Path, pairs: tuple[tuple[str, str], ...], first: int
+) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, *pairs)
+    findings = tree_findings(lamp_arm)
+    assert [(f.path, f.pointer) for f in findings] == [(documents.ASSEMBLY.path, f"/joints/{first}")]
+    assert findings[0].message == f"J-9{first:02d}: the joints form a parent/child cycle"
+
+
+def test_a_valid_joint_tree_gives_no_joint_tree_finding(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (B, C), (B, D))
+    assert tree_findings(lamp_arm) == []
+
+
+def test_a_self_joint_is_only_a_joint_reference_finding(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, A), (B, C))
+    assert tree_findings(lamp_arm) == []
+    assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/0/child") in found(
+        validate(lamp_arm)
+    )
+
+
+def test_a_joint_with_an_unresolved_end_gives_no_joint_tree_finding(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9): `check_joints` returns before `joint_tree` when an end
+    doesn't resolve (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B), ("LMP-0099", D))
+    assert tree_findings(lamp_arm) == []
+    assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/2/parent") in found(
+        validate(lamp_arm)
+    )
+
+
+def test_a_refused_inventory_gives_no_joint_tree_finding_but_keeps_the_joint_diagnostics(
+    lamp_arm: Path,
+) -> None:
+    """FR-058 and the round-0 ruling: a refused inventory gives no tree finding, though its joints still resolve."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+
+    def duplicate_subassembly(assembly: dict[str, Any]) -> None:
+        assembly["subassemblies"].append(dict(assembly["subassemblies"][0]))
+        assembly["joints"][0]["min"] = assembly["joints"][0]["max"] + 1
+
+    edit(lamp_arm, "assembly.yaml", duplicate_subassembly)
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    assert placed.refused
+    findings = validate(lamp_arm)
+    assert [f for f in findings if f.code == "assembly.joint_tree"] == []
+    assert "assembly.subassembly_duplicate" in {f.code for f in findings}
+    assert "assembly.joint_limits" in {f.code for f in findings}
+
+
+def test_the_joint_tree_check_resolves_each_joint_end_once(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Work counter: `joints()` resolves every end once, so a chain of N joints makes 2N `resolve` calls."""
+    rewire_joints(lamp_arm, (A, B), (B, C), (C, D))
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    calls: list[str] = []
+    original = Inventory.resolve
+
+    def counting(self: Inventory, ref: str) -> Any:
+        calls.append(ref)
+        return original(self, ref)
+
+    monkeypatch.setattr(Inventory, "resolve", counting)
+    assert joints(read.assembly, placed) == []
+    assert len(calls) == 2 * len(read.assembly.joints) == 6
+
+
+def test_a_joint_tree_finding_quotes_only_the_joint_id(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+    message = tree_findings(lamp_arm)[0].message
+    assert message.startswith("J-901: ")
+    assert not any(token in message for token in ("LMP-", "@", "ring"))
+
+
 def test_joint_limits_are_ordered_and_hold_the_nominal(lamp_arm: Path) -> None:
     def limits(assembly: dict[str, Any]) -> None:
         assembly["joints"][0].update(min=90, max=80)
@@ -1706,6 +1924,106 @@ def test_a_steps_instructions_give_no_finding_and_a_blank_one_is_refused(
     assert others == [("record.schema", "design/assembly.yaml", refused_at)]
     assert completeness_skips(skips) == [("design/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
     assert len(skips) == len(COMPLETENESS_CHECKS)
+
+
+DATASHEET_SOURCE = {
+    "kind": "datasheet",
+    "reference": "Loctite EA 9466 TDS, cure schedule",
+    "url": "https://example.com/ea9466.pdf",
+    "accessed": "2026-11-24",
+}
+
+
+def cure_fact(value: float, units: str, source: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": "known",
+        "value": {"value": value, "units": units},
+        "basis": "supplier_typical",
+        "sources": [source],
+    }
+
+
+def cure_hold(temperature_source: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    """Append a cure hold of the base plate, whose cure temperature comes from `temperature_source`."""
+
+    def append(assembly: dict[str, Any]) -> None:
+        assembly["operations"].append(
+            {
+                "id": "cure_base",
+                "kind": "hold",
+                "part": "LMP-0001",
+                "duration": cure_fact(24, "h", DATASHEET_SOURCE),
+                "fixture": "bench cure jig",
+                "orientation": [0, 0, 1],
+                "cure": {
+                    "time": cure_fact(24, "h", DATASHEET_SOURCE),
+                    "temperature": cure_fact(23, "deg_C", temperature_source),
+                },
+            }
+        )
+
+    return append
+
+
+def test_us4_a_hold_whose_cure_temperature_has_a_datasheet_source_validates_clean(lamp_arm: Path) -> None:
+    """Spec 006 US4 scenario 4 (FR-025), the sourced half: a hold with a datasheet-sourced cure gives no finding."""
+    edit(lamp_arm, "assembly.yaml", cure_hold(DATASHEET_SOURCE))
+    assert validate(lamp_arm) == []
+
+
+def test_us4_a_hold_whose_cure_temperature_has_no_datasheet_source_is_cure_unsourced(lamp_arm: Path) -> None:
+    """Spec 006 US4 scenario 4 (FR-025): a hold with a cure temperature that has no datasheet source gives
+    `assembly.cure_unsourced`, an error at the hold, naming no record value."""
+    user = {"kind": "user", "reference": "the user", "origin": "TST"}
+    edit(lamp_arm, "assembly.yaml", cure_hold(user))
+    operations = len(
+        yaml.safe_load((lamp_arm / "design/assembly.yaml").read_text(encoding="utf-8"))["operations"]
+    )
+    [finding] = validate(lamp_arm)
+    assert (finding.code, finding.severity, finding.path) == (
+        "assembly.cure_unsourced",
+        Severity.error,
+        "design/assembly.yaml",
+    )
+    assert (finding.pointer, finding.subject) == (f"/operations/{operations - 1}", "cure_base")
+    assert "temperature" in finding.message
+    assert "23" not in finding.message
+
+
+def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) -> None:
+    """FR-025 (fail closed): a known duration that is no time, here a temperature, isn't left unknown for validate to
+    pass: it gives the one `intent.schema` error at assembly.yaml, and the message quotes no value."""
+
+    def wrong(assembly: dict[str, Any]) -> None:
+        cure_hold(DATASHEET_SOURCE)(assembly)
+        assembly["operations"][-1]["duration"] = cure_fact(24, "deg_C", DATASHEET_SOURCE)
+
+    edit(lamp_arm, "assembly.yaml", wrong)
+    findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
+    assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
+        ("intent.schema", Severity.error, "design/assembly.yaml")
+    ]
+    assert "duration" in findings[0].message
+    assert "deg_C" not in findings[0].message
+
+
+def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm: Path) -> None:
+    """FR-025 (fail closed): a reversed duration interval isn't read as known; validate gives the one `intent.schema`
+    error at assembly.yaml, naming the duration and quoting no value."""
+
+    def reversed_duration(assembly: dict[str, Any]) -> None:
+        cure_hold(DATASHEET_SOURCE)(assembly)
+        fact = cure_fact(1, "s", DATASHEET_SOURCE)
+        fact["value"] = {"lower": 10, "upper": 5, "units": "s"}
+        assembly["operations"][-1]["duration"] = fact
+
+    edit(lamp_arm, "assembly.yaml", reversed_duration)
+    findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
+    assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
+        ("intent.schema", Severity.error, "design/assembly.yaml")
+    ]
+    assert "duration" in findings[0].message
+    assert "10" not in findings[0].message
 
 
 def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver(lamp_arm: Path) -> None:
@@ -2168,3 +2486,364 @@ def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
     assert len(findings) >= 3
     assert all("LMP-" not in f.message and "extra" not in f.message for f in findings)
     assert all(f.subject is not None for f in findings)
+
+
+def test_validate_gives_the_tool_envelope_findings_at_the_entry_quoting_no_value(lamp_arm: Path) -> None:
+    """FR-053 through validate: a part the record holds is clean, an unknown one and an entry with both fields are
+    each one error at the entry."""
+    unknown_part, held = "LMP-9999", "LMP-0001"
+
+    def change(assembly: dict[str, Any]) -> None:
+        assembly["operations"][0]["tool_access"] = [
+            {"tool": "zq-driver", "envelope_part": held},
+            {"tool": "zq-driver", "envelope_part": unknown_part},
+            {
+                "tool": "zq-driver",
+                "envelope_part": held,
+                "envelope": {"status": "unknown", "reason": "not measured"},
+            },
+        ]
+
+    edit(lamp_arm, "assembly.yaml", change)
+    findings = validate(lamp_arm)
+    assert [(f.code, f.severity, f.pointer, f.subject) for f in findings] == [
+        (
+            "assembly.envelope_part_unknown",
+            Severity.error,
+            "/operations/0/tool_access/1/envelope_part",
+            "heat_set_base_bushing",
+        ),
+        (
+            "assembly.envelope_conflict",
+            Severity.error,
+            "/operations/0/tool_access/2",
+            "heat_set_base_bushing",
+        ),
+    ]
+    for finding in findings:
+        assert not {unknown_part, held, "zq-driver"} & set(finding.message.split())
+        assert unknown_part not in finding.message + (finding.action or "")
+
+
+# --------------------------------------------------------------------------- US4: a bench-built unit (spec 006)
+
+UNIT_STEPS = (
+    "heat_set_head_bushing",
+    "heat_set_socket_insert",
+    "press_elbow_pin",
+    "ring_elbow",
+    "press_head_pin",
+    "ring_head",
+)
+BENCH_ARM = {"id": "bench_arm", "kind": "bench", "part": "LMP-0002", "sub_build": "arm_sub"}
+
+
+def arm_place(ident: str, part: str, into: str, retained_by: str) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "kind": "place",
+        "part": part,
+        "into": into,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "engaged", "features": ["seat"]},
+        "sub_build": "arm_sub",
+        "retained_by": [retained_by],
+    }
+
+
+# The arm unit's places of its upper link and head, which no lamp-arm step installs: without them both float beside
+# the unit's base (FR-023). The elbow pin and the head pin, pressed later in the unit, retain them (FR-018).
+ARM_PLACES = (
+    arm_place("place_upper_link", "LMP-0003", "LMP-0002", "press_elbow_pin"),
+    arm_place("place_head", "LMP-0004", "LMP-0003", "press_head_pin"),
+)
+
+
+def us4_record(root: Path) -> Path:
+    """US4 scenario 1 on the lamp arm: the arm built on the bench as the arm_sub unit on its lower link, its upper
+    link and head placed first, placed onto
+    the base, then the base pin pressed into the placed unit's lower link and ringed, which retains it. The base pin
+    and its ring move to base_sub, as the main build installs them."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        steps = {step["id"]: step for step in assembly["operations"]}
+        unit = [{**steps[ident], "sub_build": "arm_sub"} for ident in UNIT_STEPS]
+        place = {
+            "id": "place_arm",
+            "kind": "place",
+            "part": "arm_sub",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "engaged", "features": ["base_pin"]},
+            "retained_by": ["press_base_pin"],
+        }
+        main = [steps["heat_set_base_bushing"], place, steps["press_base_pin"], steps["ring_base"]]
+        assembly["operations"] = [dict(BENCH_ARM), *ARM_PLACES, *unit, *main]
+        base_sub, arm_sub = assembly["subassemblies"]
+        base_sub["parts"].append("LMP-0005")
+        base_sub["occurrences"] = ["@ring-base"]
+        arm_sub["parts"].remove("LMP-0005")
+        arm_sub["occurrences"].remove("@ring-base")
+
+    edit(root, "assembly.yaml", change)
+    return root
+
+
+def second_bench(assembly: dict[str, Any]) -> None:
+    assembly["operations"].insert(2, {**BENCH_ARM, "id": "bench_arm_again"})
+
+
+def never_placed(assembly: dict[str, Any]) -> None:
+    """No step installs the unit: the place and the main steps into it are gone."""
+    gone = {"place_arm", "press_base_pin", "ring_base"}
+    assembly["operations"] = [step for step in assembly["operations"] if step["id"] not in gone]
+
+
+def existing_on_the_bench(assembly: dict[str, Any]) -> None:
+    assembly["operations"][0]["part"] = "@existing-one"
+
+
+def existing_fastened(assembly: dict[str, Any]) -> None:
+    assembly["operations"].append(
+        {
+            "id": "fasten_desk",
+            "kind": "fasten",
+            "part": "@existing-one",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "torqued", "features": ["screw_head"]},
+        }
+    )
+
+
+def with_existing(root: Path) -> None:
+    """US1's existing desk, mounted to the base plate by one interface."""
+    place_existing(root, EXISTING_PN)
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-900", "@existing-one", "LMP-0001")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "existing", "expected"),
+    [
+        pytest.param(None, False, set(), id="1: bench, unit, place, retaining press: clean"),
+        pytest.param(
+            second_bench,
+            False,
+            {("assembly.bench_misplaced", "/operations/2", "bench_arm_again")},
+            id="2: a second bench",
+        ),
+        pytest.param(
+            never_placed,
+            False,
+            {("assembly.sub_build_not_installed", "/operations/8", "ring_head")},
+            id="3: a unit no step installs",
+        ),
+        pytest.param(
+            existing_on_the_bench,
+            True,
+            {
+                ("existing.installed", "/operations/0", "bench_arm"),
+                ("existing.base", "/operations/0", "bench_arm"),
+                ("assembly.bench_misplaced", "/operations/0", "bench_arm"),
+                # The lower link, no longer the base, floats in the unit (FR-023).
+                ("assembly.never_installed", "/subassemblies/1/parts/0", "arm_sub"),
+            },
+            id="5: existing equipment as a bench's part",
+        ),
+        pytest.param(
+            existing_fastened,
+            True,
+            {("existing.installed", "/operations/13", "fasten_desk")},
+            id="5: existing equipment as a joining step's part",
+        ),
+    ],
+)
+def test_us4_validate_on_a_bench_built_unit(
+    lamp_arm: Path, change: Callable[[Any], None] | None, existing: bool, expected: set[Any]
+) -> None:
+    """US4 scenarios 1, 2, 3 and 5 through validate on a copy of the lamp-arm record. Scenario 1's press into the
+    placed unit's lower link finds it in place, because the place moved the unit into the main build. Scenario 5's
+    bench on existing equipment is also `existing.base` (FR-007), and its part isn't a product occurrence
+    (`assembly.bench_misplaced`, FR-021)."""
+    us4_record(lamp_arm)
+    if existing:
+        with_existing(lamp_arm)
+    if change is not None:
+        edit(lamp_arm, "assembly.yaml", change)
+    assert {(item.code, item.pointer, item.subject) for item in validate(lamp_arm)} == expected
+
+
+# --------------------------------------------------------------------------- US2: a placed part names what holds it
+
+
+def step_edit(ident: str, **fields: Any) -> Callable[[Path], None]:
+    """A change to the US4 record that sets `fields` on step `ident`; a None field drops it."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        [step] = [step for step in assembly["operations"] if step["id"] == ident]
+        for key, value in fields.items():
+            if value is None:
+                step.pop(key, None)
+            else:
+                step[key] = value
+
+    return lambda root: edit(root, "assembly.yaml", change)
+
+
+def retained_by_an_inspection(root: Path) -> None:
+    """The base plate is inspected last, and the unit's place names that inspection as its retainer."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        look = {
+            "id": "inspect_base",
+            "kind": "inspect",
+            "part": "LMP-0001",
+            "acceptance": {"kind": "inspected", "features": ["top_face"]},
+        }
+        assembly["operations"].append(look)
+
+    edit(root, "assembly.yaml", change)
+    step_edit("place_arm", retained_by=["inspect_base"])(root)
+
+
+def context_placed(root: Path) -> None:
+    """A context occurrence in the arm unit, placed onto the lower link with no `retained_by`."""
+    place_with_role(root, "LMP-0013", "context")
+    place = arm_place("place_context", "@context-one", "LMP-0002", "")
+    place.pop("retained_by")
+    edit(root, "assembly.yaml", lambda assembly: assembly["operations"].insert(3, place))
+
+
+def interface_without_the_upper_link(root: Path) -> None:
+    """The upper link's place cites a new interface between the base plate and the lower link."""
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-901", "LMP-0001", "LMP-0002")),
+    )
+    step_edit("place_upper_link", interface="IF-901")(root)
+
+
+UPPER_LINK, ARM = ("/operations/1", "place_upper_link"), ("/operations/10", "place_arm")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        pytest.param(
+            step_edit("place_upper_link", retained_by=None),
+            {("assembly.place_unretained", *UPPER_LINK)},
+            id="1: a product part with no retained_by",
+        ),
+        pytest.param(
+            step_edit("place_arm", retained_by=None),
+            {("assembly.place_unretained", *ARM)},
+            id="1: a unit with no retained_by",
+        ),
+        pytest.param(None, set(), id="2: retained by a later joining step: clean"),
+        pytest.param(
+            step_edit("place_arm", retained_by=["heat_set_base_bushing"]),
+            {("assembly.retained_by_not_joining", *ARM)},
+            id="3: an earlier step",
+        ),
+        pytest.param(
+            step_edit("place_upper_link", retained_by=["press_base_pin"]),
+            {("assembly.retained_by_not_joining", *UPPER_LINK)},
+            id="3: a step of another build",
+        ),
+        pytest.param(
+            retained_by_an_inspection,
+            {("assembly.retained_by_not_joining", *ARM)},
+            id="3: an inspect step",
+        ),
+        pytest.param(
+            step_edit("place_arm", retained_by=["press_nothing"]),
+            {("assembly.retained_by_unknown", *ARM)},
+            id="3: a name that matches no step",
+        ),
+        pytest.param(context_placed, set(), id="4: a context part with no retained_by"),
+        pytest.param(
+            interface_without_the_upper_link,
+            {("assembly.place_interface_end", *UPPER_LINK)},
+            id="FR-016: a cited interface without the placed part",
+        ),
+        pytest.param(
+            step_edit("place_upper_link", interface="IF-002"),
+            set(),
+            id="FR-016: the lamp arm's descriptive interface leaves the place unknown, no error",
+        ),
+    ],
+)
+def test_us2_validate_on_placed_parts(
+    lamp_arm: Path, change: Callable[[Path], None] | None, expected: set[Any]
+) -> None:
+    """US2 scenarios 1 to 4 and FR-016 through validate on a copy of the lamp-arm record built as US4's: each finding
+    is an error at assembly.yaml and the place step's pointer, the step its subject, with fixed text naming no step."""
+    us4_record(lamp_arm)
+    if change is not None:
+        change(lamp_arm)
+    found = validate(lamp_arm)
+    assert {(item.code, item.pointer, item.subject) for item in found} == expected
+    for item in found:
+        assert (item.severity, item.path) == (Severity.error, documents.ASSEMBLY.path)
+        for value in ("place_", "press_", "heat_set_", "inspect_base", "IF-"):
+            assert value not in item.message + (item.action or "")
+
+
+def head_floats(assembly: dict[str, Any]) -> None:
+    """The unit no longer places its head, which stays a member of arm_sub that no step installs."""
+    assembly["operations"] = [step for step in assembly["operations"] if step["id"] != "place_head"]
+
+
+def test_validate_gives_an_installed_units_floating_member_with_the_sub_build_as_subject(
+    lamp_arm: Path,
+) -> None:
+    """FR-023: US4's unit is installed, but its head is neither its base nor installed by any of its steps, so it
+    floats beside the base. Validate gives `assembly.never_installed` with the sub-build as its subject, at the
+    head's entry in the sub-build's `parts` list, and fixed text that names no record value."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", head_floats)
+    [found] = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
+    assert (found.severity, found.path, found.pointer, found.subject) == (
+        Severity.error,
+        documents.ASSEMBLY.path,
+        "/subassemblies/1/parts/2",
+        "arm_sub",
+    )
+    for value in ("arm_sub", "LMP-", "place_", "bench_arm"):
+        assert value not in found.message
+        assert value not in (found.action or "")
+
+
+def upper_and_head_float_as_occurrences(assembly: dict[str, Any]) -> None:
+    """The unit's upper link and head become explicit occurrences with distinctive ids, and the unit no longer
+    places either, so both are members of arm_sub that no step installs."""
+    assembly["operations"] = [
+        step for step in assembly["operations"] if step["id"] not in {"place_upper_link", "place_head"}
+    ]
+    arm_sub = assembly["subassemblies"][1]
+    for ident, pn in (("zq-upper", "LMP-0003"), ("zq-head", "LMP-0004")):
+        assembly["occurrences"].append({"id": ident, "PN": pn})
+        arm_sub["parts"].remove(pn)
+        arm_sub["occurrences"].append(f"@{ident}")
+
+
+def test_validate_gives_each_floating_member_of_a_sub_build_its_own_never_installed(lamp_arm: Path) -> None:
+    """FR-023: a sub-build with two floating members gives one `assembly.never_installed` per member, in record
+    order, each with the sub-build as its subject and at that member's own entry under `occurrences`, so neither
+    member passes silently. The fixed text names neither member nor any PN."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", upper_and_head_float_as_occurrences)
+    found = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
+    assert [(item.severity, item.path, item.pointer, item.subject) for item in found] == [
+        (Severity.error, documents.ASSEMBLY.path, "/occurrences/3", "arm_sub"),
+        (Severity.error, documents.ASSEMBLY.path, "/occurrences/4", "arm_sub"),
+    ]
+    for item in found:
+        for value in ("zq-upper", "zq-head", "LMP-", "arm_sub"):
+            assert value not in item.message
+            assert value not in (item.action or "")

@@ -8,6 +8,7 @@ import "../jobs/job.tsp";
 import "../record/common.tsp";
 import "../record/bundle-manifest.tsp";
 import "../record/seal-intent.tsp";
+import "../tool/descriptor.tsp";
 import "./parts.tsp";
 
 using TypeSpec.JsonSchema;
@@ -16,12 +17,34 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/version/seal/")
 namespace Version.Seal;
 
-/** Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload. The idempotency key and the tool descriptor join together once spec 004's IdempotencyKey scalar lands (analyze C6) */
+const VersionSealTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "version.seal",
+  title: "Seal a version",
+  description: "Seals the latest completed staged build and the authored record as the next version `vN` under `.benchhand/sealed/versions/`, with its binaries in the object store, and carries forward that build's staged check results. Needs a completed staged build whose recorded record inputs match the record, the project's main line, and no unresolved version-label collision.",
+  access: "write",
+  stage_gate_class: "seal",
+  execution_mode: "sync-or-job",
+  idempotency_key: "idempotency_key",
+  phase: 3,
+  annotations: #{
+    read_only: false,
+    destructive: false,
+    idempotent: false,
+    open_world: false,
+  },
+};
+
+/** Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
 @summary("version.seal arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/version/seal.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
-model VersionSealInput {}
+@extension("x-tool", VersionSealTool)
+@extension("x-tool-payload", VersionSealPayload)
+model VersionSealInput {
+  /** The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026) */
+  idempotency_key?: Jobs.Job.IdempotencyKey;
+}
 
 /** The version a seal published, with each staged check it carried and each it didn't, the managed files it restored and its staging cleanup (FR-057, FR-058, FR-030, FR-064, FR-060). That carried and not_carried are sorted by kind, then by subject, and name each kind and subject pair once between them, and that a sealed_path names its kind, the version and its subject, are tool rules, not schema rules */
 model VersionSealPayload {
@@ -130,11 +153,22 @@ union managed_file {
   ".benchhand/.gitattributes",
 }
 
-/** An interrupted seal that this seal completed before its own (FR-060) */
+/** An interrupted seal that this seal completed before its own (FR-060). That completed lists the steps in the order of recovery_step is a tool rule, not a schema rule */
 model recovered_seal {
   /** The interrupted seal's version label */
   version: Records.Common.version;
-  // STUB(bhn-8r96): what recovery completed joins once the spec names its identifiers.
+
+  /** Each recovery step this seal performed on the interrupted seal; a step the interrupted seal had already finished is not listed, so it is empty when recovery found every step done */
+  @uniqueItems
+  completed: recovery_step[];
+}
+
+/** A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it completed the staging cleanup, which removes the intent (a cleanup that failed with a warning is not listed) */
+union recovery_step {
+  "claim",
+  "carried_checks",
+  "managed_files",
+  "staging_cleanup",
 }
 
 /** A carried check's sealed folder: .benchhand/sealed/<kind>/<V>/<S>, with <S> one path segment, never . or .. */
@@ -143,6 +177,7 @@ model recovered_seal {
 scalar sealed_check_path extends string;
 
 @@example(VersionSealInput, #{});
+@@example(VersionSealInput, #{ idempotency_key: "seal:2026-03-02:01" });
 @@example(
   VersionSealPayload,
   #{
@@ -188,7 +223,15 @@ scalar sealed_check_path extends string;
     managed_files_restored: #[".benchhand/.gitignore"],
     staging_removed: #["build-01JDQ3", "build-01JDQ2"],
     staging_retained_bytes: 1048576,
-    recovered: #{ version: "v3" },
+    recovered: #{
+      version: "v3",
+      completed: #[
+        "claim",
+        "carried_checks",
+        "managed_files",
+        "staging_cleanup"
+      ],
+    },
   }
 );
 @@example(

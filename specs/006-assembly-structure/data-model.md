@@ -97,28 +97,33 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.final_assembly_repeated` | error | a second subassembly marked `final_assembly` | FR-013 |
 | `existing.base`, `existing.sub_build_member` | error | an existing occurrence as a build's base, or as a member of a sub-build | FR-007 |
 | `existing.installed` | error | an existing occurrence as the `part` of a joining kind, `close` or `bench` | FR-008 |
+| `existing.equipment_operated` | error | an existing occurrence as the `part` of an `adjust`, an `inspect` or a `hold` step, which the build can't act on | FR-008, bhn-jv5p and bhn-b120 (lead ruling 2026-12-04) |
 | `existing.interface_missing` | error | #333's guard, resolving `@occurrence` through the inventory | FR-009 |
 | `assembly.place_unretained` | error | a `place` of a `product` part or of a unit, with no `retained_by` | FR-019 |
 | `assembly.retained_by_unknown` | error | a `retained_by` id names no step | FR-018 |
 | `assembly.retained_by_not_joining` | error | it names a non-joining step, a step of another build, or an earlier step, or a sub-build step retained after its unit's install | FR-018 |
-| `assembly.place_interface_end` | error | a `place` cites an interface whose ends don't include the placed part | FR-016 |
+| `assembly.place_interface_end` | error | a `place` cites an interface whose ends all resolve (an `@` occurrence, a PN of a placed occurrence, or a `pair` entry) and don't include the placed part, a unit's base for a unit. An interface with an end that names no occurrence, such as a descriptive word, and no resolved end that is the placed part gives no finding and leaves the step `unknown`. Bead bhn-02o2, lead ruling | FR-016 |
 | `assembly.bench_misplaced` | error | two `bench` steps for one sub-build, a `bench` that isn't first, a `bench` whose part names no single occurrence, a `bench` whose part the build installs, or whose part isn't `product` | FR-021 |
 | `assembly.bench_subassembly_unknown` | error | a `bench`'s `sub_build` names no record subassembly | FR-021 |
 | `assembly.sub_build_unfinished`, `_shared`, `_unknown`, `_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install`, `assembly.never_installed` | as #334 | #334's order rules, per build | FR-023, FR-008 |
 | `assembly.sub_build_nested` | error | a unit installed into another open sub-build | FR-023 |
 | `assembly.sub_build_part_kind` | error | a sub-build id as the `part` of a kind other than `place` or a joining kind | FR-024 |
 | `assembly.sub_build_joint_end` | error | a joining step whose `part` is a sub-build id, and whose joint's part end isn't the unit's base occurrence | FR-024 |
+| `assembly.sub_build_base_absent` | error | the first install of a unit whose base occurrence isn't among the occurrences that install moves (an earlier step of the sub-build disassembled it, or the unit has no base). A repeat install is `assembly.installed_twice`, and an existing base is `existing.base` | FR-024, bhn-gh8m (lead ruling 2026-12-04) |
+| `assembly.sub_build_base_removed` | error | a `disassemble` step whose part is the base of a unit an earlier step installed, while another occurrence that install moved is still in place | FR-024, bhn-gh8m (lead ruling 2026-12-04) |
 | `assembly.customer_group` | error | an existing part whose context group resolves to `mounting` or `neighbours`, stated or inherited | FR-042 |
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
 | `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
 | `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
+| `assembly.joint_tree` | error | a part that is the child of more than one joint (at the second joint's `child`), or joints that form a parent/child cycle (at the first joint of the cycle); only when every joint end resolves, and the inventory is not refused. A self joint stays `assembly.joint_reference`. Bead bhn-z5nd | FR-058 |
 | `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
 | `assembly.direction_frame` | warning | research R14 | FR-028 |
 
-`existing.base`, `existing.sub_build_member`, `assembly.context_group_without_context`,
+`existing.base`, `existing.sub_build_member`, `existing.equipment_operated`, `assembly.context_group_without_context`,
 `assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,
-`assembly.sub_build_part_kind`, `assembly.sub_build_joint_end`, `assembly.customer_group`,
+`assembly.sub_build_part_kind`, `assembly.sub_build_joint_end`, `assembly.sub_build_base_absent`,
+`assembly.sub_build_base_removed`, `assembly.customer_group`,
 `assembly.envelope_part_unknown`, `assembly.envelope_conflict` and `assembly.too_large` are new names for rules the
 spec states without a prototype code. `assembly.step_reference` is new too, by the lead's ruling of 2026-12-04,
 after the owner asked for a fix (bhn-yauh, fix round 1): a step that validate can't order must still block the
@@ -129,6 +134,8 @@ record. The implementer keeps a prototype code wherever #333 or #334 has one for
 | Obligation | Subject | Level, stage | Outcome decided by the record | FR |
 |---|---|---|---|---|
 | `existing.purchase`, `.route`, `.process`, `.form`, `.manufacture` | `PN` of an existing part | `process_planned`, `parts` | `not_applicable`, the role as reason | FR-005 |
+| `existing.purchase`, `.route`, `.process`, `.form`, `.manufacture` | a ledger entry's `obligation` naming one | `evidence.record_decided` (warning), at `/evidence/<i>/obligation`, subject the entry id | the entry's result is `unknown`; it credits no row | FR-059, bhn-iabc |
+| any family | a ledger entry's `obligation` naming an id the record doesn't expect (and isn't record-decided) | `evidence.unexpected_obligation` (warning), at `/evidence/<i>/obligation`, subject the entry id | the entry's result is `unknown`; it credits no row | FR-060, bhn-mol-592.2 |
 | `assembly.order`, `assembly.access` | each step | as today | none, apart from the next two rows | FR-029 |
 | `assembly.access` | a `bench` step | as today | `not_applicable`, "a bench step moves nothing" | FR-021 |
 | `assembly.access` | a `hold` step with no `tools` | as today | `not_applicable` | FR-026 |
@@ -164,7 +171,7 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
   key (a subassembly's id, or a reserved group name) and a display label (a title, or the bracketed name), so
   the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
   generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.
-- **Size budget** (`record/rules/assembly.py`): FR-055's limits, counted from the parsed record before any of
+- **Size budget** (`record/rules/assembly.py`): FR-055's depth setting and fixed count bounds, counted from the parsed record before any of
   the entities below is built. A refusal gives `assembly.too_large` and nothing else.
 - **Envelope placement** (`record/rules/assembly_steps.py`): for each `tool_access` entry, the operated
   occurrence's composed placement in the assembly frame (FR-054), which the Phase 4 access check applies.

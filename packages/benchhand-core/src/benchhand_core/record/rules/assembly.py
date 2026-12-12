@@ -34,6 +34,13 @@ TOO_LARGE = "assembly.too_large"
 TOO_LARGE_REASON = f"{ASSEMBLY} is past its size budget"
 """Why a check that needs the inventory is skipped for a record past the size budget."""
 
+MAX_OCCURRENCES = 5000
+MAX_SUBASSEMBLIES = 1000
+MAX_STEPS = 2000
+MAX_RETAINED_BY_IDS = 10000
+"""FR-055's fixed bounds on what one assembly holds (ADR-0026). They are not settings: the order walk and the
+inventory build cost more than the record file's own read bound limits, so these counts bound them."""
+
 Joint = assembly_schema.Joints | assembly_schema.Joints1
 Subassembly = assembly_schema.Subassemblies | assembly_schema.Subassemblies1
 ComposedPlacement = tuple[assembly_schema.Placement, ...]
@@ -72,6 +79,9 @@ class Inventory:
     # The id of each subassembly the first definitions' walk from the roots reaches, each after its parent. One on
     # or below a cycle of parent links is never reached.
     subassembly_order: tuple[str, ...] = ()
+    # The id of each occurrence whose `placements` chain is partial: a subassembly above it names a parent that no
+    # subassembly defines, so the chain stops short of the assembly frame (FR-054). Nesting reports the parent.
+    incomplete_ancestry: frozenset[str] = frozenset()
 
     @property
     def too_large(self) -> bool:
@@ -116,14 +126,11 @@ def _error(code: str, message: str, *parts: str | int, subject: str | None = Non
 
 @dataclass(frozen=True)
 class SizeLimits:
-    """FR-055's size budget, counted from the parsed record before the inventory, the tree paths or the build
-    state are built (research R20, R21). Each value is an estimate that a project and the CLI tune, up to its
-    ceiling (ADR-0024). A field is the limit `assembly.<field>`."""
+    """FR-055's tunable size budget, the nesting depth only, counted from the parsed record before the inventory,
+    the tree paths or the build state are built (research R20, R21). The value is an estimate that a project and
+    the CLI tune, up to its ceiling (ADR-0024). The counts of occurrences, subassemblies, steps and retained-by
+    ids are the fixed `MAX_*` bounds above, not settings. A field is the limit `assembly.<field>`."""
 
-    max_occurrences: int = ENTRIES["assembly.max_occurrences"].default
-    max_subassemblies: int = ENTRIES["assembly.max_subassemblies"].default
-    max_steps: int = ENTRIES["assembly.max_steps"].default
-    max_retained_by_ids: int = ENTRIES["assembly.max_retained_by_ids"].default
     max_depth: int = ENTRIES["assembly.max_depth"].default
 
     def __post_init__(self) -> None:
@@ -138,31 +145,25 @@ class SizeLimits:
         return ENTRIES[f"assembly.{name}"].ceiling
 
 
-def _length(items: Any) -> int:
-    return len(items) if isinstance(items, list) else 0
-
-
 def _mappings(items: Any) -> list[Mapping[str, Any]]:
     return [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
 
 
-def _counts(assembly: Mapping[str, Any], limits: SizeLimits) -> Iterator[tuple[str, int, int, str]]:
-    """Each counted limit's name, its count, its value and what it counts, from the parsed lists. An occurrence
-    is an explicit one or a PN in a subassembly's parts list."""
+def _length(items: Any) -> int:
+    return len(items) if isinstance(items, list) else 0
+
+
+def _counts(assembly: Mapping[str, Any]) -> Iterator[tuple[str, int, int]]:
+    """Each fixed bound's what-it-counts, its count and its value, from the parsed lists. An occurrence is an
+    explicit one or a PN in a subassembly's parts list."""
     subassemblies = _mappings(assembly.get("subassemblies"))
     implicit = sum(_length(subassembly.get("parts")) for subassembly in subassemblies)
-    occurrences = _length(assembly.get("occurrences")) + implicit
-    yield "max_occurrences", occurrences, limits.max_occurrences, "occurrences"
-    yield (
-        "max_subassemblies",
-        _length(assembly.get("subassemblies")),
-        limits.max_subassemblies,
-        "subassemblies",
-    )
+    yield "occurrences", _length(assembly.get("occurrences")) + implicit, MAX_OCCURRENCES
+    yield "subassemblies", _length(assembly.get("subassemblies")), MAX_SUBASSEMBLIES
     steps = assembly.get("operations")
-    yield "max_steps", _length(steps), limits.max_steps, "steps"
+    yield "steps", _length(steps), MAX_STEPS
     retained = sum(_length(step.get("retained_by")) for step in _mappings(steps))
-    yield "max_retained_by_ids", retained, limits.max_retained_by_ids, "retained_by ids in total"
+    yield "retained_by ids in total", retained, MAX_RETAINED_BY_IDS
 
 
 def _parent_links(subassemblies: list[Mapping[str, Any]]) -> dict[str, set[str]]:
@@ -215,13 +216,13 @@ def _nesting_depth(subassemblies: list[Mapping[str, Any]]) -> int:
 
 
 def too_large(assembly: Mapping[str, Any], limits: SizeLimits | None = None) -> Finding | None:
-    """The one `assembly.too_large` of a parsed assembly.yaml past FR-055's budget, naming the first limit it
+    """The one `assembly.too_large` of a parsed assembly.yaml past FR-055's budget, naming the first bound it
     passes and the count, else None. The nesting depth is walked only once the subassembly count is within its
-    limit. The finding holds counts and limits, never record values."""
+    bound. The finding holds counts and limits, never record values."""
     limits = limits or SizeLimits()
-    for name, count, limit, what in _counts(assembly, limits):
-        if count > limit:
-            message = f"{ASSEMBLY} has {count:,} {what}, past the limit of {limit:,} (assembly.{name})"
+    for what, count, bound in _counts(assembly):
+        if count > bound:
+            message = f"{ASSEMBLY} has {count:,} {what}, past the fixed bound of {bound:,}"
             return error(TOO_LARGE, ASSEMBLY, message)
     depth = _nesting_depth(_mappings(assembly.get("subassemblies")))
     if depth > limits.max_depth:
@@ -333,6 +334,19 @@ def _subassembly_chains(definitions: Mapping[str, Subassembly]) -> dict[str, Com
     return chains
 
 
+def _incomplete_subassemblies(
+    definitions: Mapping[str, Subassembly], chains: Mapping[str, ComposedPlacement]
+) -> frozenset[str]:
+    """The id of each subassembly whose chain stops short of the assembly frame: its parent names no subassembly,
+    or its parent's own chain is incomplete. `chains` is in the walk's order, so a parent is settled first."""
+    incomplete: set[str] = set()
+    for ident in chains:
+        parent = definitions[ident].parent
+        if parent is not None and (parent not in definitions or parent in incomplete):
+            incomplete.add(ident)
+    return frozenset(incomplete)
+
+
 def _occurrence_placements(
     assembly: Assembly, subassembly_of: Mapping[str, str], chains: Mapping[str, ComposedPlacement]
 ) -> dict[str, ComposedPlacement]:
@@ -428,6 +442,7 @@ def _build_inventory(
             message = f"@{raw.id} belongs to no subassembly"
             findings.append(_error("assembly.occurrence", message, "occurrences", index))
     chains = _subassembly_chains(first_definitions(assembly))
+    truncated = _incomplete_subassemblies(first_definitions(assembly), chains)
     placements = _occurrence_placements(assembly, group_of, chains)
     frames = _frames(Inventory(occurrences, known, placements=placements), parts)
     findings += frames
@@ -441,12 +456,13 @@ def _build_inventory(
         refused=refused,
         subassembly_of=group_of,
         placements=placements,
+        incomplete_ancestry=frozenset(o for o, s in group_of.items() if s in truncated and o in placements),
         subassembly_order=tuple(chains),
     )
     return built, findings
 
 
-def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
+def _ends(joint: Joint, index: int, placed: Inventory) -> tuple[list[Finding], tuple[str, str] | None]:
     findings: list[Finding] = []
     ends: list[Occurrence] = []
     for end in ("parent", "child"):
@@ -460,7 +476,7 @@ def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
     if len(ends) == 2 and ends[0] == ends[1]:
         message = f"{joint.id}: parent and child are both {ends[0].ref}"
         findings.append(_error("assembly.joint_reference", message, "joints", index, "child"))
-    return findings
+    return findings, (ends[0].id, ends[1].id) if len(ends) == 2 else None
 
 
 def _limits(joint: Joint, index: int) -> list[Finding]:
@@ -521,12 +537,68 @@ def _coupling_cycle(assembly: Assembly) -> list[Finding]:
     return []
 
 
+def _cycle_joints(parent_joint: Mapping[str, int], parent_of: Mapping[str, str]) -> list[int]:
+    """The first joint, in record order, of each parent/child cycle. Every node has one parent at most, so each
+    node's chain of parents is followed once, iteratively, and a chain that meets itself holds a cycle."""
+    done: set[str] = set()
+    firsts: list[int] = []
+    for start in parent_of:
+        path: dict[str, int] = {}
+        node: str | None = start
+        while node is not None and node not in done and node not in path:
+            path[node] = len(path)
+            node = parent_of.get(node)
+        if node is not None and node in path:
+            cycle = list(path)[path[node] :]
+            firsts.append(min(parent_joint[member] for member in cycle))
+        done.update(path)
+    return sorted(firsts)
+
+
+def _joint_tree(assembly: Assembly, placed: Inventory, edges: list[tuple[str, str]] | None) -> list[Finding]:
+    """`assembly.joint_tree`: a part that is the child of a second joint, or a parent/child cycle (FR-058). A self
+    joint is `assembly.joint_reference` and, as in the pin, any such fault ends the check before the cycles. A
+    refused inventory, or a joint with an unresolved end (`edges` is None), gives no tree finding."""
+    if placed.refused or edges is None:
+        return []
+    findings: list[Finding] = []
+    parent_joint: dict[str, int] = {}
+    parent_of: dict[str, str] = {}
+    faulted = False
+    for index, (parent, child) in enumerate(edges):
+        if parent == child:
+            faulted = True
+        elif child in parent_joint:
+            faulted = True
+            message = f"{assembly.joints[index].id}: its child is already the child of another joint"
+            findings.append(_error("assembly.joint_tree", message, "joints", index, "child"))
+        else:
+            parent_joint[child] = index
+            parent_of[child] = parent
+    if faulted:
+        return findings
+    return [
+        _error(
+            "assembly.joint_tree",
+            f"{assembly.joints[index].id}: the joints form a parent/child cycle",
+            "joints",
+            index,
+        )
+        for index in _cycle_joints(parent_joint, parent_of)
+    ]
+
+
 def joints(assembly: Assembly, placed: Inventory) -> list[Finding]:
     """Each joint's parent and child resolve to two occurrences, its nominal lies within its limits, and a
-    coupling names a driver, profile or mechanism the assembly has, in no cycle of drivers."""
+    coupling names a driver, profile or mechanism the assembly has, in no cycle of drivers. Resolved joints form
+    a tree: one parent each, no cycle."""
     findings: list[Finding] = []
+    edges: list[tuple[str, str]] | None = []
     for index, joint in enumerate(assembly.joints):
-        findings.extend(
-            [*_ends(joint, index, placed), *_limits(joint, index), *_coupling(joint, index, assembly)]
-        )
-    return findings + _coupling_cycle(assembly)
+        end_findings, ends = _ends(joint, index, placed)
+        findings.extend([*end_findings, *_limits(joint, index), *_coupling(joint, index, assembly)])
+        if ends is None:
+            edges = None
+        elif edges is not None:
+            edges.append(ends)
+    return findings + _coupling_cycle(assembly) + _joint_tree(assembly, placed, edges)

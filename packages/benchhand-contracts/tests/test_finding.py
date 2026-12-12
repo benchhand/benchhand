@@ -4,7 +4,7 @@
 
 """benchhand_contracts.Finding refuses a finding that breaks a rule of common/finding.schema.json that the
 generated model drops: path with argument or host_path, no location and no subject, and a pointer, line or
-column without what it needs."""
+column without what it needs. A line and column may sit beside host_path as well as path (1.3.0)."""
 
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ DROPPED_RULES: dict[str, dict[str, Any]] = {
     "no path, no argument, no subject": BASE,
     "host_path with no subject": BASE | {"host_path": "~/x.toml"},
     "pointer without path": BASE | {"subject": "LMP-0001", "pointer": "/PN"},
-    "line without path": BASE | {"subject": "LMP-0001", "line": 3},
+    "line without path or host_path": BASE | {"subject": "LMP-0001", "line": 3},
+    "pointer beside host_path": BASE | {"host_path": "~/b.toml", "subject": "b.toml", "pointer": "/jobs"},
     "column without line": BASE | {"path": "hw/product.yaml", "column": 2},
 }
 
@@ -51,6 +52,11 @@ def test_a_finding_that_matches_the_schema_builds() -> None:
         "line": 2,
         "column": 1,
     }
+
+
+def test_a_host_path_finding_with_a_line_and_column_builds() -> None:
+    host = BASE | {"host_path": "~/b.toml", "subject": "b.toml", "line": 2, "column": 1}
+    assert Finding.model_validate(host).model_dump(mode="json", exclude_unset=True) == host
 
 
 def test_a_field_given_as_none_is_refused_and_one_left_out_is_not() -> None:

@@ -6,7 +6,7 @@ Whole candidate routes compared together: architecture, per-part material profil
 
 ## Diagrams
 
-10 types in 1 diagrams.
+11 types in 1 diagrams.
 
 ### 1. `manufacturing-selection`
 
@@ -20,6 +20,9 @@ Relationships in diagram 1:
 | candidate_part | association via `material_profile` | fact_open (record/common) | 0..1 |
 | step | association via `capability` | fact_open (record/common) | 0..1 |
 | step | association via `purchase` | purchase (record/part) | 0..1 |
+| step.stock | association via `thickness` | quantity_fact (record/common) | 0..1 |
+| step.stock | association via `coating` | text_fact (record/common) | 0..1 |
+| step | composition via `stock` | step.stock | 0..1 |
 | candidate_part | composition via `route` | step | 1..* |
 | proposed_part | association via `functions` | function_entry (record/common) | 0..* |
 | candidate_part | composition via `proposed` | proposed_part | 0..1 |
@@ -103,6 +106,14 @@ One route step of a candidate part. A purchased step may carry the purchase crit
 | `capability` | `profile_id or fact_open` | yes |  |
 | `provider` | `enum local\|outsourced` | no |  |
 | `purchase` | `purchase` | no |  |
+| `stock` | `object` | no | The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating ("none" for uncoated stock) |
+
+### `step.stock`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `thickness` | `quantity_fact` | no |  |
+| `coating` | `text_fact` | no |  |
 
 ### `proposed_part`
 

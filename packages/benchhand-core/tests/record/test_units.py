@@ -25,11 +25,13 @@ import pytest
 from benchhand_contracts.models.common.quantity_schema import Quantity, Quantity4, Units
 from benchhand_contracts.quantity import unit_entry
 from benchhand_core.record.units import (
+    REVERSED_INTERVAL,
     UNIT_INCOMPARABLE,
     UNIT_OVERFLOW,
     Ordering,
     Unknown,
     compare,
+    reversed_interval,
     to_canonical,
 )
 
@@ -240,3 +242,60 @@ def test_a_layer_height_and_its_nozzle_limit_are_compared_in_one_unit(
 )
 def test_a_join_distortion_in_mm_is_compared_with_a_limit_in_um(limit_um: float, expected: Ordering) -> None:
     assert compare(interval(0.0, 0.2, "mm"), value(limit_um, "um")) is expected
+
+
+REVERSED = "{} must not be a reversed interval: its lower bound is above its upper"
+
+
+def test_the_shared_check_refuses_a_reversed_interval_and_quotes_no_bound() -> None:
+    refused = reversed_interval("the nozzle", 7.25, 3.5)
+
+    assert refused == Unknown(REVERSED_INTERVAL, REVERSED.format("the nozzle"))
+    assert refused is not None
+    assert REVERSED_INTERVAL == "intent.schema"
+    assert not any(digit in refused.message for digit in "0123456789")
+
+
+@pytest.mark.parametrize(("lower", "upper"), [(1.0, 2.0), (2.0, 2.0), (-3.0, -3.0), (-2.0, 5.0)])
+def test_the_shared_check_accepts_ordered_and_equal_bounds(lower: float, upper: float) -> None:
+    assert reversed_interval("x", lower, upper) is None
+
+
+def test_a_reversed_interval_is_never_converted() -> None:
+    refused = to_canonical(interval(1500, 250, "um"))
+
+    assert refused == Unknown(REVERSED_INTERVAL, REVERSED.format("the interval"))
+    assert to_canonical(interval(1500, 250, "um"), where="the pitch") == Unknown(
+        REVERSED_INTERVAL, REVERSED.format("the pitch")
+    )
+
+
+def test_ordered_and_equal_intervals_convert_as_before() -> None:
+    ordered = to_canonical(interval(250, 1500, "um"))
+    equal = to_canonical(interval(500, 500, "um"))
+
+    assert isinstance(ordered, Quantity4)
+    assert (ordered.lower, ordered.upper) == pytest.approx((0.25, 1.5))
+    assert isinstance(equal, Quantity4)
+    assert (equal.lower, equal.upper) == pytest.approx((0.5, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "operand"),
+    [
+        (interval(2, 1, "mm"), interval(1, 2, "mm"), "the first quantity"),
+        (interval(1, 2, "mm"), interval(2, 1, "mm"), "the second quantity"),
+        (interval(2, 1, "mm"), interval(9, 8, "mm"), "the first quantity"),
+        (value(1, "mm"), interval(2, 1, "um"), "the second quantity"),
+        (interval(2, 1, "mm"), value(1, "N"), "the first quantity"),
+    ],
+)
+def test_comparing_a_reversed_interval_gives_unknown_naming_the_operand(
+    a: Quantity | Quantity4, b: Quantity | Quantity4, operand: str
+) -> None:
+    assert compare(a, b) == Unknown(REVERSED_INTERVAL, REVERSED.format(operand))
+
+
+def test_comparing_equal_bound_intervals_still_orders() -> None:
+    assert compare(interval(1, 1, "mm"), interval(1, 1, "mm")) is Ordering.equal
+    assert compare(interval(1, 2, "mm"), interval(3, 4, "mm")) is Ordering.less

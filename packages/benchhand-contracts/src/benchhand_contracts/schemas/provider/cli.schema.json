@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json",
+  "title": "benchhand provider CLI arguments, provisional",
+  "description": "Provisional: what the caller of `benchhand <provider> <cmd>` gives, which both input models spread (lead decision 010-Q1). The host chooses the cli/run request's projectRoot and outDir, so the object is closed and names no path",
+  "x-status": "provisional",
+  "x-version": "0.1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "provider",
+    "command"
+  ],
+  "properties": {
+    "provider": {
+      "description": "The provider whose `cli` entry runs",
+      "$ref": "manifest.schema.json#/$defs/ProviderName"
+    },
+    "command": {
+      "description": "The name of the provider's `cli` entry",
+      "$ref": "protocol.schema.json#/$defs/CliCommandName"
+    },
+    "args": {
+      "description": "The words after the entry's name, possibly none",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    }
+  },
+  "examples": [
+    {
+      "provider": "solver-calculix",
+      "command": "probe"
+    }
+  ],
+  "$defs": {
+    "ProviderCliReadInput": {
+      "description": "The arguments of provider.cli, which runs a provider's `cli` entry of access read",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "command"
+      ],
+      "properties": {
+        "provider": {
+          "description": "The provider whose `cli` entry runs",
+          "$ref": "manifest.schema.json#/$defs/ProviderName"
+        },
+        "command": {
+          "description": "The name of the provider's `cli` entry",
+          "$ref": "protocol.schema.json#/$defs/CliCommandName"
+        },
+        "args": {
+          "description": "The words after the entry's name, possibly none",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "examples": [
+        {
+          "provider": "solver-calculix",
+          "command": "probe",
+          "args": [
+            "--verbose"
+          ]
+        }
+      ]
+    },
+    "ProviderCliAdminInput": {
+      "description": "The arguments of provider.cli_admin, which runs a provider's `cli` entry of access admin, from the command line only",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "command"
+      ],
+      "properties": {
+        "provider": {
+          "description": "The provider whose `cli` entry runs",
+          "$ref": "manifest.schema.json#/$defs/ProviderName"
+        },
+        "command": {
+          "description": "The name of the provider's `cli` entry",
+          "$ref": "protocol.schema.json#/$defs/CliCommandName"
+        },
+        "args": {
+          "description": "The words after the entry's name, possibly none",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "examples": [
+        {
+          "provider": "solver-calculix",
+          "command": "rebuild",
+          "args": []
+        }
+      ]
+    }
+  }
+}

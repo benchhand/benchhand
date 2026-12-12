@@ -20,6 +20,13 @@ direction: right
     "supersedes": "decisions"
     "approval": "approval"
     "commits": "commitment_scope"
+    "transition": "GateTransition"
+    "scope": "ApprovalScope"
+    "evidence_sha256": "sha256"
+    "confirms": "decisions"
+    "relaxation": "decision"
+    "accepts_intervals": "decision"
+    "removes": "removed_item[1..*]"
   }
   "record_decision__approval": {
     class: owned
@@ -28,6 +35,7 @@ direction: right
     "channel": "enum app|form|chat|auto" { constraint: "req" }
     "by": "text"
     "quote": "text"
+    "manifest_sha256": "sha256"
   }
   "record_decision__commitment_scope": {
     class: owned
@@ -36,6 +44,13 @@ direction: right
     "kind": "commitment_kind = brief|approach|freeze|issue" { constraint: "req" }
     "version": "version" { constraint: "req" }
     "basis": "sha256" { constraint: "req" }
+  }
+  "record_decision__removed_item": {
+    class: owned
+    label: "removed_item  «type»"
+    shape: sql_table
+    "kind": "ApprovedItemKind" { constraint: "req" }
+    "id": "string" { constraint: "req" }
   }
   "record_decision__design_decision": {
     class: owned
@@ -53,6 +68,9 @@ direction: right
     "accepts": "acceptance_scope"
     "confirms": "decisions"
     "migrated_gate": "migrated_gate"
+    "chosen_options": "nonblank_text[1..*]"
+    "carry_forward": "carry_forward"
+    "policy": "policy_scope"
   }
   "record_decision__acceptance_scope": {
     class: owned
@@ -71,6 +89,20 @@ direction: right
     "from": "stage" { constraint: "req" }
     "to": "stage" { constraint: "req" }
   }
+  "record_decision__carry_forward": {
+    class: owned
+    label: "carry_forward  «type»"
+    shape: sql_table
+    "version": "version" { constraint: "req" }
+    "evidence": "evidence_id[1..*]" { constraint: "req" }
+  }
+  "record_decision__policy_scope": {
+    class: owned
+    label: "policy_scope  «type»"
+    shape: sql_table
+    "before": "sha256" { constraint: "req" }
+    "after": "sha256" { constraint: "req" }
+  }
   "record_decision": {
     class: union
     label: "decision  «abstract»"
@@ -78,6 +110,16 @@ direction: right
     "id": "decision" { constraint: "req" }
     "kind": "enum gate|design" { constraint: "req" }
   }
+}
+"stub__flow_flow__ApprovalScope": {
+  class: stub
+  label: "ApprovalScope\n(flow/flow)"
+  link: "../../flow/flow/05-transitionrequest.svg"
+}
+"stub__flow_flow__GateTransition": {
+  class: stub
+  label: "GateTransition\n(flow/flow)"
+  link: "../../flow/flow/02-gateview.svg"
 }
 "stub__flow_view__OwnerDecision": {
   class: stub
@@ -91,5 +133,10 @@ direction: right
 "aggregate__record_decision"."record_decision__design_decision" -> "aggregate__record_decision"."record_decision": { class: inheritance }
 "aggregate__record_decision"."record_decision__gate_decision"."approval" -> "aggregate__record_decision"."record_decision__approval": "approval [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__gate_decision"."commits" -> "aggregate__record_decision"."record_decision__commitment_scope": "commits [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__gate_decision"."transition" -> "stub__flow_flow__GateTransition": "transition [0..1]" { class: association }
+"aggregate__record_decision"."record_decision__gate_decision"."scope" -> "stub__flow_flow__ApprovalScope": "scope [0..1]" { class: association }
+"aggregate__record_decision"."record_decision__gate_decision"."removes" -> "aggregate__record_decision"."record_decision__removed_item": "removes [0..*]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."accepts" -> "aggregate__record_decision"."record_decision__acceptance_scope": "accepts [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."migrated_gate" -> "aggregate__record_decision"."record_decision__migrated_gate": "migrated_gate [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__design_decision"."carry_forward" -> "aggregate__record_decision"."record_decision__carry_forward": "carry_forward [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__design_decision"."policy" -> "aggregate__record_decision"."record_decision__policy_scope": "policy [0..1]" { class: composition }

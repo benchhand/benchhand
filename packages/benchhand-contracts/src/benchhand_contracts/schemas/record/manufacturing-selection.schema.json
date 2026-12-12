@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-selection.schema.json",
   "title": "benchhand material, process and architecture selection (design/manufacturing/selection.yaml)",
   "description": "Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records",
-  "x-version": "1.0.1",
+  "x-version": "1.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -262,6 +262,7 @@
                 "$ref": "common.schema.json#/$defs/criterion"
               },
               "value": {
+                "x-dimension": "any",
                 "oneOf": [
                   {
                     "$ref": "common.schema.json#/$defs/quantity"
@@ -333,12 +334,14 @@
         },
         "quantity": {
           "description": "the quantity cost and lead time are stated at",
+          "x-dimension": "count",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "cost": {
           "$ref": "common.schema.json#/$defs/money_fact"
         },
         "lead_time": {
+          "x-dimension": "time",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "maintenance": {
@@ -531,6 +534,21 @@
         },
         "purchase": {
           "$ref": "part.schema.json#/$defs/purchase"
+        },
+        "stock": {
+          "description": "The stock a cutting step cuts, so the capability's material approval can be checked against its thickness and coating (\"none\" for uncoated stock)",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "thickness": {
+              "x-dimension": "length",
+              "$ref": "common.schema.json#/$defs/quantity_fact"
+            },
+            "coating": {
+              "$ref": "common.schema.json#/$defs/text_fact"
+            }
+          }
         }
       },
       "if": {

@@ -7,8 +7,9 @@
 from benchhand_core.middleware.audit import AuditStep
 from benchhand_core.middleware.build import BodyFactory, RunInputs, build_chain
 from benchhand_core.middleware.cache import Cache
-from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
+from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, PlaceholderBody, ToolBody
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
+from benchhand_core.middleware.finaliser import ChainResultFinaliser
 from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.policy import (
     PolicyStep,
@@ -27,7 +28,6 @@ from benchhand_core.middleware.step import (
     Envelope,
     InputDigestMismatch,
     InputHandle,
-    InputIdentityChanged,
     JsonObject,
     RefusedArgument,
     ReportedInput,
@@ -45,17 +45,18 @@ __all__ = [
     "AuditStep",
     "BodyFactory",
     "BoundTool",
+    "PlaceholderBody",
     "Cache",
     "CallContext",
     "CallFacts",
     "CallState",
     "Chain",
+    "ChainResultFinaliser",
     "ChainSlots",
     "ContractValidation",
     "Envelope",
     "InputDigestMismatch",
     "InputHandle",
-    "InputIdentityChanged",
     "InputModelMissing",
     "InputOutsideRoots",
     "JsonObject",

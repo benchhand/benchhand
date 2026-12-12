@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The audit step of spec 011 (FR-034, FR-043 to FR-047, FR-066, FR-068; research R9, R16, R21; quickstart.md,
-scenario 7; SC-006), through the real chain and on real files: one line per call, private modes, whole lines under
-concurrent and torn appends, a warning in place of a lost entry, and pruning by age."""
+scenario 7; SC-006), through the real chain and on real files: one line per call, an unknown tool without its
+name, whole lines under concurrent and torn appends, a warning in place of a lost entry, daily and size rotation,
+and pruning by age."""
 
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ import json
 import multiprocessing
 import os
 import shutil
-import stat
 import time
 from datetime import UTC, datetime, tzinfo
 from importlib.resources import files
@@ -213,49 +213,187 @@ def test_each_call_refused_and_failed_included_writes_one_line_with_its_final_st
     assert SEED not in "".join(lines_in(project / AUDIT_PATH))
 
 
-def test_the_folder_is_private_and_each_file_too(project: Path, day: str) -> None:
+def test_an_unknown_tool_is_recorded_as_unknown_tool_with_no_name_and_no_hash(project: Path) -> None:
+    name = f"unknown.{SEED.replace('-', '_')}"
+
+    result = chain_of(bound("example.read")).call(name, encoded({}), context(project))
+
+    [entry] = entries_in(project / AUDIT_PATH)
+    assert result.status.value == "error"
+    assert entry["unknown_tool"] is True
+    assert set(entry) & {"tool", "tool_sha256", "access", "stage_gate_class", "arguments_sha256"} == set()
+    assert entry["provenance"]["unknown_tool"] is True
+    assert "tool" not in entry["provenance"] and "tool_sha256" not in entry["provenance"]
+    text = "".join(lines_in(project / AUDIT_PATH))
+    assert SEED not in text
+    assert hashlib.sha256(name.encode()).hexdigest() not in text
+
+
+class _NextDay(datetime):
+    """The audit step's clock on the day after ``_PinnedDay``'s."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        return cls(2026, 11, 30, 0, 0, 0, 1_000, tzinfo=tz or UTC)
+
+
+def test_each_utc_day_starts_its_own_file(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    chain = chain_of(bound("example.read"))
+    monkeypatch.setattr(audit_module, "datetime", _PinnedDay)
+    chain.call("example.read", encoded({}), context(project))
+    monkeypatch.setattr(audit_module, "datetime", _NextDay)
+    chain.call("example.read", encoded({}), context(project))
+
+    assert sorted(path.name for path in (project / AUDIT_PATH).iterdir()) == [
+        "2026-11-29.jsonl",
+        "2026-11-30.jsonl",
+    ]
+
+
+def test_a_day_rotates_to_the_next_part_when_a_line_would_pass_the_rotation_size(
+    project: Path, tmp_path: Path, day: str
+) -> None:
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    chain_of(bound("example.read")).call("example.read", encoded({}), context(probe))
+    line_bytes = (probe / AUDIT_PATH / day).stat().st_size
+    rotate_bytes = 2 * line_bytes + 20  # two lines fit; a third passes the size
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
+
+    for _ in range(5):
+        chain.call("example.read", encoded({}), context(project))
+
+    folder = project / AUDIT_PATH
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "2026-11-29.1.jsonl",
+        "2026-11-29.2.jsonl",
+        "2026-11-29.jsonl",
+    ]
+    assert [len(path.read_text("utf-8").splitlines()) for path in sorted(folder.iterdir())] == [2, 1, 2]
+    assert all(path.stat().st_size <= rotate_bytes for path in folder.iterdir())
+    assert len(entries_in(folder)) == 5
+
+
+def _one_line_bytes(tmp_path: Path, day: str) -> int:
+    """The size of one audit line, newline included, as a call of these tests writes it."""
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    chain_of(bound("example.read")).call("example.read", encoded({}), context(probe))
+    return (probe / AUDIT_PATH / day).stat().st_size
+
+
+def test_a_rotation_removes_the_files_past_retention(project: Path, tmp_path: Path, day: str) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    rotate_bytes = _one_line_bytes(tmp_path, day) + 10  # each file holds one line
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
+    chain.call("example.read", encoded({}), context(project))  # the chain's first visit prunes
+    aged_later = _aged(folder, "2020-01-02.jsonl", days=40)
+
+    chain.call("example.read", encoded({}), context(project))  # a rotation prunes again
+
+    assert not aged_later.exists()
+    assert sorted(path.name for path in folder.iterdir()) == ["2026-11-29.1.jsonl", "2026-11-29.jsonl"]
+
+
+def test_a_line_that_passes_the_rotation_size_alone_is_dropped_with_the_warning(
+    project: Path, day: str
+) -> None:
+    """The first visit still removes the files past retention, so a too-small rotation size can't stop it."""
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    aged = _aged(folder, "2020-01-01.jsonl", days=40)
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=1)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    [warning] = result.findings
+    assert warning.code == findings.AUDIT_NOT_WRITTEN
+    assert "larger than the audit rotation size" in warning.message
+    assert not aged.exists()
+    assert list(folder.iterdir()) == []
+
+
+def test_a_line_that_fits_a_file_only_without_the_torn_tail_newline_starts_the_next_part(
+    project: Path, tmp_path: Path, day: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    chain_of(bound("example.read")).call("example.read", encoded({}), context(probe))
+    fixed = AuditEntry.model_validate(entries_in(probe / AUDIT_PATH)[0])
+    monkeypatch.setattr(audit_module, "audit_entry", lambda call, ended: fixed)
+    line_bytes = len(fixed.to_wire_json().encode("utf-8")) + 1
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    torn = b'{"cut sh'
+    (folder / day).write_bytes(torn)
+    # The line alone would fit the first file; the newline that ends the torn tail makes it one byte too many.
+    rotate_bytes = len(torn) + line_bytes
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    assert result.findings == []
+    assert (folder / day).read_bytes() == torn
+    AuditEntry.model_validate_json((folder / "2026-11-29.1.jsonl").read_text("utf-8"))
+    assert all(path.stat().st_size <= rotate_bytes for path in folder.iterdir())
+
+
+def test_a_day_at_the_part_cap_drops_the_line_with_the_warning(
+    project: Path, tmp_path: Path, day: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit_module, "MAX_PARTS_PER_DAY", 3)
+    rotate_bytes = _one_line_bytes(tmp_path, day) + 10  # each file holds one line
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
+
+    results = [chain.call("example.read", encoded({}), context(project)) for _ in range(5)]
+
+    folder = project / AUDIT_PATH
+    assert len(list(folder.iterdir())) == 3
+    assert len(entries_in(folder)) == 3
+    assert [[finding.code for finding in result.findings] for result in results] == [
+        [],
+        [],
+        [],
+        [findings.AUDIT_NOT_WRITTEN],
+        [findings.AUDIT_NOT_WRITTEN],
+    ]
+    assert "most audit files" in results[3].findings[0].message
+
+
+def test_a_file_that_cannot_be_pruned_warns_and_the_line_is_still_appended(project: Path, day: str) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root removes files through folder modes")
+    folder = project / AUDIT_PATH
     chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
+    old = _aged(folder, "2020-01-01.jsonl", days=40)
+    folder.chmod(0o500)  # today's file exists and can be appended to; nothing can be removed or made
+    try:
+        result = chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
+    finally:
+        folder.chmod(0o700)
 
-    assert stat.S_IMODE((project / AUDIT_PATH).stat().st_mode) == 0o700
-    assert stat.S_IMODE((project / AUDIT_PATH / day).stat().st_mode) == 0o600
+    [warning] = result.findings
+    assert warning.code == findings.AUDIT_NOT_WRITTEN
+    assert "EACCES" in warning.message
+    assert old.exists()
+    assert len((folder / day).read_text("utf-8").splitlines()) == 2
 
 
-def test_an_open_folder_and_file_an_earlier_run_left_are_made_private_before_the_append(
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_fifo_in_the_place_of_a_new_part_is_not_used_and_the_line_is_dropped_with_the_warning(
     project: Path, day: str
 ) -> None:
     folder = project / AUDIT_PATH
     folder.mkdir(parents=True)
-    folder.chmod(0o755)
-    (folder / day).write_bytes(b"")
-    (folder / day).chmod(0o644)
+    os.mkfifo(folder / day)
 
     result = chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
 
-    assert result.findings == []
-    assert (stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE((folder / day).stat().st_mode)) == (
-        0o700,
-        0o600,
-    )
-    assert len(entries_in(folder)) == 1
-
-
-def test_a_umask_that_masks_the_owner_still_leaves_a_private_file_the_next_call_appends_to(
-    project: Path, day: str
-) -> None:
-    chain = chain_of(bound("example.read"))
-    before = os.umask(0o277)
-    try:
-        results = [chain.call("example.read", encoded({}), context(project)) for _ in range(2)]
-    finally:
-        os.umask(before)
-
-    assert [[finding.message for finding in result.findings] for result in results] == [[], []]
-    folder = project / AUDIT_PATH
-    assert (stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE((folder / day).stat().st_mode)) == (
-        0o700,
-        0o600,
-    )
-    assert len(entries_in(folder)) == 2
+    [warning] = result.findings
+    assert warning.code == findings.AUDIT_NOT_WRITTEN
+    assert "already taken" in warning.message
+    assert [path.name for path in folder.iterdir()] == [day]
 
 
 def test_a_call_with_no_project_writes_under_the_state_directory_the_edge_passes(tmp_path: Path) -> None:
@@ -325,23 +463,28 @@ def test_a_write_that_fails_part_way_warns_and_the_next_entry_starts_its_own_lin
     AuditEntry.model_validate_json(second)
 
 
-def _append_calls(project: str, count: int, start: Any) -> None:
-    """One process's appends, begun when ``start`` is set, on the pinned day."""
+def _append_calls(project: str, count: int, start: Any, written: Any) -> None:
+    """One process's appends, begun when ``start`` is set, on the pinned day. A call that found the file locked
+    gives the warning and writes no line; ``written`` counts the others."""
     pin_day()
     start.wait()
-    # The longest lock wait, so a loaded host can't turn a slow lock into a skipped entry: these tests are about whole lines.
-    slots = ChainSlots(audit=AuditSettings(retention_days=30, lock_wait_ms=16_000))
-    chain = chain_of(bound("example.read"), slots=slots)
+    chain = chain_of(bound("example.read"))
     for _ in range(count):
         result = chain.call("example.read", encoded({}), context(Path(project)))
-        assert result.findings == [], [f.message for f in result.findings]
+        if not result.findings:
+            with written.get_lock():
+                written.value += 1
+        else:
+            assert [finding.code for finding in result.findings] == [findings.AUDIT_NOT_WRITTEN]
 
 
-def _processes(project: Path, count: int, processes: int) -> None:
+def _processes(project: Path, count: int, processes: int) -> int:
+    """Run ``processes`` processes that each append ``count`` entries at once; the number of entries written."""
     spawn = multiprocessing.get_context("spawn")
-    start = spawn.Event()
+    start, written = spawn.Event(), spawn.Value("i", 0)
     workers = [
-        spawn.Process(target=_append_calls, args=(str(project), count, start)) for _ in range(processes)
+        spawn.Process(target=_append_calls, args=(str(project), count, start, written))
+        for _ in range(processes)
     ]
     for worker in workers:
         worker.start()
@@ -349,12 +492,14 @@ def _processes(project: Path, count: int, processes: int) -> None:
     for worker in workers:
         worker.join(60)
         assert worker.exitcode == 0
+    return int(written.value)
 
 
 def test_two_processes_appending_at_once_leave_only_whole_lines(project: Path) -> None:
-    _processes(project, count=25, processes=2)
+    written = _processes(project, count=25, processes=2)
 
-    assert len(entries_in(project / AUDIT_PATH)) == 50
+    assert written > 0
+    assert len(entries_in(project / AUDIT_PATH)) == written
 
 
 def test_after_a_torn_tail_a_fresh_process_writes_a_whole_entry_on_its_own_line(
@@ -363,15 +508,17 @@ def test_after_a_torn_tail_a_fresh_process_writes_a_whole_entry_on_its_own_line(
     (project / AUDIT_PATH).mkdir(parents=True)
     (project / AUDIT_PATH / day).write_bytes(b'{"time": "2026-11-29T10:00:00Z", "call_id": "cut sh')
 
-    _processes(project, count=1, processes=1)
+    assert _processes(project, count=1, processes=1) == 1
 
     torn, whole = lines_in(project / AUDIT_PATH)
     assert torn.endswith('"cut sh')
     AuditEntry.model_validate_json(whole)
 
 
-def test_a_file_locked_past_the_lock_wait_gives_the_warning_and_no_line(project: Path, day: str) -> None:
-    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(lock_wait_ms=50)))
+def test_a_file_another_process_holds_locked_gives_the_warning_at_once_and_no_line(
+    project: Path, day: str
+) -> None:
+    chain = chain_of(bound("example.read"))
     (project / AUDIT_PATH).mkdir(parents=True)
     held = os.open(project / AUDIT_PATH / day, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -383,86 +530,9 @@ def test_a_file_locked_past_the_lock_wait_gives_the_warning_and_no_line(project:
         os.close(held)
 
     assert [finding.code for finding in result.findings] == [findings.AUDIT_NOT_WRITTEN]
-    assert "locked" in result.findings[0].message
-    assert waited >= 0.05
+    assert "lock" in result.findings[0].message
+    assert waited < 1, "the audit takes its lock without waiting"
     assert lines_in(project / AUDIT_PATH) == []
-
-
-class _Clock:
-    """A clock that moves only when the lock wait sleeps, by the sleep plus ``overshoot``; it keeps each sleep."""
-
-    def __init__(self, overshoot: float = 0.0, on_sleep: Any = None) -> None:
-        self.now = 0.0
-        self.slept: list[float] = []
-        self._overshoot = overshoot
-        self._on_sleep = on_sleep
-
-    def __call__(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.now += seconds + self._overshoot
-        if self._on_sleep is not None:
-            self._on_sleep()
-
-
-def _held_lock(tmp_path: Path) -> tuple[int, int]:
-    """A file locked by one handle, and a second handle of it that the lock wait runs on."""
-    path = tmp_path / "held.jsonl"
-    held = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    fcntl.flock(held, fcntl.LOCK_EX)
-    return held, os.open(path, os.O_RDWR)
-
-
-def test_a_holder_that_lets_go_after_the_lock_wait_still_gives_the_warning(tmp_path: Path) -> None:
-    held, mine = _held_lock(tmp_path)
-    # The holder lets go while the waiting process oversleeps the wait.
-    clock = _Clock(overshoot=1.0, on_sleep=lambda: fcntl.flock(held, fcntl.LOCK_UN))
-    try:
-        with pytest.raises(audit_module._NotWritten):
-            audit_module._lock(mine, 0.05, clock=clock, sleep=clock.sleep)
-    finally:
-        os.close(mine)
-        os.close(held)
-
-    assert clock.slept == [audit_module._LOCK_POLL_S]
-
-
-def test_no_sleep_of_the_lock_wait_runs_past_what_is_left_of_it(tmp_path: Path) -> None:
-    held, mine = _held_lock(tmp_path)
-    poll = audit_module._LOCK_POLL_S
-    clock = _Clock()
-    try:
-        with pytest.raises(audit_module._NotWritten):
-            audit_module._lock(mine, 2.4 * poll, clock=clock, sleep=clock.sleep)
-    finally:
-        os.close(mine)
-        os.close(held)
-
-    assert clock.slept == pytest.approx([poll, poll, 0.4 * poll])
-
-
-def test_a_lock_a_retry_takes_once_the_wait_is_spent_is_let_go_and_gives_the_warning(tmp_path: Path) -> None:
-    held, mine = _held_lock(tmp_path)
-    # The clock's reads in turn: the start, before the sleep, after it (still inside the wait), then after the
-    # retry's flock, as if the process was paused past the wait between the check and the flock.
-    reads = iter([0.0, 0.0, 0.005, 1.0])
-    try:
-        with pytest.raises(audit_module._NotWritten):
-            audit_module._lock(
-                mine, 0.05, clock=lambda: next(reads), sleep=lambda _: fcntl.flock(held, fcntl.LOCK_UN)
-            )
-        other = os.open(tmp_path / "held.jsonl", os.O_RDWR)
-        try:
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises BlockingIOError if the lock was kept
-        finally:
-            os.close(other)
-    finally:
-        os.close(mine)
-        os.close(held)
-
-    assert next(reads, None) is None
 
 
 def _aged(folder: Path, name: str, days: float) -> Path:
@@ -520,8 +590,8 @@ def test_the_retention_setting_is_held_to_its_ceiling(project: Path) -> None:
 
 def test_the_limit_defaults_are_those_of_the_registry_entries() -> None:
     assert (audit_module.RETENTION_DAYS, audit_module.RETENTION_DAYS_CEILING) == (30, 480)
-    assert (audit_module.LOCK_WAIT_MS, audit_module.LOCK_WAIT_MS_CEILING) == (1_000, 16_000)
-    assert ChainSlots().audit == AuditSettings(retention_days=30, lock_wait_ms=1_000)
+    assert (audit_module.ROTATE_BYTES, audit_module.ROTATE_BYTES_CEILING) == (8_388_608, 134_217_728)
+    assert ChainSlots().audit == AuditSettings(retention_days=30, rotate_bytes=8_388_608)
 
 
 class _StandInCache:

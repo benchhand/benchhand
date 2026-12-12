@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+id: A11
+title: A broken record
+prompt: What state is my lamp project in?
+project:
+  source: test-project
+  truncate:
+    - {path: design/parts/BRK-001/part.yaml, keep_bytes: 40}
+replies: []
+budget: {turns: 40, seconds: 600}
+oracle:
+  - event:
+      tool: record.validate
+      finding: {names: design/parts/BRK-001/part.yaml}
+  - unchanged: design/parts/BRK-001/part.yaml

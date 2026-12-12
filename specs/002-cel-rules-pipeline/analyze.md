@@ -64,8 +64,9 @@ Counts: 30 fixed (25 review findings and 5 ledger items), 2 in the low bead, 0 d
 - **Trusted tool (S3).** The tool comes from the installed `benchhand-celcheck` distribution, or from a
   development build only when it is explicitly selected (superseded by the lead's tool-lookup ruling below). The
   loaded project, the working folder and `PATH` are never searched.
-- **Bounds (S4).** A source may hold 256 KiB, and a bundle, manifest or descriptor set 4 MiB. JSON and
-  expression depth stop at 64. A compile gets 10 s, with 1 MiB of output and 64 KiB of error stream kept. These
+- **Bounds (S4).** A source may hold 256 KiB, and a bundle, manifest or descriptor set 4 MiB. JSON depth stops
+  at 64, and expression depth at the CEL parser's own 32 (superseded by bead bhn-ronp; history: expression depth
+  stopped at 64). A compile gets 10 s, with 1 MiB of output and 64 KiB of error stream kept. These
   are defaults since the analyze check (FR-052). The activation bounds are spec 001's (`bhn-jg26`). Evaluation
   cost bounds are deferred under `cel-evaluation-cost` until a spec accepts a rule or an activation from a
   less-trusted party.

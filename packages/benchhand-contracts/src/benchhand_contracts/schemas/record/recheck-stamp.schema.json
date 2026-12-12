@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json",
+  "title": "benchhand recheck stamp (recheck.json), provisional",
+  "description": "Provisional: the recheck stamp, .benchhand/recheck.json, tool state outside the record (spec 013, FR-032, FR-045, FR-048, FR-079). It binds the evidence of the staged record to the gate decision that approved its stage, never to a date. Its manifest maps each tracked record file of the stamped snapshot to its Git blob id and the SHA-256 of its bytes; verify compares the blob ids only. The stamp writer bounds the manifest's entry count, and the schema doesn't",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stage",
+    "gate",
+    "decision",
+    "version",
+    "manifest_sha256",
+    "manifest",
+    "expected_sha256",
+    "assessment_sha256"
+  ],
+  "properties": {
+    "stage": {
+      "description": "The stage the stamp was made at",
+      "$ref": "common.schema.json#/$defs/stage"
+    },
+    "gate": {
+      "description": "The gate that approved the stage",
+      "$ref": "common.schema.json#/$defs/gate_id"
+    },
+    "decision": {
+      "description": "The gate decision the stamp binds to",
+      "$ref": "common.schema.json#/$defs/decision"
+    },
+    "transition": {
+      "description": "The transition the gate decision states, copied from it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "common.schema.json#/$defs/stage"
+        },
+        "to": {
+          "$ref": "common.schema.json#/$defs/stage"
+        }
+      }
+    },
+    "version": {
+      "description": "The built version the evidence judged",
+      "$ref": "common.schema.json#/$defs/version"
+    },
+    "manifest_sha256": {
+      "description": "The version digest: the sha256 of the raw bytes of the version's manifest.json",
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "manifest": {
+      "description": "Each tracked record file of the stamped snapshot, by project-relative path",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/project_path"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/manifest_entry"
+      }
+    },
+    "expected_sha256": {
+      "description": "Spec 007's expected-obligation digest",
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "assessment_sha256": {
+      "description": "The digest of spec 007's evidence assessment the stamp checked",
+      "$ref": "common.schema.json#/$defs/sha256"
+    }
+  },
+  "examples": [
+    {
+      "stage": "detail",
+      "gate": "parts_reviewed",
+      "decision": "DR-004",
+      "transition": {
+        "from": "parts",
+        "to": "detail"
+      },
+      "version": "v2",
+      "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": {
+        "design/parts/TST-0001/part.yaml": {
+          "blob": "3b18e512dba79e4c8300dd08aeb37f8e728b8dad",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "expected_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "assessment_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ],
+  "$defs": {
+    "manifest_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blob",
+        "sha256"
+      ],
+      "properties": {
+        "blob": {
+          "description": "The Git object id of the file's blob, in the repository's own hash algorithm: 40 hex digits for SHA-1, 64 for SHA-256",
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "sha256": {
+          "description": "The SHA-256 of the file's raw bytes, kept for evidence and display",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

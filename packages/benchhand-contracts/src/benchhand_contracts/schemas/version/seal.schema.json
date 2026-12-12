@@ -2,13 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
   "title": "version.seal arguments, provisional",
-  "description": "Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload. The idempotency key and the tool descriptor join together once spec 004's IdempotencyKey scalar lands (analyze C6)",
+  "description": "Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
+  "properties": {
+    "idempotency_key": {
+      "description": "The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026)",
+      "$ref": "../jobs/job.schema.json#/$defs/IdempotencyKey"
+    }
+  },
   "examples": [
-    {}
+    {},
+    {
+      "idempotency_key": "seal:2026-03-02:01"
+    }
   ],
   "$defs": {
     "VersionSealPayload": {
@@ -137,7 +146,13 @@
           ],
           "staging_retained_bytes": 1048576,
           "recovered": {
-            "version": "v3"
+            "version": "v3",
+            "completed": [
+              "claim",
+              "carried_checks",
+              "managed_files",
+              "staging_cleanup"
+            ]
           }
         },
         {
@@ -307,18 +322,36 @@
       ]
     },
     "recovered_seal": {
-      "description": "An interrupted seal that this seal completed before its own (FR-060)",
+      "description": "An interrupted seal that this seal completed before its own (FR-060). That completed lists the steps in the order of recovery_step is a tool rule, not a schema rule",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "version"
+        "version",
+        "completed"
       ],
       "properties": {
         "version": {
           "description": "The interrupted seal's version label",
           "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "completed": {
+          "description": "Each recovery step this seal performed on the interrupted seal; a step the interrupted seal had already finished is not listed, so it is empty when recovery found every step done",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/recovery_step"
+          }
         }
       }
+    },
+    "recovery_step": {
+      "description": "A step of FR-060 that recovery performs on an interrupted seal: claim, it wrote the missing label claim; carried_checks, it landed at least one check the intent lists; managed_files, it restored at least one managed file; staging_cleanup, it completed the staging cleanup, which removes the intent (a cleanup that failed with a warning is not listed)",
+      "enum": [
+        "claim",
+        "carried_checks",
+        "managed_files",
+        "staging_cleanup"
+      ]
     },
     "sealed_check_path": {
       "description": "A carried check's sealed folder: .benchhand/sealed/<kind>/<V>/<S>, with <S> one path segment, never . or ..",

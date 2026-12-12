@@ -32,6 +32,7 @@ path = [
   "**/*.celpolicy",
   "**/.gitignore",
   "**/.python-version",
+  ".hypothesis/**",
   "tests/.test_durations",
   "NOTICE",
   "ui/**/pnpm-lock.yaml",
@@ -65,6 +66,14 @@ SPDX-License-Identifier = "MPL-2.0"
 # tests compare byte for byte cannot take a header.
 [[annotations]]
 path = "reference/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
+# A record journal in format /1, as the previous release wrote it (test_record_journal_durability.py): its earlier-bytes
+# files hold the bytes a test restores, so they cannot carry a comment.
+[[annotations]]
+path = "packages/benchhand-core/tests/record/journal_fixtures/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"

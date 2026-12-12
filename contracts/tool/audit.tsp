@@ -21,14 +21,14 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/tool/audit/")
 namespace Tool.Audit;
 
-/** Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also names the tool only by tool_sha256 and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text */
+/** Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text */
 @summary("benchhand audit entry, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/tool/audit.schema.json")
-@extension("x-version", "0.1.1")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
-  #[#{ required: #["tool"] }, #{ required: #["tool_sha256"] }]
+  #[#{ required: #["tool"] }, #{ required: #["unknown_tool"] }]
 )
 @extension(
   "dependentRequired",
@@ -59,12 +59,12 @@ namespace Tool.Audit;
       then: #{ required: #["job_id"] },
     },
     #{
-      `if`: #{ required: #["tool_sha256"] },
+      `if`: #{ required: #["unknown_tool"] },
       then: #{
         properties: #{
           status: #{ `const`: "error" },
           provenance: #{
-            required: #["tool_sha256"],
+            required: #["unknown_tool"],
             not: #{ required: #["arguments_sha256"] },
           },
         },
@@ -90,8 +90,8 @@ model AuditEntry {
   /** The tool's name; absent for an unknown tool name */
   tool?: Tool.Descriptor.ToolName;
 
-  /** The sha256 of the UTF-8 bytes of an unknown tool name, in place of the name */
-  tool_sha256?: Provider.Protocol.Sha256;
+  /** True for an unknown tool name, in place of the name. The entry holds neither the name nor a hash of it */
+  unknown_tool?: true;
 
   /** The tool's access, copied from its descriptor; absent on a dispatch refusal */
   access?: Tool.Descriptor.Access;
@@ -122,23 +122,15 @@ model AuditEntry {
   provenance?: Tool.Provenance.ProvenanceStamp;
 }
 
-/** Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. rotate_bytes is at most budget_bytes; the registry checks that order on the merged layers. A project's benchhand.toml may lower each one, and may raise only retention_days */
+/** Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. A project's benchhand.toml may lower each one */
 model AuditSettings {
   /** Days an audit file is kept. Older files are removed at chain start and at each rotation */
   @minValue(1)
   retention_days?: integer = 30;
 
-  /** Bytes all audit files may hold together. The oldest files are removed to meet it; when it can't be met, the audit stops writing and adds chain.audit.not_written */
-  @minValue(1)
-  budget_bytes?: integer = 67108864;
-
   /** Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day */
   @minValue(1)
   rotate_bytes?: integer = 8388608;
-
-  /** Milliseconds an append waits for the file's lock. Past it the entry isn't written, and the audit adds chain.audit.not_written */
-  @minValue(1)
-  lock_wait_ms?: integer = 1000;
 }
 
 // The provenance stamps are tool/provenance's examples, and the tool is the one of tool/registry's example.
@@ -214,12 +206,12 @@ model AuditSettings {
   #{
     time: "2026-03-02T09:16:40Z",
     call_id: "c-9a0d3b61",
-    tool_sha256: "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+    unknown_tool: true,
     status: "error",
     finding_codes: #["chain.dispatch.unknown_tool"],
     duration_ms: 0,
     provenance: #{
-      tool_sha256: "5d8f1b4e7a2c9036d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9",
+      unknown_tool: true,
       benchhand_version: "0.3.0",
       inputs: #[],
       providers: #[],
@@ -259,12 +251,4 @@ model AuditSettings {
 );
 
 @@example(AuditSettings, #{});
-@@example(
-  AuditSettings,
-  #{
-    retention_days: 90,
-    budget_bytes: 268435456,
-    rotate_bytes: 16777216,
-    lock_wait_ms: 2000,
-  }
-);
+@@example(AuditSettings, #{ retention_days: 90, rotate_bytes: 16777216 });

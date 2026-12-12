@@ -55,7 +55,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": SETUP_ID,
         "payload": RESULT_ID,
-        "version": "0.1.2",
+        "version": "0.1.3",
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },
     "rules.compile": {

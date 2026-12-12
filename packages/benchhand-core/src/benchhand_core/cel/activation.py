@@ -127,7 +127,7 @@ def _schema_refusal(scope: str, variable: ScopeVariable, value: object) -> Findi
     if not found:
         return None
     first = found[0]
-    message = f"variable {variable.name} breaks its schema at {first.public_pointer or '/'}"
+    message = f"variable {variable.name} breaks its schema at {first.pointer or '/'}"
     if first.missing is not None:
         message += f": it lacks {first.missing}"
     return eval_finding(ACTIVATION_INVALID, scope, message)

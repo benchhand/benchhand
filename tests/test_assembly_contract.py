@@ -121,6 +121,63 @@ def test_a_subassembly_is_marked_as_the_final_assembly() -> None:
     assert _pointers(_assembly(final_assembly=True)) == []
 
 
+TORQUE_PATH_TYPES = [
+    "key",
+    "set_screw",
+    "d_flat",
+    "press_fit",
+    "spline",
+    "clamp",
+    "pin",
+    "adhesive",
+    "weld",
+    "braze",
+    "solder",
+]
+
+
+def _joint_with_torque_path(path: dict[str, object]) -> dict[str, Any]:
+    """An assembly whose one fixed joint transmits torque through `path`."""
+    joint = {
+        "id": "J-001",
+        "type": "fixed",
+        "parent": "LMP-0001",
+        "child": "LMP-0002",
+        "axis": [0, 0, 1],
+        "origin": [0, 0, 0],
+        "min": 0,
+        "max": 0,
+        "nominal": 0,
+        "torque": "transmitted",
+        "torque_path": path,
+    }
+    return _assembly() | {"joints": [joint]}
+
+
+@pytest.mark.parametrize("path_type", TORQUE_PATH_TYPES)
+def test_a_torque_path_takes_each_type_including_weld_braze_and_solder(path_type: str) -> None:
+    assert _pointers(_joint_with_torque_path({"type": path_type})) == []
+
+
+@pytest.mark.parametrize("path_type", ["welded", "Weld", "glue", ""])
+def test_an_unknown_torque_path_type_is_refused(path_type: str) -> None:
+    assert _pointers(_joint_with_torque_path({"type": path_type})) == ["/joints/0/torque_path/type"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_assembly_validator_agrees_on_the_torque_path_types() -> None:
+    instances = [_joint_with_torque_path({"type": path_type}) for path_type in ("weld", "braze", "solder")]
+    instances.append(_joint_with_torque_path({"type": "welded"}))
+    script = (
+        f"const {{ validate }} = await import({json.dumps(ASSEMBLY_VALIDATOR.as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    run = subprocess.run(
+        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+    )
+    assert json.loads(run.stdout) == [True] * 3 + [False]
+
+
 def _published_examples(contract: str) -> list[dict[str, Any]]:
     fixture = json.loads(
         files("benchhand_contracts").joinpath(f"examples/record/{contract}.examples.json").read_text()

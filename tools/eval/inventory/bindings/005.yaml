@@ -1,0 +1,1565 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 005
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S005-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The project-start answers are asked, recorded and checked
+  bound_sha256: b08a138de2300a158ea24a8fe1db30718af952cf2d41ee7a08cf208a347a644f
+
+- id: S005-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a product that plans no FDM process
+    when: the profile is recorded with the non-FDM answers only
+    then: it is written and the check passes, and no FDM question
+      was asked or required.
+  bound_sha256: 7e57283296cce8570e40352da0e5c04f435fbc1fe4e527e5ffad8f9d7467351e
+
+- id: S005-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a product that plans FDM
+    when: one FDM question is neither answered nor accepted
+    then: the recording is refused, the product and decisions are
+      unchanged, and the finding names that question.
+  bound_sha256: 209012254e0d0dc8f4af2ce10137f3c5130e48b6055a56a43119502386f61875
+
+- id: S005-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a recorded profile
+    when: a second recording replaces it under a new decision
+    then: the profile holds the new answers and the new decision,
+      and exactly one copy of each key.
+  bound_sha256: e4239f8f52eac0bd93f50e5aa843cacc7b1d895587e2f81ce7aa4daec80e3047
+
+- id: S005-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: FEA is off and a requirement states a strength need
+    when: the check runs
+    then: it reports the conflict with both locations.
+  bound_sha256: bbcf054acb96aacf90979362e57560e1e4d11ee94df0ff9c3edc6f9ae92f7f4f
+
+- id: S005-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a product file that writes its flow settings as an inline
+      mapping
+    when: the profile is recorded
+    then: the record is read and updated and no key is duplicated.
+  bound_sha256: ab3c5a4dc6d3a116ca0ae86e0fe324a3e1042cc10d7553b516e412ffdbbbb486
+
+- id: S005-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A bought part clears the F3 level as an envelope or
+      as bought
+  bound_sha256: f159a72898e0a93fd6504936d7c9026198030c7cc05d7d152dc6374008a05f17
+
+- id: S005-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a bought part with an envelope and a dimension source
+      of kind datasheet
+    when: the fidelity basis is read
+    then: it is `F3-envelope`. The gate shows one warning that names
+      the part and its source, and nothing blocks.
+  bound_sha256: 3700e56c4e115ba0d81aec1a482ec9fff0b9d995a118513369fd5077a9317c14
+
+- id: S005-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a bought part with a supplier STEP named by its sha256
+    when: the basis is read
+    then: it is `F3-as-bought`.
+  bound_sha256: 09a24ffe35c6b39494b8098aa8a09b98618e78ce9cca5712c628ef18849fb60d
+
+- id: S005-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a bought part with an envelope and no dimension source
+    when: the basis is read
+    then: it does not clear F3 and a finding names the missing source.
+      It is not a pass.
+  bound_sha256: f0a331902bf9f114d2485b5048dbca106a6a874ce0cba48b203959423b18d848
+
+- id: S005-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a supplier STEP whose bytes are not in the repository
+    when: the record is validated
+    then: the record is valid, because the sha256 is recorded and
+      the bytes are not required.
+  bound_sha256: 4f5f71f4f659fca0290015271a5011e26ecede4cc9d2eb3bd2a60637f6fcf2bf
+
+- id: S005-US2-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record with envelope-only parts
+    when: a release step asks which parts are approximations
+    then: the record answers with each part and its dimension source.
+  bound_sha256: 5523936466bba35714f80edbb9026eeaaa98f8305318797e2097a186a8c43772
+
+- id: S005-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A supplier's published figure counts as calibration
+  bound_sha256: 07f7f2264d7177afc061c2e04cf18319bbd5d674c184483431c4612adaf78cd7
+
+- id: S005-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a supplier calibration with a url or a frozen document,
+      a revision and a date
+    when: the record is validated
+    then: it is valid without a sample count.
+  bound_sha256: 1598171733db0d79483a85f8efe62b8fb9b7c02e1cde8f24957100889f07820a
+
+- id: S005-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a characteristic with a supplier calibration and no other
+      calibration
+    when: the check runs
+    then: the result is pass or fail, never UNKNOWN, and it states
+      that the figure is supplier data.
+  bound_sha256: c8de2d3f044ee87196ba3ad8bc287fd1b54340f0c0eab88f883e3c8ab1d11a81
+
+- id: S005-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a supplier figure whose basis is `supplier_typical`
+    when: a material allowable is asked for
+    then: the figure is refused as an allowable, as it is now.
+  bound_sha256: 78de9977275cbc8d76d967e82c00b05983f4b5631c5a3eb520ca29168b05c430
+
+- id: S005-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The product has a title, a maker, a contact and a licensor
+  bound_sha256: c40cdaf17680a7d1f20de2ff249c1dcaa6199be5c80649e03ecc22e2978c933e
+
+- id: S005-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a product with all four identity fields
+    when: it is validated
+    then: it is valid and each field reads back unchanged.
+  bound_sha256: 2fc8f19e81cf45625a4b7a51d80174e129e4750d36c29105a9f79cb47e047f0a
+
+- id: S005-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a product recorded before this change
+    when: it is validated
+    then: it is valid and needs no migration.
+  bound_sha256: 520b6081e1ea9d2bd7225b21d798439815c3d6be9c158c3e4147801e256c0bf6
+
+- id: S005-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a field that is blank or spans several lines
+    when: the product is validated
+    then: it is refused with the field's location.
+  bound_sha256: 01776a9aff4ae211b1e65938bc33893db9e99c482ca2cd590b9d211e41a4bb94
+
+- id: S005-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: An approval names the sealed manifest it saw
+  bound_sha256: c35a19dfa66d402a003bc3da66d8ea63079bb8a3aec639758e25ee5db9cb79ff
+
+- id: S005-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: an approved gate decision with no manifest hash
+    when: it is validated
+    then: it is valid, as before.
+  bound_sha256: 3dd25f1b604027091b71fa1016c34cde22895810d7115a15bff421d29b78f918
+
+- id: S005-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a decision whose manifest hash equals the sealed manifest's
+      hash for its version
+    when: it is validated
+    then: there is no finding.
+  bound_sha256: 848c74f9eb8c2dc2047286a3e9e2d81ca20e130d6e9eba63b95e4951f36b8602
+
+- id: S005-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a decision whose manifest hash differs from the sealed
+      manifest's
+    when: it is validated
+    then: a finding blocks the approval and names both hashes.
+  bound_sha256: 8a598d38dd92523cfff7a5a27341efad32ef6287c100a79b0a8168049cd53b74
+
+- id: S005-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a decision that names a manifest hash and has no version
+    when: it is validated
+    then: it is refused, since there is no sealed manifest to compare.
+  bound_sha256: fbc4ce8239b1289e7d5d6eb59e6ea07813b95cf4e6c8706c49764916db0f4f28
+
+- id: S005-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A provider manifest pins FreeCAD addons and their Python
+      lock
+  bound_sha256: 341e7e5c1f5d117e2ad511738b2a2b8497550e0356e2a667a3d5fcf8ca5a9d6b
+
+- id: S005-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a manifest whose FreeCAD environment lists addons with
+      full commit ids and a lock with its sha256
+    when: it is validated
+    then: it is valid.
+  bound_sha256: 21d61123668e52c5fbc120fe7e10960f25640bb0fdc419e8c55dfadfc9a626f0
+
+- id: S005-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an addon whose commit is a branch, a tag or an abbreviated
+      id
+    when: it is validated
+    then: it is refused with the addon's location.
+  bound_sha256: 406b57f87f971b9d55b1036e24f1ca23a74936d741c5f0a2629304a3dcc5871c
+
+- id: S005-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a manifest written before this change
+    when: it is validated
+    then: it is valid.
+  bound_sha256: 8b819a3af271670631d77ee8448639f53b246de289c6658f48509a2d2ac80676
+
+- id: S005-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: One annotation set per part and assembly
+  bound_sha256: c8cc2348bb18e027f4ef1b2b1b276984996b6d2e45a1ab6275a9e09bd275dd3b
+
+- id: S005-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: an annotation set that names a part, a feature and an
+      assembly step that exist
+    when: the record is validated
+    then: it is valid.
+  bound_sha256: 52612571d7a16bdde3b6bf2644d22dc30d67f7eb97d0dccd450c6b3d381c462b
+
+- id: S005-US7-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a callout that names a part number the record lacks
+    when: the record is validated
+    then: a finding names the callout and the missing part.
+  bound_sha256: 68d516afe50fbcec2a99377b6c17e5c570abae32b334974aa30fa83923b2a42a
+
+- id: S005-US7-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a part and its annotation set that list two different
+      materials
+    when: the record is validated
+    then: a finding reports the disagreement, because the material
+      comes from the record.
+  bound_sha256: 4f8fc8de68b0761ae0e49aaa52767c4fea6d81a8631ee4115dc51f00a0cb8eaf
+
+- id: S005-US7-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record with no annotation set
+    when: it is validated
+    then: it is valid.
+  bound_sha256: d3a4a32255768cbf0162f7df7325a1ad3c029dfd9e3d2a1c6ea52cb043d4936d
+
+- id: S005-US8
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A value states its unit, and a wrong unit is a named
+      finding
+  bound_sha256: c7a4e24bb2535b3ed7655ae897beba5205aa4e6997a431457b88614759b32d1f
+
+- id: S005-US8-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a quantity in a listed unit of the expected dimension
+    when: the record is validated
+    then: it is valid and its stored value and unit are unchanged.
+  bound_sha256: 115501da745d0ed714a1d885b0466c7b95c840f1c3de0b8ea51e910ee77f2d67
+
+- id: S005-US8-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a quantity whose unit is not on the list
+    when: the record is validated
+    then: a finding names the field and the unit. Nothing is converted.
+  bound_sha256: 2e521c557e241318ec1e156aaa37d0e13ec6f722d301d26b77ed8d93effc0dd0
+
+- id: S005-US8-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a quantity whose unit has another dimension than its
+      field expects
+    when: the record is validated
+    then: a finding names the field, the unit and the expected dimension.
+  bound_sha256: 714a2bf083964d943bcc62d3755357e8838cbbd9678bf6f1493aca52d904a624
+
+- id: S005-US8-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: '`{value: 20, units: "deg_C"}`'
+    when: it is converted
+    then: the result is 293.15 K.
+  bound_sha256: b05c3239d17330dec44a2d6a03bb98182e92db8b1db60af788cbcd0703aa7c7a
+
+- id: S005-US8-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a measured value in mm and a limit in um
+    when: a check compares them
+    then: it compares them in mm.
+  bound_sha256: 9fac8e35be024304bfea39b17cecbd6836eb8e9b74e8c08163582e98c89d8ef6
+
+- id: S005-US8-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a measured value and a limit of different dimensions
+    when: a check compares them
+    then: the result is UNKNOWN with a finding, never pass or fail.
+  bound_sha256: 3acd6143fcd31330384ac14698357c12a6bfc35bc02a5aab7cf6345d60f27f28
+
+- id: S005-US9
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A part states the range and editability of each design
+      parameter
+  bound_sha256: d3d0a1662c1beb4d374617534dea440220dc5ea41c0c18b08f4d98e5863a352b
+
+- id: S005-US9-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a part whose parameter specs each have a default inside
+      their range
+    when: the record is validated
+    then: it is valid and the specs read back unchanged.
+  bound_sha256: 048812f26afa501b54e507cb19d9ef999870338d06a1d788e8788d31e7aa7359
+
+- id: S005-US9-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a default outside its min and max
+    when: the record is validated
+    then: an error finding names the part, the parameter, the default
+      and the range.
+  bound_sha256: 0cf48ddc662ee6fec79815aa4cb3b015a1565518bd7c4837460d234577d4136b
+
+- id: S005-US9-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an integer parameter whose default is 2.5
+    when: the record is validated
+    then: an error finding names the parameter.
+  bound_sha256: a3808f657299fe8cad2618e3fe9bddbe2057e1afdf850ffdcdeb9780e5a6db04
+
+- id: S005-US9-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a default and a range of different dimensions
+    when: the record is validated
+    then: the unit finding of FR-053 is given, and the range check
+      reports UNKNOWN, never pass.
+  bound_sha256: 2b7b354066aa59f4c25b01e25119a6f78d53f8fe172e37fb40eba648b4f966da
+
+- id: S005-US9-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a part with no parameter specs
+    when: the record is validated
+    then: it is valid, as before.
+  bound_sha256: be6bb5438843b24940852265e41378ec1c1270d189470be23ed16abe14a3917d
+
+- id: S005-US10
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: An FDM part records its print settings and the faces
+      seen in use
+  bound_sha256: e5bc4c3a3ffb72c7001f50faab93b8d81e2320c60aee20f20ea2c8223c3b5bf5
+
+- id: S005-US10-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: an FDM operation with an infill pattern and percentage,
+      a wall count and top and bottom layer counts, marked as recommended
+      with a rationale
+    when: the record is validated
+    then: it is valid.
+  bound_sha256: 6d5cb29cbfb3b9fee596cc6efef0388d313fc91865b0b1c7870893263f68be6e
+
+- id: S005-US10-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: settings marked as the user's override with no reason
+    when: the record is validated
+    then: they are refused at their location.
+  bound_sha256: c72c153f41f4698660951d50a224f4343ec2ca46015a28fa5d83b844544edbe4
+
+- id: S005-US10-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an infill of 120 percent
+    when: the record is validated
+    then: an error finding names the operation and the setting.
+  bound_sha256: eac95a1070ec32ffdb5823b16e60474e345c328d039f8f4da95ed66d206406d0
+
+- id: S005-US10-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an approved orientation with supports on a cosmetic face
+      in two regions and a trade-off for one
+    when: the record is validated
+    then: one error finding names the operation, the face and the
+      other region.
+  bound_sha256: 69ee6c49ea589d32410387d9ccc4e94f6b61513426c0d9d5945b1880ce5dc4e5
+
+- id: S005-US10-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a part with no print settings and no cosmetic face
+    when: the record is validated
+    then: it is valid, as before.
+  bound_sha256: 1d5f726b6946a47d6de90334c4160909a4ef81b32a0dbc15b7ccea38f78f446c
+
+- id: S005-EDGE-1-48a079
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A profile answer is `on` or `off` as a bare YAML word
+      where the contract wants a string. The writer quotes every
+      string it writes, and the check names a field it cannot read
+      as the answer it should hold.
+  bound_sha256: 48a079e2079e159f7345b74991170c4f9f6a1d29ee6dda5b322636dd0813a66d
+
+- id: S005-EDGE-2-6477b3
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A recording names a decision id that already exists
+      or is malformed: it is refused and writes nothing.'
+  bound_sha256: 6477b3789d8e22bfb8510055f9ebae8d6db1d9da545916c3aca7b270105fad8a
+
+- id: S005-EDGE-3-442052
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A recording fails after the product is written: the
+      product and the decision file are restored. No half-written
+      profile remains.'
+  bound_sha256: 442052351e4f6143cc9a437b40d7c80a8429b817419445ff8c1bd8ad053d7cd0
+
+- id: S005-EDGE-4-d07a8e
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A profile is recorded but the cited decision is missing
+      or not approving: the check blocks and gives the approvals
+      reason.'
+  bound_sha256: d07a8e04a857a42cf9fd489ad435b4b5c24b17424324cf61b2d5c8dd79a695e5
+
+- id: S005-EDGE-5-98a55e
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A default marked "accepted" that differs from the
+      current default: the check reports it.'
+  bound_sha256: 98a55e0467919f6af27394bde52e116a51e2a0e81b18bb533587308f05cb2b09
+
+- id: S005-EDGE-6-15a00c
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A safety-critical service class or a regulated rigor
+      level with FEA, stack-up or critique set off: every such answer
+      is a conflict.'
+  bound_sha256: 15a00c68ec43e1d16a1a7321df104f0cacb7b2823350ed367b522b70d2b1d13c
+
+- id: S005-EDGE-7-241bf4
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A bought part with both a supplier STEP and an envelope:
+      it is `F3-as-bought`. The envelope stays as data.'
+  bound_sha256: 241bf4a72ef2eaf49faf015a1a13eb6892c70cace644ce5c2ccdfedf37907dac
+
+- id: S005-EDGE-8-b6f18e
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A supplier STEP recorded by sha256 whose bytes later
+      appear and differ: the record names the mismatch, as for any
+      frozen artifact.'
+  bound_sha256: b6f18e495e62d51c7036ead881f5b9f107abb00c96dd7464093093c5d6f43248
+
+- id: S005-EDGE-9-2b4d2e
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A supplier calibration and a measured calibration
+      cover one characteristic and one scope: the measured one wins
+      (FR-022).'
+  bound_sha256: 2b4d2ea28bbeac356caa917d29c0c6871fcd95389b6295aad8eed3c9b8834c0d
+
+- id: S005-EDGE-10-978dca
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A decision''s manifest hash is present but no sealed
+      manifest of that version exists yet: the hash cannot be checked.
+      It is reported as unverified and is not a pass (Assumption
+      A-7).'
+  bound_sha256: 978dca1137cebb0881df8eea870f15dded0c0ef6e784c5c1534bd86fd21c0bbb
+
+- id: S005-EDGE-11-949ef2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'An annotation set names an occurrence or step that
+      spec 006 later renames: the reference resolves by the record''s
+      identifiers, so a rename shows as a dangling reference, not
+      a silent mismatch.'
+  bound_sha256: 949ef24e342b8e82dec49ad67a821c49b2ac90394266425c56425dc168dd6ca4
+
+- id: S005-EDGE-12-bb2d2f
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'An addon url that is not https, or a commit that is
+      not a full 40-hex commit id: refused.'
+  bound_sha256: bb2d2ff93808a845870065bf624bb4753b4fa66b6c51a01931954d438f1e0799
+
+- id: S005-EDGE-13-b7a414
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A quantity in `deg_C` or `K` is an absolute temperature.
+      A temperature difference has no unit on the list, so it cannot
+      be stated as a quantity until the list gains one.
+  bound_sha256: b7a414dd5c5d7224ee7f987a895d270181130b340a7edef9af34105320887c51
+
+- id: S005-EDGE-14-723d9a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A quantity whose value is not finite, or whose interval
+      is reversed: refused with a finding, as now.'
+  bound_sha256: 723d9ab55fa3d4c196b48db023671a32bd1676848f436012266f9b3b832226cf
+
+- id: S005-EDGE-15-4e0409
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A value in inches, or in any unit off the list: a
+      finding that names the unit. It is never read as mm.'
+  bound_sha256: 4e04098b02d360282ac30f95b34e92ba8b2ea38e03b1415b78c408d9cb2acaf9
+
+- id: S005-EDGE-16-127059
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A field whose name ends in `_mm` holds a bare number
+      in mm. It carries no `units` key, so it cannot state another
+      unit.
+  bound_sha256: 1270595ff7e2ca6f9da049fa534506713923bdef6155c475079cb59399ca9cbf
+
+- id: S005-EDGE-17-ceec7c
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A record that validated before this change carries
+      a listed unit of the wrong dimension, such as a thickness
+      in `N`: it now gives the finding of FR-053. It is the one
+      record this change stops accepting (FR-060, FR-086).'
+  bound_sha256: ceec7c8fe5d58d3f6b8131e3490483a6c7966c133bf9abfb573d1e62264d8f46
+
+- id: S005-EDGE-18-570d69
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Two intervals that touch or overlap, or a value inside
+      an interval: the comparison reports an overlap, never less
+      or greater (FR-056).'
+  bound_sha256: 570d69dd4a11972177e68635fb7a41662021d7910af66251fb3e3746a0340475
+
+- id: S005-EDGE-19-6d195e
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A STEP that names a committed artifact whose file
+      is missing or differs: it does not count, and the basis is
+      read as if no STEP were recorded (FR-085).'
+  bound_sha256: 6d195eb56b85f242fd57bb7910c6aaa22f17bb975c373d24e0b8829c13a8caad
+
+- id: S005-EDGE-20-9ab14f
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Two calibrations of one tier cover one characteristic
+      and scope: the later date wins, and two of the same date give
+      UNKNOWN (FR-022).'
+  bound_sha256: 9ab14f676d63de5c69b0a245cf3e9813ff16b48202731c3eba753f596947a7ef
+
+- id: S005-EDGE-21-cc4a1d
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A recording is interrupted, or a second one starts
+      while the first runs: the next open restores the earlier bytes,
+      and the second is refused (FR-081).'
+  bound_sha256: cc4a1de40e0372e32ad64d5e767ef714170def07ee1523e14c70a7e771b2a8ca
+
+- id: S005-EDGE-22-718fa1
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A cosmetic face under a support region of a proposed,
+      not yet approved, pose: no finding, because ranking poses
+      is DETAIL''s (FR-075).'
+  bound_sha256: 718fa1aaa6a02397e7bcea49619ecd2954f61eb1b178a82d2272a79a0e294586
+
+- id: S005-FR-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The system MUST provide the project-start questions
+      in the prototype's order and wording, with two exceptions.
+      The approval question is left out, because it now belongs
+      to the gate policy. The storage question asks spec 003's three-value
+      choice in place of the prototype's yes or no (FR-087). Each
+      question comes with the default it will record.
+  bound_sha256: da6fbd7ab1d2f175bcbae5ba0e87f2a38e8efa9b68c90a07c1ecf97e3e58556c
+
+- id: S005-FR-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Recording the profile MUST write each answer into
+      `flow.profile` of the product record with the decision that
+      holds it, except the storage answer, which goes to `storage.sealed_binaries`
+      (FR-087). It MUST set `asked` for every question, the storage
+      question included, to `user` or `asked-accepted-default`.
+  bound_sha256: 0a4d9268dab40d881d84b26d28be96647d2baf23ed676453e14eb64f72f62f2e
+
+- id: S005-FR-003
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Recording MUST be refused, and MUST change nothing,
+      when a question is neither answered nor accepted, or is both.
+      The finding MUST name every such question.
+  bound_sha256: 49250293c0b7df3664c654cf0d022e8f96a0899445898b262fbc89ac74d4da16
+
+- id: S005-FR-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: One function MUST decide which questions apply
+      to a product, and both recording and the check MUST use it.
+      The printing questions apply only to a product that plans
+      FDM, and the print-in-place clearances only while print-in-place
+      is offered. A skipped option MUST be named before any missing
+      answer.
+  bound_sha256: 390b4333b4a26f43192f006304b7de7748a2dcd004009861f45d283de5dba96e
+
+- id: S005-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_transaction.py::test_a_new_decision_id_that_is_taken_or_malformed_is_refused
+  bound_sha256: 6ee1a0df68a0a3700a37905f17e5a09d454c1ae63787b47d5dcd256047cd9126
+
+- id: S005-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_save_killed_at_each_step_on_a_fresh_project_is_left_whole_or_absent_by_the_next_store_open
+  bound_sha256: b77f4dfe6f7405765c841dc877f03dee65908375ee8f11a476d14b7348248f8c
+
+- id: S005-FR-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The profile MUST be written through the typed record
+      store. A product file with flow-style mappings MUST be read,
+      comments and key order MUST be kept, and two updates of one
+      quoted key MUST leave one key. Strings MUST be written quoted.
+  bound_sha256: 50e742d772036b47241459acf7f45dc5315db27a3e3066bf085f660e0a31d760
+
+- id: S005-FR-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The check MUST report each of these as a finding
+      with the location of the offending value: - a missing profile;
+      - a profile that cites no decision, or a decision that does
+      not approve, with the approvals reason; - a question without
+      an `asked` entry; - a default marked accepted that differs
+      from the default. The check holds no stage table. From which
+      stage a finding blocks (the prototype''s "from specify on"
+      and "a build checks at layout at the earliest") comes from
+      the flow''s rules in spec 001.'
+  bound_sha256: 861245869ee68ebf1f3136db4d01b588810506a4514cd59e5de24337e56ded54
+
+- id: S005-FR-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The check MUST report each conflict between the
+      profile and the record: - FEA off against a strength requirement
+      or an authored FEA case; - stack-up off against a critical
+      interface; - FEA on against light or no critique; - support-free
+      printing against a part that plans supports; - a print-in-place
+      joint against declining print-in-place, an unchecked overhang
+      or a required play tighter than the clearance; - any off or
+      light answer under a safety-critical service class or regulated
+      rigor.'
+  bound_sha256: dcd8d56cb11699c3c7faf0cd8f3c45eee2c492f0ac7d2e641f0ce0a4e2cbdc17
+
+- id: S005-FR-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Question text and guide text MUST NOT offer calibration
+      or a test print as a way to pass a gate. This spec tests the
+      question text. Spec 008 tests the shipped guide prose (its
+      B4, bead `bhn-635k`).
+  bound_sha256: 3ad9895e3e21fb4aebed597aa113b1679564783e31c9d1b831ae7f706cb4a557
+
+- id: S005-FR-011
+  kind: cited
+  test: tests/test_part_contract.py::test_a_bought_part_with_its_geometry_facts_validates
+  bound_sha256: 73384684cd9494973a554335e540318d8e58f6e29851abe644c45de1669b2c29
+
+- id: S005-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_fidelity.py
+  bound_sha256: 718e2e4473a68b29a141e4ae187d8bbdf78048b3c20276a7c61c68adc91e3865
+
+- id: S005-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_fidelity.py
+  bound_sha256: 1d5cd4ffee96165ca7389c804f87170de105ac0406c28e946990d8e4969582d6
+
+- id: S005-FR-014
+  kind: cited
+  test: tests/test_part_contract.py::test_a_bought_part_with_its_geometry_facts_validates
+  bound_sha256: 439698f41044bcf16e085dac785f4a87c11c5d66e6be84f73dba681de5e285ff
+
+- id: S005-FR-015
+  kind: cited
+  test: tests/test_part_contract.py::test_a_bought_part_with_its_geometry_facts_validates
+  bound_sha256: cbd8ad28eec2bcace84d69d96f838879efc9ee9236d26801a24e604e1881cd7e
+
+- id: S005-FR-016
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_fidelity.py
+  bound_sha256: 2035ef746bd4672cd2c2251c45cfe39f8616eebc413a5e2b81057d57b12a0256
+
+- id: S005-FR-017
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_fidelity.py
+  bound_sha256: c23724d15933c6d6fe63bb61d4f8044faa72cce46ee3c3adf1ef0d142d5f0444
+
+- id: S005-FR-018
+  kind: cited
+  test: tests/test_contracts.py::test_a_supplier_calibration_with_a_url_a_revision_and_a_date_and_no_samples_validates
+  bound_sha256: dab7010d7cbf998a858d1e65bd46483fce6149cfc9ca59076fb2168c662ebcb9
+
+- id: S005-FR-019
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_calibration_select.py
+  bound_sha256: 44e00b9a38d8b304f8067a7e6d98cb721b4c9c50deb2f705363fed32690c8834
+
+- id: S005-FR-020
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_calibration_select.py
+  bound_sha256: 67060bbc2d928e67ddcc256bf5e56137aaebd2e88b73aeec381819f5f1ac12e0
+
+- id: S005-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_calibration_select.py::test_a_supplier_typical_fact_is_still_refused_as_an_allowable
+  bound_sha256: 8f3728044854dd37e30864d1618a90135193b4d4d43024391aafa5000aa3cd4c
+
+- id: S005-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_calibration_select.py
+  bound_sha256: c68a4abf3414d8b0813f9bf0756dd86e9c59facd6d82bd894e6182ab3c9e9b2e
+
+- id: S005-FR-023
+  kind: cited
+  test: tests/test_contracts.py::test_a_product_with_the_four_identity_fields_validates
+  bound_sha256: 69e64ecafc827fe91f2286bbc32bb06c456c96cd55a0e63185b01bea434f0f07
+
+- id: S005-FR-024
+  kind: cited
+  test: tests/test_contracts.py::test_a_product_with_the_four_identity_fields_validates
+  bound_sha256: 072e64ed047885ed89bd76276d112f957eb360c7af051a82b8025b94496c9bac
+
+- id: S005-FR-025
+  kind: cited
+  test: tests/test_contracts.py::test_a_product_with_the_four_identity_fields_validates
+  bound_sha256: 65e59570e4c0be25c991b91989735176650422e597cee0e3c6997eb694b93fea
+
+- id: S005-FR-026
+  kind: cited
+  test: tests/test_contracts.py::test_a_product_with_the_four_identity_fields_validates
+  bound_sha256: 73d3ba3276d3bbee3fb0aeffc2c477bb71bafb8d66d6e89a20278e9a1ab5a7cc
+
+- id: S005-FR-027
+  kind: cited
+  test: tests/test_contracts.py::test_a_decision_example_without_the_manifest_hash_still_validates
+  bound_sha256: 5d871dbd15e5b7c2d89be62b16502871e1dfcf57507b94b6d2cb6831627c622b
+
+- id: S005-FR-028
+  kind: cited
+  test: tests/test_contracts.py::test_a_decision_example_without_the_manifest_hash_still_validates
+  bound_sha256: bdf6cdaf0b436737f53d6f9e72c7f8c170ae766bf5636bd1dc7813b8c5924f33
+
+- id: S005-FR-029
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When the sealed manifest of the decision's version
+      is available, a hash that differs from it MUST give a finding
+      of severity error that names both hashes.
+  bound_sha256: 9c7827bdbd5ff806cf0540a13f7130a985bf66b20ced7c2ac240e6b55a92cc4a
+
+- id: S005-FR-030
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When no sealed manifest is available, the hash
+      MUST be reported as unverified, never as matching. A sealed
+      manifest whose verification fails MUST give its own integrity
+      finding (FR-079) in place of the unverified one.
+  bound_sha256: 4f5b99607b4d9e6f92dddb1f56f141fec87b2816abbc2aeae3d4b0fb464e571b
+
+- id: S005-FR-031
+  kind: cited
+  test: tests/test_contracts.py::test_the_freecad_lock_is_the_named_environment_lock
+  bound_sha256: caa6e5f3457e0591111e779ba6c1839a535c453454805a920ab1761990162720
+
+- id: S005-FR-032
+  kind: cited
+  test: tests/test_contracts.py::test_the_freecad_lock_is_the_named_environment_lock
+  bound_sha256: 78d39db00643afd626378e4433754a0076a20f7a298b30ee3ac86b7aeddfb23b
+
+- id: S005-FR-033
+  kind: cited
+  test: tests/test_contracts.py::test_the_freecad_lock_is_the_named_environment_lock
+  bound_sha256: 34cd58dad22f5402a6acc42825c56e842475d5dc1b42aed196281b98d4605949
+
+- id: S005-FR-034
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A new record contract MUST describe one annotation
+      set per part and per assembly, holding groups, callout targets,
+      a material for each body, surface finish, notes, weld callouts
+      and the numbered assembly order. Phase 2 publishes the contract
+      and its record rules. Phase 4 builds the derivation and its
+      consumers.
+  bound_sha256: d4776427da07b188aada5e3dd51847018fac68a9fb053704ab97cc1db043b21a
+
+- id: S005-FR-035
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Groups MUST cover the assembly tree and a sourcing
+      group for every part: make, buy or existing. Fasteners and
+      purchased hardware MUST go in buy, and reference and construction
+      geometry in their own group.'
+  bound_sha256: fd39f0edaaf29a3aece3ae6231ad0cc1224132bba043cfd9d0a10c03e34c8c4a
+
+- id: S005-FR-036
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A callout target MUST be a part or a recognised
+      feature (hole, thread, slot, fit, sealing face), with a label
+      made of the part number, name, material and finish.
+  bound_sha256: 5770d482ab4283dcb0a437f2cf7eaa3e97dda94a912da656adcbcd6a6515110b
+
+- id: S005-FR-037
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A material in the set MUST be the record's material
+      for that body. A disagreement MUST be a finding.
+  bound_sha256: ccfc2b371824e96dc6b561313ec666f5cc18a0b46e2e9b87f492b546e9144633
+
+- id: S005-FR-038
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Surface finish MUST be recordable per part and
+      per face, as a roughness value or a named process. Notes MUST
+      be recordable per set and per group, and a weld callout per
+      welded joint.
+  bound_sha256: 9132d2509c77c3983434fcf236155f3590409c03bc4ec77a327bfc6963b9487f
+
+- id: S005-FR-039
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The assembly order MUST be numbered steps, each
+      naming the parts it adds and the fasteners with their torque.
+  bound_sha256: 199acb92ec5b279f06495d6570c96afefec36635639248830a99b6ffae29a1aa
+
+- id: S005-FR-040
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every part, occurrence, feature, interface and
+      step that the set names MUST resolve in the record. A dangling
+      reference MUST be a finding that names the entry and what
+      it points at.
+  bound_sha256: 69ae154eb3c1f4b8684adf83b425b9a8ed1e5a2963661b68b79325add6b9469c
+
+- id: S005-FR-041
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The set MUST separate what the user edited from
+      what the tools derived, so that deriving it again keeps the
+      user's edits. The edits are authored record, and the derived
+      content is disposable.
+  bound_sha256: 66681fee661824cb7b81d306eb4c231c672015c91d990e639fa9c86deb7a182c
+
+- id: S005-FR-042
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A record with no annotation set MUST stay valid.
+  bound_sha256: 02947e7fc0d3cf3684c103109793a70c68eeffd2f2193f40e17805ee37eea69e
+
+- id: S005-FR-043
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each contract change MUST be made in the TypeSpec
+      source, with the generated schemas, models, types and docs
+      regenerated and the tests added in one change. Nobody MUST
+      hand-write a copy of a shape.
+  bound_sha256: 08d352f32274f2b2e8364e26256e134a9d4512d6fb600fa5f7cceda89244e67c
+
+- id: S005-FR-044
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each changed contract MUST raise its minor version,
+      and the breaking-change check MUST report nothing. The exceptions
+      are `record/manufacturing-capabilities` and `record/decision`,
+      which take 2.0.0. Each major announces a reviewed change the
+      check can't prove widening, and every committed and known
+      record still validates. `record_version` stays 3, so no migrate
+      step is involved. A contract that gains `x-dimension` takes
+      a minor bump, and its versioning entry MUST state the one
+      exception of FR-060.
+  bound_sha256: 4a61c6adfb5d1eb49b4a2a4025148ebc79c777767e1a21451253f88af34e4f41
+
+- id: S005-FR-045
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each new or changed shape MUST carry examples that
+      validate, and its conformance fixtures MUST be generated.
+  bound_sha256: ad4c94808e5fd482c0ed4e916d61c13e13d4c37167605afaeb2ab42cf397305b
+
+- id: S005-FR-046
+  kind: cited
+  test: tests/test_contracts.py::test_a_supplier_calibration_with_a_url_a_revision_and_a_date_and_no_samples_validates
+  bound_sha256: 69bbf3dfd456fe12e17a8194d071efb89c8b14ad50f3735f0bd230284290c3ea
+
+- id: S005-FR-047
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every new check MUST report through the shared
+      finding contract, with the location of the offending value,
+      and a malformed input MUST give a named finding, never a crash.
+  bound_sha256: e6e578c9fd30b38c313a4c4e9a28a9a83c9dbcfe41aaa349efb42a1a9d75e366
+
+- id: S005-FR-048
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Tests MUST port the oracle cases for the profile
+      and MUST use synthetic data.
+  bound_sha256: a3926e2f465cf074c680deb460125762b62c706a4328c291f8882e71a20354a4
+
+- id: S005-FR-049
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_guidelines.py
+  bound_sha256: 5d29a57e149edbffdec0e44cd40123a46664af897d7bde9dc1405bb5076677d8
+
+- id: S005-FR-050
+  kind: cited
+  test: tests/test_contracts.py::test_a_prototype_version_read_where_it_lies_gives_its_parts_with_no_outputs
+  bound_sha256: c37a39a34ebbe2cfb94f6a5cce90774367768727939f1858a359f3d485ef5ba7
+
+- id: S005-FR-051
+  kind: cited
+  test: tests/test_quantity_contract.py
+  bound_sha256: 53bb1c33985858f02f5661b06c064eb29926169a878003fbe93d2fb6f45a2eeb
+
+- id: S005-FR-052
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A quantity MUST state its unit in its own `units`
+      key. No default unit exists, and no unit is read from the
+      field's name or from a neighbouring field. A bare number where
+      a quantity is required MUST be refused.
+  bound_sha256: db9669d621103e970da6b17746632fe36971b55dbacaea94134774cba901ff8c
+
+- id: S005-FR-053
+  kind: cited
+  test: tests/test_quantity_contract.py::test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts
+  bound_sha256: fdfe6478e23274ea16db04b4fe95a37fee28e3036e231815ffb184f7c1e364e8
+
+- id: S005-FR-054
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_units.py
+  bound_sha256: 1f75ab857ec21acac75a4fe9e25efdeac5f450654c0339146032fb32e6b97152
+
+- id: S005-FR-055
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_units.py
+  bound_sha256: cce4c2fef18bab5ba484ec403d44df088154b3eeaa4b6d8ac9aac53821ed6f50
+
+- id: S005-FR-056
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_units.py
+  bound_sha256: cfedd2d9fd5855b84441ca09b4c180b2b0b3c992cc5d6c1d2b5b4cc18e951029
+
+- id: S005-FR-057
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Findings MUST use the same quantity type for their
+      measured and limit values. The record's finding already does
+      for `measured`. The shared `common/quantity` contract makes
+      the type referable from `common/` without a copy, so spec
+      008 can add structured measured and limit values to the shared
+      finding contract. This spec adds no field to that contract.
+  bound_sha256: bb0a6d30fe6881e74be615a9737a7e1c1297a36f8c90e0ac8dd603e24fd639b6
+
+- id: S005-FR-058
+  kind: cited
+  test: tests/test_quantity_contract.py::test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts
+  bound_sha256: b6a29f490670cabd0d61f2a92eb1767a9df20e4c1e92515a9a6b95aa27e5a314
+
+- id: S005-FR-059
+  kind: cited
+  test: packages/benchhand-contracts/tests/test_quantity.py
+  bound_sha256: 6c88eec7d060d16f4ff32501238c72558ccacbb700fe7f4f51b2e37ca262d774
+
+- id: S005-FR-060
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The units rules MUST NOT reject a quantity that
+      validates now, unless its unit has the wrong dimension for
+      its field. Such a quantity MUST give the finding of FR-053.
+      This is one of FR-046's two exceptions; the other is a line
+      break in a decision `title` or `people` item (FR-044). The
+      units exception is a minor change because such a value was
+      already wrong in meaning, and no release tag yet exists to
+      hold a reader to it (research R7).
+  bound_sha256: 510ef634ed56bbe4371526c995f6dea161de8037058f95ef0eb0a31ce9443f4b
+
+- id: S005-FR-061
+  kind: cited
+  test: tests/test_quantity_contract.py
+  bound_sha256: 5ad316bc6dd5d049c4b1a168d1b4da00360c35a3da3156a31ba616fc5262c005
+
+- id: S005-FR-062
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The part contract MUST gain an optional `parameters`
+      map that holds one design-parameter spec per parameter, keyed
+      by the name the part's script gives it.
+  bound_sha256: 4ea632d1251cb72475a932aa39e1c51d47b17defb8fe89c02efb62021e5ff28a
+
+- id: S005-FR-063
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A parameter spec MUST hold a description, a default,
+      a min and a max, whether the parameter is an integer, and
+      whether it is `editable` (the user may change it) or `derived`
+      (the script computes it from other parameters). The default,
+      min and max MUST each be a single-value quantity (FR-049),
+      and their units MUST share one dimension. A spec MUST NOT
+      use a unit-suffixed field (FR-058).
+  bound_sha256: 4f3b9330e1643b46c60392ca38801194ce0038519d1b7aa90cb5b323823308e4
+
+- id: S005-FR-064
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_config_file_that_cant_be_parsed_or_checked_refuses_the_command_and_never_takes_the_defaults
+  bound_sha256: e3a740dbff0f8bf1d7e14dcf2783705a00bcae53cfb30cac27a04ce31cff2138
+
+- id: S005-FR-065
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When a spec's default, min and max do not share
+      one dimension, validation MUST give the finding of FR-053,
+      and the range check of FR-064 MUST report UNKNOWN, never pass.
+  bound_sha256: cfa095eb4223b663cc1ad8c0a56a114862f87e5b7b6dfacf91d19d223973af36
+
+- id: S005-FR-066
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A part with no `parameters`, and a parameter of
+      the script that has no spec, MUST stay valid. The change is
+      a minor bump with no migration. Whether a release needs a
+      spec for every parameter is spec 36's.
+  bound_sha256: 3e7deba7176dc825cd88a48aae6ef23f2effed341ed6ba2bc6de5adeb48695f4
+
+- id: S005-FR-067
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Validation MUST check each parameter spec by itself.
+      A rule across parameters, such as a hole that must stay clear
+      of a boss, belongs to spec 002's CEL rules.
+  bound_sha256: d40a6b16cbd2c370c1703e6de9746f1a5a24062d3fd162ad54b5bcceded2856c
+
+- id: S005-FR-068
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The record service MUST return a part's parameter
+      specs as one list of name and spec, with each value also in
+      its canonical unit, so the parameters file of the release
+      (spec 36), the standalone script (spec 29) and spec 002's
+      scope over parameters read them from the record and copy no
+      shape.
+  bound_sha256: 3892e1893b4240fcd4e5c8ba61fc2e6cad5d94b3a1b12428e22d766997e87a9f
+
+- id: S005-FR-069
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'An FDM route operation of a part MUST be able
+      to carry print settings: an infill pattern from a closed list,
+      an infill percentage, a wall count, a top layer count and
+      a bottom layer count. The percentage MUST be a single-value
+      quantity of dimension ratio (FR-049, FR-058). The counts are
+      whole numbers.'
+  bound_sha256: 208a3d6c5cab7a86523afca4112892ef90310fdd5e96286ead138e5794faeb7b
+
+- id: S005-FR-070
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Print settings MUST state whether they are the
+      recommendation or the user's override, and MUST carry a rationale
+      that names at least one requirement or load it serves. An
+      override MUST also carry its reason.
+  bound_sha256: 822d374d0933f875bdce5f58c9167123f29de98b792cb3e7b82ca5d9b0c5075a
+
+- id: S005-FR-071
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Print settings MUST be able to hold modifier regions.
+      Each region has an id, the feature it is tied to as a `Common.target`,
+      a reason, and at least one setting that overrides the operation's
+      own.
+  bound_sha256: 26ef12121350af3feba9499068a336db8c55067de46465a0561d75960eee2ef7
+
+- id: S005-FR-072
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Ironing MUST be a structured setting: whether
+      it is on, and, when it is, the faces it applies to.'
+  bound_sha256: e4f19cd8da932dfa7416037692202619c9a8e9c1486bf9ec184acc76b25b7d68
+
+- id: S005-FR-073
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Validation MUST give a finding of severity error
+      that names the operation and the setting when the infill percentage,
+      or a modifier's, lies outside 0 to 100 percent, compared in
+      the canonical unit.
+  bound_sha256: 8af11b49100f0b35da4488e536c869f2937b1eb43a9ff8dbefde2f546db77d36
+
+- id: S005-FR-074
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A part MUST be able to mark a face as visible in
+      use, as a critical surface of role `cosmetic`, the role that
+      the profile's `cosmetic_faces` answer already names (`contracts/record/product.tsp:287`).
+      The entry MUST state whether the user marked it or a tool
+      derived it.
+  bound_sha256: 8e73741df5e60115b5549e9acea20a969cf7bfda7a3a5a19e692ed617329a0fc
+
+- id: S005-FR-075
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When an FDM operation's orientation is approved,
+      each support contact region on a cosmetic face MUST be named
+      by its own trade-off in that operation's supports. The trade-off
+      names the cosmetic surface and the region, with its reason.
+      A trade-off clears only the region it names, so two regions
+      on one face need two trade-offs. A region with no trade-off
+      MUST give a finding of severity error that names the operation,
+      the face and the region. A trade-off that names no cosmetic
+      face of the part, or no contact region of the operation on
+      that face, MUST give a finding of severity error. A region
+      lies on a face when both name the same feature and, where
+      both name a region, the same region. A proposed orientation
+      gets no such finding.
+  bound_sha256: d889aa5dc114749f623056b16cb29e835f6ce857af22ba0146b7b05590dc5d43
+
+- id: S005-FR-076
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A part with no print settings and no cosmetic face
+      MUST stay valid, and the change is a minor bump. The record
+      service MUST return a part's print settings per operation
+      as one list, for the mass and analysis of spec 9 and the print
+      sheet of spec 36. The settings MUST NOT be written into a
+      3MF.
+  bound_sha256: 15955642354a109caeb4ec5bdc4a8559a8e64e7fc0e695bf0f69607df7f8bee8
+
+- id: S005-FR-077
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'This spec MUST declare the descriptors of `project.questions`,
+      `project.record_profile` and `project.check_profile`, in the
+      descriptor shape that spec 011 owns (lead decision 005-Q1).
+      Their payloads hold: - `project.questions`: input `Tool.Descriptor.NoArguments`;
+      payload, each question''s number, field, wording, default
+      and whether it applies, with the reason when it does not;
+      - `project.record_profile`: in its input, for each applicable
+      field, a value or an accepted default, and an optional decision
+      id. Its payload holds the decision id written and each field
+      written with its `asked` entry. A refusal is an `error` whose
+      first finding is the skipped option (FR-004), then one finding
+      per question neither answered nor accepted, or both; - `project.check_profile`:
+      input `Tool.Descriptor.NoArguments`, the project being the
+      call''s own (spec 011''s call context); payload, the findings
+      of FR-008 and FR-009, in spec 008''s finding order. The result
+      is `ok`, with the verdict `fail` when a finding has severity
+      error and `pass` otherwise (spec 008, FR-034).'
+  bound_sha256: 4779d9e831e520f0a59e17844b467927886b0e54ee72f9f86166443446a9d790
+
+- id: S005-FR-078
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Each profile tool MUST report every input file
+      it read through spec 011''s chain (spec 011, FR-051): `product.yaml`,
+      each part file, the cited decision, the requirements, the
+      interfaces and the FEA case files. `project.record_profile`
+      MUST also report each file whose earlier bytes it read before
+      rewriting it.'
+  bound_sha256: 91048c41f796ab1fe6f3c3af420f31603a0cc586d15d12e8a03ac01d3746e353
+
+- id: S005-FR-079
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The sealed-manifest reader MUST give one of three
+      states for a version: verified, with the sha256 of the bytes
+      it verified; absent; or verification failed. A failed verification
+      MUST give `decision.manifest_integrity`, of severity error.
+      The record service MUST report each approval''s evidence as
+      verified only when its hash matches verified bytes. A freeze,
+      a release or a gate packet MUST NOT count an unverified or
+      failed hash as verified approval evidence. A decision without
+      a hash stays valid and has no manifest evidence. Specs 16
+      and 36 hold the acceptance cases of that use (plan M18).'
+  bound_sha256: f11484080aec11a2d3ac1b8ef4420fb6a7b9edadc098dc8fded1aafcc97040d0
+
+- id: S005-FR-080
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_leftover_that_links_to_a_folder_outside_is_unlinked_and_the_folder_is_left_alone
+  bound_sha256: 26559af27354f032ac426b51718a72d14045d618e20481e710d9773ebc61b109
+
+- id: S005-FR-081
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_config_file_that_cant_be_parsed_or_checked_refuses_the_command_and_never_takes_the_defaults
+  bound_sha256: 58422472f5f5783cb46ac4b33851f41ea03b716351790b363b7d2adae86cc7d3
+
+- id: S005-FR-082
+  kind: cited
+  test: tests/test_contracts.py::test_the_freecad_lock_is_the_named_environment_lock
+  bound_sha256: 8498a204347bf28c7f9361f886947f2e480fbac469b08d5e24262e7927b236d1
+
+- id: S005-FR-083
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The profile check and the annotation rules MUST
+      bound their work with fixed constants, not settings. Each
+      file is read as a regular file up to the fixed text cap of
+      4 MiB and parsed by the bounded YAML loader, at depth 64 and
+      1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8).
+      The number of references resolved (`ANNOTATION_REFERENCE_LIMIT`,
+      10,000) and of part files read (`PROFILE_PART_FILE_LIMIT`,
+      2,000) are constants in the code. Exhausting a bound MUST
+      give one named refusal finding, of severity error. It names
+      the document and the bound, and the check gives no partial
+      pass. Within the bounds, the number of findings MUST follow
+      from them. No check gives two findings of one code at one
+      location, and each location is a resolved reference, a question,
+      or a part file read. None of these bounds is an entry in a
+      limit registry, a field of `benchhand.toml` or a `--limit`
+      value.
+  bound_sha256: fd9b197d43b96a26494b6b485a820765a3778ad2439763a85e5c019b7eaca130
+
+- id: S005-FR-084
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Each annotation edit MUST carry an id unique in
+      its set and an operation: `add`, `replace` or `remove`. A
+      replace or remove MUST name the derived entry it acts on by
+      that entry kind''s key: a group''s id, a callout''s target,
+      a material''s body, a finish''s target, a weld''s joint or
+      a step''s id. Notes are added only. An edit whose key or target
+      no longer resolves MUST stay in the file and MUST give one
+      located finding.'
+  bound_sha256: cd2d4e2ea92e1f0831f146df5446a6ac9656ab8b00b770702e2f557049328270
+
+- id: S005-FR-085
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_fidelity.py
+  bound_sha256: 81c0128144e23231c11a1123f0171358ed5697c316fbd71da99251adf0cc6c80
+
+- id: S005-FR-086
+  kind: cited
+  test: tests/test_quantity_contract.py::test_x_dimension_is_an_annotation_to_the_generated_ajv_validators
+  bound_sha256: a5370536511c246a0219a3bc98643e51e937364c583b45249319fca0f3e4753c
+
+- id: S005-FR-087
+  kind: cited
+  test: tests/test_contracts.py::test_a_product_with_the_four_identity_fields_validates
+  bound_sha256: 4b30dea346b20834bd6735d01077599580bd459909b962b20dbf5f36fbd786f9
+
+- id: S005-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Every case of the two profile oracle files (`reference/skills/cad-flow/tests/test_flow_profile.py`
+      and `reference/skills/cad-record/tests/test_flow_profile_gate.py`)
+      has a ported test or a recorded reason it does not apply,
+      and all ported tests pass.
+  bound_sha256: e9ee4c3d03d5bd69278dc5ceeddaeef4884047363e048bbfa53bdc5afd52fb58
+
+- id: S005-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A machining-only product records its profile with
+      0 printing questions asked or required, and a printing product
+      with 1 unanswered printing question is refused with that question
+      named.
+  bound_sha256: d5e2c6b118df4cd6662bf15acb403dc6f6ee63531f4d8d6699de7a2aed36993a
+
+- id: S005-SC-003
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Of four bought parts (envelope with a source, supplier
+      STEP, envelope with no source, source with no envelope), the
+      first reads as `F3-envelope` with exactly 1 warning, the second
+      as `F3-as-bought` with 0 warnings, and the third and fourth
+      as not cleared with 1 finding each.
+  bound_sha256: 80a8607c9fea9df783221b87780e356cf6f5fb986390b491d302ee416e475976
+
+- id: S005-SC-004
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_calibration_select.py
+  bound_sha256: 8fbde91150b5f7cdd4033f502ba41608d32cc5efb04235d9ff0f8c66078c2499
+
+- id: S005-SC-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A product with identity fields and one without
+      both validate, and a reader returns 4 values for the first
+      and 4 unknowns for the second.
+  bound_sha256: 0c12ea810fe0fa1817a99d78a1e175f1708021771f5d7bea2c372abc3e18b5de
+
+- id: S005-SC-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A decision whose manifest hash differs from the
+      sealed one in a single hex digit gives 1 blocking finding.
+      A matching hash gives 0.
+  bound_sha256: 837f140d163ca06832d02cb1c437c6228a014ff602539e096c7a5ed0f7779cca
+
+- id: S005-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A FreeCAD manifest with 2 addons and a lock validates.
+      The same manifest with 1 commit replaced by a branch name
+      is refused with that addon located.
+  bound_sha256: 202bddc7a8d4352ae0bdc4302c2fb3f884735b09c111534913656e64ab1dcc9c
+
+- id: S005-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: In a fixture assembly, removing 1 part makes the
+      check report one dangling-reference finding for every annotation
+      entry that named it, and for none other.
+  bound_sha256: 29efa0ba4bde7a3b8c8ed56ac21a336d798dc13b74d5f0b2d8377d333acb7dff
+
+- id: S005-SC-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 100% of the records, examples and fixtures that
+      validate before the change validate after it, with 0 migrations.
+      The one exception is a quantity with a listed unit of the
+      wrong dimension, which gives exactly 1 `record.unit_dimension_mismatch`
+      (FR-060).
+  bound_sha256: 840be81a42f56c07fd4bb3008a65da0c9e083238d8a2234e1e092ec4b3af3be8
+
+- id: S005-SC-010
+  kind: cited
+  test: tests/test_quantity_contract.py
+  bound_sha256: 1af087f95e56a5f4f8c71a1c69242dc171daadd8807ecfcbdeaec32683d76b18
+
+- id: S005-SC-011
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_units.py
+  bound_sha256: da0cc3ffbd85b4bb6621372dad9107dfd5fdf67970e1cfd866b09374ebfbb44d
+
+- id: S005-SC-012
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A field given a unit of the wrong dimension, and
+      a field given an unlisted unit, each give 1 finding with its
+      own code and its location, and 0 crashes. A comparison across
+      dimensions gives UNKNOWN in 100% of cases.
+  bound_sha256: beb0b9af47ea49b8ea73cfa80c6ee5644f18609c966db2ef290806586402b7a2
+
+- id: S005-SC-013
+  kind: cited
+  test: tests/test_quantity_contract.py::test_x_dimension_sweep_finds_no_new_or_changed_unit_suffixed_field
+  bound_sha256: e82db8e8a6afea9d9d0985ffddaca6d3cb36d0a9450f65a10c9d06a34ae75871
+
+- id: S005-SC-014
+  kind: cited
+  test: tests/test_quantity_contract.py::test_quantity_and_units_are_defined_only_in_common_quantity
+  bound_sha256: acb3ca4d347591fe5e68b030f5ac262ef3a0982e0fc2f55df43fcebab71b8461
+
+- id: S005-SC-015
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A part with 3 parameter specs validates. A default
+      1 unit outside its range, a reversed range and a non-integer
+      default of an integer parameter each give 1 error finding
+      that names the parameter. A default in `m` against a range
+      in `mm` is compared in mm.
+  bound_sha256: 20ec671c036c6f0966f603e0a76530c9377e97b9c511dc78d38022d7b37f5bbd
+
+- id: S005-SC-016
+  kind: simple
+  surface: internal
+  expected:
+    requirement: An FDM part with print settings, 1 modifier region
+      and 1 cosmetic face validates. An approved pose whose support
+      contact touches the cosmetic face gives exactly 1 error finding,
+      and 0 once a trade-off names that region. With 2 contact regions
+      on that face and a trade-off for 1, exactly 1 error names
+      the other region. An infill of 120 percent gives exactly 1
+      error finding.
+  bound_sha256: 40b502d5902ee9507cd4a7ecf952ff4de28d88ba6db861798093278e1316f87f
+
+- id: S005-SC-017
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_record_transaction.py::test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing
+  bound_sha256: 6d2adadce531b854fb6e1cdde221559580b9ba79bb276b93429b707ad846c97b

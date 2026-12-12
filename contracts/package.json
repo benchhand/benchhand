@@ -3,7 +3,7 @@
   "license": "MPL-2.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.0.0",
+  "packageManager": "pnpm@11.29.0",
   "description": "The TypeSpec source of the benchhand contracts (ADR-0017), with the pinned compiler, emitter and JSON Schema CLI. tools/gen compiles it and generates everything else.",
   "devDependencies": {
     "@mermaid-js/mermaid-cli": "12.2.0",

@@ -100,7 +100,8 @@ The owner's answers in Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`, appli
 - Tunable limits ([ADR-0024](../../docs/adr/0024-settings-tunable-limits.md)): this spec's loader owns one
   registry of named limits, and every spec registers its limits there. A limit's value comes from its default,
   the user's file, the project's file, then `--limit`. A hard ceiling and a minimum in code bound every layer,
-  and a value outside them is refused with `settings.limit_out_of_range`. `benchhand config get|set|list`
+  and a value outside them is refused with `settings.limit_out_of_range`: a command that reads the limit
+  refuses, and `doctor` reports it. `benchhand config get|set|list`
   reads and writes the values, and `doctor` lists each value that isn't its default, with its source.
   (FR-061, FR-071 to FR-077)
 - Lead, 2026-11-29, confirmed by the supervisor: the ceiling binds the user's file and `config set` too.
@@ -110,10 +111,19 @@ The owner's answers in Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`, appli
   pass a limit per call. `provider trust` pins the SHA-256 of the manifest the user reviewed, and a manifest
   whose bytes differ later is refused with `provider.trust_stale`. (FR-071, FR-072, FR-074, FR-078; spec 010,
   FR-045 and FR-074)
+  Superseded (ADR-0026): a project's file follows plain precedence, and `provider trust`, the pins and
+  `provider.trust_stale` are gone. An MCP caller still can't pass a limit per call.
 - `benchhand provider trust <location>` authorizes a manifest location, pinned by its SHA-256, in the user's
   file after the user confirms in a terminal. `doctor`'s fix for an unauthorized location names it. (FR-001,
   FR-078; spec 010,
   FR-045 and FR-074)
+  Superseded (ADR-0026): there is no `provider trust` command. `doctor`'s fix for an unauthorized location
+  names the user's `providers.manifests` (FR-061).
+
+### Session 2026-12-06 (lead ruling, gap bhn-fw0s)
+
+- A project selects providers by name with `providers.select`; selection only narrows. (FR-061; spec 010,
+  FR-074)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -149,7 +159,7 @@ and the system libraries. It does nothing until the user agrees. It downloads on
 shipped supported list, and checks its SHA-256 before using it.
 
 **Why this priority**: Without setup the user installs FreeCAD and Chromium by hand, as in the prototype.
-The download needs consent, and an unlisted or tampered FreeCAD must never be used (ADR-0005).
+The download needs consent, and an unlisted FreeCAD, or one whose download fails its SHA-256 check, must never be used (ADR-0005).
 
 **Independent Test**: With a local stand-in for the download site, run `setup` without an answer, with a
 "no", with a "yes", with a "yes" that declines only the FreeCAD download, and with `--yes`. Then serve an
@@ -254,7 +264,7 @@ synthetic project's `design/rules/` and compare its bundles with the ones a host
 2. **Given** a rule list with a type error, **When** the author runs `rules compile`, **Then** it reports the file, line and column, writes no entry for that list, and exits 1.
 3. **Given** an install that carries the pinned tool, **When** `rules compile` runs, **Then** it uses that tool and downloads nothing.
 4. **Given** a project with its own rule lists and no bundle, **When** the server loads the flow, **Then** the server compiles them, and the user runs no command.
-5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on `design/rules/`, **Then** the command writes each bundle under `.benchhand/rules/`. It writes each MAC beside its bundle, and nothing into `design/`. Each file matches the server's load byte for byte.
+5. **Given** a project with its own rule lists, **When** the user runs `rules compile` on `design/rules/`, **Then** the command writes each bundle under `.benchhand/rules/`, and nothing into `design/`. Each file matches the server's load byte for byte.
 
 ---
 
@@ -313,7 +323,7 @@ install one whose name matches a core command.
 - A command that needs a project runs outside one: it refuses with a fix that names `--project`.
 - A provider has the name of a core command: this spec's mount rule doesn't mount it and gives a finding, the core command keeps the name, and doctor reports the finding in that provider's manifest check.
 - `debug call` on a tool that returns a job: it prints the `pending` envelope on stderr, waits for the job to end, prints the final result on stdout, and exits by that result's code. A job that ends interrupted prints its interrupted result.
-- A `benchhand.toml` value that fails its contract holds what looks like a secret: the finding names the file, the line, the key and the expected type, and never the value.
+- A `benchhand.toml` value that fails its contract: the finding names the file, the line, the key and the expected type.
 
 ## Requirements *(mandatory)*
 
@@ -324,7 +334,7 @@ install one whose name matches a core command.
 - **FR-001**: The CLI MUST offer these commands, and no others of its own:
   - `mcp`, `serve` and `install`, the launchers and the host registration;
   - `doctor`, `setup`, `policy get`, `policy set`, `rules compile` and `debug call`;
-  - `config list`, `config get` and `config set`, and `provider trust`;
+  - `config list`, `config get` and `config set`;
   - `version`;
   - `record migrate`, behind the `record-migration` flag;
   - each provider's declared subcommands;
@@ -336,9 +346,8 @@ install one whose name matches a core command.
 - **FR-002**: No command MAY move the flow or write a gate decision except through `debug call`, which goes
   through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
   project's record folder, and `setup` MAY write only the main line of FR-039. `rules compile` MUST write
-  only the bundle of each list it compiles, where spec 002 places it. For a project's list it MAY also write
-  the MAC and the per-user key that spec 002's compile writes. `config set` MAY write only a `benchhand.toml`.
-  `provider trust` MAY write only the user's. (Sources: ADR-0001, constitution I,
+  only the bundle of each list it compiles, where spec 002 places it. `config set` MAY write only a
+  `benchhand.toml`. (Sources: ADR-0001, constitution I,
   spec 002 clarify 2026-11-28, spec 003 plan Q2, owner 009 Q6 and ADR-0024.)
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
@@ -371,7 +380,7 @@ install one whose name matches a core command.
   that runs a tool, the validation step of spec 011 gives that finding, and the CLI adds no validation of its
   own. A finding this spec produces MUST follow FR-065. (Source: RULE-08; IR-085; spec 011; analyze C5, S3.)
 - **FR-008**: `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call`, the `config`
-  commands, `provider trust` and the read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
+  commands and the read-only subcommands MUST offer `--json`. With it, stdout MUST hold exactly one result envelope in the
   envelope contract of spec 008, and progress and logs MUST go to stderr, on every row of FR-064 that prints an
   envelope. FR-064 is the authority for both modes: a usage error prints nothing on stdout, with `--json` or
   without. The CLI MUST print the whole result:
@@ -534,18 +543,18 @@ install one whose name matches a core command.
   its bundle goes (spec 002, FR-013 and FR-041):
   - A policy provider's list, or one of benchhand's own in CI, gets its bundle beside it.
   - For a project's own list, under its `design/rules/`, the command MUST run the compile that a host load
-    runs (spec 002, FR-040), with origin `project`. That compile writes the bundle and its MAC under the
-    project's `.benchhand/rules/`, and nothing into `design/`. It uses spec 002's per-user key, bounds and
-    `cel.bundle.key_unavailable` warning (spec 002, FR-045 and FR-048).
+    runs (spec 002, FR-040), with origin `project`. That compile writes the bundle under the
+    project's `.benchhand/rules/`, and nothing into `design/`. It uses spec 002's bounds (FR-048). A bundle
+    carries no MAC and no per-user key (ADR-0026).
 
-  Given the same list, key and tool, a project list's bundle and MAC MUST match a host load's byte for byte.
+  Given the same list and tool, a project list's bundle MUST match a host load's byte for byte.
   (Sources: ADR-0020 as amended 2026-11-28, spec 002 FR-013, FR-040, FR-041 and FR-045, lead decision
   002-M7, spec 002 analyze checks T4 and T8, and owner 009 Q6.)
 - **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile, found
   by spec 002's lookup. The `benchhand-celcheck` wheel carries it: CI builds that wheel in Phase 3 and runs
   `rules compile` from it in an install smoke test, and distribution (list item 42) publishes it in Phase 7.
   Without an installed wheel, spec 002's lookup uses a repository build only when it is selected explicitly,
-  with `BENCHHAND_CELCHECK=<path>` or a dev setting, and otherwise gives `infra.celcheck.missing`. It MUST NOT
+  with `BENCHHAND_CELCHECK=<path>`, and otherwise gives `infra.celcheck.missing`. It MUST NOT
   run a binary from the compiled root, the working directory or `PATH`, download anything, or need Go. (Source:
   ADR-0020, "The tool ships as a platform wheel" and "Consequences"; design plan, Phase 3; spec 002's FR-041,
   Assumptions and the lead's tool-lookup ruling; analyze S5 and analyze check C1.)
@@ -598,27 +607,7 @@ install one whose name matches a core command.
   keeps the name, the refusal is a finding, and `doctor` MUST show the finding in that provider's manifest
   check. Spec 010 owns the mount itself and the rules for the names of a provider's `[cli]` entries. (Source:
   spec 010's FR-053; ADR-0001; lead decision 009-M4.)
-- **FR-078**: `provider trust [--project DIR] [--yes] <location>` MUST authorize one manifest location in the
-  user's `benchhand.toml`, for spec 010's FR-074. A relative location resolves from the project root, as the
-  project's file writes it. The command MUST:
-  - read only the manifest at that location, through spec 010's manifest identity read, and show the location
-    by FR-065, the manifest's `name` and the SHA-256 of the bytes it read;
-  - add a pinned entry to `providers.manifests` in the user's file: the location, resolved to an absolute
-    path, and the SHA-256 the user saw. It writes through the writer of FR-075, only after the user confirms at
-    the prompt, or gives `--yes`;
-  - refuse with `provider.trust.needs_terminal`, writing nothing, when its standard input isn't a terminal,
-    with `--yes` or without it;
-  - carry the SHA-256 the user saw into the write, and refuse with `provider.trust.manifest_changed` and the
-    new identity, writing nothing, when the manifest's bytes differ by then;
-  - start, build, install and download nothing, before or after the confirmation.
-
-  A declined prompt writes nothing. A location that the user's file already pins with the same SHA-256 gives
-  `ok` and writes nothing. One pinned with another SHA-256, which launch and `doctor` refuse with
-  `provider.trust_stale` (spec 010 FR-074), gets its pin replaced after the same confirmation. The terminal
-  rule keeps an agent's tool calls out. It isn't a security control (ADR-0003). Its
-  descriptor `provider.trust` has access `admin`, so an MCP call and a `debug call` of it are refused
-  (FR-055). (Source: owner, `msg_01M8KDKC7846J17BX5HXGJJ69C`; lead review rulings, 2026-11-29; spec 010,
-  FR-045 and FR-074.)
+- **FR-078** (replaces `provider trust`): A `PinnedManifest` entry in `providers.manifests` MUST be read as its path. Its SHA-256 is ignored, and the info finding `settings.provider_pin_ignored` appears once per process. It writes no marker file, so `doctor` leaves `HOME` unchanged (SC-003). There is no `provider trust` command, no `provider.trust` descriptor and no pin check at launch or in `doctor`. (Source: ADR-0026, cuts 1 and 2; owner, 2026-12-06, item 51.)
 
 **Tool descriptors and the chain**
 
@@ -631,8 +620,9 @@ install one whose name matches a core command.
   - `rules.compile`: access `admin`, phase 3, run by `benchhand rules compile`, because a policy provider's
     rules change the gate policy;
   - `config.list`, `config.get` and `config.set`: access `admin`, phase 3, run by `benchhand config`. The
-    agent reads the values that aren't defaults through `env.doctor` (FR-076);
-  - `provider.trust`: access `admin`, phase 4 with spec 010's discovery, run by `benchhand provider trust`.
+    agent reads the values that aren't defaults through `env.doctor` (FR-076).
+
+  There is no `provider.trust` descriptor (FR-078; ADR-0026).
 
   The read tool behind `policy get` is spec 001's `policy.get`. The admin operation behind `policy set` is
   spec 001's `policy.set`, which this spec runs and doesn't declare. The descriptor of `install` is spec 41's.
@@ -643,9 +633,8 @@ install one whose name matches a core command.
 - **FR-056**: Each descriptor's input contract and payload contract MUST live in TypeSpec under
   `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm` and `rules.compile` are
   the doctor report of FR-027, the setup plan and its outcome, the warm-up state, and one compile result per
-  list, spec 002's `RuleListCompile`. The payloads of the `config` operations are the limit list of FR-075,
-  and `provider.trust`'s is the manifest identity and whether it was written (FR-078). The result MUST be the
-  envelope. (Source: spec 011, FR-003,
+  list, spec 002's `RuleListCompile`. The payloads of the `config` operations are the limit list of FR-075.
+  The result MUST be the envelope. (Source: spec 011, FR-003,
   FR-009 and FR-010; ADR-0017; lead decision 002-M7; ADR-0024.)
 - **FR-057**: Each descriptor's description MUST say what the operation does and its preconditions, not when
   to use it. (Source: spec 011, FR-005; design plan section 9.)
@@ -665,25 +654,21 @@ install one whose name matches a core command.
   with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input.
   (Source: spec 011, conformance items 10 and 11.)
 - **FR-060**: The catalogue entries of this spec's commands MUST use the descriptor vocabularies: `setup`,
-  `doctor --warm`, `policy set`, `rules compile`, the `config` commands and `provider trust` access `admin`,
+  `doctor --warm`, `policy set`, `rules compile`, and the `config` commands access `admin`,
   and `doctor` access `read`. `mcp
   --container`, `install --container` and `doctor --clean` MUST move to the distribution capability. (Source:
   spec 011, FR-016; owner, 2026-11-28, clarify.)
 
 **Configuration: `benchhand.toml`**
 
-- **FR-061**: This spec MUST own `benchhand.toml`, the configuration file. A project's file MUST live at the
-  project root, beside the record folder. A user's file MUST live in the user configuration directory of the
-  platform. A setting in the project's file MUST override the same setting in the user's file, and a `--limit`
-  option MUST override both for a registered limit (FR-072). No other setting has an option or an environment
-  variable. A project's file MAY select among the providers the user
-  installed or authorized, and MAY override their deadlines. It MUST NOT make a provider runnable by itself: a
-  manifest location that only a project's file names MUST stay unstarted until the user authorizes it in the
-  user's file, and an authorized location MUST resolve under its configured root before launch. This spec's
-  loader hands spec 010's discovery only the locations the user authorized, each resolved under its root, and
-  spec 010's discovery resolves each location again at launch and enforces the rule there. (Source: lead
-  decision, 2026-11-28, from spec 011's plan; design plan sections 6 and 8; provider protocol, section 8;
-  analyze S1 and analyze check S1.)
+- **FR-061**: This spec MUST own `benchhand.toml`, the configuration file. A project's file MUST live at the project root, beside the record folder. A user's file MUST live in the user configuration directory of the platform.
+  - Each layer MAY set settings, by plain precedence: a setting in the project's file overrides the same setting in the user's file, and a `--limit` option overrides both for a registered limit (FR-072). No other setting has an option or an environment variable.
+  - Runnable providers MUST come only from installed plugins and from `providers.manifests` in the user's `benchhand.toml`.
+  - A project's `providers.manifests` entry MUST give the warning `settings.provider_unauthorized` and add nothing. Its fix names the user's `providers.manifests`.
+  - `providers.select`, a list of provider names, narrows the set, and a project's value overrides the user's. When the merged config sets the key, only the providers whose manifest name it lists are used, and every other provider stays unstarted. When no file sets the key, every runnable provider is used. An empty list selects none. A listed name that no runnable provider has grants nothing and gives the warning `settings.provider_not_selectable`. A refused item of the list is dropped and the key still counts as set, so a refusal never widens the selection.
+  - A project's file MAY also override a provider's deadlines.
+
+  This spec's loader hands spec 010's discovery only the runnable providers. (Source: lead decision, 2026-11-28, from spec 011's plan; design plan sections 6 and 8; provider protocol, section 8; ADR-0026, cut 1.)
 - **FR-062**: The shape of `benchhand.toml` MUST have one source in TypeSpec under `contracts/`, with its
   models generated. It MUST compose the settings that other specs define, each in its own table:
   - the audit retention setting of spec 011 (`AuditSettings`, `retention_days`), whose default is spec
@@ -698,8 +683,7 @@ install one whose name matches a core command.
   2026-11-28, from its plan's M8.)
 - **FR-063**: Each `benchhand.toml` MUST be validated on its own against the contract before the files are
   merged, so a valid project value can't hide a broken user value. A file that doesn't parse or fails its
-  contract MUST give a named finding with its file, its line, the key and the expected type, and MUST NOT copy
-  the value (FR-065). `doctor` MUST report it as a failed check with that finding. A missing file MUST give
+  contract MUST give a named finding with its file, its line, the key and the expected type (FR-065). `doctor` MUST report it as a failed check with that finding. A missing file MUST give
   every setting its default. (Source: RULE-08; IR-085; analyze C9, S3.)
 
 **Tunable limits (ADR-0024)**
@@ -707,12 +691,11 @@ install one whose name matches a core command.
 - **FR-071**: This spec's loader MUST own one registry of named limits, in `benchhand_core.config.limits`.
   Every spec MUST register each of its limits there, and MUST NOT hard-code a limit's value in its own module.
   An entry MUST hold:
-  - its name, `<table>.<field>` in `benchhand.toml`, such as `jobs.result_max_bytes`;
+  - its name, `<table>.<field>` in `benchhand.toml`, such as `jobs.writer_wait_ms`;
   - its owner;
   - its default and its minimum, from the owner's generated settings model (FR-062);
   - a hard ceiling, in code beside the entry;
-  - its unit;
-  - whether a project may raise it, `project_may_raise`, false unless the entry says otherwise.
+  - its unit.
 
   A value that a published contract, a protocol or a computed budget fixes MUST NOT be registered. Its owner
   lists it as non-tunable, with the reason. (Source: ADR-0024, decisions 2 and 6.)
@@ -725,20 +708,23 @@ install one whose name matches a core command.
 - **FR-073**: The loader MUST check each layer's value against the entry's minimum and ceiling, after the
   contract check of FR-063 for that file. The check MUST hold for every layer, the user's file and `config set`
   included. A value outside them MUST be refused with `settings.limit_out_of_range`, naming the source, the key
-  and the allowed range, and the limit MUST take the value of the layer below.
-  - `doctor` MUST report a refused file value as a failed `config` check. Other commands MUST print its
-    finding on stderr and go on.
+  and the allowed range. The same rule MUST hold for a limit's file value that the contract check of FR-063
+  prunes from its layer, such as one of the wrong type, refused with that check's own finding.
+  - A command that reads the limit MUST refuse with the finding; `doctor` MUST report it and go on, as a
+    failed `config` check. A finding names the file and the key, and never quotes the value (FR-065).
   - A `--limit` out of range, or one whose name no entry has (`settings.limit_unknown`), MUST be a usage
     error by FR-064.
 
-  (Source: ADR-0024, decision 4; lead, 2026-11-29.)
-- **FR-074**: A project file's value MAY lower any limit. A project value above the value of the layers below
-  it, the default and the user's file, MUST be ignored unless the entry sets `project_may_raise`. The warning
-  `settings.limit_project_raise` names the file, the key and the value in force. The user's file and `--limit`
-  MUST still raise any limit up to its ceiling. So a project's file can't widen the MCP server's argument cap
-  or any other cap. Only the retention and text-length entries of ADR-0024 decision 5 set `project_may_raise`;
-  none of this spec's limits does (research R16). (Source: ADR-0024, decision 5; lead review rulings,
-  2026-11-29.)
+  (Source: ADR-0024, decision 4; lead, 2026-11-29; owner ruling, 2026-12-05: a bad limit value refuses.)
+- **FR-074**: Precedence MUST be plain: each later layer overrides the earlier ones, within each entry's
+  minimum and ceiling (FR-072, FR-073). A project's file MAY raise or lower any limit, and there is no
+  `project_may_raise` field and no `settings.limit_project_raise` warning. A limit setting that became a fixed
+  constant, or was removed (ADR-0024, amendment), is a retired key. A retired key in either file MUST give the
+  warning `settings.retired_key`, naming the file and the key, and its value MUST be ignored. It is never an
+  unknown-key error, and the loader never accepts it as a setting that does nothing. An unknown key is still
+  an error. (Source: ADR-0026, cut 8; ADR-0024, amendment.)
+
+  Superseded (ADR-0026): the project-may-raise rule of the earlier text.
 - **FR-075**: `config list`, `config get <name>` and `config set <name> <value>` MUST read and write the
   registry's values:
   - `list` and `get` MUST show each limit's value, default, minimum, ceiling and source. The source is the
@@ -747,16 +733,21 @@ install one whose name matches a core command.
   - `set` MUST write the user's file, or with `--project DIR` that project's file. It MUST write through
     `tomlkit`, so the file keeps its comments, its order and its layout, and it MUST change no other key. It
     MUST create a missing file;
-  - `set` MUST refuse, before it writes, a name that no entry has, a value out of range, and with `--project`
-    a value that FR-074 would ignore, with the codes of FR-073 and FR-074.
+  - `set` MUST refuse, before it writes, a name that no entry has and a value out of range, with the codes of
+    FR-073. A retired key is refused as a name that no entry has.
 
   (Source: ADR-0024, decisions 1 and 8.)
 - **FR-076**: `doctor`'s `config` check MUST list, as facts, each limit whose value isn't its default, with
   its value and its source. A file is shown by FR-065. The check MUST report each refused or ignored value as a
   finding. (Source: ADR-0024, decision 9.)
-- **FR-077**: This spec's own limits MUST be registry entries: the probe limits of FR-066, the download bounds
-  of FR-068, and the walk bounds and list count of FR-069. Research R16 gives each its name, default and
-  ceiling. (Source: ADR-0024; bead `bhn-3muc.1`.)
+- **FR-077**: This spec's own limits have no registry entry. Superseded by ADR-0026 and security cut S24: the probe
+  timeout and output cap of FR-066 and the download and extraction bounds of FR-068 are fixed constants in
+  `benchhand_core.env.limits`, each at its old default, and the walk of FR-069 has no bound. The
+  keys `doctor.probe_timeout_s`, `doctor.probe_max_output_bytes`, `setup.download_timeout_s`,
+  `setup.download_max_bytes`, `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`,
+  `rules.max_walk_depth` and `rules.max_lists` are retired and give `settings.retired_key`, and `config/benchhand`
+  0.12.0 has no `doctor`, `setup` or `rules` table. The earlier text required the probe timeout and the download
+  bounds as registry entries, with the names and ceilings of research R16. (Source: ADR-0024; bead `bhn-3muc.1`.)
 
 **Output, diagnostics and limits**
 
@@ -774,54 +765,25 @@ install one whose name matches a core command.
   output of FR-009 in place of the envelope, on the rows that print one. A usage error prints nothing on stdout
   in either mode, and an edge failure before dispatch prints only its finding on stderr without `--json`.
   (Source: FR-005 to FR-009; analyze C5; analyze check C5.)
-- **FR-065**: A finding, fix or doctor fact that this spec produces MUST keep its code, a safe location and an
-  actionable fix, and MUST NOT copy a secret-bearing value, source text, raw subprocess output or a full host
-  path. A path under the home folder MUST show it as `~`, through spec 008's `host_path`. Each doctor check
-  MUST take its facts from its own list of named facts, such as the FreeCAD version and the supported versions.
-  A tool's own findings follow their producer (spec 011, FR-066). (Source: constitution X; analyze S3;
-  CWE-532.)
+- **FR-065**: A finding, fix or doctor fact that this spec produces MUST keep its code, a location and an actionable fix. Each doctor check MUST take its facts from its own list of named facts, such as the FreeCAD version and the supported versions. A tool's own findings follow their producer (spec 011, FR-066). (Source: constitution X; analyze S3; ADR-0026.)
 - **FR-066**: Each doctor check MUST either inspect passively, by reading a file or looking up a path, or run
   one named local probe, such as `uv --version`. A probe MUST NOT use the network and MUST NOT import provider code
-  into core. It MUST end within a time limit, default 5 seconds (registry entry `doctor.probe_timeout_s`;
-  ceiling 80). Its output cap is default 64 KiB (registry entry `doctor.probe_max_output_bytes`; ceiling
-  1 MiB). A check MAY declare smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
+  into core. It MUST end within a time limit of a fixed 5 seconds. Its output cap is a fixed 64 KiB over both pipes. Both are
+  constants in `benchhand_core.env.limits` (`PROBE_TIMEOUT_S`, `PROBE_MAX_OUTPUT_BYTES`); the keys `doctor.probe_timeout_s`
+  and `doctor.probe_max_output_bytes` are retired (superseded by ADR-0026 and security cut S24; ADR-0024,
+  amendment). A check MAY declare smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
   `doctor.<check id>.probe_timeout` or `doctor.<check id>.probe_output`. (Source: analyze S6; CWE-400;
   CWE-426.)
-- **FR-067**: A setup plan MUST carry a digest of what the user reviewed: the project root it was planned
-  for, by its resolved path and its file-system identity, its steps, their destinations, the branch that the
-  main-line step records, and the pinned identity of each download, its source URL and SHA-256. The plan that
-  the user approves, at the prompt or in the output that a `--yes` run prints before it applies, MUST show each
-  of these except the file-system identity, with paths shown by FR-065 and control characters escaped. An
-  apply MUST carry that digest back, and setup MUST recompute the plan and refuse a different digest with
-  `setup.plan_changed` and the new plan, changing nothing. The rule MUST hold for `--yes` as well as for a yes
-  at the prompt. The owning services keep their own checks of paths and branches. (Source: analyze S2;
-  analyze check S2; CWE-367.)
-- **FR-068**: Spec 28's managed download MUST stage privately, extract only inside the staging folder, refuse
-  a path that escapes it and a link that leaves it, and publish only verified contents in one atomic step into
-  a destination that it resolves again at publication, refusing a destination that has become a link. A failed
-  or interrupted download MUST clean up its staging and leave a working install as it was. It MUST hold these bounds:
-  - the transfer deadline: default 30 minutes (registry entry `setup.download_timeout_s`; ceiling 8 hours);
-  - the bytes fetched: default 2 GiB (registry entry `setup.download_max_bytes`; ceiling 32 GiB);
-  - the bytes extracted: default 8 GiB (registry entry `setup.extract_max_bytes`; ceiling 128 GiB);
-  - the entries extracted: default 200,000 (registry entry `setup.extract_max_entries`; ceiling 3,200,000).
+- **FR-067**: A setup plan MUST carry a digest of its resolved project root and its steps. The plan that the user approves, at the prompt or in the output that a `--yes` run prints before it applies, MUST show the project root and each step. An apply MUST carry that digest back, and setup MUST recompute the plan and refuse a different digest with `setup.plan_changed` and the new plan, changing nothing. The fix is "preview again". The rule MUST hold for `--yes` as well as for a yes at the prompt. The wire shape is unchanged, so a digest made by an older plan meets the same refusal. The owning services keep their own checks of paths and branches. (Source: analyze S2; ADR-0026.)
+- **FR-068**: Spec 28's managed download MUST check its SHA-256 and extract inside the staging folder. A tar MUST extract with the stdlib `data` filter, and a zip MUST refuse a member name that escapes. Extraction MUST stop at the fixed expanded-bytes cap (8 GiB) and the fixed entry cap (200,000). The result MUST be published with one atomic rename. A failed or interrupted download MUST clean up its staging and leave a working install as it was. It MUST also hold these bounds:
+  - the transfer deadline: a fixed 30 minutes (`DOWNLOAD_TIMEOUT_S`; the key `setup.download_timeout_s` is retired);
+  - the bytes fetched: a fixed 2 GiB (`DOWNLOAD_MAX_BYTES`; the key `setup.download_max_bytes` is retired).
 
-  The defaults are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing
-  one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source:
-  analyze S4 and S7; analyze check T3, S4 and S7; CWE-22, CWE-59 and CWE-400.)
-- **FR-069**: `rules compile` MUST read and write only under its root, with links resolved, also when it
-  writes a bundle. It MUST refuse a link that leaves the root. A project's list is the one exception for
-  writes. Spec 002's compile writes its bundle and MAC under the project's `.benchhand/rules/`, confined by
-  spec 002's FR-046, and the per-user key in benchhand's user state folder (FR-043). Its walk of the root
-  MUST visit at most its entry bound, default 10,000 directory entries (registry entry `rules.max_walk_entries`; ceiling 160,000),
-  descend at most its depth bound, default 32 levels (registry entry `rules.max_walk_depth`; ceiling 256), and follow no link to a
-  directory. It MUST compile at most its list bound, default 256 rule lists (registry entry `rules.max_lists`; ceiling 4,096), in
-  one run. Passing a walk bound or the list count MUST give a named
-  finding for the run and write no bundle. Spec 002's compile operation bounds each list: its source size, its
-  compile time, default 10 seconds (registry entry `cel.compile_timeout_seconds`), and the tool's output (spec
-  002, FR-048), and passing one gives spec 002's finding
-  for that list and no bundle for it. The defaults of the walk bounds and the list count are unvalidated
-  estimates, to be measured by the Phase 3 review run. (Source: analyze S5 and S7; analyze check S7; CWE-22, CWE-59 and
-  CWE-770.)
+  Superseded by ADR-0026 and security cut S24: the four bounds of this requirement are constants in
+  `benchhand_core.env.limits` (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`,
+  `EXTRACT_MAX_ENTRIES`), and the keys `setup.extract_max_bytes` and `setup.extract_max_entries` are retired too.
+  The values are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; ADR-0026; ADR-0024, amendment.)
+- **FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list is the one exception for writes: spec 002's compile writes its bundle under the project's `.benchhand/rules/`, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, a fixed 10 seconds that is not a setting, and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)
 - **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
   can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.
   A command can make more than one call, as `setup` does. Help, a usage error and an edge failure before
@@ -839,8 +801,7 @@ install one whose name matches a core command.
 - **Flag decisions**: every flag, decided once for a run and passed on.
 - **Configuration file**: `benchhand.toml`, a user's and a project's, whose tables hold the settings other
   specs define, such as audit retention and the provider list.
-- **Limit**: one registry entry: its name, owner, default, minimum, ceiling, unit, and whether a project may
-  raise it.
+- **Limit**: one registry entry: its name, owner, default, minimum, ceiling and unit.
 - **Limit value**: a limit's value in force for one command, with the source that set it.
 - **Doctor report**: the checks, their statuses and fixes, the overall status folded from the required checks,
   the benchhand version and the elapsed time. `doctor --json` and `env.doctor` give the same report.
@@ -869,8 +830,7 @@ install one whose name matches a core command.
   all commands name mise.
 - **SC-002**: For the same machine state, `doctor --json` and `env.doctor` give the same checks, statuses
   and fixes in 100% of the doctor tests.
-- **SC-003**: Plain `doctor` writes 0 files other than its audit entry, and makes 0 network requests, in a
-  sandbox that records both for the process and its child processes.
+- **SC-003**: Plain `doctor` leaves a temporary `HOME` and project unchanged, apart from its audit entry, and makes 0 network requests, in a sandbox that records both for the process and its child processes.
 - **SC-004**: `setup` without consent downloads 0 bytes, and 100% of downloads whose SHA-256 doesn't match
   the list are refused. With the FreeCAD download declined or failed, setup leaves 0 usable FreeCAD from it
   and still installs every step that doesn't need FreeCAD. After a failed download, 100% of `doctor` reports
@@ -885,7 +845,7 @@ install one whose name matches a core command.
   bound. For a job tool, the MCP side is the starting call followed by the retrieval of the final result.
 - **SC-008**: `rules compile` compiles a synthetic policy provider's rule lists, and the host loads the bundle
   with 0 refusals. A project's own rule lists load with 0 runs of the command. When the command compiles a
-  project's lists, 100% of its bundles and MACs are byte-identical to the host's compile of the same lists.
+  project's lists, 100% of its bundles are byte-identical to the host's compile of the same lists.
 - **SC-009**: 0 read-only subcommands write a record file, decision or sealed version, and the drift check
   between each subcommand and its tool's contract is clean.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing
@@ -896,9 +856,7 @@ install one whose name matches a core command.
   written, and spec 011's `chain.audit.not_written` finding when it can't; help and usage errors make 0 calls.
 - **SC-013**: `config set` on a file with comments leaves every comment and every other key byte for byte. In
   the loader tests, 100% of values above a ceiling or below a minimum are refused, at each of the three layers.
-- **SC-014**: `provider trust` opens no file other than the manifest and runs no provider code. Before the
-  confirmation it writes 0 bytes, and 100% of its MCP and `debug call` calls are refused. After a trusted
-  manifest changes, 100% of launches and `doctor` runs refuse it with `provider.trust_stale`.
+- **SC-014**: Removed (ADR-0026). `provider trust` and the pins are gone.
 
 ## Assumptions
 

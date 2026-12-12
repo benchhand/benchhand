@@ -1,0 +1,1587 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 001
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S001-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: An out-of-order step is refused with the step that
+      comes first
+  bound_sha256: 362a623a389240f23f536c017e545d802defd75c07b3ddbbb0cd2bddb8abe63e
+
+- id: S001-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record at a stage whose next edge has no gate
+    when: the agent asks for that edge
+    then: the stage moves and no approval is needed.
+  bound_sha256: bb08ab141effa185176747a548af4c404e3d323a487bd77206da754f3ee2cc2b
+
+- id: S001-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record at `layout`
+    when: the agent asks to move past an open gate
+    then: the call is refused with a reason and a next action that
+      names the missing step first, and the stage does not move.
+  bound_sha256: 4c01ea394eeb53184bebd018a4ca9583fdff588a78466f974a6c9ea4da535abc
+
+- id: S001-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a single human gate under the default mode
+    when: the agent asks to pass it without an approval
+    then: the call is refused and the next action is that gate's
+      transition with `needs_user` true.
+  bound_sha256: 6006b664d012af4c8e223a0d2a2694f273b8ff5aa91d4bb4e9919580ebddac44
+
+- id: S001-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a human gate
+    when: the answer is empty, blank or declined
+    then: the gate stays open and no approval is recorded.
+  bound_sha256: d4f5d756380fc6e26ced84f9b54351dd2c9e78ccb674b3ff1c4fd03ca7a63ead
+
+- id: S001-US1-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a human gate
+    when: the approval names who decided and quotes their words
+      through a human channel
+    then: the gate passes, and the engine records the decision through
+      the approvals spec's decision writer, naming the transition
+      it approves.
+  bound_sha256: 797979232abe9b374d0350a9ca1a583dfbe2fce66abb49a58f665da24ef2aed4
+
+- id: S001-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A broken flow definition fails at load with every issue
+      located
+  bound_sha256: c166f3b4a22230311f8433e2bf98a7e4be63352b9a119b76401fdd66767a21e3
+
+- id: S001-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a flow with a duplicate key, two gates with one id, an
+      edge naming an undeclared gate, or a literal `"none"` in the
+      flow's own fidelity list
+    when: it loads
+    then: each case is refused with its location.
+  bound_sha256: a8fdd38e1146982f2b0363cde129ad41413aa244b8594cba0ef33f107e7ce01b
+
+- id: S001-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a flow with a typo in one guard and a requirement that
+      gives a number
+    when: it loads
+    then: both issues are reported together, each with its path,
+      line, column and caret.
+  bound_sha256: 3b9d3ad2868cb9de9b7547ad024484f158b98b13143c0aaa8257ed3f27151009
+
+- id: S001-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the shipped flow
+    when: it loads
+    then: it reports no issue, and every edge of the prototype flow
+      at the reference commit is in it.
+  bound_sha256: d2fbb7550441c03e24a6c895f17c3b920b931b30fa0c82f7158ce7fec44a4fe0
+
+- id: S001-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a flow file that can't be parsed into YAML nodes
+    when: it loads
+    then: one structural finding with its line is reported, and
+      nothing else is checked.
+  bound_sha256: a8c8683917c8093983752ed4c212b9d8a2830d02c93bad356810f882d385a48e
+
+- id: S001-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A built version passes a staged gate in three steps,
+      and a VOID reopens what it touched
+  bound_sha256: 733caef1cbeed508f9cd4ec7f153fcd81deade8bb1831492fc8f92794c302d30
+
+- id: S001-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a version whose fast checks all passed and are current
+    when: the agent asks for the provisional step with that version
+    then: the engine records the provisional decision itself and
+      the edge advances.
+  bound_sha256: ee29461b7456bf464034c752c7d8b3face979f2a9638fcbf79af88c2af3836ef
+
+- id: S001-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a fast check that failed or is stale for that version
+    when: the agent asks for the provisional step
+    then: the call is refused.
+  bound_sha256: af11db32eda1ccb44f1d8451ad5152b3b110129950cc16fcd44bdf8e35ccad48
+
+- id: S001-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provisional gate
+    when: a full check on another version is offered
+    then: it does not count for the gate.
+  bound_sha256: 5061b38257117a4f0e33145c8de23daaf1977fa122f006b1e9ba12fa7f44da70
+
+- id: S001-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a failing full check on the provisional version
+    when: the next transition call for the project that the reopened
+      state allows processes it
+    then: the engine records one VOID for that gate. The voided
+      stage and the stages the VOID scope selects reopen, earlier
+      stages keep their state, and the stage moves back to the voided
+      stage.
+  bound_sha256: 0412374cc6cb3b043a2a73f8301ca8a4bd2e85b95fb9079c6837b4eb9960b2d2
+
+- id: S001-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a failing full check that already gave its VOID
+    when: it is offered again
+    then: no second VOID is written.
+  bound_sha256: 3557dbfee65031e93f8e8aea28da955f64f7923e1eb5bb21184e669a5500d5b7
+
+- id: S001-US3-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a failing full check whose VOID is still pending
+    when: the agent asks for a transition that the reopened state
+      refuses
+    then: the call is refused and makes no write of its own, its
+      first next action is the reopened gate's first step, and the
+      stage check and the gate state already read the gate as void
+      and the stage as the voided stage.
+  bound_sha256: fb9736874dd44a57a2c430271d913d9a232db13d9292b33d809edc6fbc7792cd
+
+- id: S001-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A gate judges each obligation on its assessed evidence
+  bound_sha256: 12ba6b91f40a34870c30a5776faba12fb3b26bd5328f7d241ade3908389ecdaa
+
+- id: S001-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a process-check fail settled by an approved waiver bound
+      to its bundle
+    when: the gate is evaluated
+    then: the fail does not block, and the same fail without the
+      waiver does.
+  bound_sha256: 815ed8ed344d939f6552b55dc303e4e8dae7a9ec6482aa78b05c9297671368e6
+
+- id: S001-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `fit_assembly` design with unknown strength
+    when: it reaches analysis and design freeze
+    then: the out-of-scope obligation shows as an information row
+      that names the rule and the class, and blocks no gate. A production
+      design with the same gap still blocks.
+  bound_sha256: 6584bab8b9c8c85a9e89376988b11018880228b3711b33d50c3e9d387f74484b
+
+- id: S001-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an unknown obligation
+    when: the gate is evaluated
+    then: the gate does not pass.
+  bound_sha256: 21ce6644b668e2dc15fea93978ccd464a48b0b309cb54f969200eaabd41490be
+
+- id: S001-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a packet of passes and not-assessed checks
+    when: it is aggregated
+    then: the result is not_assessed.
+  bound_sha256: 1775d6320a312e1fc415da030b063fd8c14d7373a78355f2ec29c2be7af57b0f
+
+- id: S001-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The user chooses how each gate asks, and key gates
+      always ask
+  bound_sha256: 0e87bf49a8d387d207f9f9a8e50f15cae4fb8b1ee676a9353e440024ab58e661
+
+- id: S001-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: no policy file
+    when: any gate is reached
+    then: it asks, and the rigor is `standard`.
+  bound_sha256: 07273d51ca212be0cc1b6da0d966f79c876e371f29256aa3814b1d227356c81a
+
+- id: S001-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a mode other than `ask` without the decision that records
+      it
+    when: the policy loads
+    then: it is refused.
+  bound_sha256: bafda0fc36ab51b82f476104a37871a79e1ee6aeafa866f685eda34a36ebf5ac
+
+- id: S001-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a policy that sets the design-freeze or release gate
+      to `auto`
+    when: it loads
+    then: it is refused.
+  bound_sha256: 87fce8b3fa91ec9728c84ee269017ebcee81ef8e254cd806b03764b6d61d4058
+
+- id: S001-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: '`default: auto` with its decision'
+    when: the policy loads and the gates run
+    then: it is accepted, design freeze and release still ask, and
+      every other gate closes under `auto`.
+  bound_sha256: 42b8e7789e0f0b9cf1490c5c8248228e79bf5b266261ff8383cad991f9d8b404
+
+- id: S001-US5-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a key-gates policy
+    when: the detail gate's full check passes
+    then: the gate closes without the user, and its decision cites
+      the relaxation decision and the full-check packet.
+  bound_sha256: b5c770f0aaaeb739b2c3a4500490dadb99117d7b15184b61c8be827a6278722e
+
+- id: S001-US5-AS6
+  kind: simple
+  surface: cli
+  expected:
+    given: a change made with `benchhand policy set`
+    when: it is saved
+    then: a decision record holds it.
+  bound_sha256: 9ddbe930bd5b3b604b44c224cd875794d83e287d1ceff34add68fc9a487ab5c7
+
+- id: S001-US5-AS7
+  kind: simple
+  surface: mcp
+  expected:
+    given: any policy
+    when: the agent reads it with `policy.get`
+    then: it gets every gate's effective mode and the rigor, and
+      no MCP tool can change them.
+  bound_sha256: a8692a804b86622278d32dfe986d1e217aa2bc904e0fbbc4dabc9b4f24bcc385
+
+- id: S001-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Every flow result names the next step
+  bound_sha256: 8f688c6d4b6a5cc2204045441adcb3ac85513c40fee578666d7ced283519a614
+
+- id: S001-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a transition refused past a missing step
+    when: the next actions are derived
+    then: the first one is that step's transition call.
+  bound_sha256: db6e962c4958ccc6b6c1100e68fb6ccc71f13d283a2b281b6cc23dc9f2c5288b
+
+- id: S001-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a human gate refused without an approval
+    when: the next actions are derived
+    then: they name that gate's transition with `needs_user` true.
+  bound_sha256: b3cda8726696ec1c790572d25a8f3011ceecc01fadd67bbb34c66d22995531d2
+
+- id: S001-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a passing full check that leaves a human gate open
+    when: the next actions are derived
+    then: they list that gate's transition with `needs_user` true.
+  bound_sha256: 687120646e8983196a97bce1df47bb85ec55a09bbb72b2f9b29a57f53b93e0e1
+
+- id: S001-US6-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: passing fast checks on a staged gate
+    when: the next actions are derived
+    then: they list the provisional step with its version and `needs_user`
+      false.
+  bound_sha256: c030ef3077d6c4fb69554d5f5c94d8622698fb89f313034216eded39107bd06c
+
+- id: S001-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Only a seal, a freeze or a release is checked against
+      the stage
+  bound_sha256: ceb7c96cf786ed5a6df8a6892bd10496374199ef828538160b6e48f6f74146ac
+
+- id: S001-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: any stage
+    when: the stage check is asked about a tool of class `none`
+    then: it has no rule for it, so building and checking run at
+      any stage.
+  bound_sha256: 287720d8b4eb6edc2eab6ec1a30e057e7d466f5056a37955ffaa3df9bd7ed1bf
+
+- id: S001-US7-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a stage before design freeze
+    when: the stage check is asked about a freeze or a release
+    then: it refuses with a reason and a next action.
+  bound_sha256: 484ceceb8a29dc3be2ff4df21468ac3826a45e2af9e9e5dbc2d7d79fd99622cd
+
+- id: S001-US7-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the design-freeze approval and an assessment that passes
+    when: the freeze is recorded
+    then: the frozen marker names the sealed version and carries
+      the evidence digest.
+  bound_sha256: 2ea0e9d98c4ed198ea406aa1ec66cc3226db4e9e4be49da091833a8d317ed8b4
+
+- id: S001-US7-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: an assessment that refuses
+    when: the freeze is asked for
+    then: it is refused, names the refusal, and records no frozen
+      marker.
+  bound_sha256: 6ddbd4081c6d2b7646f5c47f55a85aab180c83ca73ee383cc811483090c99510
+
+- id: S001-US7-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record at `release` without the release gate's approval
+    when: the stage check is asked about a release
+    then: 'it refuses, and the first next action is the release
+      gate''s transition call (`to: release`, the frozen version,
+      and a decision request for gate `release` with status `approved`)
+      with `needs_user` true. Replayed with the user''s approval,
+      that call records the release gate''s decision, the stage
+      stays `release`, and the same ask is allowed.'
+  bound_sha256: 5c5d321b0502986ff939d8b48ff49027c164cae3f7cbfe152e9afd224b40632c
+
+- id: S001-US8
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Policy providers add rules without code
+  bound_sha256: 7aa1e6874204ce5504c4746ef04558acd378b49f300d8ef590ef6ce13b5ab4ae
+
+- id: S001-US8-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: two contributions and the flow's list of one kind
+    when: they are evaluated
+    then: they run in ascending provider name, then the flow's list,
+      and the first value that is not the kind's no-match value
+      is the result.
+  bound_sha256: 4cd85c3f3c32dd6e86c8a2e05ba5681c841f297bdb54bf00abf99b57c7c0d567
+
+- id: S001-US8-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a contributed rigor list
+    when: rigor is evaluated
+    then: the result is the union of every list's messages, and
+      the flow's messages remain.
+  bound_sha256: d0d3847cc4a0902f5f4b88be179abd3b99b2c8ead0c877302e459b9edecabfad
+
+- id: S001-US8-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a contributed requirement for a gate the flow does not
+      declare
+    when: the flow loads
+    then: it is refused.
+  bound_sha256: d39e72e74ac45183f078dfe51fd7d605b994722a7eade6b6d90ae252c7e44f8f
+
+- id: S001-US9
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A project reaches a frozen version with no hand edit
+  bound_sha256: f54e6f93e9909c9d3c48219779285979076130ba0d70886af5dc96d47f26500e
+
+- id: S001-US9-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a synthetic record
+    when: the flow advances a stage
+    then: its decision record is written and the selection digest
+      refreshed through the services, with no hand edit.
+  bound_sha256: dcb398bcff073134f473b8281b417b34b525fdebd45c5ddf27ce5deea30b3c53
+
+- id: S001-US9-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a version that went through a provisional step and a
+      VOID
+    when: it is frozen
+    then: only the user's approval freezes it.
+  bound_sha256: acd4f49273d26451d1f85fd8b9bfc11513651a67320d234ad4b67c6eedf01460
+
+- id: S001-US10
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The owner sees a phase, never a stage id
+  bound_sha256: 3ec77c987d20ea062ae436f100590be3f55ee0dc6274092f1db9481c3070739e
+
+- id: S001-US10-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the test-project record
+    when: it is replayed
+    then: v1 to v4 (`layout`) show Choose a design, and v5 to v36
+      (`parts`, `detail`) show Develop and verify.
+  bound_sha256: d410c0c30a31e68d729d33b8cdfb6ce328dfff05ab5e1fc7d59408bca40274ea
+
+- id: S001-US10-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record at `design_freeze` with a current freeze commitment
+      on the version
+    when: the phase is derived
+    then: it is Issue a revision, and it falls back to Develop and
+      verify when the freeze goes stale.
+  bound_sha256: 76be91f8d416fbce76e91a379cde2dc7a43e4dc8223b9be7d00bbdcd65bc0af1
+
+- id: S001-US10-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a profile whose phases leave a stage out or name it twice
+    when: it loads
+    then: it is refused.
+  bound_sha256: 7149eca1b6c7851e134dd25548fdad47004d105542068f00f27f6d7f57f348e7
+
+- id: S001-US11
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A stale approval shows as stale and is re-confirmed
+      in chat
+  bound_sha256: fc0418ef2cdba6dfd61cd8fbd399f76fde43c8cccb09ee55f4b0194effef0a84
+
+- id: S001-US11-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a freeze on a synthetic candidate
+    when: one of its outputs changes
+    then: the freeze reads "approved on v2 · 1 item changed since"
+      and issue is refused.
+  bound_sha256: 1212e39aa0e0afdb9674865f289a19fba4dee26a7cd0c40c22277fd7d310d79f
+
+- id: S001-US11-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an invalidated freeze whose bytes are later restored
+    when: the owner hasn't re-confirmed it
+    then: it still reads stale, and a new freeze commitment makes
+      it current.
+  bound_sha256: 88dde63fdfecc709706c6bf87b987fc1392c71560facad8af307c02c6e3ef82b
+
+- id: S001-US11-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an approach on v1 whose interface IF-002 changes on v3
+      and is restored on v4
+    when: the approach is read on v4
+    then: it is stale with only `interface:IF-002` changed, until
+      the owner re-confirms it.
+  bound_sha256: dbfa8c4aedbc82fed1b583ebfafbc08b75eeada849f4a9fc6bdb8febe3ae92b9
+
+- id: S001-US11-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a later version that adds an interface and changes none
+    when: the approach is read
+    then: it is current.
+  bound_sha256: b9f0a9e181a712b66355472f9c0d47d5d7de11a96a5c7b80c82fa3757c65b88c
+
+- id: S001-US11-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: only an approach migrated from a legacy `layout_freeze`
+      approval
+    when: the freeze is asked for
+    then: it is refused, naming the unconfirmed approach.
+  bound_sha256: e40a3a367e32bdfdecc55c8b5906d0febe99336dd0050e920e913883233f87eb
+
+- id: S001-US12
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Findings go to the activity that owns them, and unverified
+      results can be accepted, never fails
+  bound_sha256: 7e4ecab8838071dbd1556cd5e6eaa29d9763bc5aec0fd373f69e451676c4904c
+
+- id: S001-US12-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: one unknown result and an `accepted_not_verified` disposition
+      whose decision is accepted and scoped to the same requirement,
+      obligation, version and result
+    when: the freeze is asked for
+    then: it is allowed, and the result is listed as accepted, not
+      verified.
+  bound_sha256: ddc00d06a14ed4aa330c8a4885abd1fa20ed58b555a47bc468eb1451b445adf1
+
+- id: S001-US12-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: the same disposition with only its decision's scope changed
+      to another version, another requirement or another result,
+      or with its decision missing
+    when: the freeze is asked for
+    then: it is refused, and nothing is listed as accepted.
+  bound_sha256: e834e410575470e56d01919e93552ebe19c7425398470fe42c62b0fc904b5b99
+
+- id: S001-US12-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a failed result and a disposition that accepts it
+    when: the freeze is asked for
+    then: it is refused, naming the refused disposition, and the
+      fail is not listed as accepted.
+  bound_sha256: 5834912e5974fb6ce34bcc38918013c1cc8ae05fc7875c58bc6e3e0bf1c70a6e
+
+- id: S001-US12-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a finding open on three versions in a row, where only
+      the third changed a part it depends on
+    when: it is routed
+    then: it counts 1, 1 and 2 attempts.
+  bound_sha256: 613a304a21375cd471dc099e6bfacd9c97eba342e6c1e8ccd0439ee5d81f39b9
+
+- id: S001-US12-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a fail due at `detail` on a version at `reconcile`
+    when: freeze eligibility is read
+    then: the version is failed; **Given** the same fail due at
+      `release`, **Then** it is not.
+  bound_sha256: 41dad876818f2fd6bca07fee42cb876d8b1ab5286bedd90a34be88ae46911411
+
+- id: S001-US13
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A release that claims trial evidence needs a trial
+  bound_sha256: eb0edc7032b36901f1fbe87db518381d66b2d4ac235b3c7f4b9f30e1c53f5606
+
+- id: S001-US13-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a release that claims trial evidence and no trial of
+      its revision
+    when: issue is asked for
+    then: it is refused.
+  bound_sha256: 5cbc1d1091b401372409ee84ee015a05531de999ca6c72d12d5fa679410fd2ce
+
+- id: S001-US13-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a trial of another revision, a trial without a specimen,
+      or a failed trial
+    when: issue is asked for
+    then: it is refused.
+  bound_sha256: 239dd4cbaf524a6d7204c453ff06e475044a3626c797eb2953c6667e3b3b0926
+
+- id: S001-US13-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a passing trial of that revision on a named specimen
+    when: issue is asked for
+    then: it is allowed.
+  bound_sha256: e1627f5b1b42e717fb075387871adaf12f2df9e1c239dc65e4b0a9e273226c6d
+
+- id: S001-US14
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A project opts into the hybrid profile after a preview
+  bound_sha256: e4773f222a3e04f9ba44bde3168c2eabff977d32856ef51884d4a197da06564e
+
+- id: S001-US14-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: the test-project record
+    when: the migration is previewed
+    then: it writes nothing, shows no brief commitment (DR-001 is
+      the INTENT route), an approach commitment from DR-024 marked
+      unconfirmed, DR-023 and DR-036 as unscoped acceptances that
+      need confirmation, and every failed version still failed.
+  bound_sha256: fcae4832b1889cd44312cf390d8cb878197f481345f805aee69cb08b6aa98272
+
+- id: S001-US14-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a migration that already ran
+    when: it runs again
+    then: it writes no second decision.
+  bound_sha256: 547bec1e8de046114e86d4c1c5d91e7a7eafd3c3001b7995c2e0516ddc95732c
+
+- id: S001-EDGE-1-c71de7
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A transition names a target the flow does not declare:
+      refused with a reason and the next valid call.'
+  bound_sha256: c71de73fde693d855b1f1946cbd576f0e4061453fe68fb41931541dc5b7daf43
+
+- id: S001-EDGE-2-3ac575
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A provisional step is asked for twice for the same
+      gate and version: the second call changes nothing (idempotent).'
+  bound_sha256: 3ac57529c1df250f083f8c241a56baa5372cca1a4bb3b3675f64fd9954c4dbf5
+
+- id: S001-EDGE-3-3b2eb0
+  kind: simple
+  surface: internal
+  expected:
+    outcome: An approval that the transition request's contract
+      refuses, such as one through `form` or with a blank name or
+      quote, never reaches the engine. Spec 011's validation step
+      refuses it, and the approvals spec defines the contract.
+  bound_sha256: 3b2eb05a7d037e368581f55243c14060f488bd0fa737d19ec85c31ea3332041f
+
+- id: S001-EDGE-4-50a558
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A merged fidelity is outside `F0` to `F3`, or a dispatch
+      handler id names no handler: UNKNOWN with a finding that names
+      the kind, the deciding list and the domain, never the value
+      (FR-064).'
+  bound_sha256: 50a5582bca37b43ae3694195c200ade10ff4d6de982837f80ae890515bd9042c
+
+- id: S001-EDGE-5-1bc3a2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A computed `"none"` from the flow''s own fidelity
+      list: UNKNOWN with a finding.'
+  bound_sha256: 1bc3a22b123649d553950d29f42443a014a408b54978b26105e3643de4a990f8
+
+- id: S001-EDGE-6-303a5e
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The policy names a gate the flow does not declare:
+      refused at load.'
+  bound_sha256: 303a5ef17e5c8f5e8cf4573de5f40f8727b43213dd649defcfad16734886a6b1
+
+- id: S001-EDGE-7-621099
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The record was edited by hand to advance a stage:
+      not prevented; validation reports it as a finding.'
+  bound_sha256: 621099d5f0674ed75b3415629edeb288125bac19f3cc4f3299170f3a521a8f77
+
+- id: S001-EDGE-8-0579c4
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A gate decision with channel `auto` sits on the design-freeze
+      or release gate: validation reports it, whatever the policy
+      says.'
+  bound_sha256: 0579c469f3daf27a81e61f42de8e5d9ed2915577275d57c10a1524416a5ae406
+
+- id: S001-EDGE-9-ed6903
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The state database and caches are deleted mid-flow:
+      the stage, the decisions and the policy survive, because they
+      live in the record.'
+  bound_sha256: ed6903512f58fbbb010d4ef24b5a1b23b3801a896100c5faa9ae7df60b464457
+
+- id: S001-EDGE-10-e97a54
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'The stage check can''t evaluate its condition for
+      a seal, a freeze or a release: it refuses, never allows.'
+  bound_sha256: e97a546f550ace841468ec6de8129eaddc5eb6e01a6456c77d4297861781b750
+
+- id: S001-EDGE-11-c4fe15
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Evidence stamped as a concept overlay is offered to
+      a gate: it never counts as record geometry.'
+  bound_sha256: c4fe150db38562f50a7be4c165db69caf06d2023edfaab5da40e1a9a2b8b1ae0
+
+- id: S001-EDGE-12-dd55c4
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A fact the shipped flow reads has no producer yet,
+      such as a light review: the requirement that reads it fails,
+      so the gate doesn''t pass.'
+  bound_sha256: dd55c42ae54fc0b86819998ce6135f30accd8910638aa7024b58f078ee2d1090
+
+- id: S001-EDGE-13-392918
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A flow, policy or contribution file is over a size
+      or depth bound: refused at load, naming the bound.'
+  bound_sha256: 3929185451f0c1aadb36ec2a0a5713bcd669e986c6ff230c0a6800535b468ed8
+
+- id: S001-EDGE-14-f4ea39
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A write fails after the decision and before its effect:
+      the decision relaxes nothing, and the next call for the same
+      step completes the effect without a second decision.'
+  bound_sha256: f4ea39a3d1b73899adb40650b3a78b6006641029741a2b93fe161b346881e04f
+
+- id: S001-EDGE-15-d96eee
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'Two calls write the same project at once, such as
+      `benchhand policy set` and an agent''s transition: one writes.
+      The other waits for the project lock (003 FR-069), and then
+      refuses with `flow.write.conflict` if a file it read has changed
+      since, or with `storage.busy` if the wait ran out. It changes
+      nothing.'
+  bound_sha256: d96eee2e604fc42f51209a606073ac26ebafd9617c5579e954e90684b104221c
+
+- id: S001-EDGE-16-83d8f4
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A cited file changes between the freeze''s assessment
+      and its marker: the freeze is refused, and no marker is written.'
+  bound_sha256: 83d8f4e41b78dd8f818a8a17718536e8fecabc71cca891fa5f25a1af000bb5cb
+
+- id: S001-EDGE-17-69411a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: '*(Added 2026-11-30.)* A version has no runs at all,
+      as v11, v14 and v18 of the test project don''t: its phase
+      still derives from the stage, and freeze names every expected
+      check as missing.'
+  bound_sha256: 69411a4eb56d7ffaf641f09817f3fb3a34b0760b59db3b4ae2e5c14f639515c2
+
+- id: S001-EDGE-18-c9c1d5
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: '*(Added 2026-11-30.)* A legacy decision accepts a
+      version''s unproved results without naming a requirement (DR-023,
+      DR-036): it migrates as an accepted-not-verified item that
+      names no requirement, and freeze doesn''t count it until the
+      owner scopes it.'
+  bound_sha256: c9c1d59a1efbae79d9fbfda6160bc3e08b1427cf421aaed8afa5ad9f290fc3ae
+
+- id: S001-FR-001
+  kind: cited
+  test: tests/test_flow_activation_contract.py
+  bound_sha256: dc627f05023f4411c45f67449a14e6dc418a6aad4aea723fe07226d8dcb8a344
+
+- id: S001-FR-002
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_flow.py::test_the_legacy_profile_is_the_prototype_graph
+  bound_sha256: 6143fdc3e9426094dc605bc6962824aafa9eeb7ca8f56a230db42379c3103ba6
+
+- id: S001-FR-003
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py
+  bound_sha256: 80518faac3e2bb240feee5f71ac44766271cfa4d66006ec284cb616b4976166e
+
+- id: S001-FR-004
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_each_contributed_requirement_is_checked_into_its_program
+  bound_sha256: 2e90dec5e5bc558147be3bf6fdbb6cf1f5a41eaf4e1011c54bdf900b3c0c1264
+
+- id: S001-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py
+  bound_sha256: d19d830b17284114cc8bd1fd5c6abb876c6b89c4158111ff54ffef12ce0d857d
+
+- id: S001-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py::test_a_constant_gives_its_value_in_a_scope_with_required_inputs
+  bound_sha256: e55886e153adb73386706f05467f2f7c74d5a6f1e0e7e3334e458b8359b86db7
+
+- id: S001-FR-007
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py
+  bound_sha256: b4bab07289961155ca5ab38e8bc97d875647c225068c115903cf83f778366103
+
+- id: S001-FR-008
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: One transition call, with an optional target, version,
+      decision and approval, MUST be the only way the flow moves.
+      It replaces the dropped `flow.advance`, `flow.record_decision`
+      and `flow.record_provisional`.
+  bound_sha256: b352b092b9d87e543ebd529114a31bdc9f0fbf1d7520adcf35125358002d328a
+
+- id: S001-FR-009
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Which steps need an approval MUST come from the
+      gate''s kind in the flow and its mode in the policy. A plain
+      edge MUST need no approval. (Source: owner, 2026-11-27.) *Amended
+      2026-11-30 (H-2).* A human step needs the user only when its
+      `asks_user` is true in the active profile (FR-074). The mode
+      then sets how it asks.'
+  bound_sha256: 1e5e21459edafc8416cce6ea90edf0cf2e0dabb2506308aa2c1671b72eb06027
+
+- id: S001-FR-010
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: An out-of-order transition MUST be refused with
+      status `refused`, a reason and at least one next action that
+      names the missing step or approval. The stage MUST NOT move.
+  bound_sha256: 6baeded3d525b4ed8620e87007672b312a08da84d438640fb600d61cedca2f8e
+
+- id: S001-FR-011
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A human gate MUST be refused without an approval,
+      unless its mode is `auto`, when the engine records the decision
+      with channel `auto`. What an approval holds, its channels,
+      who decided and the quote, is the transition request of the
+      approvals spec (item 16, AP-9). (Source: owner, 2026-11-27;
+      `docs/contract/flow.md`, "Gate decisions".) *Amended 2026-11-30
+      (H-2, H-6).* A human step whose `asks_user` is false is agent-owned:
+      the engine records its decision with channel `auto` once the
+      step''s requirements hold, citing the profile, as it does
+      under mode `auto`.'
+  bound_sha256: 4bbef69653b551979509db403890fd2399b0242a12590e0801758eaeee3e6ccb
+
+- id: S001-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_transition.py
+  bound_sha256: fe80978908e500a81042fd95fca7342176ed15f74e30ab00c92ee09b85381bc0
+
+- id: S001-FR-013
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A single human gate MUST advance on the user''s
+      approval. (Source: `docs/contract/flow.md`, "Stages, gates
+      and edges".) *Amended 2026-11-30 (H-2, H-6).* This holds under
+      the legacy profile, where every human step asks. Under the
+      hybrid profile, a single human gate whose `asks_user` is false
+      is agent-owned, and advances once its requirements hold (FR-011,
+      FR-074).'
+  bound_sha256: 5fbe547cf107460e16c9f95c2dfc0da15ef4a507bef7623e739bdd47322787c3
+
+- id: S001-FR-014
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_flow.py::test_the_stage_outputs_of_the_loaded_shipped_flow_are_the_shipped_map_and_no_engine_evaluation_runs
+  bound_sha256: 5513e498e73eceb6488ea83d6ac8b0a615efd530bb2054161d7ffe74be2368f2
+
+- id: S001-FR-015
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_transition.py
+  bound_sha256: bb8e1ab1695230611e703587c6b1fb801ffa6f5ad3fa5cf86806a306d8cb5083
+
+- id: S001-FR-016
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A staged gate's human step MUST require that the
+      full sweep left no unproved between-sample intervals, or that
+      a decision on the same version accepts them. What the human
+      decision cites is the approvals spec's.
+  bound_sha256: 78a7eada7c149f3efa90417810eb7abdd3cdf911e0e638af97c04219fccdd838
+
+- id: S001-FR-017
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_invariant.py::test_a_rerun_never_makes_a_failed_version_eligible
+  bound_sha256: 74da734ca59deb32cbcaedd34521df0499cb94d26934ca0fc412c3f63a1969b3
+
+- id: S001-FR-018
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The engine MUST be the normal writer of the stage
+      and the gate decisions, and MUST write decisions through the
+      approvals spec's decision writer (item 16, AP-1), inside the
+      write boundary of FR-061. A stage advance MUST be approved
+      only by its gate's decision record, which names the transition
+      it approves. A direct edit of the record MUST NOT be prevented;
+      validation reports it.
+  bound_sha256: e90ed73db09dfca0fde325393f3b9ac45fec676a90d5b9e0b31131cfe032aa45
+
+- id: S001-FR-019
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A gate MUST judge each obligation from the evidence
+      assessment, which applies approved and scoped dispositions,
+      and never from the raw packet outcomes. (Source: IR-001.)
+      *Amended 2026-11-30 (H-7).* The dispositions are `waived`,
+      which settles a process-check fail as before, and `accepted_not_verified`
+      (FR-071). No disposition turns a fail into a pass for freeze
+      or issue (FR-072).'
+  bound_sha256: a208c4629bc601505b85dbb2545bd09a19e6efc7c5c98c2f57820a6f60ba6d34
+
+- id: S001-FR-020
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The gates MUST apply the service-class scope at
+      every stage, through spec 007's `scope.in_scope()` over its
+      one service-class table (007, FR-032 and FR-033), and MUST
+      keep no class list of their own. An unknown or absent class
+      MUST keep every obligation in scope. An out-of-scope obligation
+      MUST show as an information finding that names the rule and
+      the class. Its result MUST NOT be rewritten, and a known fail
+      out of scope MUST block no gate.
+  bound_sha256: 22f4977779abbf01e288eb2b738411d4e82049694deee0c5b3841fd251a0ca8e
+
+- id: S001-FR-021
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Unknown MUST never count as pass, and a gate MUST
+      NOT drop an obligation without a finding. An aggregate of
+      passes and not-assessed checks MUST report not_assessed. Results
+      MUST order fail, unknown, not_assessed, pass. (Source: RULE-05;
+      RULE-34; constitution V.) *Amended 2026-11-30 (H-7).* An unknown
+      accepted by an `accepted_not_verified` disposition still reads
+      unknown, and shows as "accepted, not verified", never as pass.'
+  bound_sha256: d87a03f1cb0bf562824c21a65a380bc7de099143c99da8b0b3efe696616b2b89
+
+- id: S001-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_merge.py
+  bound_sha256: 7c874a3015ce8cbb9346197cfacc3d0a0bfa5aed5c229cf7e96260a9e8552500
+
+- id: S001-FR-023
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Evidence stamped as a concept overlay MUST never
+      count as record geometry toward a gate obligation.
+  bound_sha256: 584b46ca15c68b97f8ee981c8aae935db78b0918c16a1277787d0f8066aeed16
+
+- id: S001-FR-024
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Removed at clarification. Refusing freeze and release
+      while an approved item is changed since its approval, or a
+      migrated decision is unconfirmed, is the approvals spec's
+      (item 16, AP-7).
+  bound_sha256: a4eca80603c5216df149b79762fcd0c9349f67b9a933fc8a3158ec745e1a81b8
+
+- id: S001-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_without_a_policy_file_every_gate_asks_and_the_rigor_is_standard
+  bound_sha256: 12fa7d0ef8a045eb5e4850e9598fbe31d8613d46d48092160403515a943f33ad
+
+- id: S001-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_a_relaxation_without_its_decision_is_refused_at_load
+  bound_sha256: cc51bb110b1f5f970dc443c34089342dcacd600d06de086063956562a9012c88
+
+- id: S001-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_a_relaxation_without_its_decision_is_refused_at_load
+  bound_sha256: dc0698353cd948f7f748cd6a046c41c88c6bf2e0398f3ee9857f111b122bbd7b
+
+- id: S001-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_the_override_sets_a_gates_mode_over_the_policy
+  bound_sha256: 87aa3608da96d00556e39e73bbe94079344676afad5465c552eba24b386010b3
+
+- id: S001-FR-029
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_a_gate_requirement_reads_the_gates_mode
+  bound_sha256: e9820b1ad94e233d407e89543697e7ccb0865619a49e78052626c4bdcce8e4af
+
+- id: S001-FR-030
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_each_change_writes_one_decision_record_that_holds_it
+  bound_sha256: e68206027f756f11f8495944736205a96e58d74b5a1961f75e1f6ecb3cb7b980
+
+- id: S001-FR-031
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_under_standard_no_rigor_list_runs_and_rigor_holds
+  bound_sha256: e4136e89c54ade9b2ba67d27a734790f729f7e42198cb66b85306e12f1c558b3
+
+- id: S001-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not_ask
+  bound_sha256: c7253a2ed4bb69d1207f6e73687a461e6397f93cb37fcde3e2faa4845f7c5fa3
+
+- id: S001-FR-033
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_without_a_policy_file_every_gate_asks_and_the_rigor_is_standard
+  bound_sha256: be7246bd065700dfa64c0fa5cc2ff3decd42815a48d6551fce0d0ca07fa4116b
+
+- id: S001-FR-034
+  kind: cited
+  test: packages/benchhand-core/tests/guide/test_guide_content.py::test_a_human_gate_guide_takes_the_transition_inputs_from_the_offered_action
+  bound_sha256: 9211a959e2738aac3c93919a6fbad8499e9c4c0c0e9eb6ea2f9c346b73ac53d9
+
+- id: S001-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_merge.py
+  bound_sha256: 6718b4284b09f70a4b0c3222befc1d7311a9ef2fc15e9fc5c6ba146f4b63dbc5
+
+- id: S001-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_merge.py
+  bound_sha256: 7a365967a21457ee59fe1fda07f21ba7b936644e8c4c57a137cfad99d49a09d8
+
+- id: S001-FR-037
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Every flow result MUST be the result envelope of
+      spec 008, built by spec 008's builder. This spec defines no
+      envelope part.
+  bound_sha256: f201180fc50d581bc884bbe44968fd8c2382ae652c84d2139b6fab83d17b601e
+
+- id: S001-FR-038
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The engine MUST derive next actions from the gate
+      state, for its own results and for any result that changes
+      what the gate state allows next, such as a check. Each is
+      a call that makes sense next, most useful first, with the
+      arguments the record fills, a reason, and `needs_user` when
+      the call needs the user. The next-action shape is spec 008's.
+  bound_sha256: 54c7f974e1ade02afdf2feaad67d49e707c0c8885d80aa8b4eb456d3e00c0a87
+
+- id: S001-FR-039
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A refused transition MUST name the missing step
+      or approval as a transition call. The call MUST carry the
+      target and the version that the record gives, and `needs_user`
+      true when the step needs an approval.
+  bound_sha256: cb31c13dc5b97d08b39235cf2baa5cd2a16a66b4caf5370d92ca54fc52866ece
+
+- id: S001-FR-040
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A result that leaves a human gate open, such as
+      a passing full check, MUST list that gate''s transition call
+      with `needs_user` true. A result with passing fast checks
+      on a staged gate MUST list the provisional step with its version
+      and `needs_user` false. (Source: owner, 2026-11-28.) *Amended
+      2026-11-30 (H-5, H-8).* Under the legacy profile every human
+      step asks, so the first sentence holds as it stands. Under
+      the hybrid profile it applies to a step that asks (FR-074),
+      and an agent-owned step''s call is listed with `needs_user`
+      false. A result that leaves a commitment stale MUST list its
+      re-confirmation in chat with `needs_user` true. A finding
+      routed to an activity MUST list that activity''s next step,
+      and a finding escalated to chat MUST list the question for
+      the owner with `needs_user` true (FR-070).'
+  bound_sha256: 7d3e9b00d05711e526962629823ac8ace44a07e020d9ca3888084c89fbcb05f1
+
+- id: S001-FR-041
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Spec 008 owns the finding order and the guidance
+      that names the first actionable finding. The engine's findings
+      MUST carry the subject and the `path:line` that the order
+      reads.
+  bound_sha256: cc770c6fefe4644eb6e6627d197cab1cf1b2b0926b39a6bf9ed8e9b8d8909335
+
+- id: S001-FR-042
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Spec 008 owns how a YAML error becomes a finding
+      with its file, its line and the offending value (IR-085; 008,
+      FR-035). The loader MUST report its parse errors through it.
+  bound_sha256: ced92162e5c2f48f927ec4d34fb0525438f4064d8d5892c2eed5d38b7dcea062
+
+- id: S001-FR-043
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_policy_step.py::test_a_class_none_tool_runs_at_every_stage_and_the_stage_check_is_never_asked
+  bound_sha256: a0038d9126ff425f5af0d1375fd91fa4549007c1306bb9268da9704a724407b7
+
+- id: S001-FR-044
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Only the version seal, the design freeze and release
+      packaging MUST be stage-checked. A tool that writes a sealed
+      check, drawing, render, capture or docset bundle is building
+      or checking, of class `none`. That includes a check of an
+      already-sealed version, which publishes its own version-bound
+      bundle (spec 003, ledger 003-M2).
+  bound_sha256: 2da2191ef5b1b312b1993b38fc49a85f9a146753170d2134a03a8836f49aaa9d
+
+- id: S001-FR-045
+  kind: cited
+  test: tests/test_flow_activation_contract.py
+  bound_sha256: 30107405326af6bf7aa65dd532fae2de7d5a1a0900ba79c19e878dd8ea74b473
+
+- id: S001-FR-046
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py::test_every_call_leaves_one_audit_entry_and_one_stamp_that_validate
+  bound_sha256: 71ddc74b965ae635ea7e2fea32fcd7fd7603f7e49819d79906b24249d8d3b12f
+
+- id: S001-FR-047
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The design-freeze approval MUST record the frozen
+      marker on a sealed version with the evidence digest of its
+      assessment. A freeze MUST require the evidence digest, and
+      MUST be refused, naming the refusal and recording no frozen
+      marker, when: - the evidence assessment refuses; - a cited
+      file''s bytes are absent, by spec 003''s presence check (003,
+      FR-037); - the version''s label collides, by spec 003''s collision
+      check (003, FR-024). The digest MUST hash the cited files''
+      bytes, never a fingerprint memo. This spec owns the frozen-marker
+      reader, which returns the frozen version''s label, and spec
+      003''s baselines read it (003, FR-021; ledger 003-M1). (Source:
+      owner, 2026-11-28; constitution V; ADR-0023 §5, IR-191.) *Amended
+      2026-11-30 (H-3).* The evidence assessment MUST also refuse
+      unless the invariant of FR-072 holds on the sealed version.'
+  bound_sha256: 17a5426311ce58fdbebdaa0becf0ca0a4b06e5726083e815144240ee093aa5cf
+
+- id: S001-FR-048
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Before the design-freeze approval, the frozen marker
+      MUST be unset, and no built version MAY stand in for a freeze.
+  bound_sha256: b20152fdb8be37991c15682b30bf7d339bcae60eec9f0a7ca36d3fe842c189e9
+
+- id: S001-FR-049
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Only the user''s approval MAY freeze a version,
+      including a version that went through a provisional step and
+      a VOID. (Source: constitution IV; prototype `test_validate.py:454`.)
+      *Amended 2026-11-30 (H-4).* A version voided by a failing
+      full check, or by a MAJOR light-review finding, is ineligible
+      (FR-072) and can''t be frozen even with the user''s approval.
+      A version whose VOID the user named, without a fail, can be.'
+  bound_sha256: d2bc3832a2a2ec60f3ad8bccd412bbdf41733939e06def2116e5883004f74c60
+
+- id: S001-FR-050
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The agent MUST read the gate modes and the rigor
+      with `policy.get`. They MUST change only through the admin
+      tool `policy.set`, which the user runs from the command line
+      as `benchhand policy set`. No MCP tool MAY change them, `policy.set`
+      MUST never be registered on MCP, and its catalogue entry MUST
+      have access `admin` and no MCP entry. `benchhand policy get`
+      MUST run the `policy.get` descriptor.
+  bound_sha256: 8849c1f6aa95f4e85692396132db246d495010d2cf1f6ceb818b5f1ead68fd0b
+
+- id: S001-FR-051
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A flow test MUST advance a stage, write its decision
+      record and refresh the selection digest through the services,
+      with no hand edit of the record.
+  bound_sha256: 888f7f68bf184b2107b93861984d6095f0083c0ee93fd96510a3b84e6a16bc3b
+
+- id: S001-FR-052
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_a_first_read_on_a_project_without_a_flow_folder_creates_nothing
+  bound_sha256: 8f7155c02b728d8a653d1697c3df13491045e5c6e2424677c247083666f90178
+
+- id: S001-FR-053
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_migration.py::test_a_retitle_of_a_migrated_decision_keeps_its_trace_and_the_reader_still_finds_it
+  bound_sha256: 3d2f5ffb0c41239e3e8007b9de125987cd618dc0902c0f93a3a39195d7f557a3
+
+- id: S001-FR-054
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_transition.py::test_the_release_decision_with_no_transition_is_approved
+  bound_sha256: cb1dbbc42a5b986d56b167cc162fba100539963b11df8c345eee2746f566e506
+
+- id: S001-FR-055
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The flow tools MUST specify no argument validation,
+      audit, provenance, caching or telemetry of their own, which
+      spec 011 owns. No engine decision MAY read the audit.
+  bound_sha256: 7c37ab63c598a48d1e2b5c0e9d365eea7c5842c4d1a8e8b7402c88cef5b280b6
+
+- id: S001-FR-056
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The flow tools'' catalogue entries MUST use spec
+      011''s vocabularies: `flow.transition`, `policy.get` and `policy.set`
+      have class `none`, and `requests-transition` and `records-policy-change`
+      are retired for them.'
+  bound_sha256: 455681dcbee8da17df83fcd86ed2751ebc0b4632994ad887e542fc8d3f52d096
+
+- id: S001-FR-057
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py::test_every_call_leaves_one_audit_entry_and_one_stamp_that_validate
+  bound_sha256: 7ef7cad94a4f45b3c0673e16c93b5e3095d831bb9413d826dc76954e55dde276
+
+- id: S001-FR-058
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_flow.py::test_the_stage_outputs
+  bound_sha256: b9722fb76aaf8dbf47d5bb7b767d23ad74ca6e6816e18f48a616dc70a9062367
+
+- id: S001-FR-059
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_flow.py::test_only_the_edge_out_of_specify_and_the_gates_from_specify_on_read_the_profile_findings
+  bound_sha256: d287813266a6bff24a42eac34ae69510676ccb790aa13deb510bdee045fd3913
+
+- id: S001-FR-060
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_flow.py::test_the_shipped_profile_loads_with_no_issue
+  bound_sha256: c36113166cd6445b8d8b86ef7904a9925dcc1c86103fd61ddc66f4fa9f00cdb3
+
+- id: S001-FR-061
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_flow_write.py::test_a_flow_write_killed_at_each_step_leaves_both_or_neither_after_the_next_flow_write
+  bound_sha256: 437e9d30bfe761473020b5c027d285445a9ef7f86da822aa934ed9a303479f9e
+
+- id: S001-FR-062
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The engine MUST open a project file only when it
+      resolves inside the project folder, and a contribution file
+      only inside its provider's package. It MUST read only a regular
+      file, up to the fixed text cap. A path that resolves outside
+      its root MUST be refused before it is read, with `flow.file.outside_root`.
+      A file that isn't a regular file MUST be refused with `flow.file.not_regular`.
+      The roots are spec 011's (011, FR-065).
+  bound_sha256: 9a90acd3fb1ad7d322be4f365b1ae862714b04cf304cf16f1638128c4eff72b8
+
+- id: S001-FR-063
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py::test_eval_unknown_iteration_budget
+  bound_sha256: 4b6f179e1f51312d840a5658a153371deb2d45cc94eec8a606b2550c73e6aee8
+
+- id: S001-FR-064
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_prototype_flow_loads_clean_on_the_stand_in
+  bound_sha256: 43140c3fb98ca452c27c3e669e747bb79087ec07e609bc04eb383d753b32eca5
+
+- id: S001-FR-065
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'The freeze MUST bind its assessment, the sealed
+      version''s manifest sha256 and the evidence digest to one
+      snapshot: the digest MUST hash the same bytes the assessment
+      judged, and the record transaction of FR-061 MUST write the
+      decision and the marker with that digest, in one step. The
+      freeze reads the manifest and each cited file once and makes
+      no second evidence pass before it writes. It keeps FR-061''s
+      check that no record file it read was edited meanwhile. *Superseded
+      by ADR-0026 (cut-plan §1, 007 FR-039): the earlier second
+      verification and the `flow.freeze.changed` refusal.* Once
+      the transaction commits, the marker keeps the snapshot''s
+      digest, so every later check of the freeze sees a later change
+      to the cited bytes as a digest mismatch.'
+  bound_sha256: b19117017352d5f71fa10002ec4e1120d4e9c267d399ce421d428a941fa19d1f
+
+- id: S001-FR-066
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 5364387cfeb89d503e68ac8193006ef9a6736e28457ae904e3fe78a0ad217ce3
+
+- id: S001-FR-067
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 6d8aecb3c68fdcc6d5c3eb9e04279b2020b6eb87039c4f48da55dad1735a4752
+
+- id: S001-FR-068
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 65daa804b909dc34eec441be88eafa6b76585145c9c9f373899a9796c1069d18
+
+- id: S001-FR-069
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 739224da0fe22e73de27d7011f989e7c35f57391d7fa99116a2d05dd4e7e05d6
+
+- id: S001-FR-070
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 0b9bbd7fb02a78855d0b51e3d5d276137536a1f680c7a0ab925c1f358c8e7ae6
+
+- id: S001-FR-071
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 32cc48900141db7c0a4c549a76eb63aeb32f89386fd4fa52184277a826fe6154
+
+- id: S001-FR-072
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_invariant.py::test_a_rerun_never_makes_a_failed_version_eligible
+  bound_sha256: 8f7a3a510fa1e812da4beb0e40abf5773599118be31117f4f1c061ac42a40201
+
+- id: S001-FR-073
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: a2639cf5796fcbe875f1f94b7965a6870f864f02ca20e5f8cc98d18764f5d738
+
+- id: S001-FR-074
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  bound_sha256: 87a6a1032589f3f652c96c53647e0cc165eb9f506efaeada4f95439a083472ee
+
+- id: S001-FR-075
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_migration_surface.py::test_an_apply_that_meets_a_live_record_writer_gives_one_storage_busy_before_any_preview_or_listing
+  bound_sha256: aea4a09878e33b82c49c679799deafe18b94cd2edd3adf26824db0fcb0826a34
+
+- id: S001-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Across the flow tests, 100% of out-of-order transitions
+      are refused with a reason and at least one next action, and
+      none of them moves the stage.
+  bound_sha256: e9ca77ac8aa4dc1fe6fa76f2eb02cd11352fe5292cbeb07fb77257cea7adc83f
+
+- id: S001-SC-002
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_flow.py::test_the_legacy_profile_is_the_prototype_graph
+  bound_sha256: c6e5bae62d65133a9a5e361d2e571b2fef606aac751e5cad60b0ce62b383e94b
+
+- id: S001-SC-003
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_loader.py::test_a_guard_syntax_error_and_an_undeclared_gate_are_reported_together
+  bound_sha256: efd92ed3cc149357ab3b25fc424bc2c461aa505f082ed43ecdd5362d6ccc8dc6
+
+- id: S001-SC-004
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Across the gate tests, 0 gates pass on an unknown
+      obligation, and 100% of aggregates of passes and not-assessed
+      checks report not_assessed. *Amended 2026-11-30 (H-7).* Under
+      the legacy profile this holds as it stands. Under the hybrid
+      profile, the one exception is an unknown that a scoped owner
+      acceptance covers (FR-071): it lets a gate pass and still
+      reads unknown. Across the gate tests, 0 gates pass on an unknown
+      without one, and 0 pass on an acceptance that is unscoped,
+      on another version or requirement, or names another result.'
+  bound_sha256: 7d37502cc3f4549cab798d7ec10a7cbc31ae9cc1a7a5dd180dce6290c6247564
+
+- id: S001-SC-005
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: '0 policies that set the design-freeze or release
+      gate to `auto` in their own entry load. A policy with a cited
+      `default: auto` loads, and under it both gates need the user''s
+      approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):*
+      0 profiles that drop, move or set `asks_user: false` on any
+      of the four commitment gates load, and 0 policies that set
+      any of them to `auto` load. Under a cited `default: auto`,
+      all four need the user''s approval in 100% of the gate tests.'
+  bound_sha256: b1b2314704529ee6e96a9561f4e0c673de721446a0cefc10e58ff8fb9401f244
+
+- id: S001-SC-006
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A synthetic project goes from `ground` to a frozen
+      version with 0 hand edits of the record, under the shipped
+      rules on spec 002''s adapter, with each late fact fed through
+      its read interface. *Amended 2026-11-30 (H-2):* under the
+      hybrid profile, the owner is asked exactly 3 times on the
+      way: the brief, the approach and the freeze.'
+  bound_sha256: 79d339defaefe193653c33765f4ab662e9d8d959248d544fa84a8a5f5adb7153
+
+- id: S001-SC-007
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: In every flow test that leaves a step open, the
+      first next action is that step's call, with `needs_user` true
+      exactly when the step needs the user.
+  bound_sha256: 34aa2a1f9a0c50d9a5227099af6a5345e1d2a5ed23b4a1163a5d4fc49e5bae6c
+
+- id: S001-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Across all 13 stages, with the release gate approved,
+      the stage check allows `seal`, `freeze` and `release` only
+      at the stages the flow allows, refuses 100% of the other asks,
+      and holds 0 rules for class `none`. At `release` without the
+      release gate's approval, it refuses every `release` ask.
+  bound_sha256: 258312a265942d3603996aac357711dafe7bb4fb6fa1d15cd3599d1f5a851e58
+
+- id: S001-SC-009
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_transition.py
+  bound_sha256: 4a3efe2431b689d6d54c97adec1fbae71fc7b19f42f7495234e2025fb231f836
+
+- id: S001-SC-010
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Every flow tool's descriptor passes spec 011's
+      descriptor check, and 0 MCP tools change the gate policy.
+  bound_sha256: 0972c0b95cf41976430eb4b32ca4e779eaedfb41cf245973d0a2b10e87bd66d7
+
+- id: S001-SC-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The acceptance test of each register entry this
+      spec closes (IR-001, IR-048, IR-061, IR-083) passes.
+  bound_sha256: c0dbdc1fec59f5da4ecc4f27e41181c02cac01397cea5752efd342e0d073a7c4
+
+- id: S001-SC-012
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Across the write-boundary tests, a failure is
+      injected at each point of a record transaction. After each,
+      a fresh read shows the whole write in force or none of it:
+      0 failures leave a relaxation, a stage move, a gate approval
+      or a frozen marker in force without its decision. Of two or
+      more calls that read the same state, 0 cases write more than
+      one, and 0 recoveries overwrite a file that changed after
+      the caller read it.'
+  bound_sha256: 90e35a73581697e507494d41f33aee3cbf2e340de2a5df9b40a2db72d2a20a28
+
+- id: S001-SC-013
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '**SC-013** (added 2026-11-30): Replayed under
+      both profiles, 0 of the test project''s 36 versions can freeze
+      or issue, and v36 is refused under each.'
+  bound_sha256: 9973d7d1b98ad8a9ae0e7bc5e8fac1907a0bce60713ba82a5351307513573abf
+
+- id: S001-SC-014
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '**SC-014** (added 2026-11-30): 0 failed versions
+      become eligible after a rerun, a waiver or a profile change,
+      and 0 dispositions turn a fail into an accepted result.'
+  bound_sha256: 0825ad9b6f09a7d45a13d85e56a2538c818a8be7ddfe6c561901b03a7f2fc00b
+
+- id: S001-SC-015
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '**SC-015** (added 2026-11-30): 100% of freezes
+      that miss a check the pinned check list expects are refused,
+      naming the check, and 0 freezes count a smoke sweep as the
+      full sweep.'
+  bound_sha256: 987c555befad099d0fcf9ad327126247ac58a8456cda060d4a153d5cdcaa80aa
+
+- id: S001-SC-016
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: '**SC-016** (added 2026-11-30): 0 record writes
+      hold a phase, and 100% of stale commitments read as stale,
+      with their changed items, until the owner re-confirms them.'
+  bound_sha256: ac5783beed897caf40a3d6463bf9472b7cb14888a47ad717190c4928c6e90d5d

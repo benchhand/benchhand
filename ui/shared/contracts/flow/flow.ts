@@ -54,9 +54,39 @@ export type FindingCodePrefix = string;
  * An activity, a stage id and a role its guides declare, such as detail/cad-part-designer or layout/lead
  */
 export type FlowActivity = string;
-export type GateDecisionStatus = "approved" | "void";
-export type ApprovedItemKind = "concept" | "envelope" | "interface" | "joint" | "part";
-export type ApprovedItemStatus = "approved" | "changed_since_approval";
+/**
+ * The decision a transition request names: void, a VOID the user names, or spec 001's release marker
+ */
+export type TransitionDecision = "void" | ReleaseDecision;
+/**
+ * The human channels of record/decision's approval_channel: app (an MCP App) or chat (the user's words in the conversation)
+ */
+export type TransitionApprovalChannel = "app" | "chat";
+/**
+ * The kinds of approved item (spec 012, FR-058). requirement and verification take a requirement id, variant takes chosen and scores a candidate id, as spec 001's basis items do
+ */
+export type ApprovedItemKind =
+  "concept" | "envelope" | "interface" | "joint" | "part" | "requirement" | "verification" | "variant" | "scores";
+export type ApprovedItemStatus = "approved" | "changed_since_approval" | "removed" | "unreadable";
+/**
+ * One item of the gate view. baseline is the item's baseline decision with its version and fingerprint (FR-066): an added item has none, and every other item has one. fingerprint is the current one: a removed or unreadable item has none, and every other item has one. diff is the item's rendered diff as text, baseline values against current values, an added or removed item against nothing, and for an unreadable item the file that doesn't read. It is cut at a constant per-item cap, and truncated is true when it was cut
+ */
+export type GateViewItem = {
+  kind: ApprovedItemKind;
+  id: string;
+  status: GateViewItemStatus;
+  baseline?: GateViewBaseline;
+  /**
+   * The item's fingerprint now
+   */
+  fingerprint?: string;
+  diff: string;
+  truncated: boolean;
+};
+/**
+ * How an item of the gate view differs from its baseline: changed, added (no approval scope lists it), removed or unreadable
+ */
+export type GateViewItemStatus = "changed" | "added" | "removed" | "unreadable";
 
 /**
  * Provisional: the flow definition, flow.yaml (ADR-0014). The stage and gate graph is data, and every condition in it is a CEL expression: the edge guards, the gate requirements, the VOID cascade scope and the stage checks. The rule lists are files of their own (flow/rules.schema.json), and rules names them by kind. A gate of kind single-human advances its edge when the user approves it; a gate of kind provisional+full+human advances its edge at the provisional gate, and its human gate opens after the full check. The schema checks the shape of one file: every stage of the record's stage enum, once, with at least one gate and one edge. The flow loader checks what refers across the file when it loads it: it refuses a duplicate YAML key, two gates with the same id, an edge that names a gate the file doesn't declare, a standalone CEL expression that doesn't compile or type-check, and a fidelity rule list with an output that is the literal "none", the no-match value only a contributed list gives. No schema can refuse it, as a rule-list file doesn't say its kind; the evaluator records a computed "none" from the flow's list as UNKNOWN
@@ -415,41 +445,64 @@ export interface FlowStageChecks1 {
    */
   release: string;
 }
-export interface GateDecisionRequest {
+export interface TransitionRequest {
   /**
-   * A flow gate id; flow.yaml names the gates
+   * A flow stage, in flow order
    */
-  gate: string;
-  status: GateDecisionStatus;
+  to?:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
   /**
-   * The built version the decision is on
+   * The built version the step decides on
    */
   version?: string;
-  channel: "app" | "form" | "chat" | "auto";
+  decision?: TransitionDecision;
+  approval?: TransitionApproval;
+  /**
+   * The listing_sha256 of the gate view the user saw
+   */
+  listing_sha256?: string;
+}
+/**
+ * Spec 001's release marker: the release gate's decision request, with status approved (spec 001, FR-057)
+ */
+export interface ReleaseDecision {
+  gate: "release";
+  status: "approved";
+}
+/**
+ * The user's approval in a transition request: the human channel, who decided and their words, quoted
+ */
+export interface TransitionApproval {
+  channel: TransitionApprovalChannel;
   /**
    * Who decided
    */
-  by?: string;
+  by: string;
   /**
    * The user's words, quoted
    */
-  quote?: string;
-  /**
-   * A decision record id; design/decisions/DR-###-<slug>.md holds it
-   */
-  provisional?: string;
+  quote: string;
 }
 /**
- * Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. The decision contract refers to it once Phase 2 adds it there
+ * Provisional (ADR-0019, owned by Phase 2): the items a human-gate approval covers, each with its fingerprint at approval time, computed the way the evidence service fingerprints its inputs. An empty list covers no items: the approved version held none of the approved item kinds (spec 012, FR-057). record/decision's gate_decision.scope refers to it
  */
 export interface ApprovalScope {
-  /**
-   * @minItems 1
-   */
-  items: [ApprovedItem, ...ApprovedItem[]];
+  items: ApprovedItem[];
 }
 /**
- * Provisional (ADR-0019): one approved item
+ * Provisional (ADR-0019): one approved item. reapproves names the item's baseline decision when this approval approves the item again (spec 012, FR-066)
  */
 export interface ApprovedItem {
   kind: ApprovedItemKind;
@@ -458,20 +511,143 @@ export interface ApprovedItem {
    */
   id: string;
   fingerprint: string;
+  /**
+   * The item's baseline decision, which this approval approves it again after
+   */
+  reapproves?: string;
 }
 /**
- * Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it. The stage stays where it is
+ * Provisional (ADR-0019): an approved item now. approved: its fingerprint is the one recorded at approval; changed_since_approval: it differs, and the next human gate shows the item with a diff and confirms it; removed: the item is gone, and a later decision's removes confirms it; unreadable: a file the item relies on doesn't read. A removed or unreadable item has no fingerprint, and every other item has one (spec 012, FR-059, FR-069). decision is the item's baseline, so an item that was never approved is never an ApprovedItemState. The stage stays where it is
  */
 export interface ApprovedItemState {
   kind: ApprovedItemKind;
   id: string;
   /**
-   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   * The decision that approved it
    */
   decision: string;
   status: ApprovedItemStatus;
   /**
    * The item's fingerprint now
    */
+  fingerprint?: string;
+}
+/**
+ * Provisional: the gate view a human gate shows (spec 012, FR-065, FR-073). It holds the gate, the transition the engine resolved (none on the edgeless release gate), the version, the current evidence digest (none when spec 007 gives none, FR-068) and four sections that match the card. listing_sha256 is the sha256 of the canonical JSON of the whole view with only listing_sha256 left out, every section included (FR-025's digest()). Each section is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve
+ */
+export interface GateView {
+  /**
+   * A flow gate id; flow.yaml names the gates
+   */
+  gate: string;
+  transition?: GateTransition;
+  /**
+   * A built version label
+   */
+  version: string;
+  /**
+   * The changed, added, removed and unreadable items, each with its diff inline
+   */
+  items: GateViewItem[];
+  /**
+   * Each unconfirmed migrated decision (FR-040, FR-042)
+   */
+  migrated_decisions: GateViewMigratedDecision[];
+  /**
+   * Each evidence blocker (FR-068)
+   */
+  evidence_blockers: GateViewEvidenceBlocker[];
+  /**
+   * Each item that was never approved and can't be fingerprinted. An approval is refused while it isn't empty (FR-069)
+   */
+  incomplete_scope: GateViewIncompleteItem[];
+  /**
+   * The current evidence digest
+   */
+  evidence_sha256?: string;
+  listing_sha256: string;
+}
+/**
+ * A flow edge a gate decision approves, by the stage it moves from and the stage it moves to. record/decision's gate_decision.transition refers to it
+ */
+export interface GateTransition {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+}
+/**
+ * An item's baseline: the decision that last approved it, the version it was on, and the fingerprint that decision's scope recorded
+ */
+export interface GateViewBaseline {
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  decision: string;
+  /**
+   * A built version label
+   */
+  version: string;
   fingerprint: string;
+}
+/**
+ * An unconfirmed migrated decision, by its id and its gate-key trace, the from and to of its design_decision.migrated_gate in record/decision
+ */
+export interface GateViewMigratedDecision {
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  id: string;
+  migrated_gate: GateTransition;
+}
+/**
+ * An evidence blocker: the decision whose stored evidence_sha256 no longer matches the current digest, with that stored digest
+ */
+export interface GateViewEvidenceBlocker {
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  decision: string;
+  evidence_sha256: string;
+}
+/**
+ * An item that was never approved and can't be fingerprinted, with the path of the file that doesn't read when there is one
+ */
+export interface GateViewIncompleteItem {
+  kind: ApprovedItemKind;
+  id: string;
+  /**
+   * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+   */
+  path?: string;
 }

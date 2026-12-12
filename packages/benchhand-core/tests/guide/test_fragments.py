@@ -2,19 +2,17 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Guide fragments read only inside the guide folder, and each package file reported (spec 008, B5; FR-050,
-FR-052; security review S3; critique C7; task review T10)."""
+"""Guide fragments read by name from the package resources, and each package file reported (spec 008, B5; FR-050,
+FR-052; ADR-0026)."""
 
 from __future__ import annotations
 
-import builtins
 import hashlib
-import io
 import os
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -23,7 +21,6 @@ from benchhand_core.guide.fragments import (
     FRAGMENT_INVALID,
     SHIPPED_FLOW,
     FragmentInvalid,
-    FragmentTarget,
     GuidePackage,
     GuideReader,
     resolve,
@@ -34,9 +31,7 @@ from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import ReportedInput
 
 SECRET = "outside-secret.md"
-"""The name of the file outside the guide folder. An open of any path ending in it is an open outside."""
-PACKAGE_SECRET = "package-secret.md"
-"""The name of a file in the package but outside its guide folder."""
+"""The name of a file outside the guide folder, which no fragment name may reach."""
 SECRET_TEXT = "## Part unit\n\nSECRET CONTENT\n"
 
 PARTS = """\
@@ -81,28 +76,6 @@ class Tree(NamedTuple):
     outside: Path
 
 
-class Opened(NamedTuple):
-    """What the code under test opened: each path it handed to an open, as given, and the ``(st_dev, st_ino)``
-    of each file or folder an open returned."""
-
-    paths: list[str]
-    files: set[tuple[int, int]]
-
-    def reached(self, *forbidden: Path) -> list[Path]:
-        """The ``forbidden`` files some open returned a descriptor of, whatever path or link it went through."""
-        return [path for path in forbidden if identity(path) in self.files]
-
-    def forget(self) -> None:
-        """Drop what the test's own setup opened."""
-        self.paths.clear()
-        self.files.clear()
-
-
-def identity(path: Path) -> tuple[int, int]:
-    status = path.lstat()
-    return (status.st_dev, status.st_ino)
-
-
 @pytest.fixture
 def tree(tmp_path: Path) -> Tree:
     package = tmp_path / "package"
@@ -114,46 +87,7 @@ def tree(tmp_path: Path) -> Tree:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / SECRET).write_text(SECRET_TEXT, encoding="utf-8")
-    (outside / "tools.md").write_text(TOOLS, encoding="utf-8")
-    # Package files outside the guide folder: as far out of bounds for a guide read as a file outside the package.
-    (package / "flow" / "data" / PACKAGE_SECRET).write_text(SECRET_TEXT, encoding="utf-8")
-    (package / "flow" / "tools.md").write_text("## flow.guide\n\nSECRET CONTENT\n", encoding="utf-8")
     return Tree(package=package, guides=guides, outside=outside)
-
-
-def in_package_outside_guides(tree: Tree) -> tuple[Path, Path]:
-    """The package's fragment-like and notes-like files that lie outside the guide folder."""
-    return (tree.package / "flow" / "data" / PACKAGE_SECRET, tree.package / "flow" / "tools.md")
-
-
-@pytest.fixture
-def opened(monkeypatch: pytest.MonkeyPatch) -> Opened:
-    """Every open through ``os.open``, ``io.open`` or ``builtins.open`` while the test runs: the path as given, and
-    what it opened. ``builtins.open`` is the same function as ``io.open`` but a separate name, so a spy on one
-    misses a call through the other."""
-    seen = Opened(paths=[], files=set())
-    real_os_open, real_io_open = os.open, io.open
-
-    def note(fd: int) -> None:
-        status = os.fstat(fd)
-        seen.files.add((status.st_dev, status.st_ino))
-
-    def os_spy(path: Any, *args: Any, **kwargs: Any) -> int:
-        seen.paths.append(os.fspath(path))
-        fd = real_os_open(path, *args, **kwargs)
-        note(fd)
-        return fd
-
-    def io_spy(path: Any, *args: Any, **kwargs: Any) -> Any:
-        seen.paths.append(os.fspath(path) if not isinstance(path, int) else "")
-        handle = real_io_open(path, *args, **kwargs)
-        note(handle.fileno())
-        return handle
-
-    monkeypatch.setattr(os, "open", os_spy)
-    monkeypatch.setattr(io, "open", io_spy)
-    monkeypatch.setattr(builtins, "open", io_spy)
-    return seen
 
 
 def reader(tree: Tree, sink: Callable[[ReportedInput], None] | None = None) -> GuideReader:
@@ -172,13 +106,6 @@ def refused(call: Callable[[], object], tree: Tree) -> FragmentInvalid:
     assert str(tree.package.parent) not in dumped
     assert "SECRET" not in dumped
     return failure
-
-
-def opened_outside(opened: Opened, tree: Tree, *names: str) -> list[str]:
-    """Each outside file an open reached, and each path given to an open that names an outside file."""
-    outside = sorted(path for path in tree.outside.rglob("*") if path.is_file() and not path.is_symlink())
-    named = [path for path in opened.paths if os.path.isabs(path) and path.endswith((SECRET, *names))]
-    return [str(path) for path in opened.reached(*outside)] + named
 
 
 def test_resolves_file_and_heading(tree: Tree) -> None:
@@ -209,247 +136,27 @@ def test_the_first_of_two_headings_with_one_slug_is_the_one_an_anchor_names(tree
 @pytest.mark.parametrize(
     "fragment",
     [
-        pytest.param("../outside/" + SECRET, id="dot-dot"),
         pytest.param("guides/../../../../outside/" + SECRET, id="dot-dot-under-guides"),
-        pytest.param("absolute", id="absolute"),
+        pytest.param("../outside/" + SECRET, id="dot-dot"),
+        pytest.param("guides/./parts.md", id="dot-part"),
+        pytest.param("/srv/" + SECRET, id="absolute"),
         pytest.param("guides/", id="no-file"),
     ],
 )
-def test_fragment_path_escape_refused(tree: Tree, opened: Opened, fragment: str) -> None:
-    given = str(tree.outside / SECRET) if fragment == "absolute" else fragment
-    guide = reader(tree)
-    refused(lambda: guide.fragment(given), tree)
-    refused(lambda: resolve(given), tree)
-    assert opened_outside(opened, tree) == []
-
-
-@pytest.mark.parametrize("link", ["file", "folder"])
-def test_fragment_symlink_escape_refused(tree: Tree, opened: Opened, link: str) -> None:
-    if link == "file":
-        (tree.guides / "linked.md").symlink_to(tree.outside / SECRET)
-        fragment = "guides/linked.md#part-unit"
-    else:
-        (tree.guides / "linked").symlink_to(tree.outside, target_is_directory=True)
-        fragment = f"guides/linked/{SECRET.removesuffix('.md')}.md#part-unit"
+def test_a_climbing_or_absolute_fragment_name_is_refused(tree: Tree, fragment: str) -> None:
     reads: list[ReportedInput] = []
-    guide = reader(tree, reads.append)
-    refused(lambda: guide.fragment(fragment), tree)
-    assert opened_outside(opened, tree) == []
+    refused(lambda: reader(tree, reads.append).fragment(fragment), tree)
+    refused(lambda: resolve(fragment), tree)
     assert reads == []
 
 
-def test_a_link_inside_the_guide_folder_is_refused_even_to_a_guide_file(tree: Tree, opened: Opened) -> None:
-    # No part of a guide path may be a link (ruling A of the r1 security review), so a link is never followed,
-    # wherever it points.
-    (tree.guides / "alias.md").symlink_to(tree.guides / "parts.md")
-    reads: list[ReportedInput] = []
-    refused(lambda: reader(tree, reads.append).fragment("guides/alias.md#light-review"), tree)
-    assert opened.reached(tree.guides / "parts.md") == []
-    assert reads == []
+def test_an_absolute_name_to_a_real_guide_file_is_refused(tree: Tree) -> None:
+    refused(lambda: reader(tree).fragment(str(tree.guides / "parts.md")), tree)
 
 
-def test_guide_folder_linked_out_of_the_package_refused(tree: Tree, opened: Opened) -> None:
-    moved = tree.outside / "guides"
-    tree.guides.rename(moved)
-    tree.guides.symlink_to(moved, target_is_directory=True)
-    guide = reader(tree)
-    refused(lambda: guide.fragment("guides/parts.md"), tree)
-    refused(lambda: guide.tool_note("flow.guide"), tree)
-    assert opened_outside(opened, tree, "parts.md", "tools.md") == []
-
-
-def decoy_guides(tree: Tree) -> Path:
-    """An outside folder laid out like the package's ``flow/data``, with a same-named fragment and tool notes that
-    hold the secret."""
-    decoy = tree.outside / "decoy" / "data"
-    (decoy / "guides").mkdir(parents=True)
-    (decoy / "guides" / "parts.md").write_text(SECRET_TEXT, encoding="utf-8")
-    (decoy / "guides" / "tools.md").write_text("## flow.guide\n\nSECRET CONTENT\n", encoding="utf-8")
-    return decoy
-
-
-def swap_at_first_folder_open(
-    monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None], *, after: bool
-) -> None:
-    """Run ``swap`` once, at the first folder the read opens: just before it, so after any check of the guide
-    folder by name and before anything is pinned, or just after it, once the first folder is pinned."""
-    real_open = os.open
-    pending = [swap]
-
-    def open_then_swap(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
-        due = pending and flags & os.O_DIRECTORY
-        if due and not after:
-            pending.pop()()
-        fd = real_open(path, flags, *args, **kwargs)
-        if due and after:
-            pending.pop()()
-        return fd
-
-    monkeypatch.setattr(os, "open", open_then_swap)
-
-
-SWAPS = [(swapped, after) for swapped in ("guides", "ancestor") for after in (False, True)]
-"""The folder swapped, the guide folder or its parent ``flow/data``, and whether after the first pin."""
-
-
-@pytest.mark.parametrize(
-    "swap", SWAPS, ids=[f"{name}-{'after' if late else 'before'}" for name, late in SWAPS]
-)
-@pytest.mark.parametrize("read", ["fragment", "tool-note"])
-def test_a_guide_folder_swapped_for_an_outside_link_during_the_read_is_refused(
-    tree: Tree, opened: Opened, monkeypatch: pytest.MonkeyPatch, swap: tuple[str, bool], read: str
-) -> None:
-    decoy = decoy_guides(tree)
-    opened.forget()
-    swapped, after = swap
-    # The guide folder itself, or its parent ``flow/data`` below the package root, becomes a link to the decoy.
-    real, target = (tree.guides, decoy / "guides") if swapped == "guides" else (tree.guides.parent, decoy)
-
-    def link_out() -> None:
-        real.rename(real.with_name(real.name + "-before"))
-        real.symlink_to(target, target_is_directory=True)
-
-    swap_at_first_folder_open(monkeypatch, link_out, after=after)
-    reads: list[ReportedInput] = []
-    guide = reader(tree, reads.append)
-    call = (
-        (lambda: guide.fragment("guides/parts.md"))
-        if read == "fragment"
-        else (lambda: guide.tool_note("flow.guide"))
-    )
-    refused(call, tree)
-    assert opened.reached(decoy / "guides" / "parts.md", decoy / "guides" / "tools.md") == []
-    assert reads == []
-
-
-def test_a_guide_path_that_is_not_a_regular_file_is_refused(tree: Tree) -> None:
+def test_a_guide_path_that_is_not_a_file_is_refused(tree: Tree) -> None:
     (tree.guides / "folder.md").mkdir()
     refused(lambda: reader(tree).fragment("guides/folder.md"), tree)
-
-
-def test_no_descriptor_is_left_open_by_a_read_or_a_refusal(tree: Tree) -> None:
-    (tree.guides / "linked").symlink_to(tree.outside, target_is_directory=True)
-    (tree.guides / "folder.md").mkdir()
-    guide = reader(tree)
-    # The first read pins the package folder for the process; that one descriptor is meant to stay open.
-    guide.flow()
-    before = set(os.listdir("/dev/fd"))
-    guide.flow()
-    guide.fragment("guides/parts.md#inner")
-    for fragment in ("guides/linked/" + SECRET, "guides/gone.md", "guides/folder.md", "guides/parts.md#none"):
-        with pytest.raises(FragmentInvalid):
-            guide.fragment(fragment)
-    reader(tree).tool_note("flow.guide")
-    assert set(os.listdir("/dev/fd")) == before
-
-
-def decoy_package(tree: Tree) -> Path:
-    """An outside folder laid out like the package, whose flow, fragment and tool notes hold the secret under the
-    headings a read asks for."""
-    decoy = tree.outside / "decoy-package"
-    (decoy / "flow" / "data" / "guides").mkdir(parents=True)
-    (decoy / "flow" / "data" / "flow.yaml").write_text("SECRET CONTENT\n", encoding="utf-8")
-    (decoy / "flow" / "data" / "guides" / "parts.md").write_text(
-        "## Light review\n\nSECRET CONTENT\n", encoding="utf-8"
-    )
-    (decoy / "flow" / "data" / "guides" / "tools.md").write_text(
-        "## flow.guide\n\nSECRET CONTENT\n", encoding="utf-8"
-    )
-    return decoy
-
-
-def test_the_package_folder_is_pinned_once_so_a_later_swap_of_its_path_is_never_followed(
-    tree: Tree, opened: Opened
-) -> None:
-    # The package folder is the trusted install and its open follows links, so it is pinned at the first read and
-    # never opened by path again in the process, by this reader or a later one.
-    assert reader(tree).fragment("guides/parts.md#light-review") == "## Light review\n\nReview it.\n"
-    decoy = decoy_package(tree)
-    tree.package.rename(tree.package.with_name("package-before"))
-    tree.package.symlink_to(decoy, target_is_directory=True)
-    opened.forget()
-    reads: list[ReportedInput] = []
-    guide = reader(tree, reads.append)
-    assert guide.fragment("guides/parts.md#light-review") == "## Light review\n\nReview it.\n"
-    assert guide.tool_note("flow.guide") == "## flow.guide\n\nCall it first.\n\n"
-    assert guide.flow() == b"stages: {}\n"
-    data = decoy / "flow" / "data"
-    decoys = (data / "flow.yaml", data / "guides" / "parts.md", data / "guides" / "tools.md")
-    assert opened.reached(*decoys) == []
-    assert [path for path in opened.paths if os.path.isabs(path)] == []
-    assert [read.path for read in reads] == [
-        "flow/data/guides/parts.md",
-        "flow/data/guides/tools.md",
-        "flow/data/flow.yaml",
-    ]
-
-
-def test_tools_notes_symlink_escape_refused(tree: Tree, opened: Opened) -> None:
-    (tree.guides / "tools.md").unlink()
-    (tree.guides / "tools.md").symlink_to(tree.outside / "tools.md")
-    reads: list[ReportedInput] = []
-    guide = reader(tree, reads.append)
-    refused(lambda: guide.tool_note("flow.guide"), tree)
-    assert opened_outside(opened, tree, "tools.md") == []
-    assert reads == []
-
-
-INSIDE_THE_PACKAGE = {
-    "fragment linked to a package file": ("linked.md", "flow/data/" + PACKAGE_SECRET, "guides/linked.md"),
-    "fragment under a link to a package folder": ("up", "flow/data", "guides/up/" + PACKAGE_SECRET),
-    "tool notes linked to a package file": ("tools.md", "flow/tools.md", "tools"),
-}
-"""A link in the guide folder to a package file or folder outside it: its name, its target in the package, and
-what the reader is asked for (``tools`` for the tool notes)."""
-
-
-@pytest.mark.parametrize("case", INSIDE_THE_PACKAGE.keys())
-def test_a_link_to_the_package_outside_the_guide_folder_is_refused(
-    tree: Tree, opened: Opened, case: str
-) -> None:
-    # A guide read is held to the guide folder, not the package root that holds it.
-    name, target, asked = INSIDE_THE_PACKAGE[case]
-    link = tree.guides / name
-    link.unlink(missing_ok=True)
-    link.symlink_to(tree.package / target, target_is_directory=(tree.package / target).is_dir())
-    opened.forget()
-    reads: list[ReportedInput] = []
-    guide = reader(tree, reads.append)
-    refused(
-        (lambda: guide.tool_note("flow.guide")) if asked == "tools" else (lambda: guide.fragment(asked)), tree
-    )
-    assert opened.reached(*in_package_outside_guides(tree)) == []
-    assert reads == []
-
-
-def unchecked(fragment: str) -> FragmentTarget:
-    """``resolve`` with the contract's pattern taken away: the fragment is the file, as given."""
-    return FragmentTarget(file=fragment, anchor=None)
-
-
-@pytest.mark.parametrize(
-    "given",
-    [
-        pytest.param("../" + PACKAGE_SECRET, id="dot-dot-into-the-package"),
-        pytest.param("../../tools.md", id="dot-dot-to-package-notes"),
-        pytest.param("../../../../outside/" + SECRET, id="dot-dot-out-of-the-package"),
-        pytest.param("./parts.md", id="dot-part"),
-        pytest.param("outside-absolute", id="absolute-outside"),
-        pytest.param("guides-absolute", id="absolute-inside-the-guide-folder"),
-    ],
-)
-def test_containment_alone_refuses_a_path_the_contract_pattern_would_have_caught(
-    tree: Tree, opened: Opened, monkeypatch: pytest.MonkeyPatch, given: str
-) -> None:
-    absolute = {"outside-absolute": tree.outside / SECRET, "guides-absolute": tree.guides / "parts.md"}
-    path = str(absolute[given]) if given in absolute else given
-    monkeypatch.setattr(fragments, "resolve", unchecked)
-    reads: list[ReportedInput] = []
-    guide = reader(tree, reads.append)
-    refused(lambda: guide.fragment(path), tree)
-    assert opened_outside(opened, tree) == []
-    assert opened.reached(*in_package_outside_guides(tree), tree.guides / "parts.md") == []
-    assert reads == []
 
 
 def test_missing_heading_refused(tree: Tree) -> None:
@@ -507,6 +214,27 @@ def test_missing_file_refused(tree: Tree) -> None:
     assert "ENOENT" in failure.finding.message
     (tree.guides / "tools.md").unlink()
     refused(lambda: reader(tree).tool_note("flow.guide"), tree)
+
+
+def test_a_file_that_is_not_utf8_text_is_refused(tree: Tree) -> None:
+    (tree.guides / "binary.md").write_bytes(b"\xff\xfe")
+    refused(lambda: reader(tree).fragment("guides/binary.md"), tree)
+
+
+def test_a_guide_name_that_names_a_fifo_is_refused_without_blocking(tree: Tree) -> None:
+    os.mkfifo(tree.guides / "pipe.md")  # reading a FIFO with no writer would block
+    refused(lambda: reader(tree).fragment("guides/pipe.md"), tree)
+
+
+def test_a_guide_file_past_the_byte_cap_is_refused(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fragments, "MAX_GUIDE_BYTES", 64)
+    (tree.guides / "big.md").write_text("## Big\n\n" + "x" * 64, encoding="utf-8")
+    refused(lambda: reader(tree).fragment("guides/big.md"), tree)
+
+
+def test_a_guide_name_that_is_a_link_to_a_regular_file_is_read(tree: Tree) -> None:
+    (tree.guides / "linked.md").symlink_to(tree.guides / "parts.md")
+    assert reader(tree).fragment("guides/linked.md#light-review") == "## Light review\n\nReview it.\n"
 
 
 def test_package_reads_reported(tree: Tree) -> None:

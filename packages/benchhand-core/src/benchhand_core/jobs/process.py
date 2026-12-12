@@ -18,11 +18,16 @@ import signal
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
+
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
-from benchhand_core.jobs.supervisor import PROVIDER_MODE, REFUSED, SUPERVISOR_SCRIPT
+from benchhand_core.jobs.supervisor import LOG_PREFIX, PIPES, PROVIDER_MODE, REFUSED, SUPERVISOR_SCRIPT
+from benchhand_core.jobs.work import BoundedLog, WorkLaunch
 
 RECORD_BYTES = 256  # the longest status record the supervisor sends, its newline included
 _STARTED = re.compile(rb"started ([1-9][0-9]{0,9})\n")
@@ -35,7 +40,10 @@ STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end bef
 
 
 class SupervisedProcess:
-    """`pid` is the supervisor's and `identity` its start identity."""
+    """A `JobWork` (work.py) that is a command under a supervisor. `identity` is the supervisor's pid and start
+    identity, and `provider_id` is None: no provider runs it."""
+
+    provider_id: None = None
 
     def __init__(
         self,
@@ -43,25 +51,31 @@ class SupervisedProcess:
         *,
         cwd: Path,
         env: Mapping[str, str],
-        output: IO[bytes],
+        output: BoundedLog | None,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
     ) -> None:
-        """Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
+        """The command's stdout and stderr go to `output` through the supervisor, or to pipes when it is None. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
         for example FileNotFoundError or PermissionError."""
         require_posix()
         if not command:
             raise ValueError("a supervised process needs a command")
         self.command = tuple(command)
         self.grace_seconds = grace_seconds
+        piped = subprocess.PIPE if output is None else None
         read_fd, write_fd = os.pipe()
         try:
             self._popen = subprocess.Popen(
-                supervisor_argv(grace_seconds, write_fd, self.command),
+                supervisor_argv(
+                    grace_seconds,
+                    write_fd,
+                    PIPES if output is None else f"{LOG_PREFIX}{output.max_bytes}",
+                    self.command,
+                ),
                 cwd=cwd,
                 env=dict(env),
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL if output else piped,
+                stdout=output.file if output else piped,
+                stderr=subprocess.STDOUT if output else piped,
                 pass_fds=(write_fd,),
                 start_new_session=True,
             )
@@ -72,13 +86,38 @@ class SupervisedProcess:
             os.close(write_fd)
         try:
             self._await_start(read_fd)
-            identity = process_identity(self.pid)  # the unreaped supervisor still has it
-            if identity is None:
+            start_identity = process_identity(self.pid)  # the unreaped supervisor still has it
+            if start_identity is None:
                 raise Unsupported(f"the supervisor {self.pid} ended before it could be identified")
-            self.identity = identity
+            self.identity = ProcessIdentity(pid=self.pid, identity=start_identity)
         except BaseException:
             self.terminate()
+            self._close_pipes()
             raise
+
+    @property
+    def stdin(self) -> IO[bytes] | None:
+        """The command's stdin in pipes mode; None otherwise. The caller closes it, which sends the end of input.
+        Closing it does not reap the process: use `exited()` or `terminate()` for that."""
+        return self._popen.stdin
+
+    @property
+    def stdout(self) -> IO[bytes] | None:
+        """The command's stdout in pipes mode; None otherwise. The caller drains it as needed (an unread full pipe
+        blocks the command) and closes it. Closing it does not reap the process: use `exited()` or `terminate()`."""
+        return self._popen.stdout
+
+    @property
+    def stderr(self) -> IO[bytes] | None:
+        """The command's stderr in pipes mode; None otherwise. The caller drains it as needed (an unread full pipe
+        blocks the command) and closes it. Closing it does not reap the process: use `exited()` or `terminate()`."""
+        return self._popen.stderr
+
+    def _close_pipes(self) -> None:
+        for pipe in (self._popen.stdin, self._popen.stdout, self._popen.stderr):
+            if pipe is not None:
+                with suppress(OSError):
+                    pipe.close()
 
     def _await_start(self, read_fd: int) -> None:
         # A job's start report, parsed exactly as before provider mode existed: provider mode has a
@@ -102,24 +141,54 @@ class SupervisedProcess:
         """Whether the command is over and its group gone: the supervisor ended. Reaps it."""
         return self._popen.poll() is not None
 
-    def terminate(self) -> int:
-        """Ask the supervisor to stop the command: TERM to its group, KILL after the grace period.
-        Returns the command's exit status (a negative status is the signal that ended it).
+    def terminate(self, grace_seconds: float | None = None) -> int:
+        """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the
+        grace period it was started with, so pass that one; `grace_seconds` (default: that one) only sets how long
+        this waits for it. Returns the command's exit status (a negative status is the signal that ended it).
         Idempotent."""
+        grace = self.grace_seconds if grace_seconds is None else grace_seconds
         if self._popen.returncode is None:
             try:
                 self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
-                return self._popen.wait(timeout=self.grace_seconds + STOP_MARGIN_SECONDS)
+                return self._popen.wait(timeout=grace + STOP_MARGIN_SECONDS)
             except subprocess.TimeoutExpired:
                 self._popen.kill()  # the supervisor's anchor then kills the group
         return self._popen.wait()
 
 
+@dataclass(frozen=True)
+class CommandLauncher:
+    """The `WorkLauncher` of a `JobSpec`: starts `argv` under a supervisor. `env` is added to the service's
+    environment, and the job finds its id in BENCHHAND_JOB_ID and its result file in BENCHHAND_JOB_RESULT.
+    `env_allowlist`, when set, names the only variables the command gets, from the service's environment or `env`,
+    as a registered kind's command does (FR-054)."""
+
+    argv: Sequence[str]
+    env: Mapping[str, str]
+    env_allowlist: frozenset[str] | None = None
+
+    def __call__(self, launch: WorkLaunch) -> SupervisedProcess:
+        env = {
+            name: value
+            for name, value in {**os.environ, **self.env}.items()
+            if self.env_allowlist is None or name in self.env_allowlist
+        }
+        env |= {"BENCHHAND_JOB_ID": launch.job_id, "BENCHHAND_JOB_RESULT": str(launch.output)}
+        return SupervisedProcess(
+            self.argv,
+            cwd=launch.cwd,
+            env=env,
+            output=launch.log,
+            grace_seconds=launch.grace_seconds,
+        )
+
+
 def supervisor_argv(
-    grace_seconds: float, status_fd: int, command: Sequence[str], *, provider: bool = False
+    grace_seconds: float, status_fd: int, output: str, command: Sequence[str], *, provider: bool = False
 ) -> list[str]:
-    """The command line that starts `command` under the supervisor, owned by this process. With
-    `provider`, the supervisor runs in provider mode and execs exactly the environment payload."""
+    """The command line that starts `command` under the supervisor, owned by this process, with
+    `output` as the supervisor's output mode (`PIPES` or `log:<max bytes>`). With `provider`, the
+    supervisor runs in provider mode and execs exactly the environment payload."""
     return [
         sys.executable,
         "-I",
@@ -130,6 +199,7 @@ def supervisor_argv(
         str(os.getpid()),
         str(grace_seconds),
         str(status_fd),
+        output,
         *command,
     ]
 

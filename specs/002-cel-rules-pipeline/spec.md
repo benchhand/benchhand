@@ -20,8 +20,8 @@ benchhand moves every decision of the prototype's tables into CEL (ADR-0014). Th
 reading a table or adding a row needed a code change, and a wrong condition first showed when it ran. This spec
 makes a wrong field name or operand type fail before a rule can run, never mid-flow, and never as a wrong pass.
 The rules are typed from the published contracts. Each rule list is compiled into its own bundle. The host
-compiles a project's own lists itself when their bundle is missing or stale, and it trusts a shipped bundle only
-after it has verified it (ADR-0020, amended 2026-11-28).
+compiles a project's own lists itself when their bundle is missing or stale, and it uses a shipped bundle only
+when its recorded digests match (ADR-0020, amended 2026-11-28; ADR-0026).
 
 Actors:
 
@@ -79,6 +79,9 @@ Actors:
   another process of the same user (FR-040, FR-045). A development build of the compile tool runs only when
   it's explicitly selected (FR-047). The bounds are defaults in the user's `benchhand.toml`, to be measured in
   Phase 2 (FR-048, FR-052). The evaluation cost budget is deferred under `cel-evaluation-cost` (FR-048).
+  Superseded (ADR-0026): a bundle carries no MAC and no per-user key, and a project's bundle is recompiled when it is
+  missing, malformed, stale or bound to another list, and benchhand's or a provider's bundle then refuses the load
+  (FR-040, FR-045). The compile time was the last bound left as a setting. Security cut S25 fixes it at 10 seconds too (FR-048).
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A rule is typed from the contracts, so a typo fails before it runs (Priority: P1)
@@ -149,7 +152,7 @@ comes from:
 **Why this priority**: an unverified bundle could run rules that differ from their source or the contracts. A
 project author shouldn't need a separate command after each edit or upgrade.
 
-**Independent Test**: Load a valid provider bundle, then each tampered variant, and expect every variant to be
+**Independent Test**: Load a valid provider bundle, then each stale variant, and expect every variant to be
 refused with the file and the command. Then load a project list with no bundle and with each stale bundle, and
 expect a fresh bundle under `.benchhand/rules/`, an unchanged `design/` tree and a report of the compile.
 
@@ -157,11 +160,11 @@ expect a fresh bundle under `.benchhand/rules/`, an unchanged `design/` tree and
 
 1. **Given** a provider bundle compiled against another profile's digest, **When** the host loads it, **Then**
    the load stops with a refusal that names the bundle file and `benchhand rules compile`.
-2. **Given** a provider bundle whose payload was substituted, or whose checker isn't of record in the manifest,
-   **When** the host loads it, **Then** the load is refused.
+2. **Given** a provider bundle whose checker isn't of record in the manifest, **When** the host loads it,
+   **Then** the load is refused.
 3. **Given** a provider's rule-list source edited after compilation, or a provider list with no bundle, **When**
    the host loads it, **Then** the load is refused and names that list.
-4. **Given** a project's own list with no bundle, or with a bundle that is stale, **When** the host loads it,
+4. **Given** a project's own list with no bundle, or with a bundle that is malformed, stale or bound to another list, **When** the host loads it,
    **Then** the host compiles the list, writes the bundle under `.benchhand/rules/`, evaluates the new bundle
    and reports the compile with the list and the reason.
 5. **Given** a project's own list that doesn't compile, **When** the host loads it, **Then** the load stops with
@@ -315,10 +318,9 @@ the checks keep that route open.
   forbids `null`, validation refuses the record before activation.
 - A cel-go version that isn't a checker of record compiled the bundle: the host refuses a provider's bundle, and
   recompiles a project's.
-- A project's `.benchhand/rules/` is copied from another machine, or the user's key is lost: no MAC verifies,
-  so each list compiles once and the load goes on (FR-045).
-- benchhand's user state folder can't be written: each project list compiles at every load, with the warning
-  `cel.bundle.key_unavailable` (FR-040).
+- A project's `.benchhand/rules/` is copied from another machine: a bundle whose recorded source and
+  profile digests match is used, and any other is stale and compiles once (FR-045). No key or MAC is
+  involved.
 - A cel-spec test that newly passes fails the run as well, so the baseline stays current.
 
 ## Requirements *(mandatory)*
@@ -441,7 +443,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
     folder, and writes each bundle next to its list. The host refuses a provider's stale bundle instead of
     compiling it (FR-024);
   - the host compiles a project's own lists, at a load (FR-040) or when `benchhand rules compile` names the
-    project, and writes each bundle and its MAC under `.benchhand/rules/` (FR-013, FR-045).
+    project, and writes each bundle under `.benchhand/rules/` (FR-013, FR-045).
 
   Spec 009 owns the command and its interface, and distribution (list item 42) ships the tool. (Source: owner,
   2026-11-28 (clarify); ADR-0020, amended 2026-11-28; analyze check T4.)
@@ -460,15 +462,12 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   1. refuse a descriptor set that doesn't match the manifest, and stop the load. The refusal names the file and
      reinstalling benchhand as the action, because no command repairs an installed file;
   2. build its environment and compute the profile digest;
-  3. judge each rule list's bundle. A bundle is missing when the list has none. It is stale when its profile
-     digest differs, its checker isn't of record in the manifest, or the list's source SHA-256 differs from
-     the one it records. It fails its payload check when a payload's SHA-256 differs from the one it records.
-     The checks of FR-045 come before any of these, each with its own reason. A project bundle whose MAC
-     doesn't verify is `untrusted`. One that fails its contract, or whose payload won't deserialize, is
-     `malformed`. One bound to another list, scope, kind or output type is `wrong_list`.
-  For one of benchhand's own lists or a policy provider's, a bundle that is missing, stale or fails its payload
-  check MUST stop the load. The refusal names the file and `benchhand rules compile`. A project's own list
-  follows FR-040 instead. (Source: "Compilation and the rules bundle", amended 2026-11-28; owner, 2026-11-28
+  3. judge each rule list's bundle. FR-045 alone sets the order of the checks and the one recovery table, each
+     judgement with its own reason: `missing`, `malformed`, `wrong_list`, then the stale judgements (profile
+     digest, checker of record, source SHA-256) and `payload_mismatch`.
+  For one of benchhand's own lists or a policy provider's, a bundle that fails any judgement of that table MUST
+  stop the load. The refusal names the file and `benchhand rules compile`. A project's own list follows
+  FR-040 instead. (Source: "Compilation and the rules bundle", amended 2026-11-28; owner, 2026-11-28
   (clarify); RULE-08.)
 - **FR-025**: After those checks, the host MUST evaluate each compiled expression without checking it again.
   (Source: "Compilation and the rules bundle".)
@@ -532,13 +531,9 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - the reject cases for a wrong field, a wrong operand type, an omitted field and an undeclared variable;
   - a refusal fixture for each excluded cel-policy feature and for a wrong slot type;
   - the explanation cases;
-  - the four tampered-bundle cases: another profile's digest, an edited source, a substituted payload and a
-    checker not of record.
+  - the three stale-bundle cases: an edited source, another profile's digest and a checker not of record.
 
-  The host MUST pass the same typed cases, with the presence cases run through the activation path. It MUST
-  also refuse the tampered bundles of a provider, recompile those of a project (FR-040), and evaluate every
-  compiled expression the tool shipped to its expected value, explanations included. (Source: "The
-  supported-profile gate"; owner, 2026-11-28 (clarify).)
+  The host MUST pass the same typed cases, with the presence cases run through the activation path. It MUST also refuse the stale bundles of a provider, recompile those of a project (FR-040), and evaluate every compiled expression the tool shipped to its expected value, explanations included. The tamper cases are dropped (ADR-0026). (Source: "The supported-profile gate"; owner, 2026-11-28 (clarify); ADR-0026.)
 - **FR-036**: Both checkers of record MUST check every standalone expression that benchhand ships, and both
   MUST accept it with its slot's output type. CI MUST fail when they disagree on whether it checks or on its
   output type, when both refuse it, and when both accept it with a type other than its slot's. (Source: "The
@@ -562,66 +557,42 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   engine. It MUST NOT write into a provider's package. (Source: "Compilation and the rules bundle", amended
   2026-11-28; lead decision 002-Q1; `docs/contract/policy.md`, "Provider contributions"; design plan, "Policy
   providers".)
-- **FR-040**: When the host loads a project's own rule list whose bundle is missing, stale, untrusted (FR-045)
-  or fails its payload check, it MUST compile the list (FR-041), write the bundle under `.benchhand/rules/`
+- **FR-040**: When the host loads a project's own rule list whose bundle is missing, malformed, stale or bound
+  to another list (the table of FR-045), it MUST compile the list once (FR-041), write the bundle under `.benchhand/rules/`
   (FR-013) and evaluate the new bundle. The load MUST report each list it compiled, with the reason. A list that
   doesn't compile, or a compile tool that is missing from the install, MUST stop the load with a finding that
   names the list and the reason, and no older bundle of that list MAY be evaluated. A load, the compile
   included, MUST leave `design/`, sealed and released output and the flow state unchanged. Its only writes are
-  the bundle and its MAC under `.benchhand/rules/`, and the per-user key of FR-045 in benchhand's user state
-  folder when no key exists yet. When that key can't be read or created, the host MUST compile the list at every
-  load and evaluate the new bundle, write no MAC, and give the warning `cel.bundle.key_unavailable` naming the
-  user state folder. (Source: owner, 2026-11-28 (clarify), and ADR-0020 as amended then; constitution VI; lead
-  decision 002-Q1, spec 011 conformance item 3 and the lead's HMAC ruling at the analyze check.)
+  the bundles under `.benchhand/rules/`. There is no MAC, no per-user key and no `cel.bundle.key_unavailable`
+  warning (ADR-0026). (Source: owner, 2026-11-28 (clarify), and ADR-0020 as amended then; constitution VI; lead
+  decision 002-Q1 and spec 011 conformance item 3.)
 
 **Trust, confinement and bounds**
 
-- **FR-045**: The host MUST trust a bundle by its origin before it deserializes any payload:
-  - benchhand's own bundles through benchhand's installed distribution, and a provider's through its installed
-    package;
-  - a project's bundle only when this user's host wrote it. With each project bundle it writes, the host MUST
-    write an HMAC-SHA256 of the bundle's bytes to `<stem>.celbundle.mac` beside it. The MAC uses a per-user key,
-    readable by the user alone and kept outside every project in benchhand's user state folder
-    (`BENCHHAND_STATE_DIR`, or else the platform's; spec 003, FR-042). The first load that writes a project
-    bundle creates the key. The MAC detects a copied or stale cache: a bundle copied from another user or
-    machine, one written under a key that was since lost or replaced, or one edited by hand. It isn't a defence
-    against another process running as the same user, which can read the key. A project bundle without a MAC
-    that verifies under the current key is `untrusted`, and the host compiles the list again (FR-040).
+- **FR-045**: The host MUST judge a compiled bundle in one fixed order and recover from each judgement by the same table. Before it deserializes a payload, it checks in this order:
+  1. the bundle's size against the fixed artifact cap (FR-048). The cap stops the read, and the table below governs the recovery: an oversized project bundle is judged `malformed`, and an oversized benchhand or provider bundle is refused with `cel.limit.exceeded`;
+  2. its JSON against the bundle contract, each payload's base64 form included, reason `malformed` (`cel.bundle.malformed`);
+  3. its `rule_list` against the expected list path, scope, kind and output type, reason `wrong_list` (`cel.bundle.wrong_list`);
+  4. the profile, checker and source judgements of FR-024 step 3: the recorded `profile_sha256` against the computed profile digest (which already binds the descriptor set), the checker against the manifest's checkers of record, and the recorded `source_sha256` against the SHA-256 of the list's bytes. A difference is stale, with the reason `profile_changed`, `checker_changed` or `source_changed`;
+  5. each payload's SHA-256 over its base64-decoded bytes, reason `payload_mismatch`.
 
-  Before it deserializes any payload, the host MUST check a bundle in this order:
-  1. its size (FR-048);
-  2. for a project's bundle, its MAC (`untrusted`);
-  3. its JSON against the bundle contract, each payload's base64 form included (`cel.bundle.malformed`);
-  4. its `rule_list` against the expected list path, scope, kind and output type (`cel.bundle.wrong_list`);
-  5. FR-024's profile, checker, source and payload checks, each payload's SHA-256 taken over its base64-decoded
-     bytes.
+  A payload that then fails to deserialize as a `CheckedExpr` is `malformed` too. A bundle with no file is `missing`. `RulesBundle` carries no descriptor-set digest, so none is compared here. The host checks the loaded descriptor set against the manifest (FR-023, FR-024 step 1) before any bundle, and a mismatch refuses the load with its own finding and the action "reinstall benchhand", for every origin. It never triggers a recompile.
 
-  Only a bundle that passes all five is deserialized, and a payload that then fails to deserialize as a
-  `CheckedExpr` is `cel.bundle.malformed` too. For benchhand's and a provider's lists each failure refuses the
-  load; for a project's list each is the reason of one compile (FR-040). (Source: security review S1; CWE-345;
-  analyze check C1 and S1; lead decision on the analyze check's HMAC item.)
-- **FR-046**: The host and the compile tool MUST open a file only inside the root its origin allows: benchhand's
-  installed package data for its own lists, manifests and descriptor sets; the provider's package folder for
-  a provider's lists and bundles; `design/rules/` for a project's lists; and `.benchhand/rules/` for a project's
-  bundles and their MACs. Each open MUST resolve the path inside its root, refuse a link at any part of it, and
-  refuse a file that isn't regular, with `cel.path.outside_root` naming the path as given. Within a tool call,
-  the loader MUST first check that an input's path lies in its origin's root above. It MUST then read each
-  input it reports (FR-050) through the file handle that spec 011's step interface returns, which follows the
-  same procedure (its FR-065). This spec's own confined open serves the compile tool, CI and a load outside a
-  tool call. The host MUST read a project list's bytes once, pass those bytes to the compile tool, and check that
-  the published `source_sha256` is the SHA-256 of those bytes. A bundle MUST be published whole. The publisher
-  opens the destination folder through the confined open, then writes a temporary file in it and renames it over
-  the old one, both relative to that open folder. So a folder swapped for a link after the check can't move the
-  write outside the root, and a reader or a concurrent compile never sees a partial bundle. No compile MAY write
-  to a list source, `design/`, sealed or released output, or a provider's package. (Source: security review
-  S2; CWE-22, CWE-59, CWE-367; spec 011, FR-065; analyze check S2 and C7.)
+  Recovery, one table for every judgement above (`missing`, `malformed`, `wrong_list`, any stale reason and `payload_mismatch`):
+
+  | Origin of the list | Outcome |
+  | --- | --- |
+  | A project's own list | Recompile once (FR-040), write the bundle under `.benchhand/rules/` and evaluate the new bundle. The load reports each compile with its reason. An oversized project bundle is rebuilt once, with the reason `malformed`. A compile that fails stops the load (FR-040). |
+  | One of benchhand's own lists, or a provider's list | Refuse the load with a finding that names the file and `benchhand rules compile`. An oversized bundle is refused with `cel.limit.exceeded` naming the cap. |
+
+  A bundle isn't signed: there is no MAC and no per-user key. (Source: ADR-0026; ADR-0020, stale-bundle cases; analyze check C1, as history.)
+- **FR-046**: The host and the compile tool MUST read and write only paths that resolve inside the root their origin allows, and read only regular files. The roots are benchhand's installed package data for its own lists, manifests and descriptor sets; the provider's package folder for a provider's lists and bundles; `design/rules/` for a project's lists; and `.benchhand/rules/` for a project's bundles. A path outside its root, or a file that isn't regular, MUST be refused with `cel.path.outside_root` naming the path as given. Within a tool call, the loader reads each input it reports (FR-050) through the file handle that spec 011's step interface returns (its FR-065). The host MUST read a project list's bytes once, pass those bytes to the compile tool, and check that the published `source_sha256` is the SHA-256 of those bytes. A bundle MUST be published whole: written to a temporary file in its folder, then renamed into place. A reader or a concurrent compile never sees a partial bundle. No compile MAY write to a list source, `design/`, sealed or released output, or a provider's package. (Source: ADR-0026; spec 011, FR-065.)
 - **FR-047**: The host MUST run only a compile tool whose origin it trusts, and MUST establish that before it
   runs the tool's `version`. It MUST look in this order:
   1. the absolute path that the installed `benchhand-celcheck` distribution lists;
   2. a development build, only when one is explicitly selected: the path in the environment variable
-     `BENCHHAND_CELCHECK`, or else the `celcheck_path` setting of FR-052. A selected path MUST be absolute, a
-     regular file and outside the loaded project;
-  3. otherwise none, which gives `infra.celcheck.missing` naming both ways to select a build.
+     `BENCHHAND_CELCHECK`. A selected path MUST be absolute, a regular file and outside the loaded project;
+  3. otherwise none, which gives `infra.celcheck.missing` naming `BENCHHAND_CELCHECK`.
 
   The host MUST NOT find a tool in benchhand's source checkout without that selection, and MUST NOT take one
   from the loaded project, the working folder or `PATH`. It MUST launch the tool with a list of arguments and no
@@ -630,23 +601,26 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   item.)
 - **FR-048**: The pipeline MUST bound what it reads and runs, and refuse past a bound with
   `cel.limit.exceeded` naming the bound, before a partial result exists. The bounds are:
-  - a rule-list source: default 256 KiB (registry entry `cel.max_source_bytes`; ceiling 4 MiB);
-  - a bundle, manifest or descriptor set: default 4 MiB (registry entry `cel.max_artifact_bytes`; ceiling 64 MiB);
-  - the JSON nesting depth: default 64 (registry entry `cel.max_json_depth`; ceiling 256);
-  - the expression nesting depth: default 64 (registry entry `cel.max_expression_depth`; ceiling 256);
-  - a compile's time: default 10 seconds (registry entry `cel.compile_timeout_seconds`; ceiling 160);
-  - the tool's output: default 1 MiB (registry entry `cel.max_output_bytes`; ceiling 16 MiB);
-  - the tool's error stream: default 64 KiB (registry entry `cel.max_error_bytes`; ceiling 1 MiB).
+  - a rule-list source: the fixed 4 MiB text-read cap, shared with record and flow reads;
+  - a bundle, manifest or descriptor set: a fixed 4 MiB. The cap stops the read. For an oversized project bundle, FR-045 governs the recovery and the cache is rebuilt once; for an oversized benchhand or provider bundle, manifest or descriptor set, the load refuses with `cel.limit.exceeded`;
+  - the JSON nesting depth: a fixed 64;
+  - the expression nesting depth: a fixed 32, the limit of cel-expr-python's parser, which the host reports as
+    `cel.limit.exceeded` (bead bhn-ronp). History: this was a fixed 64, which the parser's limit of 32 made
+    unreachable;
+  - a compile's time: a fixed 10 seconds;
+  - the tool's output: a fixed 1 MiB;
+  - the tool's error stream: a fixed 64 KiB.
 
-  Each is a setting of FR-052. The defaults are estimates that no workload has validated yet. The Phase 2
-  review gate measures the shipped lists and a real record against them. The host stops a compile tool that
+  No bound is a setting. Every bound is a constant in code (ADR-0024, amendment; ADR-0026, cut 8 and security
+  cut S25; `benchhand_core.cel.limits`), and the old keys (`cel.max_source_bytes`, `cel.max_artifact_bytes`,
+  `cel.max_json_depth`, `cel.max_expression_depth`, `cel.compile_timeout_seconds`, `cel.max_output_bytes`,
+  `cel.max_error_bytes` and `cel.max_authored_text_bytes`) are retired. The host stops a compile tool that
   runs past its time and refuses with `cel.compile.timeout`. It stops one whose output passes its bound and
-  refuses with `cel.limit.exceeded`. In both cases it writes no MAC and evaluates no bundle from that compile.
-  So a bundle the tool published anyway is `untrusted` at the next load. The host cuts the error stream at its
+  refuses with `cel.limit.exceeded`. In both cases it evaluates no bundle from that compile. The host cuts the error stream at its
   bound and drops it (FR-049), and the compile goes on.
 
-  The activation bounds are spec 001's loader bounds (its FR-063). They cap the size of a comprehension's
-  input, not its evaluation cost, so even a local, trusted rule can stall a load. Evaluation cost bounds are
+  No bound caps the size of an activation list: spec 001 retired its activation-entry bound (its FR-063,
+  ADR-0026). So even a local, trusted rule can stall a load. Evaluation cost bounds are
   deferred under the open question `cel-evaluation-cost`. They go to the spec that first lets a less-trusted
   party supply a rule or an activation, which no phase of the design plan holds yet, and that spec MUST add
   them first. In Phase 2 every rule comes from benchhand, an installed provider or the project's own author,
@@ -654,10 +628,9 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   plan, "Kubernetes controls", and ADR-0020; the lead's limits and evaluation-cost rulings at the analyze
   check.)
 
-  Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R20 lists the entries.
 - **FR-049**: A finding MUST carry its code, its file, its line and column where they apply, and a message
   built from the scope's names and types. It MUST NOT carry the compile tool's raw error stream, an activation
-  value, the per-user key, or source text beyond the names of the identifiers involved. The host MUST drop the
+  value, or source text beyond the names of the identifiers involved. The host MUST drop the
   tool's error stream after its bound and keep only its structured findings. Authored text is the one
   exception, and one policy covers both kinds:
   - an explanation's result (FR-029) may show a value the explanation reads on purpose. That is the one
@@ -665,28 +638,26 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - a design-parameter rule's message (FR-044) is a literal of the part record. Its finding adds the names of
     the part, the rule and the parameters, never their values.
 
-  The host MUST bound authored text to its bound, default 1 KiB (registry entry `cel.max_authored_text_bytes`; ceiling 16 KiB), and escape control characters in it. No contract that a scope
-  points at MAY hold a credential, as no tool input may (spec 011, FR-066), so authored text can show design
-  data but never a secret. (Source: security review S5; CWE-532; analyze check S5.)
+  The host MUST bound authored text to a fixed 1 KiB (a constant, not a setting; key `cel.max_authored_text_bytes` is retired, security cut S25), and escape control characters in it. No contract that a scope
+  points at holds a credential, so authored text shows design data. The host doesn't scan or mask it (ADR-0026). (Source: security review S5; CWE-532; analyze check S5.)
 - **FR-050**: A load MUST return a `RuleLoadReport` to its caller, a refused load included. It lists every
-  rule list, bundle, MAC, manifest and descriptor set the load read, each by its spec 011 root (the project
+  rule list, bundle, manifest and descriptor set the load read, each by its spec 011 root (the project
   folder, `package` for benchhand's installed files, `provider` for a provider's) and a path relative to it;
   every bundle it wrote; and each policy provider whose lists it applied. A refused load lists every input read
   before the refusal. The loader reads each input once, through the handle of FR-046, and evaluates only the
-  bytes it read there, so the calling tool's stamp is a digest of the bytes the load used. The per-user key
-  isn't an input: it lies outside every spec 011 root and decides only whether a cached bundle is reused. The
+  bytes it read there, so the calling tool's stamp is a digest of the bytes the load used. The
   calling tool stamps the inputs; the adapter neither stamps nor audits. (Source: critique C7; spec 011, FR-051
   and FR-065; spec 011 conformance item 8; analyze check C7.)
 - **FR-051**: The adapter MUST refuse an activation value that its typed message can't hold, such as a JSON
   integer outside the 64-bit range of its field, with `cel.activation.unrepresentable` naming the variable and
   the field path, and MUST NOT evaluate the rule. It MUST NOT round or truncate such a value. (Source: critique
   C10.)
-- **FR-052**: The bounds of FR-048 and the development build of FR-047 MUST be settings of a `cel` table in the
-  user's `benchhand.toml` (spec 009, FR-061 and FR-062), with the shape `Cel.Settings.CelSettings` from
-  `contracts/cel/settings.tsp`. Each bound left unset takes FR-048's default, and `celcheck_path` has none. A
-  project's `benchhand.toml` MAY lower a bound of FR-048 and MUST NOT raise one (spec 009 FR-074), and MUST NOT
-  set the development build or `celcheck_path`, because a project is data: it can't raise its own bounds or
-  pick the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
+- **FR-052**: The compile time of FR-048 is a fixed constant, not a setting, and `benchhand.toml` holds no
+  `cel` table (security cut S25). The supported way to select the development build of FR-047 is
+  the environment variable `BENCHHAND_CELCHECK`. `Cel.Settings.CelSettings` from `contracts/cel/settings.tsp`
+  keeps the optional `celcheck_path` field, which no `benchhand.toml` composes and the host's lookup doesn't read.
+  A project's `benchhand.toml` MUST NOT select the development build, because a project is data: it can't pick
+  the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
   items; lead review rulings, 2026-11-29.)
 
 ### Key Entities
@@ -706,9 +677,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   `.benchhand/rules/` for a project's list. It holds the output expression, an explanation
   expression when the list has explanations, the list's path relative to its origin's root, its output type and
   its source hash. It is identified by the profile digest, the checker and the payload hashes, and it is a
-  contract. A project's bundle has a MAC beside it, under the user's key.
-- **CEL settings**: the `cel` table of the user's `benchhand.toml`: the bounds and the development build of
-  the compile tool. Its shape is a contract.
+  contract. A bundle carries no MAC and no key.
+- **CEL settings**: the `cel/settings` contract, which holds only `celcheck_path`. No `benchhand.toml` composes it,
+  and the host doesn't read it. The compile time is fixed at 10 seconds, and `BENCHHAND_CELCHECK` selects a
+  development build (FR-048, FR-052).
 - **Checker of record**: an engine and version whose bundles or checks the host accepts: the compile tool for
   rule lists, and the host's engine for standalone expressions.
 - **Standalone expression**: a CEL expression in the flow definition or a contribution, checked at load and
@@ -723,10 +695,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   undeclared variable) are refused by both checkers in every shipped scope, and none of them is ever evaluated.
 - **SC-002**: Each of the seven non-structural shapes gives exactly one refusal that names its path and reason,
   and no path in a shipped scope is typed `dyn`.
-- **SC-003**: Every refusal case of story 3 is refused at load for a provider's bundle: the four tampered
-  bundles, a list with no bundle, an edited source, a malformed bundle, a bundle bound to another list and a
-  mismatched descriptor set. Each bundle refusal names the file and `benchhand rules compile`, and the
-  descriptor-set refusal names the file and reinstalling benchhand (FR-024).
+- **SC-003**: Every stale-bundle case of story 3 (an edited source, another profile, a checker not of record, a malformed bundle, a payload that differs from its digest) is refused at load with a finding naming the file, for a provider's bundle. So are a list with no bundle and a bundle bound to another list. Each bundle refusal names `benchhand rules compile`. A descriptor set that differs from its manifest is a separate refusal for every origin and names reinstalling benchhand (FR-024).
 - **SC-004**: The ported prototype oracle cases give the prototype's values through the shipped bundles.
 - **SC-005**: Across the conformance suite, no rule whose evaluation fails, and no dispatch result of
   `"unknown"`, is recorded as a pass.
@@ -736,8 +705,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 - **SC-008**: The CEL specification run shows no change against the committed baseline on either engine.
 - **SC-009**: A maintainer can act on each refusal from its message alone: it names the file, the location
   where one applies, and the command to run.
-- **SC-010**: A project list with no bundle, and one with each kind of stale or corrupt bundle, loads after one
-  compile by the host with no command run by hand. Every such compile appears in the load's report.
+- **SC-010**: A project list with no bundle, and one with each other judgement of FR-045's table (a malformed
+  bundle, a bundle bound to another list, each stale reason and a payload that differs from its digest), loads after
+  one compile by the host with no command run by hand. Every such compile appears in the load's report. A project
+  whose descriptor set differs from the manifest is refused instead, with the reinstall action.
 - **SC-011**: Each of the four enabled extensions passes its conformance cases on both engines, or the run fails
   with a finding that names it.
 

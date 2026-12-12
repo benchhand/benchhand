@@ -83,14 +83,14 @@ CREDENTIAL_PAIRS = frozenset({("api", "key"), ("private", "key")})
 
 # The allowlists as the spec writes them, independent of the code under test and of the generated models.
 AUDIT_ALLOWLIST = frozenset(
-    {"time", "call_id", "tool", "tool_sha256", "access", "stage_gate_class", "arguments_sha256", "status",
+    {"time", "call_id", "tool", "unknown_tool", "access", "stage_gate_class", "arguments_sha256", "status",
      "reason_code", "finding_codes", "duration_ms", "job_id", "provenance"}
 )  # fmt: skip
 """FR-043 and data-model.md, "Audit entry"."""
 STAMP_ALLOWLIST = frozenset(
     {
         "tool",
-        "tool_sha256",
+        "unknown_tool",
         "benchhand_version",
         "contracts",
         "arguments_sha256",
@@ -368,8 +368,8 @@ def test_a_secret_argument_value_and_input_content_reach_no_output_of_an_ok_call
     out = outputs_of(result, folders, "call-ok", recorder)
     assert_allowlisted(
         out,
-        audit_absent={"tool_sha256", "reason_code", "job_id"},
-        stamp_absent={"tool_sha256"},
+        audit_absent={"unknown_tool", "reason_code", "job_id"},
+        stamp_absent={"unknown_tool"},
         telemetry_absent=set(),
     )
     assert out.audit["arguments_sha256"] == out.stamp["arguments_sha256"]
@@ -388,8 +388,8 @@ def test_a_secret_input_content_reaches_no_output_of_an_error_call(folders: Fold
     out = outputs_of(result, folders, "call-error", recorder)
     assert_allowlisted(
         out,
-        audit_absent={"tool_sha256", "reason_code", "job_id"},
-        stamp_absent={"tool_sha256"},
+        audit_absent={"unknown_tool", "reason_code", "job_id"},
+        stamp_absent={"unknown_tool"},
         telemetry_absent=set(),
     )
     assert out.audit["finding_codes"] == out.telemetry["finding_codes"] == ["seeded.body_failed"]
@@ -410,7 +410,7 @@ def test_a_secret_unknown_tool_name_reaches_the_outputs_only_as_its_digest(folde
         stamp_absent={"tool", "contracts", "arguments_sha256"},
         telemetry_absent={"tool", "access", "stage_gate_class"},
     )
-    assert out.audit["tool_sha256"] == out.stamp["tool_sha256"] == sha256(UNKNOWN.encode())
+    assert out.audit["unknown_tool"] is True and out.stamp["unknown_tool"] is True
 
 
 def test_a_secret_refusal_message_and_reason_reach_no_output_of_a_refused_call(
@@ -430,8 +430,8 @@ def test_a_secret_refusal_message_and_reason_reach_no_output_of_a_refused_call(
     out = outputs_of(result, folders, "call-refused", recorder)
     assert_allowlisted(
         out,
-        audit_absent={"tool_sha256", "job_id"},
-        stamp_absent={"tool_sha256"},
+        audit_absent={"unknown_tool", "job_id"},
+        stamp_absent={"unknown_tool"},
         telemetry_absent=set(),
     )
     assert out.audit["reason_code"] == STAND_IN_CODE

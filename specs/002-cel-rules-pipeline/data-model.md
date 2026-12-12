@@ -60,25 +60,25 @@ included, changes the digest, and every bundle compiled against the old digest i
 Source: `contracts/cel/bundle.tsp`, namespace `Cel.Bundle`, root `RulesBundle`. One instance per rule list, at
 `<stem>.celbundle.json` beside `<stem>.celpolicy` for benchhand's and a provider's lists, and at
 `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json` for a project's list (FR-012, FR-013, lead
-decision 002-Q1, research R8). The host keeps each project bundle's HMAC-SHA256 beside it, under the per-user key
-of FR-045; the MAC is a hex string in `<stem>.celbundle.mac`, not a contract shape. The key is 32 random bytes in
-`cel/bundle.key` under benchhand's user state folder (spec 003, FR-042), mode `0600`, created by the first load that
-writes a project bundle.
+decision 002-Q1, research R8). A bundle carries no MAC and no per-user key: the host uses it when its recorded
+source and profile digests match (the profile digest already binds the descriptor set), and otherwise treats it as stale
+(FR-045; ADR-0026). Earlier text kept a
+`<stem>.celbundle.mac` file and a per-user key beside each project bundle. Those are gone.
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
 | `RulesBundle` | `profile_sha256`, `checker` (a `BundleChecker`: `engine` the literal `benchhand-celcheck`, `version` and `cel_go`, all required), `rule_list`, `output` and an optional `explanation` | sealed. Its identity is `profile_sha256`, `checker` and each payload's `sha256` | FR-012, FR-020 |
 | `CompiledRuleList` | `file` (the list's path relative to its origin's root: benchhand's package data, the provider's package folder, or `design/rules/` for a project's list, whose bundle is under `.benchhand/rules/`), `source_sha256` (over the list's exact bytes), `scope` (a `Cel.Profile.ScopeName`), `kind` (one of the four kinds of `flow/rules`) and `output_type` (`string` or `list(string)`) | `output_type` is the kind's slot type; the host compares `file` with the list it is loading (FR-045) | FR-012, FR-018, FR-045 |
 | `CompiledExpression` | `payload`, base64 bytes of a `google.protobuf.Any` holding a `cel.expr.CheckedExpr`; `sha256`, over the decoded bytes | `explanation` is present exactly when every choice of the list has one, and its checked type is `string` | FR-012, FR-019, FR-029 |
-| `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `untrusted`, `malformed`, `wrong_list`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written; `sha256`, over the bundle's bytes | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
+| `RuleListCompile` | `file`, the list compiled; `reason`, one of `missing`, `malformed`, `wrong_list`, `profile_changed`, `checker_changed`, `source_changed`, `payload_mismatch` and `requested`; `bundle`, the file written; `sha256`, over the bundle's bytes | one per compile: the host's during a load, or one that `benchhand rules compile` asked for (`requested`) | FR-040, SC-010; spec 009, FR-056 |
 
 **How the host judges a bundle** (FR-024, FR-045, research R12), in this order. Every step before the last reads
 only the bundle's JSON and the base64-decoded payload bytes, and no payload is deserialized before it:
 
 ```text
 no file at the origin's bundle path    -> missing
-file past its size bound               -> refused, cel.limit.exceeded
-project bundle without a valid MAC     -> untrusted
+file past its size bound               -> read stops; project bundle: malformed (rebuilt once),
+                                          benchhand or provider bundle: refused, cel.limit.exceeded
 fails Cel.Bundle, a payload not base64 -> malformed
 rule_list names another list path,
   scope, kind or output type           -> wrong_list
@@ -91,8 +91,11 @@ otherwise                              -> valid
 ```
 
 For benchhand's own lists and a provider's, every result but `valid` refuses the load. For a project's list, it
-triggers one compile and gives one `RuleListCompile` (FR-040); an oversized project bundle is compiled again with
-the reason `malformed`.
+triggers one compile and gives one `RuleListCompile` (FR-040); an oversized project bundle stops the read, is judged
+`malformed` and is rebuilt once, never refused. An oversized benchhand or provider bundle is refused with
+`cel.limit.exceeded`. This is FR-045's one recovery table: `missing`, `malformed`, `wrong_list`, each stale reason
+and `payload_mismatch` recompile a project's list and refuse benchhand's or a provider's. A descriptor set that differs
+from the manifest is not a bundle result: it refuses the load for every origin, with the reinstall action.
 
 ## Host values (Python, not contracts)
 
@@ -105,16 +108,16 @@ These are in-process types of `benchhand_core.cel`. They hold contract models an
 | `RuleListSource` | the list's path, its kind, and its origin: `benchhand`, `provider` or `project` | FR-024, FR-039, FR-040 |
 | `LoadedRuleList` | the source, the verified bundle model, and the output and explanation programs | FR-025 |
 | `RuleListResult` | the value; the explanation text when the list has one; an `unknown` finding when evaluation failed or a dispatch gave `"unknown"` | FR-028 to FR-030 |
-| `RuleLoadReport` | the loaded lists, the `RuleListCompile` entries, the findings, every file the load read (each read once, through spec 011's step-interface handle in a tool call) or wrote by its spec 011 root and relative path, MACs included and the user's key never, and the providers applied; returned on a refused load too, with the inputs read before the refusal | FR-040, FR-050; spec 011, FR-065 and checklist item 8 |
+| `RuleLoadReport` | the loaded lists, the `RuleListCompile` entries, the findings, every file the load read (each read once, through spec 011's step-interface handle in a tool call) or wrote by its spec 011 root and relative path, and the providers applied; returned on a refused load too, with the inputs read before the refusal | FR-040, FR-050; spec 011, FR-065 and checklist item 8 |
 
 ## CEL settings
 
 Source: `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`: the `cel` table of the user's
-`benchhand.toml`, which spec 009 composes (its FR-062). A project's file may lower a bound and can't raise one or set the rest (FR-052).
+`benchhand.toml`, which spec 009 composed once (its FR-062). `benchhand.toml` holds no `cel` table now (security cut S25), and FR-048 fixes every bound as a constant in code. *Superseded by ADR-0026 and S25: the earlier rules made the bounds settings.*
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `CelSettings` | `max_source_bytes` (default 262144), `max_artifact_bytes` (default 4194304, for a bundle, manifest or descriptor set), `max_json_depth` (default 64), `max_expression_depth` (default 64), `compile_timeout_seconds` (default 10), `max_output_bytes` (default 1048576), `max_error_bytes` (default 65536), `max_authored_text_bytes` (default 1024, added by ADR-0024; research R20), and an optional `celcheck_path` | sealed; each bound a positive integer; `celcheck_path` an absolute path; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
+| `CelSettings` | an optional `celcheck_path`. *Superseded by ADR-0026 and S25: `compile_timeout_seconds`, `max_source_bytes`, `max_artifact_bytes`, `max_json_depth`, `max_expression_depth`, `max_output_bytes`, `max_error_bytes` and `max_authored_text_bytes` are fixed constants (FR-048), not fields* | sealed; `celcheck_path` an absolute path, never set by a project's file; the host never reads `celcheck_path`. When no wheel is installed, `BENCHHAND_CELCHECK` selects a development build (FR-047) | FR-047, FR-048, FR-052 |
 
 
 ## Finding codes
@@ -138,8 +141,7 @@ file, and the line and column where they apply (SC-009).
 | `cel.policy.excluded_feature`, `cel.policy.slot_type` and `cel.policy.explanation` | the compile tool's profile refusals | FR-017 to FR-019 |
 | `cel.bundle.missing`, `cel.bundle.stale` and `cel.bundle.payload_mismatch` | a bundle refused at load; the action names `benchhand rules compile` | FR-024 |
 | `cel.bundle.malformed` and `cel.bundle.wrong_list` | a bundle that fails its contract, holds a payload that isn't base64, or holds one that isn't a `CheckedExpr` once every other check passed; and one bound to another list path, scope, kind or output type; refused for benchhand and a provider, recompiled for a project | FR-045 |
-| `cel.bundle.key_unavailable` | a warning: the user's key can't be read or created, so the project list is compiled at every load | FR-040 |
-| `cel.path.outside_root` | a path outside its origin's root, a link at any part of it, or a file that isn't regular | FR-046 |
+| `cel.path.outside_root` | a path that resolves outside its origin's root, or a file that isn't regular | FR-046 |
 | `cel.limit.exceeded` and `cel.compile.timeout` | a source, bundle, manifest, descriptor set, nesting depth or compile output past its bound, and a compile past its time | FR-048 |
 | `cel.activation.unrepresentable` | an activation value its typed message can't hold, such as an integer outside 64 bits | FR-051 |
 | `cel.parameters.dimension_mismatch` and `cel.parameters.rule_failed` | a design-parameter rule over two dimensions, refused at load; a rule whose condition is `false`, with the rule's message | FR-044 |

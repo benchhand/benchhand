@@ -9,6 +9,9 @@ A port of the prototype's impact.py (skills/cad-record/scripts/impact.py at rele
 `fingerprints` (463), `subject_fingerprints` (472), `changed_domains` (524), `stale_obligations` (535),
 `unrecorded_domains` (556) and `evidence_staleness` (568). Values are read from the v3 documents as JSON, so
 a digest is reproducible from the record; it is not byte-compatible with a prototype digest.
+
+`item_subject_fingerprints` adds the concept, envelope and joint subjects of spec 012's approval scope (its FR-048),
+through the same `digest`. They are not the prototype's and leave every existing subject's fingerprint as it was.
 """
 
 from __future__ import annotations
@@ -16,14 +19,24 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
+from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, refuse_too_large
+from benchhand_core.record.finding import pointer
+from benchhand_core.record.rules.assembly import (
+    AssemblyTooLargeError,
+    Inventory,
+    Occurrence,
+    refuse_too_large,
+)
+from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
 
 DOMAINS = (
     "use_case",
@@ -108,9 +121,14 @@ FAMILY_DOMAINS: tuple[tuple[str, frozenset[str]], ...] = (
     ("policy.", _EVERYTHING),
 )
 # Obligations the record itself decides, recomputed on every read and never stale (impact.py:135).
-RECORD_FAMILIES = ("intent.", "assembly.joint")
+RECORD_FAMILIES = ("intent.", "assembly.joint", "existing.")
 # A part that records no model_frame is modelled in assembly zero (assembly_data.py:33).
 DEFAULT_FRAME = "assembly_zero"
+# The item subjects of spec 012's approval scope that are no obligation's subject (spec 012 FR-048): the record's one
+# concept and one envelope, each with its kind as its id, and joint:<J-id> for each assembly.yaml joint.
+CONCEPT = "concept"
+ENVELOPE = "envelope"
+JOINT = "joint:"
 
 
 def family_domains(family: str) -> frozenset[str]:
@@ -133,8 +151,12 @@ def subject_key(subject: Mapping[str, Any]) -> str:
 
 
 def digest(value: Any) -> str:
-    """sha256 of `value` as canonical JSON: sorted keys, no whitespace (impact.py:172)."""
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    """sha256 of `value` as canonical JSON: sorted keys, no whitespace, UTF-8 (impact.py:172). The one canonical
+    JSON of record evidence: the acceptance digest and every fingerprint go through it. NaN and Infinity raise
+    ValueError (layout.py:767); any other value JSON can't hold is written as its `str`."""
+    text = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -208,6 +230,46 @@ def record_artifacts(record: RecordView) -> dict[str, Any]:
     )
 
 
+# The `source` value of a cited file that is missing or does not read: no sha256 is this string, so a fingerprint
+# formed over it never matches one formed while the file read.
+ABSENT = "absent"
+
+
+def cited_file_state(files: Mapping[str, FileState], rel: str) -> str:
+    """The sha256 the reader read for the cited file design/`rel` (no-follow, as a regular file under its root),
+    or ABSENT. The one read behind every `source` value of the current record."""
+    state = files.get(f"{documents.DESIGN}/{rel}")
+    return state.sha256 if state is not None and state.sha256 is not None else ABSENT
+
+
+def with_cited_files(record: RecordView, files: Mapping[str, FileState]) -> RecordView:
+    """`record` with the state of every source artifact it names, from `files`: a cited file removed or changed
+    with no record edit then changes the `source` fingerprint of every subject that relies on it."""
+    return replace(
+        record, cited_files={rel: cited_file_state(files, rel) for rel in record_artifacts(record)}
+    )
+
+
+def as_read(declared: Any, read: str) -> Any:
+    """The fingerprint input of a citation naming `declared` for a file read as `read` (a sha256 or ABSENT):
+    `declared` itself when they match, so a stored fingerprint over a matching file is unchanged, and both
+    otherwise. Neither the file alone nor the citation alone can then change back to the sealed value."""
+    return declared if declared == read else f"{declared} read as {read}"
+
+
+def citations_as_read(value: Any, cited_files: Mapping[str, str]) -> Any:
+    """`value` with the sha256 beside each `artifact` it cites taken through `as_read` against the state in
+    `cited_files` (`with_cited_files`): a file that matches its citation leaves `value` as it was."""
+    if isinstance(value, Mapping):
+        found = {key: citations_as_read(child, cited_files) for key, child in value.items()}
+        if isinstance(value.get("artifact"), str) and "sha256" in value:
+            found["sha256"] = as_read(value["sha256"], cited_files.get(value["artifact"], ABSENT))
+        return found
+    if isinstance(value, list):
+        return [citations_as_read(child, cited_files) for child in value]
+    return value
+
+
 class _Values:
     """The values each domain of a subject depends on (impact.py:263 `_Record`)."""
 
@@ -249,12 +311,36 @@ class _Values:
         sources = artifacts_named(
             [values["material"], values["capability"], part.get("procurement"), values["criterion"]]
         )
-        values["source"] = {path: self.artifacts.get(path, sha) for path, sha in sorted(sources.items())}
+        values["source"] = {path: self._source(path, sha) for path, sha in sorted(sources.items())}
         values["source"].update(self._guideline_sources(pn))
+        self._existing_values(values, part)
         mounting = self.mounting_inputs(pn)
         if mounting is not None:
             values["occurrences"] = mounting
         return values
+
+    def _existing_values(self, values: dict[str, Any], part: JsonMap) -> None:
+        """An existing part's `existing.dimensions` joins its geometry values, without its cited sources, and those
+        sources join `source` (FR-006), each cited sha256 through `citations_as_read`: a cited file removed or
+        changed with no record edit then changes the part's `source` digest. A part without `existing` is left as
+        it was, so its digests don't move."""
+        dimensions = mapping(part.get("existing")).get("dimensions")
+        if dimensions is None:
+            return
+        values["geometry"]["existing"] = _without(dimensions, "sources")
+        sources = items(mapping(dimensions).get("sources"))
+        cited = self.record.cited_files
+        values["source"]["existing.dimensions"] = (
+            sources if cited is None else citations_as_read(sources, cited)
+        )
+
+    def _source(self, path: str, named: Any) -> Any:
+        """The `source` value of a cited file: the sha256 the record names, through `as_read` against the file
+        read now; a sealed snapshot's view reads no file, so its value is the first sha256 the record names."""
+        declared = self.artifacts.get(path, named)
+        if self.record.cited_files is None:
+            return declared
+        return as_read(declared, self.record.cited_files.get(path, ABSENT))
 
     def _guideline_sources(self, pn: str) -> dict[str, str]:
         """`guideline:<id@revision>` -> sha256 of every guideline set a capability profile of the part's
@@ -411,10 +497,29 @@ class _Values:
             "geometry": {pn: self.part_values(pn).get("geometry") for pn in sorted(self.record.parts)},
         }
 
+    def _end_part(self, end: object) -> str | None:
+        """The part an interface end or an operation's `part` or `into` names: a PN as it is, and an `@occurrence`
+        through the occurrence resolver that selection and impact share (spec 013 FR-025, IR-068). None for any
+        other end, such as a descriptive word, and for an occurrence that resolves to no part or through a refused
+        inventory. The resolver's findings are dropped here; impact reports each unresolved reference."""
+        if not isinstance(end, str):
+            return None
+        if end in self.record.parts:
+            return end
+        if not end.startswith("@") or self.inventory is None or self.inventory.refused:
+            return None
+        found = occurrence_of(Placement(self.inventory, ()), end, pointer("interfaces"), path=INTERFACES)
+        return found.pn if isinstance(found, Occurrence) and found.pn in self.record.parts else None
+
+    def _interface_ends(self, interface: JsonMap) -> set[str]:
+        """The parts an interface's from, to and pair ends name."""
+        ends = (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
+        return {pn for pn in map(self._end_part, ends) if pn is not None}
+
     def interfaces_of(self, pn: str) -> set[str]:
         found = set()
         for if_id, interface in self.record.interfaces.items():
-            members = {interface.get("from"), interface.get("to"), *items(interface.get("pair"))}
+            members = self._interface_ends(interface)
             members |= {mapping(s).get("PN") for s in items(_get(interface, "functional", "surfaces"))}
             if pn in members:
                 found.add(if_id)
@@ -433,15 +538,18 @@ class _Values:
         return [self.record.requirements[i] for i in sorted(ids) if i in self.record.requirements]
 
     def members(self, key: str) -> list[str]:
-        """impact.py:413."""
+        """impact.py:413; a joint's members are the parts its parent and child name."""
         parts = self.record.parts
         if key in self.record.interfaces:
-            interface = self.record.interfaces[key]
-            ends = (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
-            return sorted({p for p in ends if isinstance(p, str) and p in parts})
+            return sorted(self._interface_ends(self.record.interfaces[key]))
         if key.startswith("op:"):
             op = next((o for o in self.operations if o.get("id") == key[3:]), {})
-            return sorted({p for p in (op.get("part"), op.get("into")) if isinstance(p, str) and p in parts})
+            return sorted(
+                {pn for pn in map(self._end_part, (op.get("part"), op.get("into"))) if pn is not None}
+            )
+        if key.startswith(JOINT):
+            ends = [end for joint in self.joints(key) for end in (joint.get("parent"), joint.get("child"))]
+            return sorted({pn for pn in map(self._end_part, ends) if pn is not None})
         if key in self.record.requirements:
             linked = sorted(pn for pn in parts if any(r.get("id") == key for r in self.requirements_for(pn)))
             return linked or sorted(parts)
@@ -454,7 +562,10 @@ class _Values:
         members = {pn: self.part_values(pn) for pn in self.members(key)}
         combined: dict[str, Any] = {d: {pn: v.get(d) for pn, v in members.items()} for d in DOMAINS}
         combined["use_case"] = _without(self.use_case, "status", "decision")
-        combined.update(self._subject_view(key, combined))
+        own = self._subject_view(key, combined)
+        # the subject's own criterion and operation cite files directly, not only through its member parts
+        cited = self.record.cited_files
+        combined.update(own if cited is None else citations_as_read(own, cited))
         combined.pop("lot", None)
         for domain in OPT_IN:
             combined.pop(domain, None)
@@ -496,6 +607,8 @@ class _Values:
         if key.startswith("op:"):
             operation = next((o for o in self.operations if o.get("id") == key[3:]), None)
             return {"interface": {"operation": operation, "parts": combined["interface"]}}
+        if key.startswith(JOINT):
+            return {"interface": {"joint": self._joint_inputs(key), "parts": combined["interface"]}}
         if key in requirements:
             return {"criterion": {"requirement": requirements[key], "policy": policy}}
         view = {"criterion": {"requirements": [r for _, r in sorted(requirements.items())], "policy": policy}}
@@ -506,6 +619,109 @@ class _Values:
                 "assembly_inventory": _without(self.assembly, "operations"),
             }
         return view
+
+    def joints(self, key: str) -> list[JsonMap]:
+        """Every assembly.yaml joint entry with the id of the subject key `joint:<id>`."""
+        ident = key.removeprefix(JOINT)
+        return [
+            j for j in items(self.assembly.get("joints")) if isinstance(j, Mapping) and j.get("id") == ident
+        ]
+
+    def _joint_inputs(self, key: str) -> dict[str, Any]:
+        """A joint's entry. A coupled joint follows a driver joint through a profile or a mechanism, so it
+        also depends on its driver chain: each driver joint in turn, and the profile or mechanism each coupling
+        names. One that is missing is named as missing."""
+        mine = self.joints(key)
+        if all(joint.get("coupling") is None for joint in mine):
+            return {"joints": mine}
+        return {"joints": mine, "kinematics": self._driver_chain(mine)}
+
+    def _driver_chain(self, mine: list[JsonMap]) -> dict[str, dict[str, Any]]:
+        """The driver joints, profiles and mechanisms the couplings of `mine` follow, through each driver's own
+        coupling, each visited once."""
+        profiles = mapping(self.assembly.get("profiles"))
+        mechanisms: dict[str, JsonMap] = {
+            str(m.get("id")): m for m in items(self.assembly.get("mechanisms")) if isinstance(m, Mapping)
+        }
+        chain: dict[str, dict[str, Any]] = {"joints": {}, "profiles": {}, "mechanisms": {}}
+        todo = [mapping(joint.get("coupling")) for joint in mine]
+        while todo:
+            coupling = todo.pop()
+            driver = coupling.get("driver")
+            profile, mechanism = coupling.get("profile"), coupling.get("mechanism")
+            if isinstance(profile, str):
+                chain["profiles"][profile] = self._profile(profiles, profile)
+            if isinstance(mechanism, str):
+                chain["mechanisms"][mechanism] = self._profile(mechanisms, mechanism)
+                driver = mapping(mechanisms.get(mechanism)).get("driver")
+            if isinstance(driver, str) and driver not in chain["joints"]:
+                chain["joints"][driver] = self.joints(f"{JOINT}{driver}")
+                todo += [mapping(joint.get("coupling")) for joint in chain["joints"][driver]]
+        return chain
+
+    def concept_values(self) -> dict[str, Any]:
+        """The concept: the record's concept selection (manufacturing/selection.yaml), with the use case and the
+        requirements it was proposed against and each file the three cite (a use-case fact's or an acceptance
+        criterion's source as well as the selection's)."""
+        selection = self.record.selection
+        use_case = _without(self.use_case, "status", "decision")
+        requirements = [r for _, r in sorted(self.record.requirements.items())]
+        cited = artifacts_named([selection, use_case, requirements])
+        return {
+            "use_case": use_case,
+            "process": {"selection": selection},
+            "criterion": {
+                "requirements": requirements,
+                "policy": _get(self.use_case, "evidence_policy"),
+            },
+            "source": {path: self._source(path, sha) for path, sha in sorted(cited.items())},
+        }
+
+    def _step(self, part: Any) -> Any:
+        """A bought part's STEP (`bought_geometry.step`): its artifact path and sha256, the sha256 through
+        `citations_as_read` against the file read now when the STEP is a local artifact. None when it has none."""
+        step = _get(part, "bought_geometry", "step")
+        if not isinstance(step, Mapping):
+            return None
+        value = {"artifact": step.get("artifact"), "sha256": step.get("sha256")}
+        cited = self.record.cited_files
+        return value if cited is None else citations_as_read(value, cited)
+
+    def _envelope_geometry(self, pn: str) -> Any:
+        """A part's geometry domain, with its STEP beside it when it is a bought part that has one."""
+        geometry = self.part_values(pn).get("geometry")
+        step = self._step(self.record.parts.get(pn))
+        return geometry if step is None else {**mapping(geometry), "step": step}
+
+    def envelope_values(self) -> dict[str, Any]:
+        """The envelope: the product's space claim, every part's geometry (a bought part's STEP with it) and where
+        the assembly places it."""
+        parts = self.record.parts
+        return {
+            "geometry": {pn: self._envelope_geometry(pn) for pn in sorted(parts)},
+            "occurrences": {
+                "assembly": _without(self.assembly, "operations"),
+                "model_frames": {pn: (part or {}).get("model_frame") for pn, part in sorted(parts.items())},
+            },
+        }
+
+    def item_values(self, key: str) -> dict[str, Any]:
+        """The values of an item subject: the concept, the envelope or a joint."""
+        if key == CONCEPT:
+            return self.concept_values()
+        if key == ENVELOPE:
+            return self.envelope_values()
+        if key.startswith(JOINT) and self.joints(key):
+            return self.values(key)
+        raise KeyError(key)
+
+    def item_keys(self) -> list[str]:
+        joints = {j.get("id") for j in items(self.assembly.get("joints")) if isinstance(j, Mapping)}
+        return [
+            CONCEPT,
+            ENVELOPE,
+            *(f"{JOINT}{ident}" for ident in sorted(i for i in joints if isinstance(i, str))),
+        ]
 
 
 def fingerprints(
@@ -526,18 +742,34 @@ def _subject_keys(record: RecordView, view: _Values) -> list[str]:
     return keys + sorted(record.requirements)
 
 
+def _reaching(record: RecordView, view: _Values, parts: set[str]) -> frozenset[str]:
+    """`parts` and every subject one of them is a member of."""
+    return frozenset(
+        key
+        for key in _subject_keys(record, view)
+        if key in parts or (key not in record.parts and parts & set(view.members(key)))
+    )
+
+
 def guideline_subjects(
     record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
 ) -> frozenset[str]:
     """The subject keys whose `source` domain holds a guideline set: a part whose route's capability
     profile resolves one, and every subject that part is a member of."""
     view = _Values(record, inventory, geometry)
-    resolving = {pn for pn in record.parts if view._guideline_sources(pn)}
-    return frozenset(
-        key
-        for key in _subject_keys(record, view)
-        if key in resolving or (key not in record.parts and resolving & set(view.members(key)))
-    )
+    return _reaching(record, view, {pn for pn in record.parts if view._guideline_sources(pn)})
+
+
+def profile_subjects(
+    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+) -> frozenset[str]:
+    """The subject keys a guideline set may reach: each part whose route names a capability profile, whether or
+    not its `source` holds a set now, and every subject that part is a member of (spec 013 FR-070)."""
+    view = _Values(record, inventory, geometry)
+    on_profile = {
+        pn for pn in record.parts if any(isinstance(op.get("capability"), str) for op in view.route(pn))
+    }
+    return _reaching(record, view, on_profile)
 
 
 def subject_fingerprints(
@@ -549,6 +781,34 @@ def subject_fingerprints(
     found = {}
     for key in _subject_keys(record, view):
         values = view.values(key)
+        found[key] = {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
+    return found
+
+
+def item_subject_key(kind: ApprovedItemKind, ident: str) -> str | None:
+    """The fingerprinted subject of an approved item of a kind the evidence service fingerprints per domain: a part
+    or an interface by its id (`subject_fingerprints`), and the concept, the envelope or a joint
+    (`item_subject_fingerprints`). None for any other kind, and for a concept or envelope id other than the kind's
+    own name: such an item has no subject here."""
+    if kind in (ApprovedItemKind.part, ApprovedItemKind.interface):
+        return ident
+    if kind is ApprovedItemKind.joint:
+        return f"{JOINT}{ident}"
+    if kind in (ApprovedItemKind.concept, ApprovedItemKind.envelope) and ident == kind.value:
+        return ident
+    return None
+
+
+def item_subject_fingerprints(
+    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+) -> dict[str, dict[str, str]]:
+    """The fingerprints of the concept, the envelope and each joint, per domain through `digest` (spec 012 FR-048).
+    They are kept apart from `subject_fingerprints`, so no existing subject, change-impact report or staleness rule
+    reads them."""
+    view = _Values(record, inventory, geometry)
+    found = {}
+    for key in view.item_keys():
+        values = view.item_values(key)
         found[key] = {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
     return found
 

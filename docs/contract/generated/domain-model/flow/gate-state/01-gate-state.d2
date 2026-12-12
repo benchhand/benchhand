@@ -1,0 +1,12 @@
+...@../../classes
+direction: right
+
+"flow_gate_state": {
+  class: document
+  label: "gate-state  «document»"
+  shape: sql_table
+  "gate": "gate_id" { constraint: "req" }
+  "state": "enum open|provisional|full_passed|approved|void" { constraint: "req" }
+  "version": "version"
+}
+

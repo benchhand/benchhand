@@ -1,0 +1,1371 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 003
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S003-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The authored record holds only what people write
+  bound_sha256: 02f5425a2627d22c40557964864e0a0c6dcfa1ba4bbe43bf79ca681079d4e390
+
+- id: S003-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project with an authored record
+    when: the agent builds, checks and seals it three times
+    then: '`design/` holds the same files as before, and every new
+      file is under `.benchhand/`.'
+  bound_sha256: 631e0896a70264db691de43fe64d56c972ca4b150fa8ecdc4aca1e3d8fe1c94b
+
+- id: S003-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: any benchhand tool or service
+    when: it writes
+    then: it writes nothing under `hw/`.
+  bound_sha256: 6ff44e18a806462e84b0f2faa727bd74b1f11d59897fc832de83164f54581146
+
+- id: S003-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a prototype record under `hw/` with sealed versions and
+      the `record-migration` flag on
+    when: benchhand reads it
+    then: the sealed history verifies where it lies and no byte
+      under `hw/versions/`, `hw/checks/` or `hw/releases/` changes.
+  bound_sha256: f1e724fccddf09c12bcbce2e2ab95c9769153655268ec5879d96a78412d15c60
+
+- id: S003-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Seal a version and verify it later
+  bound_sha256: 8cafd299dfea51f7ab880eb5f8f8cbcb861c1310db834f74d0d8484f51ea4392
+
+- id: S003-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a staged build
+    when: the agent seals
+    then: '`.benchhand/sealed/versions/<V>/` holds the record snapshot,
+      the build''s text outputs and links to its binaries. Its manifest
+      lists the sha256 of every file and the staged build''s digest.'
+  bound_sha256: b328d884450c97d07ec7ac47a6c545f88f8c486cfb48c6a64af486da473cf429
+
+- id: S003-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: two checks of the latest staged build and one of an older
+      build
+    when: the agent seals
+    then: the two are sealed byte for byte under the new version.
+      The result lists the third as not carried.
+  bound_sha256: 4696d46f69ec1076f4d2c79d6c7d399ee6430dab4bd8a6d18766d3696dcd6701
+
+- id: S003-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sealed version
+    when: the record and the rules change and the version is verified
+    then: it verifies against its own sealed bytes, and the successor
+      change validates under the current rules.
+  bound_sha256: 53fcee60e52843ee5030bc2cbba4e2d533bd39efe30ed1e84fe3f5a8f7fd7464
+
+- id: S003-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `.DS_Store` file in the record
+    when: the record is sealed
+    then: the snapshot leaves it out. **Given** a `.DS_Store` file
+      written into a sealed folder afterwards, **When** the version
+      is verified, **Then** it still verifies.
+  bound_sha256: 3f2cac2cd9489967f08a63646be2fde7ce7c9ad3790320bd533d163f8f9ea317
+
+- id: S003-US2-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sealed file whose bytes changed
+    when: the version is verified
+    then: verification names the file as changed.
+  bound_sha256: 604e6ff33abb9a45324f0d2a7a8af2afc87c645e9ae615c5ab02c44276642346
+
+- id: S003-US2-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record file edited after the build or while the seal
+      runs
+    when: the seal would publish
+    then: it is refused. The refusal names each changed path and
+      the record root, and its next action is a rebuild.
+  bound_sha256: b43f10ce84942946998ecfa4b11848bbab517a505c855e11e6ce2304e5465885
+
+- id: S003-US2-AS7
+  kind: simple
+  surface: mcp
+  expected:
+    given: a successful seal
+    when: it ends
+    then: the sealed staged build and every older one are gone.
+      Every object that the version cites is still in the object
+      store.
+  bound_sha256: abafa7c5f5d305dfa3f05a5f4fad313428a167fdcc873dc4a8f279533fad86c2
+
+- id: S003-US2-AS8
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project with no freeze
+    when: the agent compares the record with the freeze
+    then: the result says that no freeze exists, and reports no
+      drift against the latest build.
+  bound_sha256: beb9e1837cafa66a3b9af848e5233dcd03415bbab9b30f8f596602828a82bc17
+
+- id: S003-US2-AS9
+  kind: simple
+  surface: mcp
+  expected:
+    given: a seal killed after its version folder is published and
+      before its carried checks and cleanup finish
+    when: the next seal starts
+    then: it completes the carried checks and the cleanup first,
+      and no reader ever saw a partial version folder.
+  bound_sha256: fa953b15908c51c75633a70a1ec501e8e2c2069c59715b5807f4947bfd29fd2c
+
+- id: S003-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Sealed text goes into git without touching the user's
+      git rules
+  bound_sha256: 91648a5a6da4633554214b321369aa4517082f785fd9b3c8f2d4228c778138ba
+
+- id: S003-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project in git with the default storage choice
+    when: setup runs and two versions are sealed
+    then: git offers only the sealed text, every file of each version's
+      record snapshot and the two managed files under `.benchhand/`.
+  bound_sha256: 4b4ff49327c0c12790d506a90e9525a09a9e24ce44b1fdee61aee896bff00478
+
+- id: S003-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a hand-written top-level `.gitignore`
+    when: setup and every seal run
+    then: it stays byte-identical.
+  bound_sha256: 9682babd517fbe7c56be7d47bed7d545a1374e7472ff4fe18807b630b3a07352
+
+- id: S003-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: the default storage choice
+    when: the project is cloned
+    then: every version's text and record snapshot verify, including
+      a supplier STEP in the record, and each generated binary whose
+      bytes are absent is reported as not assessed.
+  bound_sha256: 61a274cd7904d2c2773a039ba9192cd7c54b89a09d0440f5f07d4e642af27057
+
+- id: S003-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a managed file that someone edited by hand
+    when: the next seal runs
+    then: the file is restored to its managed content and the restore
+      is reported.
+  bound_sha256: bce35035baf486ccbe348b0f4a463d34bc1415c102d34b4f5863c65ad0f60f15
+
+- id: S003-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Evidence and the acceptance digest find sealed paths
+  bound_sha256: c5d54d30e03bed81fa23f707a15bdd20e2cd6e4a375455c9be8ad2bad1865d4f
+
+- id: S003-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a ledger entry citing a sealed bundle under `.benchhand/sealed/checks/<V>/<S>/`
+    when: the evidence is assessed
+    then: the bundle is verified and credited.
+  bound_sha256: 01495bfaffa16461e3660324b7585603aebdf601df443f1ba10eed56425cbbad
+
+- id: S003-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a ledger entry citing a file under `.benchhand/work/`
+      or `.benchhand/logs/`
+    when: the evidence is assessed
+    then: it is reported as scratch and not credited.
+  bound_sha256: f723cf06d2d88bdbcbb891cba6bb06050c84f5407dd101e72237de1caae5c3d8
+
+- id: S003-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a prototype digest with `hw/` paths and the `record-migration`
+      flag on
+    when: it is verified
+    then: it verifies.
+  bound_sha256: 509ab19a09e1d350778ecb2954cc97763bf33a0dafd10ca78a7cada1ad65b1e7
+
+- id: S003-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Each binary is stored once and kept while anything
+      cites it
+  bound_sha256: c9292fce1f8f550a61aeb969ba6ffa97bbca7acb27f9e843d57c9656c06b56d1
+
+- id: S003-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: three versions with the same STL bytes
+    when: they are sealed
+    then: the object store holds that STL once and each version
+      verifies.
+  bound_sha256: 76020b0bf6b11e2d14b7859ceda619e3cf17547551d7150600f1ba1c7644db86
+
+- id: S003-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an object that no sealed manifest, staging folder or
+      borrowed part cites, and that is older than 24 hours
+    when: garbage collection runs
+    then: the object is removed.
+  bound_sha256: 183e3319e133fd1c3e4910a2159f62c7c2e1de1713d98b677e24f926baa02498
+
+- id: S003-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an object that a sealed manifest cites
+    when: garbage collection runs with the object index deleted
+    then: the object is kept.
+  bound_sha256: 57c891b593187a1bed5fb45d1b61c024e062547c96525e35c9a0983a5cee942c
+
+- id: S003-US5-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a freeze on a version whose cited binary is absent
+    when: the freeze is attempted
+    then: it is refused and the refusal names the absent artifact.
+  bound_sha256: 6201ed913e00034789e6ce51edaa9002b4d5104cf355c7102cf054c675e32588
+
+- id: S003-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Deleting the state database costs time, never correctness
+  bound_sha256: 106bf22e8a679adac1f1f09d5adf37763109813880f5f070d257a68bef03cc89
+
+- id: S003-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project with sealed versions, decisions and logs
+    when: the database file is deleted and the next tool that doesn't
+      need the job journal runs
+    then: every version verifies, every decision reads back, and
+      the tool succeeds. A keyed job start needs the journal and
+      is refused until it is available again (spec 004), and the
+      jobs the file held are lost.
+  bound_sha256: 4fd98e6faf0c1a6d9b04c5a2f79c1f0c0c91678ac90c306ecdd0951bcec64da1
+
+- id: S003-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a corrupt database file
+    when: benchhand opens it
+    then: it moves the file aside with its `-wal` and `-shm`, starts
+      a fresh database and reports `state.reset`, naming the kept
+      copy, with no crash. **Given** a disposable table whose version
+      differs, **When** benchhand opens the file, **Then** it drops
+      and recreates only that table.
+  bound_sha256: 9495f408c21be2b98f87285da4e1946a98614769850aaf1feee815ab9b23608a
+
+- id: S003-US6-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: '`BENCHHAND_STATE_DIR` set for two projects'
+    when: both run
+    then: the directory holds one subfolder for each project, each
+      recording its project's path. Neither project writes a database
+      inside its own folder, and neither reads the other's state.
+  bound_sha256: 62570fdae9aeaa53447273f1bc0ca719b8143bda5c1b239d4a913f56d8cb0303
+
+- id: S003-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: One project lock, and recovery after a kill
+  bound_sha256: f5f99059c3d6a47f71c0ee31b387f092a93bb402b48f5c22acb8cf540bb9ee87
+
+- id: S003-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a seal that holds the project lock
+    when: a second process asks to seal
+    then: it waits up to 10 seconds and is then refused with `storage.busy`.
+  bound_sha256: d02c8d508540459f1bda90e4bc0573cac3d43c09b3bc4c099bc522d563a14856
+
+- id: S003-US7-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a process that held the project lock and was killed
+    when: another process asks for it
+    then: it gets the lock at once, because the lock ended with
+      the process.
+  bound_sha256: eb1fddf3192244966ad186627e06f4cadd889e98844819b7cfbdefe9a15d7042
+
+- id: S003-US7-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a build killed while staging its version
+    when: garbage collection next runs, through the next seal or
+      the library entry point (FR-068)
+    then: the latest version is unchanged and the collection runs
+      without being blocked by the leftover folder. The job service's
+      start removes that folder on its own (spec 004).
+  bound_sha256: 8fd8b9f3973db55bc9e0f5b4501c00b014eb12fa77f616a41af986d0edc7a1d3
+
+- id: S003-US7-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a staging folder of a job that is still running
+    when: a collection runs
+    then: that folder and every object it links are kept.
+  bound_sha256: b42f0c78e892d49f4a2a4f56738966e779119b05ce94f9c2145c2b3475bdc62f
+
+- id: S003-US8
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Versions are sealed on the main line, and merges can't
+      hide a collision
+  bound_sha256: 300f4707b6419a3dad2e7f6784e8d4745aaf4bb54484f8861d23afb356103d37
+
+- id: S003-US8-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project in git on a branch other than the one recorded
+      at setup
+    when: the agent seals
+    then: the seal is refused and the refusal names the recorded
+      branch. **Given** a project outside git, **When** the agent
+      seals, **Then** the seal is allowed.
+  bound_sha256: 22b33e14ba903320df87816b3d1e3e963f555c0690111ad8a765a963f865e91f
+
+- id: S003-US8-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: two clones that each sealed `v4` with different content
+    when: they are merged and validation runs
+    then: validation reports the collision and names both seals.
+      The next seal or freeze is refused until the collision is
+      resolved.
+  bound_sha256: b29c4c886172f5d928d3f862328035192e412d92b8998ae9fee15005e2e3a05a
+
+- id: S003-US8-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a work unit
+    when: it builds
+    then: it builds in `.benchhand/work/<unit>/`, seals nothing,
+      and its folder records its reserved record-ID block.
+  bound_sha256: 2ae6388302f8d7484429644743fdac00c253ad02cd7d21e5b21bca99a888bfc8
+
+- id: S003-EDGE-1-4ac9cf
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The record is not in git. Sealing and verifying give
+      the same snapshot as in git, and the managed files are written
+      but have no effect.
+  bound_sha256: 4ac9cf07530ba905d73caabeafde8b80efc748002ec15afd60af82abe3d07b42
+
+- id: S003-EDGE-2-b35148
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The user's global git excludes ignore a record file.
+      The snapshot is the same as without the excludes.
+  bound_sha256: b35148f4819fc4982c7c6fd0099ee9fcaaf6170e13e58083d8bfd283a6aa6550
+
+- id: S003-EDGE-3-a5bae5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The file system can't make a hard link, or the object
+      store is on another device. The store copies the bytes, and
+      the bundle verifies the same.
+  bound_sha256: a5bae5d91ae6eb50ee9d85ec2eeaacdbcf00cfa9ebf8dd136072ea1a016ec765
+
+- id: S003-EDGE-4-0c7a69
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Someone edits a sealed binary in place, which edits
+      the object through its hard link too. Verification hashes
+      the bytes and reports the object and every bundle that names
+      it as changed.
+  bound_sha256: 0c7a698b83cca36e94ae25bd62ebd1e501b4804b3b6d21f6c34ac0e4282e7be1
+
+- id: S003-EDGE-5-726d83
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A seal is killed between writing the bundle and publishing
+      it. No reader sees a partial version, and the next seal removes
+      the dead seal's assembly folder and hands its taken results
+      back (FR-060).
+  bound_sha256: 726d83577952a64704daaf1b1a1795d8422730470498f06170e55c6a7c0c9824
+
+- id: S003-EDGE-6-10447a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The database is deleted while a build runs. A second
+      seal may start, but publishing never overwrites an existing
+      label, so the history stays correct.
+  bound_sha256: 10447a4c5bca6af0fdb205abac5b1676cf67808363752d7bb03fa781a3ce3278
+
+- id: S003-EDGE-7-ad32bf
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Two seals race over one eligible build. One publishes.
+      The other either waits out the lock bound and is refused with
+      `storage.busy`, or gets the lock after the first one's cleanup
+      and is refused with `version.no_staged_build`. Neither is
+      `version.label_taken`, which is only for a label already taken
+      (FR-060).
+  bound_sha256: ad32bf56be471042e3dfbe804d948180f2dd33cb4a8f75198ba29d14e6545225
+
+- id: S003-EDGE-8-be1540
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A sealed folder of the prototype under `hw/` holds
+      record version 2 forms. It verifies on its bytes and is read
+      through the in-memory upgrade (record migration contract).
+  bound_sha256: be15406dd0f71d741bf9f8b8107f20a6dcea4a32d2c07668c534fbe9174a7738
+
+- id: S003-EDGE-9-9cc930
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: A supplier STEP that the user added is authored. It
+      stays in `design/`, in git, unless the user's own rules exclude
+      it.
+  bound_sha256: 9cc930b16bbd33003fd76195ce7c9e7ebb4771cba4fc70a226a51351dfa40d4e
+
+- id: S003-EDGE-10-571665
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A clone has the sealed text but not the binaries. Validation
+      checks the record's internal consistency. Geometry checks,
+      the freeze and the release wait until the bytes are fetched
+      or rebuilt.
+  bound_sha256: 5716656e361446caee5e485b489cf57bf206bb90f3046258c93c13946cc286b0
+
+- id: S003-EDGE-11-1edc13
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A rebuilt STEP differs from its seal only in its header
+      timestamp, until Phase 4 fixes the timestamp in kernel export.
+      Verification compares the sealed bytes, not a rebuild.
+  bound_sha256: 1edc130af5f3b332b11b400b15a04b8cea95fa2b3dd4efde7e22f5ebd132d3ca
+
+- id: S003-EDGE-12-a62974
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A build completes while a seal runs. The seal seals
+      the build that was latest when it chose its build, under the
+      lock, and the newer staged build stays.
+  bound_sha256: a62974b681fd11766a375340b9aeed67c014c95b822fde8344ba19f3bfbc75aa
+
+- id: S003-EDGE-13-12abdc
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A check read a record file that changed after the check
+      ran. The seal doesn't carry it, and its result names the changed
+      input.
+  bound_sha256: 12abdc3b70e930a8af8b22e9f5a96773b85e75f897df551517acf1e8017765d6
+
+- id: S003-EDGE-14-b1eae3
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: The agent calls `version.seal` with no completed staged
+      build. The seal is refused, and its next action is a build.
+  bound_sha256: b1eae3fdeea8702071d96b505aec2cefb8850147c7868fe53b771601e8b90c79
+
+- id: S003-EDGE-15-b1204c
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A check result would land after the seal took its staged
+      build. It is refused with `staging.build_taken`, and the next
+      action is seal recovery, then a check of the published version
+      if one exists, and a retry of staging only if the build is
+      still eligible (FR-061, FR-067).
+  bound_sha256: b1204c480733c74d63392e625165700d4dbd1742856295927d87321cda2597fa
+
+- id: S003-EDGE-16-daebc8
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The state database is deleted between a check and the
+      seal. The seal can't confirm that the staged result came from
+      benchhand's writer, so it doesn't carry it and names the reason.
+      The check runs again (FR-062).
+  bound_sha256: daebc88b00193f3ffaa030b94c764115965b6a4fc04dc8fe7c745bd47a9ab40f
+
+- id: S003-EDGE-17-42c754
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: An empty folder sits where a bundle would publish,
+      for example one that a git checkout left behind. The publish
+      is refused, and the folder is left for the user to remove
+      (FR-008).
+  bound_sha256: 42c754746e4a993fa6c4675dfbc5c597f657feb273385e63cc65c187ca78b2f7
+
+- id: S003-EDGE-18-f6c249
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A build's output changes in staging after the build
+      completed. The seal is refused rather than sealing the new
+      bytes under the old build digest (FR-062).
+  bound_sha256: f6c2490265868d5faad15dbcf1839163c26ebaf99e9a20ac05c4e63dea90b814
+
+- id: S003-EDGE-19-a18205
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A Git project's `git` is missing, fails or times out.
+      The seal is refused with `version.git_unavailable` and a fix,
+      and the project is not treated as outside git. A detached
+      `HEAD` is refused, naming the recorded branch (FR-023).
+  bound_sha256: a182057923870a9683d8cfa65dacf2d01ee5bc30a8877f71745888d430d64081
+
+- id: S003-EDGE-20-3f7987
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The disk fills, or the seal is cancelled, while a bundle
+      is assembled. Nothing is published, and no cited object or
+      live staging folder is removed (FR-064).
+  bound_sha256: 3f79870377d13b883e88cbbe580e4836bfb2e81acc44256837a7b9063c357489
+
+- id: S003-EDGE-21-bc89e5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The disk fills after the seal has published its version
+      folder. The version stands, the seal answers `version.seal_incomplete`
+      with the steps left, and the next seal completes them from
+      the seal's intent, even with the database deleted (FR-060).
+  bound_sha256: bc89e56f139c81667f16dbc706dbe41f503fb58a41a8f91d66bfcd5570459b7b
+
+- id: S003-EDGE-22-f5b544
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A check result is admitted while a seal takes its
+      staged build. The project lock keeps the two apart: a result
+      admitted before the take is judged, and one that would land
+      after it is refused with `staging.build_taken`, even when
+      the seal has since removed staging. An admission that can''t
+      get the lock within the bound is refused with `storage.busy`
+      and admits nothing (FR-061).'
+  bound_sha256: f5b544f1bedc3f00d518de2bed54cd550130ca36e1518f95724996fd35207f5a
+
+- id: S003-EDGE-23-0b568a
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A manifest key or a record path resolves outside the
+      project folder. The read is refused with a named finding,
+      and nothing outside the allowed roots is read or written (FR-063).
+  bound_sha256: 0b568abcf009284a0cdb25cc433a5b0ac87509922765f0bcd8b4cd75afc761c9
+
+- id: S003-EDGE-24-9aae15
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A named path is a FIFO. It is refused, and the read
+      doesn't hang (FR-063).
+  bound_sha256: 9aae15909130f6994b940b5a67f2fb6fe43911eea9e51b6a090b505185227015
+
+- id: S003-EDGE-25-cb4ecc
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A finding names a path, or a file name holds a newline.
+      The path is relative to the project when it is inside it,
+      else absolute, and the newline is escaped (FR-065).
+  bound_sha256: cb4ecc40dbdb05a2f66d5ef4d8e2008292988f5fde26f34b1163aa1ccfe3f5f0
+
+- id: S003-EDGE-26-6437fe
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A project has never had its main line recorded. Its
+      first seal in git is refused, and the next action is the storage
+      setup, which records the current branch (FR-066).
+  bound_sha256: 6437fe3c6f0f3b96982ba55cd94e55e9c5d9b8a3fe8fb8f095e48542217ae959
+
+- id: S003-FR-001
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_sweep_each_row_ends_with_its_outcome
+  bound_sha256: b618c4a1e1576ebdeeb35196d1773a7149dc3c839b53b57b78f8acdcea8ae10f
+
+- id: S003-FR-002
+  kind: cited
+  test: packages/benchhand/tests/test_cli_project.py::test_help_is_what_main_printed_before_the_edge
+  bound_sha256: da5c6371beaf82c167757b54bf08e92c0eebf16a8a2ffc43075b7c148a92c55c
+
+- id: S003-FR-003
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_layout.py::test_every_path_lies_in_its_zone
+  bound_sha256: 677ddb50ed5615828eef5ae948c98e141e3a044e2686671fee1e990d72c2616a
+
+- id: S003-FR-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A release MUST go to `releases/<REV>/` at the project
+      root, sealed by its `manifest.json`, which names its source
+      version `vN`. Release packaging itself is built in Phase 4,
+      by spec 36 (`bhn-b4an`).
+  bound_sha256: 29e15ad2460d6c37bbd35b6531201452329d0cc380f36c81702243bcd3aa8fbd
+
+- id: S003-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_layout.py::test_no_hw_path_unless_legacy_record
+  bound_sha256: 267b6cd95458a0c0e63443b6acd627f47fe9cafb246737fc887f5b3e92068143
+
+- id: S003-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_layout.py::test_sealed_has_one_folder_per_bundle_kind
+  bound_sha256: 6af0afbeb7450312bdf9dd6b31ff6c3e2d186dd2d8157e67cac935145b1bc436
+
+- id: S003-FR-007
+  kind: cited
+  test: tests/test_bundle_manifest_contract.py
+  bound_sha256: 5442f80dce5a9dc6623116f0144f5c98a4ffd83255bd11f6abe366fe5c278bd0
+
+- id: S003-FR-008
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A bundle MUST be published whole or not at all:
+      assembled in staging, then renamed into place under the project
+      lock (FR-069). No reader MAY see a partly written bundle.
+      Publishing MUST NOT replace anything at its target: an existing
+      bundle, an empty folder or any other entry there MUST refuse
+      the publish and stay as it is. The publish checks that the
+      target is absent, calls `os.rename` and syncs the folder.
+      The publish MUST be a public primitive that takes an allowed
+      root and a relative name.'
+  bound_sha256: 3763a3e2bf7fdb98fb4da7ee829154dab527457bd1ede1d2db428461c9ae5789
+
+- id: S003-FR-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Sealing MUST hash the bytes it writes. Elsewhere,
+      a memo of path, size and `mtime_ns` MAY skip rehashing an
+      unchanged file.
+  bound_sha256: 75b0123526aa57c9d2809671b471497a8a0230e417dc88618c258f072b59940b
+
+- id: S003-FR-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Verification MUST report each listed file that
+      is missing or whose sha256 differs, and each listed binary
+      whose bytes are absent from the clone. Each one MUST be a
+      named finding. A listed file is verified by its bytes even
+      when a later junk rule would match it.
+  bound_sha256: 63dc0cc16a198f1fcf816cdc815f0cb83835e7f0919f1832b13588d85a48c649
+
+- id: S003-FR-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When the storage choice keeps a listed binary's
+      bytes out of the clone, verification MUST report that entry
+      as not assessed, never as pass, and MUST still verify the
+      bundle's text. Under the git LFS choice, an entry counts as
+      absent only when its file is a well-formed LFS pointer whose
+      sha256 object ID equals the manifest's sha256. A malformed
+      pointer, or one with another object ID, MUST be reported as
+      changed.
+  bound_sha256: f157fb3795748063d35003237a1f3cb5838f46891046bdd8321d01279be48a85
+
+- id: S003-FR-012
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The evidence reader MUST accept sealed bundles
+      under `.benchhand/sealed/`. It MUST treat a cited path anywhere
+      else under `.benchhand/` as scratch, and MUST NOT credit it
+      as sealed evidence.
+  bound_sha256: 495d2fd8c4812930288b5fc9d60e848d4f5ad6f9b7093ede6d15dd27506af95e
+
+- id: S003-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_legacy_record.py
+  bound_sha256: e46ef720ed932661baefbf2541f722c9b85e33037f43a8335a83336a46053117
+
+- id: S003-FR-014
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A docset MUST be sealed under `.benchhand/sealed/docsets/<V>/<S>/`.
+      Its manifest, recipe, UNKNOWN list and input JSON MUST be
+      sealed text, and its PDFs and PNGs MUST go to the object store.
+      A docset MUST stay outside the acceptance digest. The docset
+      producer is built in Phase 4, by spec 37 (`bhn-svnu`), and
+      publishes through this spec's bundle publish (FR-008).
+  bound_sha256: 32458e18f1cd6766342e8fd49aec22a2d803232ef991afdc197b96ccd48e923a
+
+- id: S003-FR-015
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py
+  bound_sha256: bf6b07ea26b4547d03732e067060eb28aa0ae43755de00974d83853522f81423
+
+- id: S003-FR-016
+  kind: cited
+  test: tests/test_label_claim_contract.py
+  bound_sha256: 3794f39613350cfc64ba8a5aec6c20f6c91c8de97d36413f388fababea15bf36
+
+- id: S003-FR-017
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Snapshot, seal, verify and every copy of the record
+      MUST skip OS and tool junk by one fixed rule set. The rule
+      set MUST depend neither on git nor on the user's global excludes.
+      The same record in and outside git MUST give the same snapshot.
+  bound_sha256: d587f1c55a847c705fc7e7f0a1500b074c66f49a8844d1e38984113fffc11de2
+
+- id: S003-FR-018
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Junk written into a sealed folder after sealing
+      MUST NOT stale the version. A version sealed before a change
+      to the junk rule set MUST still verify.
+  bound_sha256: d5425e8d6ddafddcb62add4e3655f639a4fc677d9e7c31a0aeb188a1491ef1de
+
+- id: S003-FR-019
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The seal MUST be refused when a record file differs
+      from the record inputs that the staged build recorded, or
+      changes while the seal runs. The refusal MUST name each changed
+      path and the record root, and its next action MUST be a rebuild.
+      A build during which a record file changes MUST fail and name
+      the same.
+  bound_sha256: 1f35cff6b5a1ebbe85296a61338f4815823f78a036aaa7c623e51fb79ecd4242
+
+- id: S003-FR-020
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A sealed version MUST verify against its own sealed
+      bytes after any later change to the record or the rules. The
+      change that follows a release MUST be validated at its reopened
+      stage under the current rules.
+  bound_sha256: 57596f3674a94db0f5efb1af0e033f380b76ee2ada79c91aad5d1cfd51000037
+
+- id: S003-FR-021
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A comparison with a baseline, the freeze or `--since-version`,
+      MUST compare only with a sealed version. When the project
+      has no freeze, a comparison with the freeze MUST say so, and
+      MUST NOT report drift against the latest build.
+  bound_sha256: 42b07389b74dd9cd01b2989f397023495658b79f4a4a33cbcf2feb3cbcdeb68c
+
+- id: S003-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_layout.py::test_a_job_id_outside_the_job_id_contract_is_refused
+  bound_sha256: 49b9a06b55e264e4be8378c1aa8421bb5548fc1027b06c154eb06eb5342aa145
+
+- id: S003-FR-054
+  kind: cited
+  test: tests/test_bundle_manifest_contract.py
+  bound_sha256: d02a93cbbc76a4efb2dd2d9237d67c54b59108b7812e5208b5ece49a36399da3
+
+- id: S003-FR-055
+  kind: cited
+  test: tests/test_bundle_manifest_contract.py
+  bound_sha256: 31427b00ccf03b7e15993df33998fb888ad2326c1cc1d3ebac7e7835738dcd97
+
+- id: S003-FR-056
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The seal MUST carry forward each staged check
+      result that meets four conditions, and MUST NOT rerun any
+      check. The conditions: its build digest is the sealed build''s,
+      its staged manifest verifies, its writer is confirmed (FR-062),
+      and each input it recorded matches the snapshot''s bytes.
+      Each carried result MUST be sealed byte for byte under `.benchhand/sealed/<kind>/<V>/<S>/`,
+      with a manifest that names its sealed path, the build digest
+      and the version digest (FR-059).'
+  bound_sha256: 6d33547bbe7a0c79579a8aa47f211fc02af962bd7468cfc60a6ed6d1dc98b027
+
+- id: S003-FR-057
+  kind: cited
+  test: tests/test_seal_intent_contract.py
+  bound_sha256: d08dd90e2f14a645ef2c16e82157e09e767afdbe02eee6f3770048be0e3c36ab
+
+- id: S003-FR-058
+  kind: cited
+  test: tests/test_staged_build_contract.py
+  bound_sha256: 52b872b35b46f2596f406cda63cdbd14edd5c33c4a5f4dc56e6e814fad82bea5
+
+- id: S003-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_git_main_line.py
+  bound_sha256: 36b92fdcd67f739b9b4bc8308cbf9da5dff0dfacfe32ac0d45838d995bfdb650
+
+- id: S003-FR-024
+  kind: cited
+  test: tests/test_label_claim_contract.py
+  bound_sha256: 4f58f1564a4114b7e6a782ff5a53d104194215ccc52c512dee36e8f194c4ca80
+
+- id: S003-FR-025
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A work unit MUST build in `.benchhand/work/<unit>/`
+      and MUST NOT seal a version. Its folder MUST record its reserved
+      record-ID block. This applies when the scratch workspaces
+      are built, in Phase 4, by spec 48 (`bhn-n7f1`).
+  bound_sha256: b0e2e91eac3a78732cf9042abda7a3fef2d05d58dd0f49814b7737e877bde7ee
+
+- id: S003-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py::test_restore_writes_both_files_and_reports_each
+  bound_sha256: 52ee8024c605f0c9b2918764517e11d63422582f5ab7ef9a61df427066cb52ec
+
+- id: S003-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_migrate_service.py::test_human_approval_key_is_reported_because_those_gates_now_ask
+  bound_sha256: 601390d863be61c8573509c166384e40675efda6a7057de84b8b992769438fda
+
+- id: S003-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py
+  bound_sha256: 076ab1e827e79fe0712bedcf89826addf1a0ede7a528954b0536092d28a20664
+
+- id: S003-FR-029
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py
+  bound_sha256: 7c8c26fcd32cfb1a8e610caba349722aa8700ec6f2849cb9527a75efbe81c738
+
+- id: S003-FR-030
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py
+  bound_sha256: 03f425a0ca1bcd49cf183e07b6bea66fdfabb3d4f1a19b8d50dd48ad272a3aea
+
+- id: S003-FR-031
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py
+  bound_sha256: 293035b1bef4858b457358c65d81f95488470241b3d5ca640c3f6797d41eb0a4
+
+- id: S003-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_ignores.py::test_renderer_is_deterministic_and_none_means_ignored
+  bound_sha256: 4567c812cee619ff63455b6ed0107f5f78d694f2ce074aa62c6db160b5900014
+
+- id: S003-FR-033
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Where a hard link can't be made, the store MUST
+      copy the bytes. The bundle MUST verify the same as with a
+      link.
+  bound_sha256: 555a16630095b091773b5d4b8453229b0cc0fa428cb86b5c1fe50cc6d9f2e00e
+
+- id: S003-FR-034
+  kind: simple
+  surface: internal
+  expected:
+    requirement: An object MUST be complete, and its bytes MUST
+      match its name, before any bundle names it. It is written
+      under a temporary name and renamed into place.
+  bound_sha256: d608a54861c3f53910eee47e98ccaa0ad28d72289214d51715bf5cbde3efc727
+
+- id: S003-FR-035
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Garbage collection MUST hold the project lock (FR-069).
+      It MUST NOT remove an object that a sealed manifest, a staged
+      build, a staging folder of a running job or of an unknown
+      owner, or a borrowed part names. It MUST NOT remove an unreferenced
+      object younger than 24 hours. It MUST work from the manifests,
+      not from the object index alone, so this holds with the state
+      database unavailable.
+  bound_sha256: 6f86532b6cf69fdd57138770562663337d49e6d6c45cb66ceb4507f4435fd1f7
+
+- id: S003-FR-036
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The object store MUST belong to one project and
+      sit inside it, so that copying the project folder copies every
+      object.
+  bound_sha256: d7e550863998d33f3555d8e4c27c0afb8b4acf01cf1b2ebd83bd51e0fc563308
+
+- id: S003-FR-037
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A freeze or a release MUST be refused while a cited
+      artifact's bytes are absent, and the refusal MUST name each
+      absent artifact. This spec builds the presence check, and
+      a freeze calls it; release packaging, spec 36 (`bhn-b4an`),
+      calls it in Phase 4.
+  bound_sha256: 05b966621288427c70c3bd09d88711d4a15b85c4a0138e36958ad4193eca415c
+
+- id: S003-FR-038
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The object store MUST hold a borrowed library part's
+      sealed files with their provenance outside any version, and
+      garbage collection MUST keep them while the record names the
+      part. Borrowing is built in Phase 4 with part sourcing.
+  bound_sha256: 4013b63276611cb1a5bddc803f8e59dc3962bb8a06c2c46d639bb2882546ce5d
+
+- id: S003-FR-039
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_fresh_database_is_wal_with_the_registered_tables
+  bound_sha256: 6766976a1188cf71b653c865b3bd77574d4f1801f7f86cdd760bbe17028ebc76
+
+- id: S003-FR-040
+  kind: cited
+  test: packages/benchhand-core/tests/record/test_migrate_service.py::test_a_packaged_flow_that_does_not_read_refuses_the_dry_run_with_a_named_finding_and_writes_nothing
+  bound_sha256: cdc3026b5345ed767c338bf6cf4bb8a0b848f06d1c17cfc09bbe74a4e3c5f854
+
+- id: S003-FR-041
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_bad_file_is_replaced_and_reported_as_info
+  bound_sha256: f58306c70d1e1d1f433ce873406cb062092b6b143c6952c315fef9949341ba35
+
+- id: S003-FR-042
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_layout.py::test_a_state_subfolder_is_named_by_the_project_path
+  bound_sha256: e2653298f7c6a7f00e66354151f1ec1a653eeda27c364cc336f4fbe625075427
+
+- id: S003-FR-043
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_fresh_database_is_wal_with_the_registered_tables
+  bound_sha256: a6a161269a6286314ba0da2e70b41836240d326c65950a63d31a954f9b052ca2
+
+- id: S003-FR-044
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Logs MUST stay files under `.benchhand/logs/` that
+      can be read with `tail` while they are written. The audit
+      entries of spec 011 MUST be log files there. The managed ignores
+      MUST keep them out of git, and deleting them MUST cost only
+      their history.
+  bound_sha256: 14c271e8fa7eee92cffd43a2a693ff0a2edc22cf2b50aa36d824bb6077fc2c89
+
+- id: S003-FR-045
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A seal, a staged build's publication, a check result's
+      admission, a GC and a staging cleanup MUST hold the project
+      lock (FR-069) while they run. A CAD run MUST NOT hold it.
+  bound_sha256: c6d0da70a9a9aa4ea9ac535aa281b307993fee180572b06c7594a2a69b3c1cc9
+
+- id: S003-FR-046
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Removed (ADR-0026).
+  bound_sha256: c0dd4d1aa48cf9678f7c610fc1e4d8bfaa2c298e3c39a4f3e6bb23dcb0be52ea
+
+- id: S003-FR-047
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Removed (ADR-0026).
+  bound_sha256: 5e3cddc7295a63e2f4a401dc20d7ca498e3214acf701739945a04d9d3712022b
+
+- id: S003-FR-048
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'Removed (ADR-0026). The run leases are gone: the
+      project lock (FR-069) replaces them.'
+  bound_sha256: 5a08bcf9c63b5b986f3d1fb2dde09a9ed270d94a006ed5b93f2da47a8325b3f1
+
+- id: S003-FR-049
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Run guards MUST be `flock` locks, released when
+      their process exits. Never PID files.
+  bound_sha256: e309dcafcf731f60f1896a48c86a8be8cbdc3868f6fd5c0f455573165632ce25
+
+- id: S003-FR-050
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Each tool this spec owns MUST be declared by a
+      spec 011 tool descriptor, with its input and payload contracts
+      in TypeSpec under `contracts/`. Its result MUST be the envelope.
+      This spec owns: - `version.parts`: read the parts of a sealed
+      version, each with the outputs its staged build listed for
+      it, and the assembly-wide outputs apart (FR-054). Access `read`,
+      class `none`, mode `sync`, no idempotency key, phase 3, no
+      flag. Its annotations are read-only, idempotent, not destructive
+      and not open-world. Its precondition is a sealed version.
+      A prototype version, whose manifest lists no outputs per part,
+      gives its parts with no outputs; - `version.seal`: seal the
+      latest staged build and the authored record as a new version
+      `vN` (FR-016), carrying forward that build''s check results.
+      Its preconditions are a completed staged build whose recorded
+      record inputs match the record, the main line (FR-023) and
+      no unresolved label collision (FR-024). Access `write`, class
+      `seal`, mode `sync-or-job`, idempotency key field `idempotency_key`,
+      typed by spec 004''s key scalar, with spec 004''s replay and
+      conflict rules. The descriptor lands once, with its typed
+      key, never before it. Before any work, the seal estimates
+      its hashing from the staged build''s manifest and the record''s
+      size, and by spec 011''s FR-011 threshold answers in the call
+      or starts its own job, never through `jobs.start`. The service
+      lands in Phase 2 for the freeze, and the MCP tool in phase
+      3, with no flag. Its annotations set the read-only, destructive,
+      idempotent and open-world hints all to false.'
+  bound_sha256: 010eb6f0b7046374d29f4a7075c5143b84ae4708d99fe3b9475ae9f5dd82ae5b
+
+- id: S003-FR-051
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A tool that this spec owns MUST report to the chain
+      each input file it read and each provider it called. A tool
+      that seals MUST hash the bytes of every input (FR-009).
+  bound_sha256: fb2e5ccd322ca11ffd0d6260754bc1f9924b17aeb016fcef776325045b91127d
+
+- id: S003-FR-052
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Every refusal in this spec MUST be an envelope:
+      `refused` with a reason and a next action, or `error` with
+      named findings, the first actionable one first. None MAY be
+      a raised error.'
+  bound_sha256: 7b3d7658b5d4fed99880c9f446940de506d70e5a92b3a0306af8b08f9930b962
+
+- id: S003-FR-053
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'This spec MUST NOT define validation, stage-check,
+      audit, provenance, cache or telemetry steps of its own: they
+      belong to spec 011''s chain. The stage rules for sealing come
+      from spec 001 through that chain''s policy step. No requirement
+      here MAY read the audit to decide anything.'
+  bound_sha256: ab848b261f53e127f93ced92dad7754305402567c2c1c0d3c77033a9391a53af
+
+- id: S003-FR-059
+  kind: cited
+  test: tests/test_bundle_manifest_contract.py
+  bound_sha256: 6db3ab0e60918ba501c64d882d1b712e586b509c5148048ee05136957927f7f0
+
+- id: S003-FR-060
+  kind: cited
+  test: tests/test_seal_intent_contract.py
+  bound_sha256: 670195c58267b733c7275edeb6c6c32645f33211842a1878936f9e168c4699f9
+
+- id: S003-FR-061
+  kind: cited
+  test: tests/test_staged_build_contract.py
+  bound_sha256: 6d565340086dbb666066f77756e7d7fde71b8ec964da860cfb292ecb65e6df05
+
+- id: S003-FR-062
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The seal MUST hash the bytes it writes into the
+      version as it writes them, and the manifest MUST list those
+      hashes. An output whose bytes differ from the staged build
+      manifest MUST refuse the seal with `version.build_changed`
+      and a rebuild as next action. A staged check result MUST be
+      carried only when benchhand''s staged-result writer published
+      it: the writer records each result it publishes in the `staged_results`
+      table, and a result with no matching row is not carried, with
+      the reason that its writer can''t be confirmed. The trust
+      boundary is the writer: the rule guards against a result that
+      didn''t come through it, such as a copy by hand, another tool''s
+      output or a stale folder. It doesn''t guard against another
+      process of the same user, which could write the table too.
+      Holding the project lock, the writer inserts the row first
+      and then renames the result in, so a writer interrupted between
+      the two leaves a row with no result, which credits nothing,
+      and the seal''s take never sees a result whose row is still
+      to come. A lost table costs the checks a rerun, never a false
+      credit. No audit entry is the source of that trust (FR-053).'
+  bound_sha256: 7c0fdbf43c33bfaa0eb25f3b56af56fb05d996a064b2f49cbf921cbeb848595c
+
+- id: S003-FR-063
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_policy.py::test_a_policy_change_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused
+  bound_sha256: e78f02274d4a8ac35498fac0ec16e3046a98a94cd97e18af1b6073340d7f74f4
+
+- id: S003-FR-064
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_atomic.py
+  bound_sha256: cc37dc44f899e5551b9855157e3ca29ac018927915c611af4393b6223ef209e9
+
+- id: S003-FR-065
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_foreign_finding_quotes_no_host_path
+  bound_sha256: 6bd2ed28fa722bbef3ccdbc23ab054335eb479da98e871ede4ebbdabb37ae340
+
+- id: S003-FR-066
+  kind: simple
+  surface: cli
+  expected:
+    requirement: A storage setup operation MUST record the current
+      branch as `storage.main_line` in `design/product.yaml` when
+      none is recorded, never overwriting one, and MUST restore
+      the two managed files, reporting what it did. It is a library
+      entry point in Phase 2, which the Phase 2 review gate uses.
+      Spec 009's `benchhand setup` calls it in phase 3.
+  bound_sha256: d888d17352072e11a1788b82c0cde137f099b60dee6395075f44d143fb1126a7
+
+- id: S003-FR-067
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A check of a version that is already sealed MUST
+      publish its own version-bound bundle under `sealed/<kind>/<V>/<S>/`,
+      by the bundle rules of FR-008, and is class `none`. When a
+      bundle already stands at that path, the check is refused and
+      the sealed bundle stands.
+  bound_sha256: 6d15ae0c6255b4032e669a181b1fe1c21296962c2a6d9cff43cece9389651831
+
+- id: S003-FR-068
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'This spec MUST invoke its own garbage collection:
+      the seal runs it after its cleanup, and a library entry point
+      runs it on request. A collection failure MUST be reported
+      in the seal''s result and MUST NOT fail the seal. Spec 004''s
+      job-service start removes stale staging folders and doesn''t
+      run collection, and no project open runs it either: the seal
+      is its one automatic caller.'
+  bound_sha256: 6a02154e5a75794326a624c03777e97293e56eb34119b2387d3c869b5f9ed0bb
+
+- id: S003-FR-069
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_reset_that_cant_take_the_project_lock_is_unavailable_and_keeps_the_file
+  bound_sha256: d1169cee59f0582401e15fb6d5d4b90b1f1fee8a485acc883f3405851cb312ae
+
+- id: S003-FR-070
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_layout.py::test_storage_paths_stay_out_of_flow_and_jobs
+  bound_sha256: eb2af3a6bf4c0d560f96a8218ad825d7cfd77c08a2b326eb38cbe1fcefd1af1e
+
+- id: S003-FR-071
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '**FR-071** (from #200): Setup and the seal MUST
+      report `ignores.shadowed` when `git check-ignore` shows a
+      sealed text path ignored despite the managed exceptions.'
+  bound_sha256: 51f09da37a7a34059908643c5a4c4bdae4fb3e97eb766789feee6d0e46051fa8
+
+- id: S003-SC-001
+  kind: simple
+  surface: internal
+  expected:
+    requirement: On the lamp-arm fixture after 3 builds, 3 check
+      runs and 1 seal, `design/` gains 0 files, and a listing of
+      `design/` is the same size as before the runs.
+  bound_sha256: 5339069d2b2c292535f41af212357536381e56cd601f27d94f7dad87db3800e5
+
+- id: S003-SC-002
+  kind: simple
+  surface: internal
+  expected:
+    requirement: On a fresh clone with the default storage choice,
+      100% of sealed versions verify their text, and 100% of absent
+      binaries are reported as not assessed, with 0 reported as
+      pass.
+  bound_sha256: 379eb2b0f46474714199ec737b20d7c99f68d51b88d7f99c2efd74f6ba0d7820
+
+- id: S003-SC-003
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Across setup and 10 seals, the user's top-level
+      `.gitignore` changes by 0 bytes. With the default storage
+      choice, git offers 0 files under `.benchhand/` other than
+      the sealed text, the files of each version's record snapshot
+      and the two managed files, and a fresh clone verifies 100%
+      of record snapshot files, a supplier STEP included.
+  bound_sha256: 26d14715d4c5652961049508780285aaa7712de1c78ba7d3702181a1d25532dd
+
+- id: S003-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: For every pattern of the junk rule set, a planted
+      file enters 0 snapshots. A junk file written into a sealed
+      folder afterwards stales 0 versions.
+  bound_sha256: fda9404f9a20232178d5a5c4b9d3335225ff37162ad216ecb40a6578378ccfa5
+
+- id: S003-SC-005
+  kind: simple
+  surface: internal
+  expected:
+    requirement: N sealed versions that share a byte-identical binary
+      hold 1 copy of it in the object store.
+  bound_sha256: feeb0d04f89a162cbdbe0136b040de4647377cde82d51dc8cf4941b7f86a733a
+
+- id: S003-SC-006
+  kind: cited
+  test: packages/benchhand-core/tests/storage/test_state.py::test_a_deleted_database_costs_nothing_but_a_fresh_file
+  bound_sha256: ab29e099a032f37b49c8c0a484ad8986f2734c351dd2cbcf6411a92f027d152b
+
+- id: S003-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: In 20 runs that kill a build while it stages, the
+      killed build leaves no `build.json` every time, the latest
+      version is unchanged, and the next garbage collection, run
+      through spec 003's own entry point, runs with the leftover
+      folder present and is never blocked. Spec 004's job-service
+      start removes the folder separately.
+  bound_sha256: 87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca
+
+- id: S003-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: In 5 runs of two seals started at once on one project
+      with one eligible staged build, exactly one publishes, and
+      the other is refused with `storage.busy` (it waited out the
+      bound) or `version.no_staged_build` (it got the lock after
+      the first one's cleanup), never `version.label_taken`. 0 versions
+      are overwritten or corrupt.
+  bound_sha256: 83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1
+
+- id: S003-SC-009
+  kind: simple
+  surface: internal
+  expected:
+    requirement: After a merge that brings two different seals of
+      one label, validation reports the collision every time, and
+      0 versions are overwritten.
+  bound_sha256: 937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99
+
+- id: S003-SC-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A garbage collection run with the object index
+      deleted removes 0 objects that a sealed manifest names.
+  bound_sha256: a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc
+
+- id: S003-SC-011
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: When the agent seals after N checks of the latest
+      staged build, all N are sealed byte for byte, 0 checks are
+      rerun, and 0 checks of another build are carried.
+  bound_sha256: 8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00
+
+- id: S003-SC-012
+  kind: simple
+  surface: internal
+  expected:
+    requirement: After a successful seal, 0 staged builds at or
+      before the sealed one in the order of FR-061 remain, and every
+      staged build after it remains.
+  bound_sha256: 3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d
+
+- id: S003-SC-013
+  kind: simple
+  surface: internal
+  expected:
+    requirement: For each publish boundary of FR-060, a seal killed
+      there leaves 0 partial version folders, and the next seal
+      completes it in 100% of 20 runs, with the state database present
+      and with it deleted.
+  bound_sha256: 0fce9ba6b7dcdfe599bda3c46b60a1dcdd441e911e6c2088067adeb541284eef
+
+- id: S003-SC-014
+  kind: simple
+  surface: internal
+  expected:
+    requirement: In 20 runs of a seal racing a check result's admission,
+      the seal never takes a half-published build, and every eligible
+      result admitted before the take is carried. Each admission
+      either is admitted before the take or is refused with `staging.build_taken`
+      (or `storage.busy`, when it waited out the bound), and no
+      refused result appears in the version.
+  bound_sha256: 64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78

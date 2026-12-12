@@ -16,8 +16,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from benchhand_core.record.evidence.joints import LENGTH_MM
+from benchhand_core.record.evidence.joints import LENGTH_MM, length_mm
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
+from benchhand_core.record.units import reversed_interval
 
 SCOPE_FACTS = ("material_family", "filler", "shore", "nozzle_material")
 MICROMETRE_TOLERANCE = 1e-6  # guidelines.py:90
@@ -59,6 +60,8 @@ class GuidelineCatalog:
     blocked: frozenset[str] = frozenset()
     has_shipped: bool = False
     refused: tuple[Refusal, ...] = ()
+    # the folders of the layers that exist and do not list: no set in them is read
+    unlisted: tuple[str, ...] = ()
 
 
 def _finite(value: object) -> bool:
@@ -81,8 +84,10 @@ def quantity_problem(where: str, data: Any) -> str | None:
     numbers = [data[key] for key in ("value", "lower", "upper") if key in data]
     if not numbers or not all(_finite(n) for n in numbers):
         return f"{where}: a quantity needs finite numbers"
-    if "value" not in data and data.get("lower", 0) > data.get("upper", 0):
-        return f"{where}: interval {data['lower']:g}..{data['upper']:g} {data['units']} is reversed"
+    if "value" not in data and (
+        refused := reversed_interval(where, data.get("lower", 0), data.get("upper", 0))
+    ):
+        return refused.message
     return None
 
 
@@ -197,20 +202,6 @@ def context_for(profile: JsonMap, material: JsonMap | None = None) -> Context:
     )
 
 
-def _interval_mm(quantity: Any) -> tuple[float, float] | None:
-    quantity = mapping(quantity)
-    units = quantity.get("units")
-    scale = LENGTH_MM.get(units) if isinstance(units, str) else None
-    if scale is None:
-        return None
-    if isinstance(quantity.get("value"), int | float):
-        return quantity["value"] * scale, quantity["value"] * scale
-    lower, upper = quantity.get("lower"), quantity.get("upper")
-    if isinstance(lower, int | float) and isinstance(upper, int | float):
-        return lower * scale, upper * scale
-    return None
-
-
 def _matches(scope: JsonMap, context: Context) -> bool | None:
     """True when every selector matches, False when one does not, None when none fails but a fact is unknown
     (guidelines.py:436)."""
@@ -226,8 +217,8 @@ def _matches(scope: JsonMap, context: Context) -> bool | None:
         elif have not in scope[name]:
             return False
     if "nozzle_diameter" in scope:
-        bounds = _interval_mm(scope["nozzle_diameter"])
-        if context.nozzle_diameter_mm is None or bounds is None:
+        bounds = length_mm(scope["nozzle_diameter"], "scope/nozzle_diameter")
+        if context.nozzle_diameter_mm is None or not isinstance(bounds, tuple):
             unknown = True
         elif not bounds[0] - 1e-9 <= context.nozzle_diameter_mm <= bounds[1] + 1e-9:
             return False
@@ -285,10 +276,11 @@ def applicable_digests(catalog: GuidelineCatalog, context: Context) -> dict[str,
 
 
 def record_digests(record: RecordView, catalog: GuidelineCatalog) -> dict[str, dict[str, dict[str, str]]]:
-    """Capability profile id -> material profile name -> applicable digests; a record without materials has
-    the one name "", and a profile no set resolves through is left out (guidelines.py:537)."""
+    """Capability profile id -> material profile name -> applicable digests, and the empty name "" -> the
+    digests of an unknown material, which every material-scoped set can apply to, scoped to a material the
+    record lacks or not (FR-029); a profile no set resolves through is left out (guidelines.py:537)."""
     found: dict[str, dict[str, dict[str, str]]] = {}
-    materials: dict[str, JsonMap | None] = dict(record.materials) or {"": None}
+    materials: dict[str, JsonMap | None] = {**record.materials, "": None}
     for ident, profile in sorted(record.capabilities.items()):
         by_material = {
             name: applicable_digests(catalog, context_for(profile, material))
@@ -301,7 +293,7 @@ def record_digests(record: RecordView, catalog: GuidelineCatalog) -> dict[str, d
 
 def digests_for(by_material: Mapping[str, Mapping[str, str]] | None, names: Sequence[str]) -> dict[str, str]:
     """The union of the material profiles' entries; a part naming none, or one the record lacks, takes every
-    entry: it goes stale more often, never less (guidelines.py:551)."""
+    entry, the unknown material's "" included: it goes stale more often, never less (guidelines.py:551)."""
     pool = by_material or {}
     chosen = list(names) if names and all(name in pool for name in names) else list(pool)
     return dict(sorted({ref: sha for name in chosen for ref, sha in pool[name].items()}.items()))

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""record/bundle-manifest.schema.json 1.0.0 (spec 003, plan Contracts, Changed 1): the bundle's path, kind,
+"""record/bundle-manifest.schema.json 2.0.0 (spec 003, plan Contracts, Changed 1): the bundle's path, kind,
 version, build digest, inputs and binaries (FR-006, FR-007, FR-015, FR-055), each part's rev and outputs
 (FR-054), and the version digest kept apart from the build digest (FR-059). A prototype manifest still
 validates."""
@@ -83,6 +83,32 @@ def _prototype_render_bundle() -> dict[str, Any]:
     }
 
 
+def _prototype_concept_screenshot_bundle() -> dict[str, Any]:
+    """A bundle manifest as the prototype publishes a concept screenshot, bound to no version: reference's
+    publish(hw, "concept.screenshot", {"SCENE_SHA": ..., "CAPTURE_SHA": ...}, ...) writes
+    version_manifest_sha256 null (cad-agent 412b5d9, skills/cad-record/scripts/layout.py:982-984 and :1071)."""
+    scene_sha, capture_sha = "3" * 64, "4" * 64
+    return {
+        "schema_version": 1,
+        "layout": "concept.screenshot",
+        "path": f"hw/concept/screenshots/{scene_sha}/{capture_sha}",
+        "params": {"CAPTURE_SHA": capture_sha, "SCENE_SHA": scene_sha},
+        "version_manifest_sha256": None,
+        "producer": "cad-concept serve.py screenshot",
+        "recipe": {"scene_sha256": scene_sha, "capture_sha256": capture_sha},
+        "files": {"preview.png": "5" * 64},
+    }
+
+
+def _kinded_unbound_bundle() -> dict[str, Any]:
+    """The same bundle once it names its kind and its .benchhand/sealed/ path: it may not be unbound."""
+    return {
+        **_prototype_concept_screenshot_bundle(),
+        "kind": "concept",
+        "path": ".benchhand/sealed/concept/screenshots/x",
+    }
+
+
 def _pointers(instance: dict[str, Any]) -> set[str]:
     return {violation.pointer for violation in violations(BUNDLE_MANIFEST_ID, instance)}
 
@@ -110,6 +136,24 @@ def test_a_manifest_without_kind_is_refused_a_path_outside_the_prototype_hw_fold
     design/ (spec 003, FR-001) leaves it accepting what it accepted before, and benchhand writes no bundle
     under design/."""
     assert _pointers({**_prototype_render_bundle(), "path": path}) == {"/path"}
+
+
+def test_an_unbound_bundle_the_prototype_published_validates_with_a_null_version_binding() -> None:
+    manifest = _prototype_concept_screenshot_bundle()
+    assert "kind" not in manifest
+    assert violations(BUNDLE_MANIFEST_ID, manifest) == []
+    model = BenchhandSealedBundleManifestManifestJson.model_validate(manifest)
+    assert model.version_manifest_sha256 is None
+
+
+def test_a_manifest_that_names_its_kind_is_refused_a_null_version_binding() -> None:
+    assert _pointers(_kinded_unbound_bundle()) == {"/version_manifest_sha256"}
+
+
+@pytest.mark.parametrize("value", ["not-a-digest", 7, False])
+def test_a_version_binding_that_is_neither_a_digest_nor_null_is_refused(value: object) -> None:
+    manifest = {**_prototype_concept_screenshot_bundle(), "version_manifest_sha256": value}
+    assert _pointers(manifest) == {"/version_manifest_sha256"}
 
 
 def test_the_version_example_lists_one_parts_outputs_and_one_assembly_wide_output() -> None:
@@ -233,6 +277,8 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "expected_when_run": "yes"},
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea.stale_cases"},
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea stale"},
+        _prototype_concept_screenshot_bundle(),
+        _kinded_unbound_bundle(),
     ]
     script = (
         f"const {{ validate }} = await import({json.dumps(BUNDLE_MANIFEST_VALIDATOR.as_uri())});\n"
@@ -250,6 +296,8 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         True,
         True,
         False,
+        False,
+        True,
         False,
         True,
         False,

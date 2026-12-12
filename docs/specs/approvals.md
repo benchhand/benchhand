@@ -92,7 +92,7 @@ Baseline: pointers checked against `main` at `58dea29e`.
 
 ## Capabilities
 
-- [`decision-records`](../architecture/capabilities.md#decision-records): record who approved what, through which channel, with the user's words quoted. The engine writes `hw/decisions/` itself, including its own VOIDs. Tool: `flow.transition` (planned, Phase 3), which the owner chose on 2026-11-27 over the dropped `flow.record_decision` and `flow.record_provisional` (`docs/contract/flow.md:62`). Contracts: `flow/flow#/$defs/GateDecisionRequest`, `record/decision`.
+- [`decision-records`](../architecture/capabilities.md#decision-records): record who approved what, through which channel, with the user's words quoted. The engine writes `hw/decisions/` itself, including its own VOIDs. Tool: `flow.transition` (planned, Phase 3), which the owner chose on 2026-11-27 over the dropped `flow.record_decision` and `flow.record_provisional` (`docs/contract/flow.md:62`). Contracts: `flow/flow#/$defs/TransitionRequest`, `record/decision`. Superseded by `bhn-e8i`. History: "Contracts: `flow/flow#/$defs/GateDecisionRequest`, `record/decision`."
 - [`scoped-reapproval`](../architecture/capabilities.md#scoped-reapproval): an approval records the items it covers with their fingerprints, and a later change reopens only the changed items. No tool of its own. Contracts: `flow/flow#/$defs/ApprovalScope`, `flow/flow#/$defs/ApprovedItemState`.
 
 ## Problem and users
@@ -124,7 +124,7 @@ The prototype's agent writes decision files by hand, and a later change to somet
 - **REQ-17.** A migrated decision has no approval scope. It needs confirmation at the next human gate, and it doesn't cover the whole stage. At the next human gate, the gate card lists the migrated decisions, and the user's approval through `flow.transition` confirms them. The decision that approval writes records which migrated decisions it confirmed. Source: `docs/adr/0019-scoped-reapproval.md:35`, `docs/contract/record-migration.md:130`, owner, 2026-11-28 (`docs/contract/flow.md:88`). Migrate removes a prototype decision's `gate` key and keeps it `kind: design`, with only an info finding to show it was a gate approval (`packages/benchhand-core/src/benchhand_core/record/migrate/decisions.py:79-100`), so the engine must find such a decision again after a reload.
 - **REQ-18.** Freeze and release are refused until the migrated decisions are confirmed, and the refusal names them. Source: owner, 2026-11-28 (`docs/contract/flow.md:89`), `docs/adr/0019-scoped-reapproval.md:37`.
 - **REQ-19.** A gate decision persists what it is bound to. A decision states the transition it approves (RULE-35), and an edge has its own `from` and `to` (`contracts/flow/flow.tsp:115-119`), while `gate_decision` stores only the gate and one stage (`contracts/record/decision.tsp:59-79`). `gate_decision` gains `transition`, the `from` and `to` stages of the declared edge, and `evidence_sha256`, the assessment's canonical digest at the decision, the digest a freeze anchors (`contracts/record/product.tsp:325-330`). Both are optional in the contract, so a migrated record stays valid, and the writer always fills them: a minor bump (`docs/contract/versioning.md:86`). Source: owner, 2026-11-28.
-- **REQ-20.** `GateDecisionRequest` becomes the request of `flow.transition`, `{to?, version?, decision?, approval?}`: `to` names the stage, `version` the built version, `decision` a `void`, and `approval` the human channel, who and their words. Source: `docs/contract/flow.md:62`.
+- **REQ-20.** `TransitionRequest` is the request of `flow.transition`, `{to?, version?, decision?, approval?, listing_sha256?}`, and `GateDecisionRequest` is removed (spec 012, FR-001). Source: `docs/contract/flow.md:62`. Superseded by `bhn-e8i`. History: "`GateDecisionRequest` becomes the request of `flow.transition`, `{to?, version?, decision?, approval?}`: `to` names the stage, `version` the built version, `decision` a `void`, and `approval` the human channel, who and their words."
 - **REQ-21.** The decision writer updates an existing decision. A retitle renames its file and rewrites every link to the old name in the record and the index. A status change, such as `superseded` with its `superseded_by` list, goes through the same call, and rewriting a superseding decision keeps the superseded one valid. Source: IR-214.
 - **REQ-22.** The decision writer numbers a new decision after the highest, and its documentation states that rule. A rewrite goes through REQ-21's update, so it keeps its number and every citation of it. Source: IR-240.
 
@@ -137,7 +137,7 @@ The prototype's agent writes decision files by hand, and a later change to somet
   - changed: `record/decision`'s `design_decision` (`contracts/record/decision.tsp:86`) gains the chosen options and the carry-forward disposition (AP-3), a minor bump;
   - changed: `gate_decision` gains `transition` (AP-2) and `evidence_sha256` (AP-6), as REQ-19 says, each a minor bump;
   - changed: `gate_decision` gains the list of migrated decisions its approval confirmed (AP-8), a minor bump;
-  - changed: `flow/flow`'s `GateDecisionRequest` becomes the transition request (AP-9). Its fields change, so the bump follows `docs/contract/versioning.md` while the contract is provisional;
+  - changed: `flow/flow` publishes `TransitionRequest` and removes the old gate-decision request (AP-9; superseded by `bhn-e8i`; history: "`flow/flow`'s `GateDecisionRequest` becomes the transition request"). Its fields change, so the bump follows `docs/contract/versioning.md` while the contract is provisional;
   - read: `flow/flow`'s `ApprovalScope`, `ApprovedItemState` and `reapproval_scope`. They stay provisional until AP-6 merges, and then the owner decides whether they leave `x-status: provisional`.
 - **Provider methods:** none.
 - **Code:** the decision writer in `packages/benchhand-core` (the reference map's home for `decision_records.py`), the item states beside the interpreter, and validate's decision rules (`packages/benchhand-core/src/benchhand_core/record/rules/decisions.py:104`).
@@ -189,7 +189,7 @@ None. The owner answered the two questions about migrated decisions on 2026-11-2
 
 Size S. No dependencies.
 
-**Scope.** In TypeSpec, `GateDecisionRequest` becomes the request of `flow.transition` as REQ-20 gives it, and the generated files and the reference pages follow. The envelope example that names `flow.record_provisional` (`contracts/envelope/envelope.tsp:123`) names `flow.transition`.
+**Scope.** In TypeSpec, `TransitionRequest` replaces the old gate-decision request as the request of `flow.transition`, as REQ-20 gives it (superseded by `bhn-e8i`; history: "`GateDecisionRequest` becomes the request of `flow.transition` as REQ-20 gives it"), and the generated files and the reference pages follow. The envelope example that names `flow.record_provisional` (`contracts/envelope/envelope.tsp:123`) names `flow.transition`.
 
 **Acceptance.** `just contracts-check` is clean and records the bump. Contract tests validate a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its approval, and refuse `form` and a blank quote.
 

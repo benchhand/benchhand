@@ -1,6 +1,6 @@
 # ADR-0023: The project storage layout
 
-Status: accepted 2026-11-27, owner-decided. Source: the owner's answers of 2026-11-27 to the storage-layout study (bead `bhn-7pg`), which decide D-37 of the [CAD-libraries decision record](../design/cad-libraries-2026-11-27.md). It adds to sections 12a and Steps of [the plan](../design-plan.md), and to gain 5 of [the edit-loop design note](../design/edit-loop-performance.md). The code still uses `hw/` until bead `bhn-aef` renames it, and the per-job JSON store until bead `bhn-5qa` replaces it.
+Status: accepted 2026-11-27, owner-decided. Source: the owner's answers of 2026-11-27 to the storage-layout study (bead `bhn-7pg`), which decide D-37 of the [CAD-libraries decision record](../design/cad-libraries-2026-11-27.md). It adds to sections 12a and Steps of [the plan](../design-plan.md), and to gain 5 of [the edit-loop design note](../design/edit-loop-performance.md). The code still uses `hw/` until bead `bhn-aef` renames it, and the per-job JSON store until bead `bhn-5qa` replaces it. Superseded in part by [ADR-0026](0026-threat-model.md) on 2026-12-06: decisions 5 and 7 and two consequences, as the amendment below records.
 
 ## Context
 
@@ -12,7 +12,9 @@ The prototype keeps the authored record and everything the machine writes in one
 - **Plain git packs the binaries well.** With the binaries tracked too, the pack grew by 2,947, 24 and 31 KiB after `git gc --aggressive`. Git LFS stores every version whole, about 4.4 MB per one-part edit (estimate).
 - **A rebuilt STEP differs only in its header.** A clean rebuild of v3 gave identical `DATA;` sections in all 19 STEP files. Each file differed in its `FILE_NAME` timestamp, and so did every file that embeds a STEP sha256. STL, GLB and the record snapshot were byte-identical.
 - **A sealed path is part of the seal.** The acceptance digest maps `hw/<path>` to sha256 (`record/evidence/digest.py`), and a bundle manifest names its own path. Moving a sealed bundle breaks its seal.
+<!-- slopvac-disable -->
 - **SQLite beats one file per entry for small derived data.** With 10,000 facts, a fresh process opened the store and read 55 facts in 3.1 to 4.7 ms with SQLite in WAL mode, against 36 to 51 ms with one JSON file per fact. A durable write took 56 to 66 µs, against 1,844 to 2,712 µs. Four writer processes made 10,000 commits in 972 ms with no busy retries, and a SIGKILL during a write left the file intact. Python and Node both read it with their built-in modules. A check takes 5 to 6 s, so the speed gain of the fact cache comes from the cache itself, not from its backend.
+<!-- slopvac-enable -->
 
 The measurements were on one Apple M4 Pro with APFS. STEP byte equality across platforms, WAL on container bind mounts and the file timings on Linux weren't measured.
 
@@ -41,21 +43,20 @@ The measurements were on one Apple M4 Pro with APFS. STEP byte equality across p
    - git LFS;
    - plain git, which is new, for small projects.
 5. **The state database is `.benchhand/state.sqlite`.** It is one SQLite file in WAL mode. `BENCHHAND_STATE_DIR` moves it out of the project, for example off a sync folder or a container bind mount. LMDB isn't used.
-   - **Rule: nothing in it is the only copy of anything that matters.** Every table is either derivable, rebuilt by re-running, or disposable, where losing it costs only convenience. Deleting the file costs time, never correctness.
+   - **Rule:** Every table is derivable, rebuilt by re-running or disposable, except `jobs`, which is kept: a schema change never drops it, and a corrupt file is moved aside, not deleted.
    - **Its tables:**
 
      | Table | Holds | Kind |
      |---|---|---|
      | `facts` | per-part facts keyed by their input hashes and the producing code digest (edit-loop gain 1); the fingerprint memo; the interference pair cache; the checkpoints of long jobs | derivable |
-     | `jobs` | each job's start, finish and failure, with its arguments, their digest and its idempotency key, under a UNIQUE constraint on the key | disposable |
+     | `jobs` | each job's start, finish and failure, with its arguments, their digest and its idempotency key, under a UNIQUE constraint on the key | kept |
      | `search` | the FTS5 indexes for `standards.search`, `parts.search` and `docs.get` | derivable |
      | `renders` | the render cache index: GLB sha256, camera, pose, size and renderer digest to an object sha256 | derivable |
      | `objects_index` | each object's sha256, size, media type, the versions that use it and its last use, for the object store's garbage collection | derivable |
      | `preview` | each project's preview-host port and token, for stable viewer URLs | disposable |
      | `work_units` | the active parallel work units and their reserved record-ID blocks (RULE-37) | derivable |
-     | `leases` | the run guard: which process holds which version or build, with a heartbeat, in place of lock and PID files | disposable |
 
-   - The fingerprint memo maps a file's path, size, modification time and inode to its sha256, to save rehashing within a session. Such a key can miss a same-size rewrite (IR-191), so a seal, a freeze and a release always hash the bytes.
+   - The memo may skip rehashing a file whose size and mtime are unchanged.
 6. **What stays files:**
    - the object store's bytes;
    - the logs, which stream and can be read with `tail`;
@@ -65,7 +66,7 @@ The measurements were on one Apple M4 Pro with APFS. STEP byte equality across p
    - The `jobs` table journals each job. The same idempotency key with the same inputs replays the job; the same key with different inputs is refused as a conflict.
    - After a restart, `jobs.status` reads the `jobs` table. A job that started and has no finish or failure answers `interrupted`, with the exact re-run call as its next action.
    - Long jobs such as sweeps and FEA checkpoint their finished pairs, samples and cases into `facts`, so a re-run resumes cheaply.
-   - On start, a stale `.partial-<PID>` staging folder whose process is gone is removed.
+   - On start, a job-id staging folder that isn't marked complete and whose owner is known gone is removed (004 FR-033 to FR-038).
    - A job's log is a file under `.benchhand/logs/`.
 8. **The object store stays per project.** A per-user store shared across projects isn't adopted at this decision. The object store sits inside the project, so copying the project folder copies everything and hard links work.
 9. **D-37: generated documents.** A docset goes to `.benchhand/sealed/docsets/<V>/<S>/`.
@@ -84,13 +85,23 @@ The measurements were on one Apple M4 Pro with APFS. STEP byte equality across p
   - the evidence reader accepts `.benchhand/sealed/**` and treats the rest of `.benchhand/` as scratch. On `main`, a bundle path must start with `hw/` (`record/evidence/reader.py`, line 150);
   - the bundle manifest's `path` becomes the project-relative sealed path, a contract change under ADR-0017;
   - the managed ignores replace the prototype's `hw/.gitignore` storage block, which settles the managed-block part of IR-012;
-  - `state.sqlite` with its `jobs`, `objects_index` and `leases` tables, and the job journal of bead `bhn-5qa`, which updates `contracts/jobs/`.
+  - `state.sqlite` with its `jobs` and `objects_index` tables, and the job journal of bead `bhn-5qa`, which updates `contracts/jobs/`.
 - **Later tables land with the capability that fills them.** `facts` comes with the fact cache in Phase 4, and `renders` with render output in Phase 4. `search` comes with the tools it serves, `preview` with the preview host in Phase 5, and `work_units` with the scratch workspaces.
 - **Each work unit's folder records its reserved ID block,** so that the `work_units` table stays derivable.
 - **A clone without the binaries** can check the record's internal consistency, but not the geometry, until it fetches or rebuilds the bytes. A freeze or a release needs the bytes present, because the acceptance digest hashes every cited artifact on disk.
 - **User-supplied sources** such as vendor STEP and datasheet PDFs are authored, in the digest and not rebuildable. They stay in `design/`, in git.
 - **`releases/` sits outside `.benchhand/`,** so the managed ignores don't cover it, and the user's own git rules decide whether it is committed.
-- **A SQLite file on a sync folder** can be torn by the sync client. `BENCHHAND_STATE_DIR` is the remedy. Because nothing in the file matters alone, a torn or deleted database costs a rebuild only. How one directory holds the databases of several projects is settled when the override is built.
+- **A SQLite file on a sync folder** can be torn by the sync client. `BENCHHAND_STATE_DIR` is the remedy. A corrupt file is moved aside with its `-wal` and `-shm`, never deleted, and `state.reset` names the kept copy. Jobs held only in the old file are reported once. The other tables cost a rebuild only. How one directory holds the databases of several projects is settled when the override is built.
 - **Version snapshots must know the main line,** and validation must detect a label collision after a merge. The `version-snapshots` spec designs both.
 - **Two open items stay open:** which component moves a provider's verified artifacts into the object store (the catalogue's `artifact-placement`), and where a finished job's result is kept once the per-job files go (bead `bhn-5qa`, with its contract change).
 - **No accepted ADR needs an amendment.** ADR-0019 fingerprints items the way the evidence service fingerprints its inputs, and this layout keeps that.
+
+## Amendment, 2026-12-06
+
+[ADR-0026](0026-threat-model.md) sets the threat model to honest mistakes, crashes, bugs and ordinary concurrent edits. It changes this record in five places. The earlier text, kept as history:
+
+- **Decision 5, the rule:** "Rule: nothing in it is the only copy of anything that matters. Every table is either derivable, rebuilt by re-running, or disposable, where losing it costs only convenience. Deleting the file costs time, never correctness." The `jobs` row's kind was "disposable".
+- **Decision 5, the `leases` row:** "the run guard: which process holds which version or build, with a heartbeat, in place of lock and PID files | disposable". One project lock, an exclusive `flock` on `.benchhand/lock`, and a 24-hour GC grace replace it.
+- **Decision 5, the memo note:** "The fingerprint memo maps a file's path, size, modification time and inode to its sha256, to save rehashing within a session. Such a key can miss a same-size rewrite (IR-191), so a seal, a freeze and a release always hash the bytes."
+- **Decision 7:** "On start, a stale `.partial-<PID>` staging folder whose process is gone is removed."
+- **Consequences:** Phase 2 listed the `leases` table beside `jobs` and `objects_index`, and a sync folder's torn database read: "Because nothing in the file matters alone, a torn or deleted database costs a rebuild only."

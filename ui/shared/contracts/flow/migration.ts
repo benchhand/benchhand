@@ -401,7 +401,7 @@ export interface BenchhandFinding {
    */
   pointer?: string;
   /**
-   * The 1-based line in the file at path
+   * The 1-based line in the file at path or at host_path
    */
   line?: number;
   /**
@@ -409,7 +409,7 @@ export interface BenchhandFinding {
    */
   column?: number;
   /**
-   * A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
    */
   host_path?: string;
   message: string;

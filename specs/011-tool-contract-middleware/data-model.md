@@ -79,7 +79,7 @@ gives a warning instead of a stamp (FR-048).
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `tool` | the tool's name | `ToolName`; absent for an unknown tool name | FR-049 |
-| `tool_sha256` | sha256 of the UTF-8 name the caller sent, for an unknown tool name only | `Provider.Protocol.Sha256`; exactly one of `tool` and `tool_sha256` | FR-043, FR-049 |
+| `unknown_tool` | `true` for an unknown tool name, with no name and no hash. Replaces `tool_sha256` (superseded by ADR-0026; see FR-066) | `true` only when `tool` is absent; exactly one of `tool` and `unknown_tool` | FR-043, FR-049 |
 | `benchhand_version` | the running benchhand version | non-empty | FR-049 |
 | `contracts.input`, `contracts.payload` | each contract's `$id` and `x-version` | as in the registry | FR-049 |
 | `arguments_sha256` | sha256 of the validated arguments in RFC 8785 canonical JSON, less the idempotency key field | `Provider.Protocol.Sha256`; absent when validation refused | FR-049 |
@@ -104,7 +104,7 @@ project (research R9).
 
 Each audit file's name starts with its UTC day. The day's first file is `<YYYY-MM-DD>.jsonl`. Each rotation by size
 starts `<YYYY-MM-DD>.<n>.jsonl`, where n is 1, 2 and so on. Under the audit's write lock, a writer picks n as the
-highest n of that day plus 1. Pruning by age and by the byte budget removes the oldest file first, ordered by the
+highest n of that day plus 1. Pruning by age removes the oldest file first (superseded by ADR-0026; see FR-071: there is no byte budget), ordered by the
 parsed date and then n as a number, never by the file name's text (FR-047, FR-071).
 
 | Field | Meaning | Rule | FR |
@@ -112,7 +112,7 @@ parsed date and then n as a number, never by the file name's text (FR-047, FR-07
 | `time` | when the call ended | `Jobs.Job.Timestamp` | FR-043 |
 | `call_id` | the call's id | non-empty | FR-043 |
 | `tool` | the tool's name | `ToolName`; absent for an unknown tool name | FR-043, FR-064 |
-| `tool_sha256` | sha256 of the UTF-8 name the caller sent | only for an unknown tool name; exactly one of `tool` and `tool_sha256` | FR-043, FR-066 |
+| `unknown_tool` | `true` for an unknown tool name, with no name and no hash. Replaces `tool_sha256` (superseded by ADR-0026; see FR-066) | only for an unknown tool name; exactly one of `tool` and `unknown_tool` | FR-043, FR-066 |
 | `access`, `stage_gate_class` | copied from the descriptor | the descriptor's unions; absent on a dispatch refusal | FR-043 |
 | `arguments_sha256` | as in the stamp | `Provider.Protocol.Sha256`; absent when dispatch or validation refused | FR-043 |
 | `status` | the envelope status | `Envelope.Envelope.EnvelopeStatus` | FR-043 |
@@ -124,13 +124,12 @@ parsed date and then n as a number, never by the file name's text (FR-047, FR-07
 
 **What an entry never holds**: argument values, file contents, secrets, free text, or a home-directory path
 outside the project (FR-044, FR-066). The schema can't express "no argument values", so the entry is built from
-an allowlist of the fields above, and a seeded-secret test checks every field's source.
+an allowlist of the fields above. Superseded by ADR-0026; see FR-066: the seeded-secret test is not built.
 
-**How it is written** (FR-068, FR-071): one line of the generated model's JSON, control characters escaped, in a
-folder of mode 0700 with files of mode 0600. The audit is best effort and isn't tamper-evident.
+**How it is written** (FR-068, FR-071): one line of the generated model's JSON, control characters escaped, with default
+folder and file modes (superseded by ADR-0026: no 0700 or 0600). The audit is best effort and isn't tamper-evident.
 
-`AuditSettings` (same file): `retention_days`, an integer of at least 1, defaulting to 30; `budget_bytes`,
-defaulting to 64 MiB; and `rotate_bytes`, defaulting to 8 MiB and at most `budget_bytes`. Spec 009 composes it
+`AuditSettings` (same file): `retention_days`, an integer of at least 1, defaulting to 30; and `rotate_bytes`, defaulting to 8 MiB (ceiling 128 MiB). `budget_bytes` and `lock_wait_ms` are retired (superseded by ADR-0026; see FR-071). Spec 009 composes it
 into `benchhand.toml` (FR-047, FR-071, research R16).
 
 ### Field allowlists

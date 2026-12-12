@@ -46,7 +46,14 @@ FLOW_MIGRATION = BooleanFlag(
 """The `flow.migrate` tool, the opt-in move to the hybrid flow profile (spec 001, FR-075). Off until the hybrid
 profile loads outside the tests and the preview's facts are supplied."""
 
-FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION)
+# remove_by is the same as flow-migration's (lead ruling, bhn-1i5p).
+JOBS_START = BooleanFlag(
+    key="jobs-start", default=False, kind="release", owner="srobroek", remove_by=date(2027, 6, 30)
+)
+"""The `jobs.start` tool (spec 004, FR-046; spec 014, FR-035). Off until Phase 4 registers the first job kind;
+the other three jobs.* tools aren't gated."""
+
+FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION, JOBS_START)
 
 
 @dataclass(frozen=True)

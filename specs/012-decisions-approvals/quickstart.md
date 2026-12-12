@@ -18,7 +18,10 @@ fixes the files.
 
 Run `just contracts-check`. It records one `record/decision` minor bump and the `flow/flow` provisional bump. The
 contract tests accept a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its
-approval. They refuse `form` and a blank quote.
+approval. They accept spec 001's exact release action, `to: release` with the frozen version and `decision: {gate:
+release, status: approved}` (FR-062). They refuse `form`, `auto` and a blank `by` or `quote` in a request, the
+shape spec 011's validation applies. The same refusals through the real `flow.transition` tool are spec 001's test,
+in bead `bhn-mol-g7o.16` (FR-072). A `GateView` `added` item validates only without a baseline (FR-065).
 
 ## 2. New decisions (B2; US1; FR-005 to FR-012)
 
@@ -36,7 +39,9 @@ the next new one is DR-005.
 
 The IR-081 test: a decision for a backward gate is refused when written, and is a finding in the record. In the
 provisional tests, passing current fast checks give one `channel: auto` decision, and a repeat writes nothing. A
-stale check is refused, with the check named in `next_actions`.
+stale check is refused, with the check named in `next_actions`. On the hybrid fixture after `layout → parts`, a
+provisional request with `to: parts` returns the existing decision, one with `to: detail` starts the `parts`
+gate's step, and one without `to` is refused with `flow.transition.target_ambiguous` (FR-062).
 
 ## 5. Scopes and states (B6, B7; US3; FR-024 to FR-033)
 
@@ -44,13 +49,20 @@ An approval of a record with two interfaces and one part records three items. Ch
 record from disk: only that one is `changed_since_approval`, and `flow.stage` is unchanged. The IR-060 test: change
 an evidence file, reload, and the approval no longer authorises the advance. An approval of a record with none of
 the nine kinds of FR-058 records an empty scope, distinct from a migrated decision with none (FR-057). A deleted part is
-`removed`, and the next gate's confirmation of the removal clears the freeze (FR-056).
+`removed`, and the next gate's confirmation of the removal clears the freeze (FR-056). One reread that changes the
+evidence digest and makes the selector pick an unchanged item lists the evidence blocker and marks only that item
+(FR-067, FR-068).
 
 ## 6. Confirmation and migrated decisions (B8 to B10; US4, US5; FR-034 to FR-042, FR-049)
 
 The unconfirmed-items service lists the changed item before the next gate and nothing after it. A freeze is refused
-naming the item, then goes through. On a migrated synthetic record, the gate card lists only the former gate approval
-(the gate-key trace, FR-053). The approval writes `confirms`, and the freeze goes through.
+naming the item, then goes through. On a migrated synthetic record, the gate card's migrated decisions section lists only the
+former gate approval (the gate-key trace, FR-040, FR-053). The approval writes `confirms`, and the freeze goes through. When the freeze is the next
+human gate, the freeze decision confirms what it listed, and an item changed after the listing refuses it with
+`approval.view_stale` (FR-061, FR-065). In the service test the refusal carries the fresh view, and its replay
+with the fresh `listing_sha256` passes (FR-073). The release action without a digest is refused with the fresh
+view, and its replay passes (FR-062). An `added` item hashes with no baseline, and a change to the migrated
+decisions alone changes the digest (FR-065).
 
 ## 7. End to end (B11; REQ-16; SC-001 to SC-010)
 

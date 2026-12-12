@@ -2,82 +2,69 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Cleanup of run records when a service starts, ported from the prototype's run record tests.
+"""Jobs another service started, answered from their journal rows, ported from the prototype's run record tests.
 
-Records of live, orphaned, reused, foreign and broken entries; processes of dead owners.
+A row's owner and supervisor are judged, never signalled: owners that still run, orphans, reused ids, a supervisor
+that ended unreaped, another host, a service killed outright, and a second service of the same project. A row whose
+owner is gone is written `interrupted` at the service's start, or when it is asked about (spec 004 FR-011, research
+R6); a cancel of it answers `interrupted`.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import signal
-import socket
+import sqlite3
 import subprocess
 import sys
-import textwrap
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.jobs.job_schema import JobStatus
-from benchhand_core.jobs import JobError, JobService, JobSpec
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobSettings, JobStatus
+from benchhand_core.jobs import JobError, JobService, JobSpec, JobUnverifiable
+from benchhand_core.jobs import journal as journal_module
+from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_identity
+from benchhand_core.jobs.journal import JobJournal, JournalBusy, JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
-from job_support import FAMILY, example_record, python, running, wait_until
+from job_support import (
+    FAMILY,
+    journal_row,
+    python,
+    read_only_write,
+    rows,
+    running,
+    service_child,
+    unkeyed,
+    wait_until,
+)
 
 
-def write_record(project: Path, pids: Pids, job_id: str = "stale0000001", **overrides: object) -> Path:
-    """A record of a job whose owner and process ended, unless `overrides` say otherwise."""
-    ended = pids.ended_pid()
-    leader = {"pid": ended, "identity": "ended"}
-    fields = {
-        "jobId": job_id,
-        "host": socket.gethostname(),
-        "owner": leader,
-        "process": leader,
-        "logPath": str(project / ".benchhand" / "runs" / f"{job_id}.log"),
-        **overrides,
-    }
-    record = example_record(**fields)
-    path = project / ".benchhand" / "runs" / f"{job_id}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record), encoding="utf-8")
-    return path
-
-
-def test_the_record_of_an_ended_job_with_nothing_left_is_removed(project: Path, pids: Pids) -> None:
-    path = write_record(project, pids)
-    log = path.with_suffix(".log")
-    log.write_text("old output")
-    recovery = JobService(project).recovery
-    assert recovery.removed == ("stale0000001",)
-    assert not path.exists()
-    assert not log.exists()
-
-
-def test_a_record_whose_ids_were_reused_is_stale_and_never_signalled(project: Path, pids: Pids) -> None:
+def test_a_row_whose_ids_were_reused_is_interrupted_and_never_signalled(project: Path, pids: Pids) -> None:
+    """Ported from reference test_process_lifecycle.py:308."""
     other = pids.sleeper()
     reused = {"pid": other.pid, "identity": "an earlier process"}
-    path = write_record(project, pids, owner=reused, process=reused)
-    recovery = JobService(project).recovery
-    assert recovery.removed == ("stale0000001",)
-    assert not path.exists()
+    journal_row(project, pids, owner=reused, process=reused)
+    service = JobService(project)
+    assert service.start_report.interrupted == ("stale0000001",)
+    cancelled = service.cancel("stale0000001")
+    assert (cancelled.status, cancelled.exit_code) == (JobStatus.interrupted, None)
+    assert rows(project)["stale0000001"]["status"] == "interrupted"
     assert other.poll() is None
 
 
-def test_an_orphaned_job_is_reported_and_never_signalled(project: Path, pids: Pids) -> None:
+def test_an_orphaned_job_is_interrupted_and_never_signalled(project: Path, pids: Pids) -> None:
+    """Ported from reference test_process_lifecycle.py:293: the owner is gone and its supervisor, still running,
+    ends the group; nothing here signals it."""
     supervisor = pids.sleeper()
-    path = write_record(
-        project, pids, process={"pid": supervisor.pid, "identity": process_identity(supervisor.pid)}
-    )
+    journal_row(project, pids, process={"pid": supervisor.pid, "identity": process_identity(supervisor.pid)})
     service = JobService(project, grace_seconds=0.3)
-    assert service.recovery.orphaned == ("stale0000001",)
-    assert path.exists()
-    assert service.status("stale0000001").status == JobStatus.running
-    with pytest.raises(JobError, match="lost its owner"):
-        service.cancel("stale0000001")
+    assert service.status("stale0000001").status == JobStatus.interrupted
+    assert service.cancel("stale0000001").status == JobStatus.interrupted
     assert supervisor.poll() is None
-    assert path.exists()
+    assert rows(project)["stale0000001"]["status"] == "interrupted"
 
 
 def test_a_supervisor_that_ended_but_was_not_reaped_does_not_keep_its_job_orphaned(
@@ -88,102 +75,125 @@ def test_a_supervisor_that_ended_but_was_not_reaped_does_not_keep_its_job_orphan
         assert wait_until(lambda: not running(zombie.pid), 30)
         identity = process_identity(zombie.pid)
         assert identity is not None  # a zombie keeps its identity ...
-        path = write_record(project, pids, process={"pid": zombie.pid, "identity": identity})
-        recovery = JobService(project).recovery
+        journal_row(project, pids, process={"pid": zombie.pid, "identity": identity})
+        cancelled = JobService(project).cancel("stale0000001")
     finally:
         zombie.wait()
-    assert recovery.removed == ("stale0000001",)  # ... but it no longer runs
-    assert not path.exists()
+    assert cancelled.status == JobStatus.interrupted  # ... but it no longer runs
 
 
-def test_a_job_whose_processes_ended_after_startup_is_cancelled_without_signals(
+def test_a_job_whose_processes_ended_after_startup_is_interrupted_when_cancelled(
     project: Path, pids: Pids
 ) -> None:
+    """Research R6's behaviour change: the job already ended with its owner, so a cancel answers `interrupted`."""
     service = JobService(project)
-    write_record(project, pids)
+    journal_row(project, pids)
     cancelled = service.cancel("stale0000001")
-    assert (cancelled.status, cancelled.exit_code) == (JobStatus.cancelled, None)
+    assert (cancelled.status, cancelled.exit_code) == (JobStatus.interrupted, None)
+    assert rows(project)["stale0000001"]["status"] == "interrupted"
+
+
+def test_a_stale_job_whose_interruption_the_journal_cannot_take_is_not_reported_interrupted(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that turns the journal off saves no judgement, so the caller is told and the row stays as it was."""
+    service = JobService(project)
+    journal_row(project, pids)
+    monkeypatch.setattr(journal_module, "_write", read_only_write)
+    with pytest.raises(JournalUnavailable) as raised:
+        service.cancel("stale0000001")
+    assert raised.value.reason is JournalOffReason.read_only
+    assert rows(project)["stale0000001"]["status"] == "running"
+
+
+def test_a_stale_job_whose_interruption_the_journal_only_queued_is_not_cancelled_until_written(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-008: a writer that holds the database through the judgement leaves the write queued. A cancel is told,
+    the row stays as it was, and a later call writes the queued `interrupted`."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    service = JobService(project)
+    journal_row(project, pids)
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        with pytest.raises(JournalBusy):
+            service.cancel("stale0000001")
+        with pytest.raises(JournalBusy):  # a retry reads the queued judgement, which is not yet the row's
+            service.cancel("stale0000001")
+        assert rows(project)["stale0000001"]["status"] == "running"
+        writer.execute("COMMIT")
+    assert service.status("stale0000001").status is JobStatus.interrupted
+    assert rows(project)["stale0000001"]["status"] == "interrupted"
+
+
+def test_the_start_report_leaves_out_an_interruption_the_journal_only_queued(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-008: a writer that takes the database after the start read the row leaves the judgement queued, so the
+    report lists no interruption the row doesn't hold. The job answers `interrupted` from the queued write, and a
+    later call writes it."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    journal_row(project, pids)
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+
+        def judged_while_a_writer_holds_the_database(entry: JobJournalEntry) -> OwnerState:
+            writer.execute("BEGIN IMMEDIATE")
+            return judge_owner(entry)
+
+        monkeypatch.setattr(service_module, "judge_owner", judged_while_a_writer_holds_the_database)
+        service = JobService(project)
+        assert service.start_report.interrupted == ()
+        assert rows(project)["stale0000001"]["status"] == "running"
+        writer.execute("COMMIT")
+    assert service.status("stale0000001").status is JobStatus.interrupted
+    assert rows(project)["stale0000001"]["status"] == "interrupted"
 
 
 def test_a_job_whose_owner_runs_is_left_alone(project: Path, pids: Pids) -> None:
     holder = pids.sleeper()
-    owner = {"pid": holder.pid, "identity": process_identity(holder.pid)}
-    path = write_record(project, pids, owner=owner)
-    recovery = JobService(project).recovery
-    assert (recovery.removed, recovery.orphaned) == ((), ())
-    assert path.exists()
+    journal_row(project, pids, owner={"pid": holder.pid, "identity": process_identity(holder.pid)})
     with pytest.raises(JobError, match="owned by process"):
         JobService(project).cancel("stale0000001")
+    assert rows(project)["stale0000001"]["status"] == "running"
 
 
-def test_records_that_cannot_be_judged_are_reported_and_left(project: Path, pids: Pids) -> None:
-    runs = project / ".benchhand" / "runs"
-    runs.mkdir(parents=True)
-    (runs / "broken.json").write_text("{", encoding="utf-8")
-    (runs / "invalid.json").write_text(json.dumps({"jobId": "invalid"}), encoding="utf-8")
-    elsewhere = write_record(project, pids, "elsewhere0001", host="another-host")
-    write_record(project, pids, "badtime00001", createdAt="yesterday")
-    python_names = {key: value for key, value in example_record().items() if key != "jobId"}
-    python_names["job_id"] = "pythonnames1"  # the field's name, not its wire name
-    invalid = {
-        "pythonnames1": python_names,
-        "extrafield01": example_record(jobId="extrafield01", unexpected=True),
-    }
-    for name, record in invalid.items():
-        (runs / f"{name}.json").write_text(json.dumps(record), encoding="utf-8")
-    renamed = write_record(project, pids, "original0001")
-    renamed.rename(renamed.with_name("renamed0001.json"))
-    recovery = JobService(project).recovery
-    assert sorted(item.path.name for item in recovery.unverifiable) == [
-        "badtime00001.json",
-        "broken.json",
-        "elsewhere0001.json",
-        "extrafield01.json",
-        "invalid.json",
-        "pythonnames1.json",
-        "renamed0001.json",
-    ]
-    assert recovery.removed == ()
-    assert elsewhere.exists()
-    assert (renamed.parent / "renamed0001.json").exists()
+def test_a_job_of_another_host_cannot_be_cancelled_from_here(project: Path, pids: Pids) -> None:
+    journal_row(project, pids, "elsewhere0001", host="another-host")
+    service = JobService(project)
+    with pytest.raises(JobUnverifiable, match="cannot be checked from this host"):
+        service.cancel("elsewhere0001")
+    with pytest.raises(JobUnverifiable, match="cannot be checked from this host"):
+        service.status("elsewhere0001")
+    assert rows(project)["elsewhere0001"]["status"] == "running"
 
 
 def test_a_service_killed_outright_takes_its_jobs_with_it(project: Path, pids: Pids) -> None:
     marker = project / "pids"
-    owner_code = textwrap.dedent(f"""
-        import time
-        from benchhand_core.jobs import JobService, JobSpec
-        service = JobService({str(project)!r})
-        command = [{sys.executable!r}, "-c", {FAMILY!r}, {str(marker)!r}]
-        handle = service.start(JobSpec("kernel/build", command))
-        print(handle.job_id, flush=True)
-        time.sleep(600)
-    """)
-    owner = subprocess.Popen([sys.executable, "-c", owner_code], stdout=subprocess.PIPE, text=True)
-    assert owner.stdout is not None
+    owner = service_child(project, [("jobs.start", {}, "kernel/build", python(FAMILY, str(marker)))])
     try:
-        job_id = owner.stdout.readline().strip()
+        [job_id] = owner.job_ids
         child, grandchild = pids.family(marker)
-        record = json.loads((project / ".benchhand" / "runs" / f"{job_id}.json").read_text())
-        supervisor = record["process"]["pid"]
-        pids.known += [owner.pid, supervisor]
-        owner.send_signal(signal.SIGKILL)  # nothing of the service can clean up
+        supervisor = rows(project)[job_id]["process"]["pid"]
+        pids.known += [owner.process.pid, supervisor]
     finally:
-        owner.wait()
-        owner.stdout.close()
+        owner.kill()  # nothing of the service can clean up
     pids.assert_gone(supervisor, child, grandchild)
-    recovery = JobService(project).recovery
-    assert recovery.removed == (job_id,)
-    assert not (project / ".benchhand" / "runs" / f"{job_id}.json").exists()
+    assert (
+        rows(project)[job_id]["status"] == "running"
+    )  # the row outlives the session; the next service judges it
+    cancelled = JobService(project).cancel(job_id)
+    assert (cancelled.status, cancelled.exit_code) == (JobStatus.interrupted, None)
 
 
 def test_a_second_service_of_the_project_leaves_the_first_ones_jobs(project: Path) -> None:
     with JobService(project, grace_seconds=0.2) as first:
-        handle = first.start(JobSpec("kernel/build", python("import time; time.sleep(600)")))
+        handle = first.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
         second = JobService(project)
-        assert second.recovery.removed == ()
+        assert second.start_report.interrupted == ()
         assert second.status(handle.job_id).status == JobStatus.running
-        assert (
-            os.getpid()
-            == json.loads(next((project / ".benchhand" / "runs").glob("*.json")).read_text())["owner"]["pid"]
-        )
+        assert second.list_jobs() == []  # live state is each service's own (FR-001)
+        assert os.getpid() == rows(project)[handle.job_id]["owner"]["pid"]

@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
+  "title": "benchhand guide request, provisional",
+  "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "role": {
+      "description": "An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name",
+      "type": "string",
+      "minLength": 1
+    },
+    "unit": {
+      "description": "One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {},
+    {
+      "role": "cad-part-designer",
+      "unit": "PN-0001"
+    }
+  ],
+  "$defs": {
+    "GuideTool": {
+      "description": "A tool relevant now, with its note",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "note"
+      ],
+      "properties": {
+        "tool": {
+          "$ref": "../tool/descriptor.schema.json#/$defs/ToolName"
+        },
+        "note": {
+          "description": "The note from guides/tools.md",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "examples": [
+        {
+          "tool": "env.doctor",
+          "note": "Run it first when a provider or FreeCAD is missing."
+        }
+      ]
+    },
+    "GuidePayload": {
+      "description": "The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/GuideProjectPayload"
+        },
+        {
+          "$ref": "#/$defs/GuideNoProjectPayload"
+        }
+      ]
+    },
+    "GuideProjectPayload": {
+      "description": "The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "goal",
+        "role",
+        "fragment",
+        "steps",
+        "tools",
+        "open_gates"
+      ],
+      "properties": {
+        "stage": {
+          "description": "The current stage",
+          "$ref": "../record/common.schema.json#/$defs/stage"
+        },
+        "goal": {
+          "description": "The stage's goal: the first paragraph of the lead fragment",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "description": "The role asked for, or lead",
+          "type": "string",
+          "minLength": 1
+        },
+        "fragment": {
+          "description": "The fragment rendered, which shows when the lead's fragment stood in",
+          "$ref": "flow.schema.json#/$defs/FlowGuideFragment"
+        },
+        "unit": {
+          "description": "The unit asked for",
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "description": "The fragment's Markdown",
+          "type": "string",
+          "minLength": 1
+        },
+        "tools": {
+          "description": "The tools relevant now, each with its note",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GuideTool"
+          }
+        },
+        "open_gates": {
+          "description": "The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)",
+          "type": "array",
+          "items": {
+            "$ref": "gate-state.schema.json"
+          }
+        }
+      },
+      "examples": [
+        {
+          "stage": "layout",
+          "goal": "Fix the layout of the parts.",
+          "role": "cad-part-designer",
+          "fragment": "guides/layout.md#part-designer",
+          "unit": "PN-0001",
+          "steps": "1. Place the part.",
+          "tools": [
+            {
+              "tool": "env.doctor",
+              "note": "Run it first when a provider or FreeCAD is missing."
+            }
+          ],
+          "open_gates": [
+            {
+              "gate": "layout_freeze",
+              "state": "open"
+            }
+          ]
+        }
+      ]
+    },
+    "GuideNoProjectPayload": {
+      "description": "The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "goal",
+        "role",
+        "fragment",
+        "steps",
+        "tools"
+      ],
+      "properties": {
+        "goal": {
+          "description": "The first paragraph of the fragment",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "description": "The role asked for, or lead",
+          "type": "string",
+          "minLength": 1
+        },
+        "fragment": {
+          "description": "The fragment rendered, such as guides/open-project.md",
+          "$ref": "flow.schema.json#/$defs/FlowGuideFragment"
+        },
+        "steps": {
+          "description": "The fragment's Markdown",
+          "type": "string",
+          "minLength": 1
+        },
+        "tools": {
+          "description": "The tools relevant now, each with its note",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GuideTool"
+          }
+        }
+      },
+      "examples": [
+        {
+          "goal": "Open or start a project.",
+          "role": "lead",
+          "fragment": "guides/open-project.md",
+          "steps": "1. Open the project.",
+          "tools": []
+        }
+      ]
+    }
+  }
+}

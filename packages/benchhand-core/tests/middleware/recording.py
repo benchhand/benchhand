@@ -132,3 +132,18 @@ def spy_on_cut(log: Log, monkeypatch: pytest.MonkeyPatch) -> Log:
 
     monkeypatch.setattr(bounding, "bound", recording_bound)
     return log
+
+
+def spy_on_refresh(log: Log, monkeypatch: pytest.MonkeyPatch) -> Log:
+    """Make ``log`` record each call of the builder's ``refresh_guidance()`` from the cut call site as
+    ``refresh``, and return it. ``bound`` keeps the envelope and records nothing, so a refresh the log shows
+    is the chain's own."""
+    real = bounding.refresh_guidance
+
+    def recording_refresh(result: Envelope) -> Envelope:
+        log.events.append("refresh")
+        return real(result)
+
+    monkeypatch.setattr(bounding, "refresh_guidance", recording_refresh)
+    monkeypatch.setattr(bounding, "bound", lambda result, call_context: result)
+    return log

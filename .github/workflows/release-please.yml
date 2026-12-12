@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+#
+# Release PR and candidate tags (docs/release/candidates.md, ADR-0027).
+#
+# On each push to main, release-please keeps one release PR open from the Conventional Commit titles that landed
+# since the last release, with CHANGELOG.md and .release-please-manifest.json as its only changes. Merging that PR
+# cuts the next candidate: release-please tags the merge commit `rc/vX.Y.Z-rc.N` and creates a draft prerelease for
+# it. The tag push starts release-candidate.yml, which adopts that draft, uploads the assets and publishes it.
+#
+# CANDIDATE MODE. One root `simple` package with `versioning: prerelease`, `prerelease-type: rc`, component `rc` and
+# `tag-separator: /`, so the tag keeps the `rc/` prefix that tools/release/release_gate/tags.py, the `release-tags`
+# ruleset and release-candidate.yml match. No `extra-files`: the committed pyproject.toml files stay at 0.0.0, and
+# the release workflow stamps the tag's version into its own checkout.
+#
+# TOKEN: release-please acts with a GitHub App token (RELEASE_APP_CLIENT_ID + RELEASE_APP_PRIVATE_KEY), not the
+# default GITHUB_TOKEN. GitHub starts no workflow from a GITHUB_TOKEN push, so CI would never run on the release PR,
+# and the tag release-please pushes would not start release-candidate.yml. There is no fallback to GITHUB_TOKEN: a
+# failed mint fails the job, and GITHUB_TOKEN here only reads. The app needs Contents and Pull requests read/write.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # No `if`: a missing variable or key fails the mint, and the job, instead of falling back to GITHUB_TOKEN.
+      - name: Mint the release app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          # `client-id`, not the deprecated `app-id`. The client id is the `Iv2...` string, not the numeric app id.
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Run release-please
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

@@ -1,0 +1,874 @@
+{
+  "nodes": [
+    {
+      "key": "T001",
+      "type": "task",
+      "priority": 1,
+      "title": "Selection digest and currency fact: DIGEST_SCOPE, input_digest() and is_current()",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b1",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "description": "B1, the first deliverable and the interface spec 001 blocks on (plan.md, B1; research R2; D4). Add `benchhand_core/record/selection/digest.py`:\n\n- `DIGEST_SCOPE`, the one list of typed-record paths the assessment reads: the use case, the requirements with their structured acceptance, the interfaces, the capabilities and materials documents, and each part's intent, material, route and candidates. Colour, `status`, `assessment` and `recommendation` are left out (FR-001).\n- `input_digest(record)`, hashing through `benchhand_core.record.evidence.fingerprints.digest` and keeping no copy of the canonical form (D4). It does not wait on bhn-aebo's merge of `canonical_sha`.\n- `is_current(record)`: true when `manufacturing/selection.yaml` `assessment.input_sha256` equals `input_digest()`, false when it differs, `None` (absent) when no assessment is recorded (FR-044).\n- The finding `selection.assessment_stale`, severity major, in spec 008's finding shape (FR-005, FR-042).\n\nTests (service kind, `packages/benchhand-core/tests/record/selection/test_digest.py`, synthetic records on disk): port the digest cases of `test_impact.py` class `Selection` that B3 doesn't own, and `test_selection.py::a_recorded_assessment_goes_stale_when_its_inputs_change`. A test walks `DIGEST_SCOPE` and shows each path changes the digest and each excluded field doesn't (research R2).\n\nCross-spec: spec 001 owns `SelectionFacts.current` (`contracts/flow/activation.tsp`), `FactReader.selection_current()` and `layout_freeze`'s `has(record.selection.current)` requirement. 001 consumes this task; no 001 task for that wiring exists yet.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/record/selection -k digest` passes: a colour change and a confirmation leave the digest unchanged, a material profile change changes it, and every `DIGEST_SCOPE` path changes it; `is_current()` is absent with no assessment, true on a match and false otherwise; a stale recorded assessment gives `selection.assessment_stale` at severity major; `git grep -n canonical_sha packages/benchhand-core/src/benchhand_core/record/selection` returns nothing; the digest and `is_current()` run under 50 ms on the synthetic selection fixture (measured in the test, reported in the PR).",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 001 (bhn-k8ci) consumes it: SelectionFacts.current and layout_freeze's requirement (013 FR-044; 001 FR-060); no 001 task filed yet. Related, no wait: spec 007 bhn-aebo (canonical_sha merge, D4)"
+      }
+    },
+    {
+      "key": "T002",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/selection-assessment 0.1.0 in TypeSpec",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b2",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "description": "B2 contract (plan.md, Contracts; data-model.md, Selection assessment). Add `contracts/record/selection-assessment.tsp`, root `SelectionAssessment`: decisions, candidates, evaluations (pass, fail, unknown, not applicable, with the reason for each unknown), missing facts with their questions, the recommendation, findings, `input_sha256`, `recorded` and `report_sha256` (FR-007, FR-008, FR-050). Import it from `contracts/main.tsp`, start it provisional at 0.1.0 (ADR-0026, cut 13), add its entry to `docs/contract/versioning.md`, add one valid example, and regenerate with `just contracts`.\n\nTests (contract kind, `tests/`): the example validates; an unknown evaluation value and an extra property are refused.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the `record/selection-assessment` schema is published with its example validating; an instance with an unknown evaluation result or an extra property is refused; `docs/contract/versioning.md` lists it at 0.1.0 provisional.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T003",
+      "type": "task",
+      "priority": 2,
+      "title": "Typed-record reader and the shared occurrence resolver (record/selection/occurrences.py)",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B2 (FR-014, FR-025; research R5; IR-068, IR-080). Add `benchhand_core/record/selection/occurrences.py`, a thin resolver over spec 006's `Inventory.resolve(ref)` and `Inventory.endpoint(pn, ref)` (`record/rules/assembly.py`, on main). It maps every `@occurrence` reference that selection and impact read to its part and occurrence, and gives one named finding for one that doesn't resolve. Selection reads the typed, validated record through `record.store`; a value of the wrong shape is a schema finding, never a crash (FR-014). Impact (T011) reads the same resolver; no second resolver.\n\nTests (service kind): IR-068's acceptance test on the selection side (a requirement on an occurrence keeps its requirement); IR-080's acceptance test (a list-valued role gives a schema finding).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "IR-068's and IR-080's acceptance tests pass under `packages/benchhand-core/tests/record/selection/`; an unresolvable occurrence reference gives one named finding in spec 008's shape; `git grep -n 'def resolve' packages/benchhand-core/src/benchhand_core/record/selection packages/benchhand-core/src/benchhand_core/record/impact` shows no second inventory resolver.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T004",
+      "type": "task",
+      "priority": 2,
+      "title": "Selection rules: constraints, requirements, result identity and proposed candidates",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B2 (FR-007, FR-009, FR-010, FR-011; research R4; IR-065, IR-066; RULE-34). Add the rule modules under `benchhand_core/record/selection/rules/` for hard constraints and requirements (each candidate's result per constraint and requirement; candidates for different parts are separate decisions), final-primary eligibility (no mandatory fail or unknown; no score compensates; a conditional candidate is never a final primary; a recorded final choice of an eliminated candidate blocks), result identity (provider, operation, capability, thickness, dimension state and test conditions; an unknown stock coating stays unknown) and proposed candidates with no part record (judged on their own declared evidence). Each function stays under the ruff limits (constitution VIII).\n\nTests: port the `test_selection.py` cases of these rule groups, and IR-065's and IR-066's acceptance tests. The PR lists each case it ports.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "IR-065's and IR-066's acceptance tests pass; the ported `test_selection.py` constraint, eligibility, identity and proposed-candidate cases pass under `packages/benchhand-core/tests/record/selection/`, each listed in the PR by its prototype name; `just lint` reports no C901 or PLR09xx finding in `record/selection/rules/`.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T005",
+      "type": "task",
+      "priority": 2,
+      "title": "Selection rules: optics, coverage, value quality, bounds and ratios, route families",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B2 (FR-012, FR-013, FR-015, FR-016, FR-017; research R4; IR-067, IR-069, IR-070, IR-074). Add the rule modules for optics (only a see-through optical requirement rules out an additive route; translucent does not), coverage (only the chosen alternative's evidence counts), value quality (typical values and family guidance never pass a production requirement; a value measured at another temperature never passes at the operating temperature; an authored pass never overrides a computed failure, a computed unknown or a stricter criterion), bounds and ratios (the limit fails a strict bound and meets a non-strict one; an interval straddling a strict limit is unknown; a ratio passes as a number or a percent, through `record/units.py`) and route families (with no feasible candidate, name the families not yet considered).\n\nTests: port the `test_selection.py` cases of these groups, and IR-067's and IR-070's acceptance tests.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "IR-067's and IR-070's acceptance tests pass; the ported optics, coverage, value-quality, bound, ratio and route-family cases of `test_selection.py` pass, each listed in the PR by its prototype name; `no_feasible_candidate_names_the_route_families_not_yet_considered` passes as ported.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T006",
+      "type": "task",
+      "priority": 2,
+      "title": "Selection assessment: assess() with the deterministic, read-only report and report_sha256",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b2",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B2 (FR-006, FR-008, FR-018, FR-050; research R4). Add `benchhand_core/record/selection/assess.py`: `assess(record)` composes the rule modules into a `SelectionAssessment` (T002), sorted by decision, candidate and requirement. An unassessed or incomplete use case allows only a conditional recommendation, and each missing fact that could change the choice or safety names its question. `report_sha256` is `fingerprints.digest` of the payload with `report_sha256` left out, attached after hashing, so `selection.assess` and `confirm()` (T008) compute it the same way. The record is byte-identical after a run (constitution VI). A schema failure or unsupported record version gives a named finding and no crash (RULE-08).\n\nTests: port the remaining `test_selection.py` cases, including `the_report_is_read_only`, `an_unassessed_use_case_allows_only_a_conditional_report` and `the_report_is_deterministic_and_renders_every_column`. The PR lists all 37 cases of `test_selection.py` as ported (with the task that ports it) or covered, each with its reason (SC-003).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/record/selection -k \"not digest and not refresh\"` passes; the record tree's digest is unchanged after every assessment case (SC-005); a malformed record gives one named finding and no exception (SC-006); two runs on the same record give byte-identical payloads and the same `report_sha256`, which equals `fingerprints.digest` of the payload without that field; the PR accounts for all 37 `test_selection.py` cases.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T007",
+      "type": "task",
+      "priority": 2,
+      "title": "Selection refresh: SelectionRefresh.plan() and apply() under the project lock",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b3",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B3 (FR-002 to FR-005; research R3; plan.md, Refresh cost and the write boundary; IR-077, IR-083). Add `benchhand_core/record/selection/refresh.py`. `plan(record)` compares `input_digest()` with the recorded digest first and runs `assess()` only when they differ. It returns `unchanged` (no write), `assessed` (writes `status: assessed` and a new `assessment` with the digest, the method and the date), `reopened` (status `confirmed` and the digest differs: no write, never restamped, `selection.assessment_stale` names the changed inputs) or `absent` (no `selection.yaml`: no write and no placeholder). `apply(plan)` writes only `assessment` and `status` through `record.store`, holding the project lock (`storage.lock.ProjectLock`, `.benchhand/lock`, 003 FR-069) from the read of `selection.yaml` through the write. The date comes from an injected clock.\n\nTests: port `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`, `a_colour_change_keeps_a_confirmed_selection_current` and `confirming_the_choice_is_no_selection_input`; a refresh racing a second writer is serialised by the lock.\n\nSwap: spec 001's bead bhn-58gb replaces 001's stub selection-digest hook with this service, and 001's end-to-end test (bhn-lnu) then covers SC-001 and SC-002. Waits on bhn-zu8y (001 FR-061's lock span covers `manufacturing/selection.yaml`).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The three ported `test_impact.py` cases pass under `packages/benchhand-core/tests/record/selection/`; a refresh with an unchanged digest writes nothing and runs no assessment (asserted by a spy on `assess`); `assessed` writes only `assessment` and `status`; `reopened` and `absent` write nothing and leave the tree byte-identical; a test shows the write happens only while `ProjectLock` is held; a refresh after a changed input runs under 500 ms on the synthetic fixture (measured, reported in the PR).",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 001 (bhn-k8ci): bhn-zu8y lock span (blocks, lead-filed edge); bhn-58gb swaps 001's stub hook onto this service (001 FR-051, 013 FR-004)"
+      }
+    },
+    {
+      "key": "T008",
+      "type": "task",
+      "priority": 2,
+      "title": "Selection confirmation: confirm(decision, reviewed_sha256) validated under the project lock",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b3",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B3 (FR-046, FR-049 to FR-051; D3; research R3). Add `confirm(decision, reviewed_sha256)` to `record/selection/refresh.py`. Holding the project lock (passed down when 001's write boundary already holds it), it re-runs `assess()` on the current record. It refuses, writing nothing, with `selection.confirm_stale` when the new `report_sha256` differs from the reviewed one, and with `selection.confirm_ineligible` when the chosen candidate is ineligible in the new report (fails closed, lead ruling, review round 1). Otherwise it gives the selection write (that assessment, its input digest, `status: confirmed` and `assessment.decision`) as an effect for `flow.boundary.WriteBoundary`, so the design decision and the selection write publish in one `RecordTransaction`, or neither does (001 FR-061; ADR-0026).\n\nIts caller, the design-decision tool `bhn-qnui` (epic bhn-32ac, Phase 3), doesn't exist yet. Tests call `confirm()` directly and through `WriteBoundary.write` with a test decision; the tool-level integration test is bhn-h0b4.speckit.implement.1.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests under `packages/benchhand-core/tests/record/selection/` pass: a matching digest gives the confirmed write and, through `WriteBoundary.write`, the decision and `selection.yaml` land together; a changed input gives `selection.confirm_stale` and an ineligible chosen candidate gives `selection.confirm_ineligible`, and each refusal leaves neither the decision nor `selection.yaml` changed (byte-identical tree); `report_sha256` from `assess()` equals the one `confirm()` recomputes (FR-050); after a confirm, `is_current()` is true.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "list item 'Typed record operations' (bhn-32ac): bhn-qnui, the design-decision tool that calls confirm() (013 FR-046, D3; Phase 3). Spec 001 write boundary on main (flow/boundary.py)",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T009",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/change-impact 0.1.0 with ImpactSettings, and the impact limits registered",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b4",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "description": "B4 contract (plan.md, Contracts; data-model.md, Change impact; research R13; FR-041). Add `contracts/record/change-impact.tsp`, root `ChangeImpact`: changed domains per subject, additions, stale obligations and evidence with their domains, carry-forward candidates, the selection comparison (changed, unchanged or not compared), `proposed_recheck_from`, affected parts, and the omitted count of each cut list. Start it at 0.1.0, add its versioning entry and an example, and regenerate.\n\nBounds (needs-analyze, see notes): `impact.max_entries` (the longest list in an impact result), `impact.max_changed_inputs` (the longest changed-paths list in verify's stale finding, FR-052) and the manifest entry bound of FR-048. As written in the plan they are registry entries: `ImpactSettings` as the optional `impact` table of `contracts/config/benchhand.tsp` (spec 009's contract, additive minor) and a `benchhand_core/record/impact/limits.py` `LIMITS` tuple listed in `config/limit_owners.py`, as `storage/limits.py` does. The limit registry is on main (bhn-ektj closed), so no `STUB(bhn-ektj)` marker is needed.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the `record/change-impact` example validates and an extra property is refused; `docs/contract/versioning.md` lists it at 0.1.0; each impact bound has exactly one definition (a registry entry readable through `benchhand config get`, or a named constant, as analyze rules), and `git grep -nE 'max_entries|max_changed_inputs|max_manifest' packages/benchhand-core/src` shows no second literal.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      },
+      "notes": "needs-analyze: ADR-0024's 2026-12-06 amendment (ADR-0026) turned work caps into fixed constants. Analyze rules whether impact.max_entries, impact.max_changed_inputs and the FR-048 manifest bound stay registry keys (FR-041, R13) or become constants, and whether 013 or a spec 009 task adds the `impact` table to contracts/config/benchhand.tsp (plan.md says the owner's contract task; no 009 task exists). FR-048's manifest entry has no name yet."
+    },
+    {
+      "key": "T010",
+      "type": "task",
+      "priority": 2,
+      "title": "Impact sides: a sealed version or an earlier record against the current record (record/impact/sides.py)",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b4",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B4 (FR-019, FR-030, FR-031; research R6). Add `benchhand_core/record/impact/sides.py`: a side is either a sealed version (`--since-version`), read through `record.evidence.reader.read_snapshot` and `version_geometry`, or the current record with `current_geometry`; the in-process form takes two `Record`s. The sealed-version read is marked `STUB(<T013's bead id>)` until spec 003's sealed-version reader lands. A broken assembly inventory gives a named problem, never an empty side (FR-031). Nothing is written (FR-030).\n\nTests: port `test_impact.py` `a_material_change_since_a_built_version_is_reported_and_nothing_is_written` and the class `PurchaseMountingStaleness` cases of a broken inventory.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The ported cases pass under `packages/benchhand-core/tests/record/impact/`; a side read from a synthetic legacy version folder and one from a record give the same fingerprints for the same content; a broken inventory gives a named finding and no side; the record tree is byte-identical after every case; `git grep -n 'STUB(' packages/benchhand-core/src/benchhand_core/record/impact/sides.py` names T013's bead.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T011",
+      "type": "task",
+      "priority": 2,
+      "title": "Change impact: compare(before, after) over spec 007's domain fingerprints",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b4",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B4 (FR-019 to FR-025, FR-030, FR-031, FR-041; research R6). Add `benchhand_core/record/impact/compare.py`: `compare(before, after)` composes `fingerprints.subject_fingerprints`, `changed_domains`, `stale_obligations`, `evidence_staleness` and `unrecorded_domains` (on main) and defines no second fingerprint set. New: per-subject changed domains; each stale obligation and evidence entry with its domains; evidence with no dependency metadata as stale with reason `unrecorded`; carry-forward candidates, marked candidate only and never accepted (IR-053); the selection comparison by T001's digest, `not compared` when either side has none; opt-in domains (`appearance`, `occurrences`) staling only the families that declare them; record-derived obligations recomputed, never stale; the evidence ledger never a dependency; occurrence references through T003's resolver (IR-068, impact side). Each list is cut at `impact.max_entries` (T009) with its omitted count.\n\nTests: port the `test_impact.py` cases of classes `Variants`, `EvidenceAndFlow`, `OptInDomain`, `PurchaseMountingStaleness` and the rest that B3 and B5 don't own. The PR lists all 61 cases as ported (with the task) or covered, with reasons (SC-003).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/record/impact -k \"not reopen\"` passes; `changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forward_candidate`, `without_digests_the_selection_is_not_compared`, `record_derived_obligations_are_recomputed_never_stale` and `the_evidence_ledger_is_never_a_dependency` pass as ported; IR-068's impact-side acceptance test passes; the tree is byte-identical after every case (SC-005); an over-limit list is cut with its omitted count; one comparison against a sealed version of a 50-part synthetic record runs under 2 s (measured, reported in the PR); the PR accounts for all 61 `test_impact.py` cases.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T012",
+      "type": "task",
+      "priority": 2,
+      "title": "Guideline staleness by profile and material, through change impact",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b4",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B4 (FR-029; US5; research R10). Port the 28 cases of `test_guideline_staleness.py` (15) and `test_guideline_material_staleness.py` (13) as impact tests: a guideline set's edit changes the `source` fingerprint of only the parts whose capability profile and material it applies to; a part with no material, a missing material or an unknown component material takes every set of its profile; a set without a material scope applies to every part on its profile; a refused project guideline file stays a problem on the loaded record. `record/evidence/guidelines.py` already scopes by material (`context_for`); change it only where a ported case fails. Cases that `tests/record/evidence/` already guards, such as `test_a_changed_guideline_set_makes_the_evidence_stale`, are cited, not ported again (docs/testing.md).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "The ported guideline cases pass under `packages/benchhand-core/tests/record/impact/`; the PR lists each of the 28 cases as ported or covered, naming the existing test for each covered one; `uv run pytest -q packages/benchhand-core/tests/record/evidence` still passes.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T013",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: impact sides read sealed versions through spec 003's sealed-version reader",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b4",
+        "rc.6",
+        "release:0.3.0",
+        "stub"
+      ],
+      "description": "B4 swap (plan.md, B4). Replace the `read_snapshot` and `version_geometry` read in `record/impact/sides.py` (marked `STUB(<this bead's id>)` by T010) with spec 003's sealed-version reader, so a version published under `.benchhand/sealed/versions/` is a side and a staged-only version is not.\n\nProducer: spec 003's seal service and sealed-version reader, bead bhn-4wby (003 FR-016), through a related link, never a blocks edge. Verified when the ported T010 and T011 cases pass unchanged on the reader.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`--since-version` reads a version through spec 003's reader from bhn-4wby; a test shows a version published only under `.benchhand/sealed/versions/` is read and a staged-only version is refused with a named finding; `packages/benchhand-core/tests/record/impact` passes unchanged; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz): seal service and sealed-version reader bhn-4wby, FR-016"
+      }
+    },
+    {
+      "key": "T014",
+      "type": "task",
+      "priority": 2,
+      "title": "What a change reopens: the proposed recheck threshold, the change set and the affected parts",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b5",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B5 (FR-026, FR-027, FR-028, FR-043; research R7 to R9; D1). Add `benchhand_core/record/impact/reopen.py`, filling `ChangeImpact`:\n\n- `proposed_recheck_from`: the earliest stage whose `recheck_domains` names a changed domain, never later than the recorded `recheck_from`. It proposes only: no write of `recheck_from` and no change to `flow.stage`; spec 001's engine applies it at the next transition, lowering only, with a decision record. `recheck_domains` is read from a test flow, marked `STUB(<T015's bead id>)`, until spec 001 ships the `FlowStage.recheck_domains` field and fills the shipped flows.\n- The change set for list item 16 (spec 012): each changed subject key (a PN, an interface, an operation or a requirement) with its domains, and each new subject as an addition. It evaluates no affected-items rule, no approved-item fingerprint and no `changed_since_approval`.\n- After design freeze, the affected parts: the changed parts plus every part a joint, an interface or an assembly step links to one of them, closed transitively over the inventory (`record/product` `flow.change.affected_parts`).\n\nTests: port `a_reopened_stage_never_raises_the_recheck_threshold`; new tests for the change set with additions and for transitive affected parts, which the prototype lacks.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/record/impact -k reopen` passes: an orientation change proposes `detail` from the test flow's `recheck_domains`; a proposal never exceeds the recorded `recheck_from`; nothing is written; the change set lists changed subjects with domains and a new part as an addition; a change to one part after freeze names it and its transitive dependents and no unrelated part.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 001 (bhn-k8ci): FlowStage.recheck_domains in contracts/flow/flow.tsp and the shipped flows (D1); no 001 task filed yet. Spec 012 (bhn-px53) reads the change set (013 FR-027); no wait"
+      }
+    },
+    {
+      "key": "T015",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the recheck threshold reads recheck_domains from the shipped flow.yaml",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b5",
+        "rc.6",
+        "release:0.3.0",
+        "stub"
+      ],
+      "description": "B5 swap (plan.md, B5; D1). Replace the test-flow `recheck_domains` read in `record/impact/reopen.py` (marked `STUB(<this bead's id>)` by T014) with the loaded flow's `FlowStage.recheck_domains`, once spec 001's contract task adds the optional field to `contracts/flow/flow.tsp` and fills `flow/data/flow.yaml` and `hybrid.yaml` from the prototype's table.\n\nProducer: spec 001 (epic bhn-k8ci), not yet filed; link it with `related` and an `external_dependency` entry when it exists, never a blocks edge.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`reopen.py` reads `recheck_domains` from the loaded shipped flow; a test over the shipped `flow.yaml` shows an orientation change proposing `detail`; `packages/benchhand-core/tests/record/impact` passes; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 001 (bhn-k8ci): FlowStage.recheck_domains and the shipped flows' values (D1); producer task not yet filed"
+      }
+    },
+    {
+      "key": "T016",
+      "type": "task",
+      "priority": 1,
+      "title": "Contract: record/recheck-stamp 0.1.0 in TypeSpec",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b6",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "description": "B6 contract (plan.md, Contracts; data-model.md, Recheck stamp; research R11; D2). Add `contracts/record/recheck-stamp.tsp`, root `RecheckStamp`: the stage, the gate, the decision id, the version and its manifest digest, the manifest (project-relative path to the sha256 of its bytes), `record_sha256` (the digest of that manifest, FR-048) and spec 007's expected-obligation digest. It holds no date (FR-032). Start it at 0.1.0, add its versioning entry and an example, and regenerate.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; the example validates; a stamp with an extra property, such as a date field, is refused; `docs/contract/versioning.md` lists it at 0.1.0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T017",
+      "type": "task",
+      "priority": 2,
+      "title": "Recheck git reads: a file from the index or HEAD, and the tracked file list (recheck/git.py)",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b6",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B6 (FR-035, FR-037; research R11). Add `benchhand_core/recheck/git.py`: read a file from the index (`git show :<path>`) or from HEAD (`git show HEAD:<path>`), and list the record folder's tracked and untracked files (`git ls-files`), through the `git -C` runner and `GitUnavailable` of `storage/git.py` (on main) rather than a second runner. git missing or failing gives the one finding `recheck.git_unavailable`.\n\nTests run real git in a temporary repository.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests under `packages/benchhand-core/tests/recheck/` pass with real git: an index read returns the staged bytes and a HEAD read the committed ones; a file only in the working tree is not returned by either; with git off the path every call gives `recheck.git_unavailable` and no exception; `git grep -n subprocess packages/benchhand-core/src/benchhand_core/recheck` returns nothing.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T018",
+      "type": "task",
+      "priority": 2,
+      "title": "Recheck stamp: stamp() binds the staged record's evidence to the staged gate decision",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b6",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B6 (FR-032, FR-033, FR-045, FR-047, FR-048; D2; RULE-35; IR-087). Add `benchhand_core/recheck/stamp.py`. `stamp()` refuses with `recheck.decision_not_staged` until the gate decision approving the stage and the stage advance it approves are both in the index, and binds that staged decision (stage, gate, decision id) until list item 16's transition field lands (swap T020). It refuses a packet with a due unknown check, a partial changed-only check, a blocking result, or one of another record or stage. It builds the manifest of the staged record files and its digest, bounded by the manifest entry limit (T009). It writes `.benchhand/recheck.json` only while holding `ProjectLock`, through `storage.atomic.write_atomic` (a fresh temporary file renamed over the stamp in one step), never under `design/`.\n\nTests: port the stamp cases of `test_recheck.py` with `fixtures/verify-project/` rebuilt as a synthetic fixture; new tests for two successive stamps (the second replaces the first), a refusal before the decision and advance are staged, and a stamp at 23:59 that verifies at 00:01 against the unchanged staged tree.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "Tests under `packages/benchhand-core/tests/recheck/` pass with real git: each FR-033 refusal gives its named finding and writes no stamp; `recheck.decision_not_staged` until both the decision and the advance are staged; a second stamp replaces the first whole; a reader during the write sees the old or new stamp whole (atomic write test); a stamp holds no date and verifies across midnight; the write happens only while `ProjectLock` is held; `git grep -n 'design/.*recheck' packages/benchhand-core/src/benchhand_core/recheck` returns nothing.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 003 (bhn-zmoz): FR-003's list of .benchhand/ places gains recheck.json (cross-epic note on bhn-zmoz, D2); spec 012 (bhn-px53): B1's gate_decision.transition (012 FR-015, AP-2), swapped in T020",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T019",
+      "type": "task",
+      "priority": 2,
+      "title": "Recheck verify: verify(mode) judges the stamp against the tree it reads",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b6",
+        "rc.6",
+        "release:0.3.0"
+      ],
+      "description": "B6 (FR-034 to FR-038, FR-048, FR-052; research R11; IR-087). Add `benchhand_core/recheck/verify.py`. `verify(mode)` reads the decision and the profile from the tree it judges (the index for `staged`, HEAD for `committed`; a decision only in the working tree doesn't count) and compares the stamp's `record_sha256` with the digest of that tree's manifest. It refuses a missing stamp at or after the threshold, a stale stamp, a stamp below `recheck_from`, a stamp two stages behind `flow.stage`, and a stray untracked file in the record folder. The threshold may move earlier and never later. A stale finding lists each added, edited and deleted path, kept in sorted order up to `impact.max_changed_inputs` (T009) with the omitted count. A malformed stamp, decision or gate input gives one named finding with exit 1 on every path. A recheck folder below the repository root finds the project's record folder and refuses a raised threshold there.\n\nTests: port the verify cases of `test_recheck.py` and IR-087's acceptance test, and new tests for an added, an edited and a deleted file and an over-limit list. The PR lists all 61 `test_recheck.py` cases as ported (with the task) or covered, with reasons (SC-003).\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest -q packages/benchhand-core/tests/recheck` passes with real git; IR-087's acceptance test passes; `the_recheck_threshold_may_move_earlier_but_never_later` passes as ported; an added, an edited and a deleted record file are each listed by path; an over-limit list keeps the first paths in sorted order and reports the omitted count; each malformed-input case gives exactly one named finding and no exception (SC-006); the PR accounts for all 61 `test_recheck.py` cases.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "execution_reasoning_effort": "high"
+      }
+    },
+    {
+      "key": "T020",
+      "type": "task",
+      "priority": 3,
+      "title": "Swap: the recheck stamp binds the gate decision's transition",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b6",
+        "rc.6",
+        "release:0.3.0",
+        "stub"
+      ],
+      "description": "B6 swap (plan.md, B6; FR-032). Until list item 16 (spec 012) adds the optional `transition {from, to}` to `gate_decision` in `contracts/record/decision.tsp`, T018's stamp binds the decision's id, gate and stage, marked `STUB(<this bead's id>)`. Swap to the decision's `transition` and add it to `RecheckStamp` (a minor of `record/recheck-stamp`).\n\nProducer: spec 012's B1 contract feature (012 FR-015, AP-2). 012's task id doesn't exist yet; this bead carries a related link to 012's epic bhn-px53. When 012's B1 task exists, add a related link to it with the same note, never a blocks edge. Verified when T018's and T019's tests pass with the field set, and a stamp bound to one transition is refused for another.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`RecheckStamp` carries the decision's transition; a stamp bound to one transition is stale for a decision with another; `packages/benchhand-core/tests/recheck` passes; `docs/contract/versioning.md` records the minor; `git grep 'STUB(<this bead id>)'` returns nothing.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2",
+        "external_dependency": "spec 012 (bhn-px53): B1 contract feature, gate_decision.transition (012 FR-015, AP-2); 012 task not yet filed"
+      }
+    },
+    {
+      "key": "T021",
+      "type": "task",
+      "priority": 2,
+      "title": "Contracts: the selection.assess, flow.impact, recheck.stamp and recheck.verify descriptors, and the catalogue",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b7",
+        "rc.6",
+        "release:0.3.0",
+        "contract"
+      ],
+      "description": "B7 (FR-039, FR-042; research R12; spec 011 FR-001 to FR-010). Add the four descriptors as `const`s in their input files, as `contracts/env/doctor.tsp` does: `contracts/selection/assess.tsp` (`SelectionAssessArguments`, payload `record/selection-assessment`), `contracts/flow/impact.tsp` (`FlowImpactArguments`, payload `record/change-impact`; 001's folder, owned here), `contracts/recheck/stamp.tsp` and `contracts/recheck/verify.tsp` (payload `RecheckVerdict`, data-model.md). `selection.assess`, `flow.impact` and `recheck.verify` are read, `recheck.stamp` write; all `sync`, stage-gate class `none`, phase 3, described by what they do, never when. Edit the catalogue: `selection.assess` names its new input and payload in place of `record/manufacturing-selection.schema.json`, and the other three name theirs; `recheck.diff` stays dropped. Each contract starts at 0.1.0. The MCP server (spec 014) binds them in Phase 3; no tool body here.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`just contracts` compiles and `just contracts-drift` is clean; a contract test validates each descriptor's example and each payload example; the catalogue check passes with the four tools naming their inputs and payloads; `docs/contract/versioning.md` lists the four at 0.1.0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    },
+    {
+      "key": "T022",
+      "type": "task",
+      "priority": 2,
+      "title": "Spec 013 review gate: run the built services against a copy of a real record",
+      "parent_id": "bhn-h0b4.speckit.implement",
+      "spec_id": "013-selection-change-impact",
+      "labels": [
+        "spec-013",
+        "b7",
+        "rc.6",
+        "release:0.3.0",
+        "review-gate"
+      ],
+      "description": "Integration across B1 to B7 (AGENTS.md, review gate; quickstart.md section 8; plan.md, Closing). Copy a real project record to a temp folder and run the built services on it outside the test suite: the digest and currency fact, `assess()`, the refresh, `compare()` against a sealed or earlier state, the reopen proposal, and stamp and verify in a temp git repository. Measure the plan's estimates: digest and currency under 50 ms, a refresh after a change under 500 ms, one impact comparison under 2 s for 50 parts; a figure over ADR-0018's 30 s line returns to the owner (FR-040, research R14). Run `just check`.\n\nWrite a spec 013 phase doc under `docs/phases/`, named after the existing phase docs, with the commands, their exit codes and the measured figures, never the record's content (constitution X). List the open `stub` beads of this spec, and state SC-001 and SC-002's status: they hold through spec 001's bhn-58gb swap and end-to-end test bhn-lnu. Then stop for the owner's review.\n\nDelivery: an accepted result at the owner's review gate.",
+      "acceptance_criteria": "A spec 013 phase doc under `docs/phases/` lists the commands run, their exit codes, the three measured figures against their estimates, the open stub beads and SC-001/SC-002's status, and no record content; the record-copy run leaves the copy's record folder byte-identical after `assess()` and `compare()`; `just check` exits 0.",
+      "metadata": {
+        "execution_agent_type": "worker",
+        "phase": "2"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-k8ci",
+      "type": "related"
+    },
+    {
+      "from_key": "T001",
+      "to_id": "bhn-aebo",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T004",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T005",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T006",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-zu8y",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T007",
+      "to_id": "bhn-58gb",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T008",
+      "to_id": "bhn-qnui",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T011",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T012",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T013",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T013",
+      "to_id": "bhn-4wby",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T014",
+      "to_id": "bhn-k8ci",
+      "type": "related"
+    },
+    {
+      "from_key": "T014",
+      "to_id": "bhn-px53",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T015",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T015",
+      "to_id": "bhn-k8ci",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T018",
+      "to_id": "bhn-zmoz",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T019",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T020",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T020",
+      "to_id": "bhn-px53",
+      "type": "related"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T021",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T021",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T021",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_id": "bhn-nc2h",
+      "to_key": "T022",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T001",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T002",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T003",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T004",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T005",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T006",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T007",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T008",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T009",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T010",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T011",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T012",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T014",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T016",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T017",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T018",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T019",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_key": "T021",
+      "type": "blocks"
+    },
+    {
+      "from_key": "T022",
+      "to_id": "bhn-76cq",
+      "type": "blocks"
+    }
+  ]
+}

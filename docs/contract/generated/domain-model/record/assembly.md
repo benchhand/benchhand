@@ -403,5 +403,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `context_group` | `mounting`, `existing`, `neighbours`, `reference` | The scene-tree group of a context occurrence: mounting, existing, neighbours or reference |
 | `assembly_operation.kind` | `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench`, `hold` |  |
 | `assembly_operation.acceptance.kind` | `seated`, `standoff`, `flush`, `engaged`, `torqued`, `adjusted`, `inspected` |  |
-| `torque_path.type` | `key`, `set_screw`, `d_flat`, `press_fit`, `spline`, `clamp`, `pin`, `adhesive` |  |
+| `torque_path.type` | `key`, `set_screw`, `d_flat`, `press_fit`, `spline`, `clamp`, `pin`, `adhesive`, `weld`, `braze`, `solder` |  |
 | `assembly_drawing.views.direction` | `front`, `back`, `left`, `right`, `top`, `bottom`, `iso` |  |

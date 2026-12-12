@@ -14,6 +14,7 @@ direction: right
     "regime": "enum iso|asme" { constraint: "req" }
     "general_tolerance": "number or string or fact_unknown" { constraint: "req" }
     "license": "object"
+    "identity": "object"
     "flow": "object" { constraint: "req" }
     "build_volume": "object"
     "design": "object"
@@ -29,6 +30,15 @@ direction: right
     shape: sql_table
     "hardware": "string"
     "documentation": "string"
+  }
+  "record_product__identity": {
+    class: owned
+    label: "product.identity  «type»"
+    shape: sql_table
+    "title": "line"
+    "maker": "line"
+    "contact": "line"
+    "licensor": "line"
   }
   "record_product__build_volume": {
     class: owned
@@ -92,6 +102,7 @@ direction: right
 
 "aggregate__record_product"."record_product"."general_tolerance" -> "stub__record_common__fact_unknown": "general_tolerance [0..1]" { class: association }
 "aggregate__record_product"."record_product"."license" -> "aggregate__record_product"."record_product__license": "license [0..1]" { class: composition }
+"aggregate__record_product"."record_product"."identity" -> "aggregate__record_product"."record_product__identity": "identity [0..1]" { class: composition }
 "aggregate__record_product"."record_product"."flow" -> "stub__record_product__flow": "flow [1]" { class: composition }
 "aggregate__record_product"."record_product"."build_volume" -> "aggregate__record_product"."record_product__build_volume": "build_volume [0..1]" { class: composition }
 "aggregate__record_product"."record_product"."design" -> "aggregate__record_product"."record_product__design": "design [0..1]" { class: composition }

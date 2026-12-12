@@ -43,20 +43,22 @@ The schema can't say that two `PinnedFile` entries have different names. The man
 
 ### Provider settings
 
-Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is new and provisional at `0.1.0`, and moves to `1.0.0` with the host in Phase 4. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
+Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.2.0` (`0.2.0` adds `select`). `env_passthrough` is a minor bump in the PR that builds FR-002 (#217), and `PinnedManifest` read as its path is a patch (spec 009 FR-078). It stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13); the earlier move to `1.0.0` with the host in Phase 4 is superseded by ADR-0026; see cut 13. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
-| `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest` | FR-042, FR-074 |
-| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value may only lower a deadline (spec 009 FR-074) | FR-019 |
+| `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest`, which is read as its path (spec 009 FR-078) | FR-042, FR-074 |
+| `select` | the providers a file narrows to, by manifest name | optional list of unique `ProviderName`s. No key in any file means every authorized provider, and an empty list selects none. A project's value overrides the user's. It only narrows the authorized set and authorizes nothing. A refused item is dropped, and the key still counts as set (spec 009 FR-061) | FR-043, FR-074 |
+| `env_passthrough` | environment variable names the host forwards to a provider, beside the fixed default set of non-secret names and the `BENCHHAND_*` variables | optional list of unique names. Other names aren't passed and none is refused. No value is replaced or masked (ADR-0026, cut 9) | FR-002, FR-044 |
+| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value overrides the user's within the ceiling (spec 009 FR-074). *Superseded by ADR-0026: it could once only lower a deadline.* | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
 
-A `PinnedManifest` is `{ path, sha256 }`: an absolute or relative path and the SHA-256 of the manifest bytes that the user reviewed (`Provider.Protocol.Sha256`). Spec 009's `provider trust` writes one into the user's file (its FR-078). Only a pin in the user's file authorizes. A manifest whose bytes differ from its pin is refused with `provider.trust_stale` (FR-074).
+A `PinnedManifest` is `{ path, sha256 }`: a path and a SHA-256. It is read as its path, and its SHA-256 is ignored: there is no `provider trust` command, no pin check and no `provider.trust_stale` (spec 009 FR-078; ADR-0026). Spec 009 reports `settings.provider_pin_ignored` once per process. Only an entry in the user's file, or an installed plugin, authorizes a provider.
 
 ### The provider CLI mount
 
-Source: `contracts/provider/cli.tsp`, namespace `Provider.Cli`. It is new and provisional at `0.1.0`, and moves to `1.0.0` with the mount in Phase 4. It holds the mount's input models and its two descriptors, in spec 011's form (spec 011, research R2).
+Source: `contracts/provider/cli.tsp`, namespace `Provider.Cli`. It is new and provisional at `0.1.0`, and stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13; the earlier move to `1.0.0` with the mount in Phase 4 is superseded by ADR-0026). It holds the mount's input models and its two descriptors, in spec 011's form (spec 011, research R2).
 
 `ProviderCliArguments`, which both input models spread:
 
@@ -80,11 +82,14 @@ The two descriptors are TypeSpec `const`s typed by `Tool.Descriptor.ToolDescript
 | `idempotency_key` | none | none |
 | `phase` | 4 | 4 |
 | `flag` | none | none |
+| `cli_command` | none | `benchhand <provider> <admin-cmd>` |
 | `annotations` | `read_only` true, `destructive` false, `idempotent` true, `open_world` false | `read_only` false, `destructive` true, `idempotent` false, `open_world` true |
 | input contract | `ProviderCliReadInput` | `ProviderCliAdminInput` |
 | payload contract | `Provider.Protocol.CliRunResult` | `Provider.Protocol.CliRunResult` |
 
 The admin entry is open-world because an environment subcommand may fetch packages or pinned files. Review checks that hint, since no check can (spec 011 data model).
+
+The admin descriptor's `cli_command` is the mount's command line for an admin entry, `benchhand <provider> <admin-cmd>` (FR-051). The refusal of `provider.cli_admin` on `mcp` or `debug` names that command, because the tool's name isn't a command (spec 011, FR-064; bead `bhn-mol-rk7c.11`).
 
 The tool body refuses an entry whose declared access differs from the descriptor it runs under, with `provider.cli_access_mismatch`. That is a tool-specific rule beyond schema validation, which spec 011's conformance item 6 allows.
 
@@ -104,10 +109,11 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `HookOutcome` | the validated result, its coverage and its verified artifacts, or a `ProviderFailure` | never raised to the transport (FR-065) |
 | `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
 | `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
-| `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes; differing manifest bytes give `infra.provider.manifest_changed`, before negotiation (FR-066) |
-| `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix `benchhand provider trust <location>`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
-| `ManifestIdentity` | one location's resolved path, the manifest's `name` and the SHA-256 of the bytes read | returned by `read_manifest_identity()` for spec 009's `provider trust`, the one read allowed at an unauthorized location; it opens only the manifest and grants nothing (FR-074, R13) |
-| `TrustStale` | a pinned location whose manifest bytes differ from the pin: the location, the pinned SHA-256 and the SHA-256 read | the provider isn't started; the inspection lists it with `provider.trust_stale` and the fix `benchhand provider trust <location>` (FR-045, FR-074) |
+| `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes (FR-066); no second read compares the bytes (ADR-0026) |
+| `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix of adding it to the user's `providers.manifests`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
+| selection | the provider names of `providers.select` that spec 009's loader hands discovery beside the locations, or no selection when no file sets the key | discovery applies it after precedence, by the registered manifest's name. An unselected provider is inert, and the inspection lists it with `provider.unselected`. A selection authorizes nothing (FR-043, FR-074; spec 009 FR-061) |
+| `ManifestIdentity` | Removed (ADR-0026) | `read_manifest_identity()` served `provider trust`, which is gone |
+| `TrustStale` | Removed (ADR-0026) | there are no pins to go stale |
 | `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
 | `ProviderProcess` | the supervisor and its three pipes, and the stderr ring, `providers.stderr_ring_bytes` (64 KiB) | signals only its own supervisor (FR-025, R3) |
 | `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order; the host timers are registry entries (R9) |
@@ -180,10 +186,9 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | A `cli` entry's name appears once in its manifest | discovery | FR-053 |
 | A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
 | An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
-| A provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
-| A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
-| A location on spec 009's unauthorized list is never built or started, and is read only by the manifest identity read, which opens the manifest alone | discovery | FR-074 |
-| A pinned location's manifest bytes, the ones discovery validates, match the pin, or the provider is refused with `provider.trust_stale` before anything starts | discovery | FR-074 |
-| A lock path is relative, contained, reached through no link and a regular file, and its bytes match its sha256 | the builder | FR-076 |
+| A manifest appears once by resolved path, a provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
+| A manifest location is authorized by the user's file and its path stays under its root at launch | discovery | FR-074 |
+| A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
+| A lock path is relative, resolves inside the provider's package and is a regular file, and its bytes match its sha256 | the builder | FR-076 |
 | A provider's waiting requests stay within `providers.request_queue_length`, and the pool's queue holds one entry per key, at most `providers.build_queue_keys` keys | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |

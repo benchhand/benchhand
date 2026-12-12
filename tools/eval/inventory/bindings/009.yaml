@@ -1,0 +1,1335 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 009
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S009-US1
+  kind: journey
+  surface: cli
+  expected:
+    outcome: The user checks the machine, and every failed check
+      names its fix
+  bound_sha256: 31c55427bda62c5c7b2b62cb7bd24b02edcca7fca026552970fb6e927eec2ede
+
+- id: S009-US1-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a machine where every check passes
+    when: the user runs `doctor`
+    then: it reports each check as passing and exits 0.
+  bound_sha256: f0358c5f4dd1c18e64ef5e51a14d1ee30bd84e95cb211e1c1f33a413c21b35fd
+
+- id: S009-US1-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a provider environment that is missing
+    when: the user runs `doctor`
+    then: that check fails with a fix the user can run with uv alone,
+      the report fails, and `doctor` exits 1.
+  bound_sha256: d73f024cb1b40b78539d213a03674bc8d15b6708bf9fe58ad234ba253e8d18c6
+
+- id: S009-US1-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a FreeCAD whose version isn't on the supported list
+    when: the user runs `doctor`
+    then: the FreeCAD check fails, its fix names the supported versions
+      and the managed download, and the report doesn't fail on it,
+      because the FreeCAD check isn't required.
+  bound_sha256: 27b82fbc3278a8df810aec7a3951c1b8171df7b3d738ff7835efd61373b0676e
+
+- id: S009-US1-AS4
+  kind: simple
+  surface: cli
+  expected:
+    given: any machine state
+    when: the user runs `doctor --json` and the agent calls `env.doctor`
+    then: both give the same checks, statuses and fixes.
+  bound_sha256: 2414cea92be73f02a756d4c7916c96e4d531602dd84464e35d701664421f29a3
+
+- id: S009-US1-AS5
+  kind: simple
+  surface: cli
+  expected:
+    given: a project whose profile doesn't enable FEA
+    when: the user runs `doctor`
+    then: the solver check is skipped with its reason, and with
+      FEA on, a missing solver fails.
+  bound_sha256: f3aa176934393476a9320fcadce07bd19482f78fcdceaa85b3be8a3f8977e4ba
+
+- id: S009-US1-AS6
+  kind: simple
+  surface: cli
+  expected:
+    given: any machine
+    when: the user runs plain `doctor`
+    then: it installs, downloads and builds nothing.
+  bound_sha256: f31816993c62f212d2fa9aedab8942e9b8905f50a0ce1ea1914c3ce66b8c512d
+
+- id: S009-US2
+  kind: journey
+  surface: cli
+  expected:
+    outcome: The user sets up the machine, and FreeCAD downloads
+      only with consent
+  bound_sha256: 313d673c330263df3f21c686fd32418b51722ef4a65b8d2ecdc0b9789c4c0134
+
+- id: S009-US2-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: no FreeCAD on the machine
+    when: the user runs `setup` and doesn't agree
+    then: it prints its plan, downloads nothing and makes no setup
+      change.
+  bound_sha256: 8f414f984ddb703673bd73b271ce91423330a1ebe4ee7d24f439611a6fca3656
+
+- id: S009-US2-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: no FreeCAD
+    when: the user agrees, or runs `setup --yes`
+    then: it downloads a supported version for this platform into
+      the managed directory and verifies its SHA-256 before use.
+  bound_sha256: 001b7975ed69b95fa30b8b761ab134c99cb7c4fbe452ac684d39ab57e41c37d2
+
+- id: S009-US2-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a download whose SHA-256 doesn't match the list
+    when: setup verifies it
+    then: setup refuses it, leaves no usable FreeCAD from it, skips
+      the steps that need FreeCAD and runs the rest.
+  bound_sha256: 8e1ff76f51a76b0210074a5707d4e1ffc47a94e799d9ec8c09295f651e625d4a
+
+- id: S009-US2-AS4
+  kind: simple
+  surface: cli
+  expected:
+    given: a FreeCAD download that fails
+    when: setup runs
+    then: it skips the steps that need FreeCAD, runs the rest, and
+      `doctor` then reports a finding that names `benchhand setup`
+      as the retry.
+  bound_sha256: 8450ec984047911b068be71a096a80fd4024edb334d4f787093415dd94449501
+
+- id: S009-US2-AS5
+  kind: simple
+  surface: cli
+  expected:
+    given: no FreeCAD
+    when: the user agrees to setup but declines the FreeCAD download
+    then: setup skips the FreeCAD download and the steps that need
+      FreeCAD, installs the rest, such as Chromium, and reports
+      that drawings, assemblies and FEA stay unavailable, with the
+      fix.
+  bound_sha256: d406185e5a5db19ce9fd22e9943b3fe8b0fb91d4bbfed4b0950c0e54d609312c
+
+- id: S009-US2-AS6
+  kind: simple
+  surface: cli
+  expected:
+    given: a machine where everything is in place
+    when: the user runs `setup`
+    then: its plan has no step and it downloads nothing.
+  bound_sha256: a45bdd7b5f73b20846e255ca0b878ed4ed80d0695620a15aa454dcd8cccdb0b0
+
+- id: S009-US2-AS7
+  kind: simple
+  surface: cli
+  expected:
+    given: any machine
+    when: the user runs `setup`
+    then: it registers no agent host.
+  bound_sha256: 09e95105b4b2f886b131a2d6ccbf78f63f95059ba1f2db4099fafd04a6471b35
+
+- id: S009-US3
+  kind: journey
+  surface: cli
+  expected:
+    outcome: Every command behaves the same way, and none needs
+      mise
+  bound_sha256: 83bbfedf162e0b5a2505ae7c56893b1eab2f623f247fe2567a7d7014a3e82e27
+
+- id: S009-US3-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a command with an unknown option
+    when: it runs
+    then: it exits 2 with a usage message and changes nothing.
+  bound_sha256: 1ddccb09f66580a2bf9adda001bd4d0996653487a64072cb444b821e736e375e
+
+- id: S009-US3-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a malformed input file
+    when: a command reads it
+    then: it reports a named finding with the file and line, exits
+      1, and prints no traceback.
+  bound_sha256: 10d46737b9dbf3740215f786cb6114026ccacff4e134ed2ba8f6c59bbc818674
+
+- id: S009-US3-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a command run with `--json`
+    when: it finishes
+    then: stdout holds exactly one result envelope and nothing else.
+  bound_sha256: a09b01a5a926d6527a6adfcb5964a366d12a3af256965106dcf8f5482bef03eb
+
+- id: S009-US3-AS4
+  kind: simple
+  surface: cli
+  expected:
+    given: a result of each status and verdict
+    when: the command exits
+    then: its exit code is the one the documented mapping gives
+      for that status and verdict.
+  bound_sha256: 0df86b1d2d51afb695ca71dd5dc7d3883ddd77b6676bcc67c3454be3aa689977
+
+- id: S009-US3-AS5
+  kind: simple
+  surface: cli
+  expected:
+    given: a command behind a feature flag that is off
+    when: it runs
+    then: it refuses with `feature.disabled`, names the flag, changes
+      nothing and exits 1.
+  bound_sha256: 2fe6bc2326cf9fec72083682c66fbe71d3464090697976a67c5f153b214a8e15
+
+- id: S009-US4
+  kind: journey
+  surface: cli
+  expected:
+    outcome: The user changes the gate modes, and only through `policy
+      set`
+  bound_sha256: 28a47aebf6bbc55bb6a300413c8f438a910a2affb3c1f5050469e0b60b4bb8b3
+
+- id: S009-US4-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a project without a policy file
+    when: the user runs `policy get`
+    then: every gate shows `ask` and the rigor shows `standard`.
+  bound_sha256: 79298c9692acca3f90063a6b316188c4d51550325d06c49ca03a37d852c324d5
+
+- id: S009-US4-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a project
+    when: the user sets a middle gate to `auto`
+    then: the policy changes and a decision record of the change
+      is written.
+  bound_sha256: f3a41a6309410a790bb24b83018e03115d61bedc16a196f1a7e35a0bb260cc13
+
+- id: S009-US4-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a project
+    when: the user sets `design_freeze` or `release` to `auto`
+    then: the change is refused with its reason, nothing is written,
+      and the command exits 1.
+  bound_sha256: 30f1f3e6a00c31e1fba7c1774084d9fad1012840afe3b5518a607868a6419ad0
+
+- id: S009-US4-AS4
+  kind: simple
+  surface: cli
+  expected:
+    given: the server's tools
+    when: any tool call runs
+    then: none of them changes a gate mode, the default or the rigor.
+  bound_sha256: 18f76688178fec2108abacd8ca06ecd5023f6b2bc5d5dae06b5bb4ad129f1b48
+
+- id: S009-US5
+  kind: journey
+  surface: cli
+  expected:
+    outcome: A developer calls a tool through the MCP code path
+      with `debug call`
+  bound_sha256: 96b7ee5383323f35c07be3ecfbe8833e7e04a31402de5b00dd88e11f76ed08ba
+
+- id: S009-US5-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a tool and a valid input
+    when: it is called through `debug call` and through an MCP client
+      on the same project state
+    then: both give the same status, verdict, findings and payload,
+      apart from per-call metadata such as audit ids, timestamps
+      and durations.
+  bound_sha256: 6e1772025994f979c38d9ca704a27ebc060f2199f2a2faa1dbc56f87af5f0930
+
+- id: S009-US5-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: an unknown tool name, or the name of an `admin` tool
+    when: '`debug call` runs'
+    then: it exits 2 and lists the tool names it offers.
+  bound_sha256: 03d34ddcc8fc2f65231e9a436428eff81e53cc9c4e017ac412e0d063262533a4
+
+- id: S009-US5-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: input that doesn't parse or fails the tool's input schema
+    when: '`debug call` runs'
+    then: it gives a named finding and exits 1.
+  bound_sha256: 6b75229fd76a1ab73867c1f64c4bd37f8189c79ff34735d9a190cfe563d112a4
+
+- id: S009-US5-AS4
+  kind: simple
+  surface: cli
+  expected:
+    given: a tool that returns `refused`
+    when: '`debug call` runs'
+    then: it prints the refusal with its next actions and exits
+      1.
+  bound_sha256: 7bc12729c0c5f1fb09b5eaf5f7ae7bad58e45447c96e946137898711f25e200d
+
+- id: S009-US5-AS5
+  kind: simple
+  surface: cli
+  expected:
+    given: a tool that runs as a job
+    when: '`debug call` runs'
+    then: it waits for the job to end, prints the final result,
+      and exits by that result's code.
+  bound_sha256: b837c0ad00afc00914fec29847bbd323c29d3f92b9ebf550825037c143f75245
+
+- id: S009-US6
+  kind: journey
+  surface: cli
+  expected:
+    outcome: A policy-provider author recompiles rule lists with
+      `rules compile`
+  bound_sha256: 4f359db2e79ae668042832e3bbfd2130fcf121b7cd0128a8845e21acabb00616
+
+- id: S009-US6-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a policy provider with rule lists
+    when: the author runs `rules compile`
+    then: each list's bundle is written beside it and the host loads
+      them.
+  bound_sha256: bf2592cf22779e06abd11251e61f03766cd08a2a093755413bd3c0bfc60db265
+
+- id: S009-US6-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a rule list with a type error
+    when: the author runs `rules compile`
+    then: it reports the file, line and column, writes no entry
+      for that list, and exits 1.
+  bound_sha256: 5f6427783665131874ea05525846de14ddf6175bab0194720d3101cdb963effa
+
+- id: S009-US6-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: an install that carries the pinned tool
+    when: '`rules compile` runs'
+    then: it uses that tool and downloads nothing.
+  bound_sha256: 5adffa333c3b576b3b4bfdf0664eda2c6a56c9d12627874b673766e2180fcf29
+
+- id: S009-US6-AS4
+  kind: simple
+  surface: cli
+  expected:
+    given: a project with its own rule lists and no bundle
+    when: the server loads the flow
+    then: the server compiles them, and the user runs no command.
+  bound_sha256: 8bdae87e55f7444fe127b84c72d70970e9692d5f5d335541291585ba45effbbe
+
+- id: S009-US6-AS5
+  kind: simple
+  surface: cli
+  expected:
+    given: a project with its own rule lists
+    when: the user runs `rules compile` on `design/rules/`
+    then: the command writes each bundle under `.benchhand/rules/`,
+      and nothing into `design/`. Each file matches the server's
+      load byte for byte.
+  bound_sha256: d4323a11611cad389ac309eb95d54f2546d313079db0d5187ebb597346148827
+
+- id: S009-US7
+  kind: journey
+  surface: cli
+  expected:
+    outcome: A host without MCP tools can still read a project
+  bound_sha256: ff6a418ccc70a4f6b8d35d101fcfd8ce8e7930b853f0eb05f40812cc8dd28c98
+
+- id: S009-US7-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a read-only subcommand
+    when: its tool's input contract changes
+    then: the subcommand's options change with it, without a hand
+      edit.
+  bound_sha256: c9b8344abef33b1254e363c1c9827bd78be34d9b389054a88fa42c0ac5d6c2c4
+
+- id: S009-US7-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a project
+    when: any read-only subcommand runs
+    then: it writes no record file, decision or sealed version.
+  bound_sha256: 44d8d108185bc7d6bc2f80a1e00a4a9d9516cf65589d1bd040cb6bd8834cf756
+
+- id: S009-US7-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a tool that the catalogue marks as writing
+    when: the read-only list is generated
+    then: that tool gets no subcommand.
+  bound_sha256: 5e120355ee14ef9dc41b4a3ee96ff22130f056bf00ffb54773b8e49d3d760fe1
+
+- id: S009-US8
+  kind: journey
+  surface: cli
+  expected:
+    outcome: A provider's own subcommands appear under its name
+  bound_sha256: 50eabba670ebcc3ac17cde52b0613360ac4d93446a0bf56e834240317594647d
+
+- id: S009-US8-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a provider that declares a subcommand
+    when: the user runs `benchhand --help`
+    then: the subcommand is listed under the provider's name with
+      its summary.
+  bound_sha256: f94fbab0c5ce51224c36e61877be1d47bae71252fcc2f92b55dbfe922f90c88d
+
+- id: S009-US8-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: that subcommand
+    when: the user runs it
+    then: it runs through the provider protocol and its exit code
+      follows the shared mapping.
+  bound_sha256: d134338d024e496b67ed87fafc236fe3875b5605767b6131b25d413606502e7f
+
+- id: S009-EDGE-1-e43d01
+  kind: simple
+  surface: cli
+  expected:
+    outcome: '`setup` runs without a terminal and without `--yes`:
+      it prints its plan, downloads nothing, and exits 1 with a
+      retry that names `benchhand setup --yes`.'
+  bound_sha256: e43d01e8701a87460a29fddf472412370d1ed5377ce108d301cb9d29af200e83
+
+- id: S009-EDGE-2-8f100f
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'The plan changes between the review and the apply,
+      such as another branch or another download: setup refuses
+      with `setup.plan_changed`, prints the new plan, and changes
+      nothing.'
+  bound_sha256: 8f100f78ec48abf645ded2aa9c231ec6f3c96a66bfb0d6bb126291ce14eb8d68
+
+- id: S009-EDGE-3-14943f
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'The user declines the FreeCAD download: setup skips
+      it and the steps that need FreeCAD, runs the rest, and names
+      the two ways to add FreeCAD later, `setup` with a yes or a
+      supported FreeCAD through `FREECADCMD`.'
+  bound_sha256: 14943fb559c6b0251faa9696bbef2f84ade0c8566a95e615d5e76ad007ae5235
+
+- id: S009-EDGE-4-fde1fa
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'The FreeCAD download fails, from a network error or
+      a wrong SHA-256: setup skips the steps that need FreeCAD and
+      runs the rest, as for a decline. `doctor` then reports a finding
+      that names the retry, `benchhand setup`.'
+  bound_sha256: fde1fa61313e525d8065ec37e892197af0e4154a553dde7020bc089768bcb800
+
+- id: S009-EDGE-5-da719f
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'A host FreeCAD has a `deprecated` version: doctor
+      warns and names the supported versions. A `removed` version
+      fails like an unlisted one.'
+  bound_sha256: da719f276e37af32d478286af00770bb5262f54dabb7ceb5031cdac74442a15d
+
+- id: S009-EDGE-6-73cbf2
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'No supported FreeCAD is present, after a decline,
+      a failed download or none at all: the FreeCAD check warns
+      with the fix `benchhand setup`, and the report can still pass.'
+  bound_sha256: 73cbf2f2280ca828c22b6279547351baaaac16b8e1a1052ad919be1ba4cf37d3
+
+- id: S009-EDGE-7-f8d324
+  kind: simple
+  surface: cli
+  expected:
+    outcome: '`--allow-unsupported` with an unlisted FreeCAD: doctor
+      reports the FreeCAD check as unknown, never as a pass, and
+      says that its results are UNKNOWN.'
+  bound_sha256: f8d32431c26c9a53f68c71da275e7fe27408bfeef7b39fa522de25bb30bd9607
+
+- id: S009-EDGE-8-2aeef7
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'A check whose owning component isn''t built or installed
+      yet, such as the FreeCAD provider before Phase 4: unknown
+      with that reason, never a pass and never a crash.'
+  bound_sha256: 2aeef75c84c67de5526ad2d19d76c3f71df7c4224819d2b531432e2abd65d005
+
+- id: S009-EDGE-9-8d90a5
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'The flags file is missing, unreadable, or lacks a
+      flag: each flag gets its default.'
+  bound_sha256: 8d90a532445addcb91aad7c88970731c15274d3c4e32550b72a3012d30576268
+
+- id: S009-EDGE-10-c3cedf
+  kind: simple
+  surface: cli
+  expected:
+    outcome: '`doctor --warm` while a warm-up already runs: the
+      running one is reused, and no second one starts.'
+  bound_sha256: c3cedfb314f9d61b6943e85d7dd7991689b56cdb9fec092c14150380a1239aab
+
+- id: S009-EDGE-11-4a1e55
+  kind: simple
+  surface: cli
+  expected:
+    outcome: '`rules compile` on a directory with no rule lists:
+      it reports that there is nothing to compile and exits 0.'
+  bound_sha256: 4a1e558533e0f4c7709734bfedf7d6ecad8885f82629c88ee1bab07857b4767a
+
+- id: S009-EDGE-12-526044
+  kind: simple
+  surface: cli
+  expected:
+    outcome: '`policy set` with a gate the flow doesn''t declare:
+      refused by the policy service, with its reason, and nothing
+      is written.'
+  bound_sha256: 52604405738b510138095166216783587ce6bde5f7816a0736af877b3f00ad56
+
+- id: S009-EDGE-13-2586f7
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'A command that needs a project runs outside one: it
+      refuses with a fix that names `--project`.'
+  bound_sha256: 2586f7280d034e1631c99760958cd20bbb0959f0be66ecaba42bb26cc038a3c8
+
+- id: S009-EDGE-14-d134bd
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'A provider has the name of a core command: this spec''s
+      mount rule doesn''t mount it and gives a finding, the core
+      command keeps the name, and doctor reports the finding in
+      that provider''s manifest check.'
+  bound_sha256: d134bd73fe08b315141136177d1a4ddea4f830dd37784b5c97032fa3a3ce9927
+
+- id: S009-EDGE-15-7cb4d9
+  kind: simple
+  surface: cli
+  expected:
+    outcome: '`debug call` on a tool that returns a job: it prints
+      the `pending` envelope on stderr, waits for the job to end,
+      prints the final result on stdout, and exits by that result''s
+      code. A job that ends interrupted prints its interrupted result.'
+  bound_sha256: 7cb4d97ee22b56c404afdd999b0a9ed519b322f829fa586e7a8dc9eeebec57af
+
+- id: S009-EDGE-16-a65021
+  kind: simple
+  surface: cli
+  expected:
+    outcome: 'A `benchhand.toml` value that fails its contract:
+      the finding names the file, the line, the key and the expected
+      type.'
+  bound_sha256: a65021a8c6c9fb9da813877883df74e56731614a9665c4a42e0dd89e1d898705
+
+- id: S009-FR-001
+  kind: cited
+  test: packages/benchhand/tests/test_cli_help.py::test_top_level_commands_are_fr001_commands_built_so_far
+  bound_sha256: 56b720461f8896435b275300810568f74d4aa1c4df8f57bb37ac979d44329bbd
+
+- id: S009-FR-002
+  kind: simple
+  surface: cli
+  expected:
+    requirement: No command MAY move the flow or write a gate decision
+      except through `debug call`, which goes through the server's
+      tools. Only `policy set`, `record migrate` and `debug call`
+      MAY write under the project's record folder, and `setup` MAY
+      write only the main line of FR-039. `rules compile` MUST write
+      only the bundle of each list it compiles, where spec 002 places
+      it. `config set` MAY write only a `benchhand.toml`.
+  bound_sha256: d1eefaf6d2fea4774e1f48f20da2296c02965e378ade5865160d3e5dc3cc8cf7
+
+- id: S009-FR-003
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`mcp [--http] [--project DIR]` MUST start the
+      MCP server of spec 24. `serve [--project DIR] [--open]` MUST
+      start the preview host of spec 38. `install --harness X [--user|--project
+      DIR]` MUST write the host registration that spec 41 defines,
+      and spec 41 declares its descriptor. For each of the three,
+      the CLI MUST only parse the arguments, decide the flags and
+      hand over. The container options of `mcp` and `install` are
+      distribution''s (list item 42).'
+  bound_sha256: b41d8cd7420974457d560493c55c97aec088f0289a8c8659eccc6cd7ea7424b6
+
+- id: S009-FR-004
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`version` MUST print the installed benchhand version.'
+  bound_sha256: b1db9ec838432fd37dda6421b1ae8a1c53404ce1f78e5b7ccd836c1eb5909d87
+
+- id: S009-FR-005
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py
+  bound_sha256: 2a69e545dfcdabdf7346d0b3c311896f49bd66f96af70fc5208b1fec17508012
+
+- id: S009-FR-006
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py
+  bound_sha256: 5eccaf17f8900aecf511abf63d065e4ff79102259109d15aa3958a4bcd6858e8
+
+- id: S009-FR-007
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Malformed input MUST give a named finding with
+      its location and the offending key, field or argument, and
+      exit 1. Examples are an unreadable file, JSON that doesn't
+      parse, and a record that fails its schema. The location is
+      the file and line where they exist; for an inline argument
+      it is the argument's pointer, and for an unreadable file it
+      is the file alone. It MUST never print a traceback. For a
+      command that runs a tool, the validation step of spec 011
+      gives that finding, and the CLI adds no validation of its
+      own. A finding this spec produces MUST follow FR-065.
+  bound_sha256: db100a963c1b635424939663c69f22ba962737815a2efd5dd106f251e95cc1a8
+
+- id: S009-FR-008
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_dispatch.py::test_the_admin_command_is_the_cli_name_in_spec_009
+  bound_sha256: ec036cadf557242be8c7ee0810e821908a704c0f9bb4fe99955241583a04f715
+
+- id: S009-FR-009
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Text output MUST print each finding on one line
+      with its severity, code, location and message, and its fix
+      on the next line. The first actionable finding MUST come first.
+  bound_sha256: 5367056b305afa7b0119a859858dacd28cf9155a848570604abd9a3600a55189
+
+- id: S009-FR-010
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 3ff139e19466e0be29caeaef9156d5ecfc88f220837fce7bc3cd6316632a7939
+
+- id: S009-FR-011
+  kind: cited
+  test: packages/benchhand/tests/test_cli_project.py
+  bound_sha256: ad70672f3980269c08a5016c6ec12a2c0dafbc6a6396c1af9ba2e34fb605aef0
+
+- id: S009-FR-012
+  kind: cited
+  test: packages/benchhand/tests/test_cli_help.py
+  bound_sha256: 4c018914af3d58f02f9ddcbf5712b4b4e566eb990af64cdb63d120a699ce9040
+
+- id: S009-FR-013
+  kind: cited
+  test: packages/benchhand/tests/test_cli_project.py::test_no_benchhand_core_module_evaluates_a_flag
+  bound_sha256: d97ff32a13fc049c62afa4fce49a2ba70ae74d921996e0c701b4ceb41dc8e310
+
+- id: S009-FR-014
+  kind: simple
+  surface: cli
+  expected:
+    requirement: A flags file that is missing, can't be read, lacks
+      a flag, or gives a variant of the wrong type MUST give that
+      flag its default.
+  bound_sha256: 2e0f725054774be971b4dd227bbfbf40e0532dad7731ad887114840b84bb50f2
+
+- id: S009-FR-015
+  kind: simple
+  surface: cli
+  expected:
+    requirement: A command whose flag is off MUST refuse with finding
+      `feature.disabled`, name the flag and how to turn it on, change
+      nothing and exit 1.
+  bound_sha256: 13fd3bd0725ff05b3007f10050d455f83adb471960a8d7663cc3256c850a7923
+
+- id: S009-FR-016
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Each flag MUST have one typed definition with its
+      key, default, kind, owner and removal date.
+  bound_sha256: 463996d2c2da6c33240e28edcb84101419b09211b083facce25840092d249934
+
+- id: S009-FR-017
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The docs MUST record the flagd provider option:
+      what it offers, why it needs grpcio and protobuf, its measured
+      install cost, and when to switch to it. The in-repo provider''s
+      docstring MUST link that record.'
+  bound_sha256: 70cccaa964738d676e35bcab8fd2432682c09e5c81d009c45e9d19b09bcb5ef6
+
+- id: S009-FR-018
+  kind: cited
+  test: tests/test_call_path_imports.py::test_no_edge_module_reaches_a_tool_body_outside_the_chain
+  bound_sha256: 87e7995c8e5aaed0688107c9896d7e55d3d67916be1a307b9f4eba9ccb0aeac3
+
+- id: S009-FR-019
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: dcb75548486ef837a8f70e168bb0e2e546f3ecb66164135333285bd4ce056c22
+
+- id: S009-FR-020
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 6aa4c7e4abc5e815f56be8321c123e080ad2db496646f6df0eeda8351b1253c9
+
+- id: S009-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 3607e2991586060a7d805086d6c591915baf50b5ce0acaaa11d11ff8e8e283cb
+
+- id: S009-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: bdee2f13989dbd101c78ba9d1c9b8b9a3d715bb6197eaf4d409e99d1c96f8e62
+
+- id: S009-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 7d97919afbf14b0702f4593119eed147b4a336d0ba66b3c04ed9190fe8279f32
+
+- id: S009-FR-024
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 707438c2d996599249c9bf2ef09d424991f5c494c142c3272264009f0c75b6c4
+
+- id: S009-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py::test_a_product_without_a_profile_is_skipped
+  bound_sha256: 5d0b233c97732096589f930ffa27fd451f76993b2e02f84e29f219394c484b23
+
+- id: S009-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 021fd15c137a6544e82acf92da307ccb929e6c368586bec4a642f993234ed6c5
+
+- id: S009-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: 3cc152f7e0b2ad181fb8999ed02f4357410464c91efc73ca92f206815b82d028
+
+- id: S009-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: c5eb4b320b9830bafdf87d7e7a7858433388e8b1d8aaeae7311ce714cb63b614
+
+- id: S009-FR-029
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: b1ed482f939c97b7eb9b181b50718f7752d63c9296066266e4f36e62185d5cad
+
+- id: S009-FR-030
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: a3183e4aec75bdd475103468b92138e3efba8288cd0a40d0ba9b425e833700ac
+
+- id: S009-FR-031
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: e61abef67bdee7e42853c0d4f262384e329ccb6be78772ec3bb04936bcf60cf8
+
+- id: S009-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_empty_plan_has_no_step
+  bound_sha256: 7b9d648772700ab42e5691d332a230bff5bac54e5e0d77918699f4ed72da9e12
+
+- id: S009-FR-033
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_empty_plan_has_no_step
+  bound_sha256: 78ea15398d9401ba08c0d709a34560eee2d557a4656a34a70ccd42397714c098
+
+- id: S009-FR-034
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The managed download MUST offer only versions whose
+      status is `supported` on the shipped list for this platform,
+      and MUST install each into its own directory under the user
+      data directory that D5 names. It MUST verify the SHA-256 from
+      the list before the download is used. A mismatch MUST be refused
+      and leave no usable FreeCAD from that download. Spec 28 owns
+      the download and the check, under the rules of FR-068.
+  bound_sha256: 52ff4625a325ff4f1c5630ccf3c52fb6eff9393525817e5551eab0cfadbd601e
+
+- id: S009-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_only_freecad_steps_skip_without_freecad
+  bound_sha256: 3af58315b789dcff5b09ddfbd113a0386b998c08887d47518a0bc8bfc8b1fe52
+
+- id: S009-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_uv_and_environment_failures_name_different_actions
+  bound_sha256: 4b5056d9fe60a6fa900add56369bfc91aec46e3d157f1c85be686804835aa91c
+
+- id: S009-FR-037
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_linux_libraries_are_an_install_step_on_debian_family
+  bound_sha256: 495848cbfae2bfadbc4e743114f6d9f80e88f53d303db882499c82f86f9e8522
+
+- id: S009-FR-038
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_setup_registers_no_host
+  bound_sha256: ee052e7314f29d383bd7d9e32c40dbdd298bece107f5e799b7e7b26b644eb551
+
+- id: S009-FR-039
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_linux_libraries_are_an_install_step_on_debian_family
+  bound_sha256: 161b7689069138e160efb677e37c59378112033892dba58f025e9b7e1e6360dd
+
+- id: S009-FR-040
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`policy get` MUST print each gate''s mode, the
+      default mode and the rigor, and, for each relaxation, the
+      decision that records it. It MUST read them through the policy
+      service of spec 001. Without a policy file, every gate MUST
+      show `ask` and the rigor `standard`.'
+  bound_sha256: 0008b31d57b008853ac267003999a5aa1b519aab9dbc96ed612d3261bc33d60d
+
+- id: S009-FR-041
+  kind: simple
+  surface: cli
+  expected:
+    requirement: A gate's mode, the default mode and the rigor MUST
+      change through `policy set` and nothing else. No MCP tool
+      and no other command MAY change them.
+  bound_sha256: 12f32cd4da786b531333adf55c27d076f80855a6deece33ba88cb132cbda6302
+
+- id: S009-FR-042
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`policy set` MUST run spec 001''s `policy.set`
+      operation, through the chain and the policy service of spec
+      001, which writes the decision record. It MUST refuse every
+      change that the service refuses, with the service''s reason,
+      write nothing and exit 1. Examples are `auto` on `design_freeze`
+      or `release` and a gate the flow doesn''t declare.'
+  bound_sha256: 05110fbfc86c4242ac4b5d037360ae21f202a780123eda3210d182357181cc72
+
+- id: S009-FR-043
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`rules compile` MUST compile each rule list under
+      its root through the one compile operation of spec 002. It
+      MUST add no compile path of its own. It MUST report each list
+      as spec 002''s `RuleListCompile`, with reason `requested`,
+      and each refusal with its file, line and column. The list''s
+      origin decides where its bundle goes (spec 002, FR-013 and
+      FR-041): - A policy provider''s list, or one of benchhand''s
+      own in CI, gets its bundle beside it. - For a project''s own
+      list, under its `design/rules/`, the command MUST run the
+      compile that a host load runs (spec 002, FR-040), with origin
+      `project`. That compile writes the bundle under the project''s
+      `.benchhand/rules/`, and nothing into `design/`. It uses spec
+      002''s bounds (FR-048). A bundle carries no MAC and no per-user
+      key (ADR-0026). Given the same list and tool, a project list''s
+      bundle MUST match a host load''s byte for byte.'
+  bound_sha256: 608533793c3a0d70a87cd0de3d367e57f431458113060356145e5bdf6b2ea264
+
+- id: S009-FR-044
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`rules compile` MUST run the same pinned tool
+      at the same version as the server''s compile, found by spec
+      002''s lookup. The `benchhand-celcheck` wheel carries it:
+      CI builds that wheel in Phase 3 and runs `rules compile` from
+      it in an install smoke test, and distribution (list item 42)
+      publishes it in Phase 7. Without an installed wheel, spec
+      002''s lookup uses a repository build only when it is selected
+      explicitly, with `BENCHHAND_CELCHECK=<path>`, and otherwise
+      gives `infra.celcheck.missing`. It MUST NOT run a binary from
+      the compiled root, the working directory or `PATH`, download
+      anything, or need Go.'
+  bound_sha256: 90a7754aa50a680bb253f697ba628b92367a4989b60dd91b9af9708d73b3e8da
+
+- id: S009-FR-045
+  kind: simple
+  surface: cli
+  expected:
+    requirement: When the pinned tool is missing or isn't the pinned
+      version, `rules compile` MUST refuse with `infra.celcheck.missing`
+      or `infra.celcheck.version` and a fix, write no bundle, and
+      exit 2 by FR-006, as an infrastructure error.
+  bound_sha256: b13c982d293555e862dc7e16e868cfaf6874bb6e7bf2f80dffb924127f21e6c1
+
+- id: S009-FR-046
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`debug call <tool> [json]` MUST call the tool
+      through the same path as an MCP call, the chain of spec 011
+      that the server of spec 24 hosts. It MUST print the tool''s
+      envelope. It MUST need no host and no MCP client, and MUST
+      NOT reach an `admin` descriptor, which runs only from its
+      own command.'
+  bound_sha256: b6966883501c26c67d6f7f055b5105eacbb24fc04f523efe285a28542b4f0c58
+
+- id: S009-FR-047
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`debug call` MUST read its input from the argument,
+      or from stdin when the argument is `-`. It MUST take the tool
+      name as one of the names the `debug` surface offers, so an
+      unknown tool name, or the name of an `admin` tool, is a usage
+      error: it MUST exit 2 and list those names on stderr. The
+      chain''s own refusal of such a call stays the enforcement
+      (spec 011, FR-064). Input that doesn''t parse or fails the
+      tool''s input schema MUST give a named finding and exit 1.'
+  bound_sha256: 3327aabc7fd1ba13ea785f0efd9bc5f94ef6c50bde761a3b9545d3b293796e3f
+
+- id: S009-FR-048
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The exit code of `debug call` MUST follow the mapping
+      of FR-006, from the envelope it prints. For a tool that runs
+      as a job, `debug call` MUST print the `pending` envelope on
+      stderr, wait for the job to end through spec 004's result
+      operation, print the job's final result on stdout, and exit
+      by that result. A job that ends interrupted MUST print its
+      interrupted result.
+  bound_sha256: 9891f907701b59502bc476227b412e9788d9b960be335c8afbf9e9994f3af783
+
+- id: S009-FR-049
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The CLI MUST carry one read-only subcommand for
+      each read-only adapter in the catalogue''s `cli` list: `inspect`,
+      `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`,
+      `standards search`, `standards show`, `docset list`, `docset
+      show`, `docset unknowns` and `docset preview`. Each MUST arrive
+      with its tool.'
+  bound_sha256: b0eb1bad59cb382038754522c3ef7220c85ac8e8aa67abae0807548ff5f75508
+
+- id: S009-FR-050
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Each read-only subcommand MUST be generated from
+      its tool's descriptor and contracts, with the tool's input
+      fields as its arguments and options and the tool's envelope
+      as its `--json` output, and MUST run its tool through the
+      chain of spec 011. No subcommand MAY hand-write a copy of
+      a shape.
+  bound_sha256: 3d90fc79e0714e6eb74111a6c93219a15288ef09732b45496d31fee405bd881a
+
+- id: S009-FR-051
+  kind: simple
+  surface: cli
+  expected:
+    requirement: A read-only subcommand MUST only read. It MUST
+      be generated only for a tool that the catalogue marks `read`,
+      and MUST write no record file, decision or sealed version.
+      `docset preview` MUST write only to a directory outside the
+      record.
+  bound_sha256: e7e8ea5dd58bd2db38b1aff58cd5c902772a353c34f329d2427c139e8e9f8813
+
+- id: S009-FR-052
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Each `[cli]` entry of a provider manifest MUST
+      be mounted as `benchhand <provider> <name>`, MUST be listed
+      in the help with its summary, and MUST run through the provider
+      protocol's `cli/run`. Its exit code MUST follow the mapping
+      of FR-006. Spec 010 owns running it.
+  bound_sha256: 88bed2abaf363136a0b3a01448ad0b8caeaf3af12b6676947f2822e6d097f7b7
+
+- id: S009-FR-053
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'A provider subcommand MUST only diagnose, or administer
+      that provider''s own environment. It MUST NOT change the record,
+      the sealed output or the flow state. A provider whose name
+      equals a core command of FR-001 MUST NOT be mounted: this
+      spec owns that rule, because it owns the command list. The
+      core command keeps the name, the refusal is a finding, and
+      `doctor` MUST show the finding in that provider''s manifest
+      check. Spec 010 owns the mount itself and the rules for the
+      names of a provider''s `[cli]` entries.'
+  bound_sha256: 99cb160db01f14becb9d2c2a28798ed68e7d9387c710cbc98ef310bfb26903ab
+
+- id: S009-FR-078
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '**FR-078** (replaces `provider trust`): A `PinnedManifest`
+      entry in `providers.manifests` MUST be read as its path. Its
+      SHA-256 is ignored, and the info finding `settings.provider_pin_ignored`
+      appears once per process. It writes no marker file, so `doctor`
+      leaves `HOME` unchanged (SC-003). There is no `provider trust`
+      command, no `provider.trust` descriptor and no pin check at
+      launch or in `doctor`.'
+  bound_sha256: 816387e4a7faa70e8009fca70fdb1cad2aadb7dade78d5f804e81e1366d4199f
+
+- id: S009-FR-054
+  kind: cited
+  test: tests/test_config_limits_contract.py
+  bound_sha256: a4f8c855db253dd261279aa5624802fdf67f6da570d7251cde162b8ed94f8690
+
+- id: S009-FR-055
+  kind: simple
+  surface: cli
+  expected:
+    requirement: No `admin` descriptor of FR-054 MAY be registered
+      as an MCP tool. Each MUST run only from its command, through
+      the chain of spec 011.
+  bound_sha256: f47f8cd56de780f4a8f5c810f6046eb7e63ddc6ab4f4bb7d1aa98425a7cb6f12
+
+- id: S009-FR-056
+  kind: cited
+  test: tests/test_config_limits_contract.py
+  bound_sha256: e81d021541ccd6e8f207645b6df7284688cb90c5dd4f968b882c588e074257bb
+
+- id: S009-FR-057
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Each descriptor's description MUST say what the
+      operation does and its preconditions, not when to use it.
+  bound_sha256: 6a38af4b8e08c1a97e86a2e22225a467530b1ce9ef5db4e125a46f38c9876ba3
+
+- id: S009-FR-058
+  kind: cited
+  test: packages/benchhand/tests/test_cli_project.py::test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_root
+  bound_sha256: fb7e9537df6a725054156872e22dc5f4e6ba3e16b33b1d5e464c0fd80b71ea01
+
+- id: S009-FR-059
+  kind: simple
+  surface: cli
+  expected:
+    requirement: A refusal of any operation of FR-054 MUST be an
+      envelope, `error` with findings or `refused` with a reason
+      and a next action, never a raised error. No operation MAY
+      use an audit entry as an input.
+  bound_sha256: 982b8316d826d7c49219ecc5dda4ce71ed6e10fb175a7bff7f561ed90b207d17
+
+- id: S009-FR-060
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The catalogue entries of this spec''s commands
+      MUST use the descriptor vocabularies: `setup`, `doctor --warm`,
+      `policy set`, `rules compile`, and the `config` commands access
+      `admin`, and `doctor` access `read`. `mcp --container`, `install
+      --container` and `doctor --clean` MUST move to the distribution
+      capability.'
+  bound_sha256: 100874d95bf9c92573e21f19d924baf61b232d4fc572cea5baeddad55e834af3
+
+- id: S009-FR-061
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_takes_the_defaults
+  bound_sha256: 63467821557284c4f7af10b26c9aad7ce38d1e844ba0833ff95e7b06a9e0038d
+
+- id: S009-FR-062
+  kind: cited
+  test: packages/benchhand-core/tests/config/test_config_providers.py
+  bound_sha256: c2d8559d71c475d28b7301a3373351db05f57ed3b5b9dc764f4d1c01a3e03b0b
+
+- id: S009-FR-063
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_refused_setting_outside_every_limit_table_leaves_the_command_running
+  bound_sha256: 15b5517b7c067dc1ec153d13c37dea6497568fee5d47fa97035cbca5e9483b5e
+
+- id: S009-FR-071
+  kind: cited
+  test: packages/benchhand-core/tests/config/test_limit_owners.py
+  bound_sha256: fd4c59fee9cf1550bcce4e67eaa2cc4fda6685238744590a652664e056bb26c7
+
+- id: S009-FR-072
+  kind: cited
+  test: packages/benchhand-core/tests/config/test_limits.py
+  bound_sha256: 2bcec84014212c7f61fd4d6f6fd8f67dfde35beaf68abdca6b696d1978f1d4ee
+
+- id: S009-FR-073
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_bad_limit_value_refuses_a_command_that_reads_it
+  bound_sha256: 1753486094caf4206463d61d1927f4a90890cccf9a9098cc7029f23ca889c1f0
+
+- id: S009-FR-074
+  kind: cited
+  test: tests/test_config_limits_contract.py
+  bound_sha256: 81c1e59017e8af58fbdc066f2a1050dc728aa45675f92f5caf2d3d504270b26c
+
+- id: S009-FR-075
+  kind: cited
+  test: tests/test_config_limits_contract.py
+  bound_sha256: 58291202ee15755d48e23961e7af4f0b65d7f896980e54da44750ac90692373f
+
+- id: S009-FR-076
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_a_bad_limit_value_leaves_the_config_reporter_running_with_its_finding
+  bound_sha256: 3fe12f39c87b3ccad71777350087b9074685fc65737ca12018bb8e9df6cafd7f
+
+- id: S009-FR-077
+  kind: cited
+  test: packages/benchhand-core/tests/config/test_limit_owners.py
+  bound_sha256: 7cf62cfdd4be54319130c0c15eb0965b526db0bf51a29540f10431874c5e8535
+
+- id: S009-FR-064
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_an_unreadable_registry_is_an_infrastructure_refusal
+  bound_sha256: 6b52b36fc7c1df823c247dcfe86a05cc74e7a5a3e904daad06d161f4457bda00
+
+- id: S009-FR-065
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py::test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defaults
+  bound_sha256: 5d3dff170c83ee1aa82d70d12e47630c555f56937e0a8c16e16afc3625366b5e
+
+- id: S009-FR-066
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py
+  bound_sha256: efb9bf1bf65ed4931f769ea8606bd69c9809edb71ef8747c2476d12637cda51d
+
+- id: S009-FR-067
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_setup_plan.py::test_plan_digest_binds
+  bound_sha256: 5714553d5d7915ddaf2e5aebb1400e2c7c914eb6c959432c8ff9ddf187abc509
+
+- id: S009-FR-068
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'Spec 28''s managed download MUST check its SHA-256
+      and extract inside the staging folder. A tar MUST extract
+      with the stdlib `data` filter, and a zip MUST refuse a member
+      name that escapes. Extraction MUST stop at the fixed expanded-bytes
+      cap (8 GiB) and the fixed entry cap (200,000). The result
+      MUST be published with one atomic rename. A failed or interrupted
+      download MUST clean up its staging and leave a working install
+      as it was. It MUST also hold these bounds: - the transfer
+      deadline: a fixed 30 minutes (`DOWNLOAD_TIMEOUT_S`; the key
+      `setup.download_timeout_s` is retired); - the bytes fetched:
+      a fixed 2 GiB (`DOWNLOAD_MAX_BYTES`; the key `setup.download_max_bytes`
+      is retired). Superseded by ADR-0026 and security cut S24:
+      the four bounds of this requirement are constants in `benchhand_core.env.limits`
+      (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`,
+      `EXTRACT_MAX_ENTRIES`), and the keys `setup.extract_max_bytes`
+      and `setup.extract_max_entries` are retired too. The values
+      are unvalidated estimates, to be measured when spec 28''s
+      download lands in Phase 4. Passing one MUST fail only that
+      step, with a finding, while setup runs the other steps it
+      may (FR-035).'
+  bound_sha256: da3a5931f5948d6b022fc0f82c893e72aabd3d0dba127f2dc22b6eb807fc8e6e
+
+- id: S009-FR-069
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`rules compile` MUST read and write only paths
+      that resolve under its root. A project''s list is the one
+      exception for writes: spec 002''s compile writes its bundle
+      under the project''s `.benchhand/rules/`, confined by spec
+      002''s FR-046. Spec 002''s compile operation bounds each list:
+      its source size, its compile time, a fixed 10 seconds that
+      is not a setting, and the tool''s output (spec 002, FR-048).
+      Passing one gives spec 002''s finding for that list and no
+      bundle for it. The walk has no entry, depth or list-count
+      bound (ADR-0024, amendment).'
+  bound_sha256: 7f38a0768440a4608b83031601532973bd3192ff655fe8b5a800361fca1478fa
+
+- id: S009-FR-070
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Each call that a command makes through the chain
+      MUST leave one audit entry when the audit log can be written,
+      and spec 011's `chain.audit.not_written` finding when it can't,
+      with the outcome unchanged. A command can make more than one
+      call, as `setup` does. Help, a usage error and an edge failure
+      before dispatch MUST make no call. The audit is best effort
+      and isn't tamper-evident (spec 011, FR-043 and FR-068).
+  bound_sha256: 07c02f913f9399a5bf22489c5774a6e37dbd0443a42cbc477793892467db5085
+
+- id: S009-SC-001
+  kind: cited
+  test: packages/benchhand-core/tests/env/test_doctor.py::test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup
+  bound_sha256: 6b1fedbe7ad7b3605bc4909e00533b3b2c55dc59933aea6efff16a4157d5396c
+
+- id: S009-SC-002
+  kind: simple
+  surface: cli
+  expected:
+    requirement: For the same machine state, `doctor --json` and
+      `env.doctor` give the same checks, statuses and fixes in 100%
+      of the doctor tests.
+  bound_sha256: 59cc50bfe927490625d0d821ced8e433880fb0180192b171dcafdba0c7dfcb57
+
+- id: S009-SC-003
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Plain `doctor` leaves a temporary `HOME` and project
+      unchanged, apart from its audit entry, and makes 0 network
+      requests, in a sandbox that records both for the process and
+      its child processes.
+  bound_sha256: 0cc04c5385450d2c1fbc81c185a30daf4b7e73846f9b5732f61a13e2906b626b
+
+- id: S009-SC-004
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`setup` without consent downloads 0 bytes, and
+      100% of downloads whose SHA-256 doesn''t match the list are
+      refused. With the FreeCAD download declined or failed, setup
+      leaves 0 usable FreeCAD from it and still installs every step
+      that doesn''t need FreeCAD. After a failed download, 100%
+      of `doctor` reports carry a finding that names `benchhand
+      setup`.'
+  bound_sha256: dba79119e1530b2814afd7e00baa0ed82fe9543e4ece4ebdc8a92a09d9012f6d
+
+- id: S009-SC-005
+  kind: cited
+  test: packages/benchhand/tests/test_cli_exit_codes.py
+  bound_sha256: fa52d7d79ac41636e17af2396289611a0040c827c5ff712b7df65f14c01e7a1b
+
+- id: S009-SC-006
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 0 MCP tools change a gate mode, the default or
+      the rigor, and 100% of `policy set` calls that set `design_freeze`
+      or `release` to `auto` are refused with nothing written.
+  bound_sha256: 0d34ec93aaf37a629f3be7e388b58033ded8522e47fa56545d2e0060d2f67dc7
+
+- id: S009-SC-007
+  kind: simple
+  surface: cli
+  expected:
+    requirement: For every tool of Phase 3 that both the `debug`
+      and the `mcp` surfaces offer, `debug call` and a scripted
+      MCP client give the same status, verdict, findings and payload
+      for the same input and project state, with per-call metadata
+      such as audit ids, timestamps and durations left out, for
+      results under spec 008's bound. For a job tool, the MCP side
+      is the starting call followed by the retrieval of the final
+      result.
+  bound_sha256: 8fe9fee09c2e10a6ebef708f73c87f485a042e9e78f764b41ebec439153ccdf7
+
+- id: S009-SC-008
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`rules compile` compiles a synthetic policy provider''s
+      rule lists, and the host loads the bundle with 0 refusals.
+      A project''s own rule lists load with 0 runs of the command.
+      When the command compiles a project''s lists, 100% of its
+      bundles are byte-identical to the host''s compile of the same
+      lists.'
+  bound_sha256: ccf19dd5ad817c14cd00768b274f3c693828c21cd6ade320b24c980b5710a16a
+
+- id: S009-SC-009
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 0 read-only subcommands write a record file, decision
+      or sealed version, and the drift check between each subcommand
+      and its tool's contract is clean.
+  bound_sha256: 17314e4b900afb4e5e4feb5804444f4825b0b16d358d0f3e3acfdc143f200d4f
+
+- id: S009-SC-010
+  kind: simple
+  surface: cli
+  expected:
+    requirement: On macOS arm64 and Linux x86_64, a user with only
+      uv and an agent host gets a passing `doctor` by running only
+      the commands that the fixes name.
+  bound_sha256: fd8f05ae0bfb62b0fa454225893b97beb8a62e2a8eb6d5d0b7ad550d5a808f9c
+
+- id: S009-SC-011
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The acceptance tests of IR-085 and IR-164 pass.
+  bound_sha256: 9c37df708be860c2161dc4f78af3b3014df079f6a662f72fb13a5af4c6091b92
+
+- id: S009-SC-012
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The descriptors of FR-054 pass spec 011's descriptor
+      check, and 0 `admin` descriptors are registered as MCP tools.
+      Every chained call of an `admin` command leaves an audit entry
+      when the log can be written, and spec 011's `chain.audit.not_written`
+      finding when it can't; help and usage errors make 0 calls.
+  bound_sha256: f7317d23c7d97d98deb08ab8ffa904e6fdbe6536513d6f4b8900e9c6d0cfc0ed
+
+- id: S009-SC-013
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`config set` on a file with comments leaves every
+      comment and every other key byte for byte. In the loader tests,
+      100% of values above a ceiling or below a minimum are refused,
+      at each of the three layers.'
+  bound_sha256: f0ab6e1d20d6e79244f9086bd99f560497457c01295d1cfa48c65a6732841031
+
+- id: S009-SC-014
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Removed (ADR-0026). `provider trust` and the pins
+      are gone.
+  bound_sha256: a9d804068b312e4bb9abae8837de3573b26722012dc51f49a1a00cfb03be45a4

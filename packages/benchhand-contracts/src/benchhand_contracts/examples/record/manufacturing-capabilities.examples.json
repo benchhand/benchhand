@@ -215,6 +215,92 @@
               "calibrations": []
             }
           ]
+        },
+        {
+          "profiles": [
+            {
+              "id": "bureau_mjf",
+              "revision": 1,
+              "title": "An outsourced MJF bureau, with a measured and two supplier calibrations",
+              "process": "mjf",
+              "provider": "outsourced",
+              "parameters": {},
+              "materials": {
+                "status": "unknown",
+                "reason": "the bureau's material list isn't recorded yet"
+              },
+              "calibrations": [
+                {
+                  "id": "wall_coupon",
+                  "characteristic": "min_wall",
+                  "scope": {
+                    "material": "pa12"
+                  },
+                  "result": {
+                    "limits": {
+                      "lower": 0.8,
+                      "upper": 1,
+                      "units": "mm"
+                    },
+                    "uncertainty": {
+                      "value": 0.05,
+                      "units": "mm"
+                    },
+                    "samples": 5
+                  },
+                  "source": {
+                    "kind": "calibration",
+                    "reference": "Wall coupon printed by the bureau, measured with calipers",
+                    "url": "https://example.com/bureau/coupon-report",
+                    "accessed": "2026-11-20"
+                  },
+                  "date": "2026-11-20"
+                },
+                {
+                  "id": "supplier_min_feature",
+                  "characteristic": "min_feature",
+                  "scope": {
+                    "material": "pa12"
+                  },
+                  "result": {
+                    "limits": {
+                      "value": 0.5,
+                      "units": "mm"
+                    }
+                  },
+                  "source": {
+                    "kind": "supplier",
+                    "reference": "Bureau MJF design guide, minimum embossed detail",
+                    "revision": "rev C",
+                    "url": "https://example.com/bureau/mjf-design-guide.pdf",
+                    "accessed": "2026-11-20"
+                  },
+                  "date": "2026-11-20"
+                },
+                {
+                  "id": "supplier_min_hole",
+                  "characteristic": "min_hole",
+                  "scope": {
+                    "material": "pa12"
+                  },
+                  "result": {
+                    "limits": {
+                      "value": 1.5,
+                      "units": "mm"
+                    },
+                    "samples": 3
+                  },
+                  "source": {
+                    "kind": "supplier",
+                    "reference": "Bureau MJF design guide, minimum hole diameter, from three bureau test prints",
+                    "url": "https://example.com/bureau/mjf-design-guide.pdf",
+                    "accessed": "2026-11-20"
+                  },
+                  "date": "2026-11-20"
+                }
+              ]
+            }
+          ]
         }
       ],
       "invalid": [
@@ -450,6 +536,98 @@
             "profiles": {
               "not": "an-array"
             }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "profiles": [
+              {
+                "id": "bureau_mjf",
+                "revision": 1,
+                "title": "An outsourced MJF bureau, with a measured and two supplier calibrations",
+                "process": "mjf",
+                "provider": "outsourced",
+                "parameters": {},
+                "materials": {
+                  "status": "unknown",
+                  "reason": "the bureau's material list isn't recorded yet"
+                },
+                "calibrations": [
+                  {
+                    "id": "wall_coupon",
+                    "characteristic": "min_wall",
+                    "scope": {
+                      "material": "pa12"
+                    },
+                    "result": {
+                      "limits": {
+                        "lower": 0.8,
+                        "upper": 1,
+                        "units": "mm"
+                      },
+                      "uncertainty": {
+                        "value": 0.05,
+                        "units": "mm"
+                      },
+                      "samples": 5
+                    },
+                    "source": {
+                      "kind": "calibration",
+                      "reference": "Wall coupon printed by the bureau, measured with calipers",
+                      "url": "https://example.com/bureau/coupon-report",
+                      "accessed": "2026-11-20"
+                    },
+                    "date": "2026-11-20"
+                  },
+                  {
+                    "id": "supplier_min_feature",
+                    "characteristic": "min_feature",
+                    "scope": {
+                      "material": "pa12"
+                    },
+                    "result": {
+                      "limits": {
+                        "value": 0.5,
+                        "units": "mm"
+                      }
+                    },
+                    "source": {
+                      "kind": "supplier",
+                      "reference": "Bureau MJF design guide, minimum embossed detail",
+                      "revision": "rev C",
+                      "url": "https://example.com/bureau/mjf-design-guide.pdf",
+                      "accessed": "2026-11-20"
+                    },
+                    "date": "2026-11-20"
+                  },
+                  {
+                    "id": "supplier_min_hole",
+                    "characteristic": "min_hole",
+                    "scope": {
+                      "material": "pa12"
+                    },
+                    "result": {
+                      "limits": {
+                        "value": 1.5,
+                        "units": "mm"
+                      },
+                      "samples": 3
+                    },
+                    "source": {
+                      "kind": "supplier",
+                      "reference": "Bureau MJF design guide, minimum hole diameter, from three bureau test prints",
+                      "url": "https://example.com/bureau/mjf-design-guide.pdf",
+                      "accessed": "2026-11-20"
+                    },
+                    "date": "2026-11-20"
+                  }
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
           }
         }
       ]

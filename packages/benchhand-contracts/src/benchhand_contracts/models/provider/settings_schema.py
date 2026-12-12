@@ -14,7 +14,7 @@ TimeoutsAdditionalProperty = TypeAliasType("TimeoutsAdditionalProperty", Annotat
 
 class PinnedManifest(ContractModel):
     """
-    A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused
+    A manifest entry with a sha256, kept so files written before the pin was dropped still parse. The entry is read as its path and the sha256 is ignored: benchhand doesn't compare it with the manifest's bytes. It authorizes only in the user's own file, as a plain path there does
     """
 
     model_config = ConfigDict(
@@ -27,13 +27,13 @@ class PinnedManifest(ContractModel):
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
-    The SHA-256 of the manifest bytes the user reviewed
+    The SHA-256 of the manifest bytes, ignored
     """
 
 
 class BenchhandProviderSettingsProvisional(ContractModel):
     """
-    Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the deadline overrides by hook method, and the two class defaults of a hook's deadline. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none
+    Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none
     """
 
     model_config = ConfigDict(
@@ -42,7 +42,11 @@ class BenchhandProviderSettingsProvisional(ContractModel):
     )
     manifests: list[PinnedManifest | Annotated[str, StringConstraints(pattern=r"^[^/]")]] | None = None
     """
-    The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
+    The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
+    """
+    select: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,63}$")]] | None = None
+    """
+    The provider names this file selects, by registered manifest name. A selection only narrows the providers the user authorized and authorizes none. No key in any file means every authorized provider; an empty list selects none. A project's value overrides the user's
     """
     timeouts: (
         dict[

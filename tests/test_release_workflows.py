@@ -9,7 +9,8 @@ Each test reads the workflow YAML, or runs one of its scripts, and checks one ru
 - every asset goes on the draft once and is never replaced after publication;
 - every job works on the push event's commit, which the tag must point at when validate runs and still point at
   when the release is created and published;
-- the release is created, filled and published by its id, never looked up again by its tag;
+- the release is looked up by its tag once, to adopt release-please's draft (a tag with none fails the job; the job
+  never creates a release), then filled and published by its id;
 - it is published as a prerelease only while its assets are the uploaded bytes, and checked again after;
 - each token reaches only the steps that need it.
 """
@@ -192,7 +193,7 @@ def test_validate_asks_the_api_that_the_tag_points_at_the_events_commit() -> Non
     assert found["env"]["TAG"] == "${{ steps.tag.outputs.tag }}"
     assert found["env"]["GH_TOKEN"] == "${{ github.token }}"
     main = next(s for s in validate if "merge-base --is-ancestor" in str(s.get("run", "")))
-    assert 'git merge-base --is-ancestor "${GITHUB_SHA}" origin/main' in main["run"]
+    assert 'git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main' in main["run"]
 
 
 def test_the_on_main_check_runs_before_any_checked_out_code_or_token() -> None:
@@ -204,6 +205,67 @@ def test_the_on_main_check_runs_before_any_checked_out_code_or_token() -> None:
             assert main < i, step.get("name")
         if "GH_TOKEN" in step.get("env", {}):
             assert main < i, step.get("name")
+
+
+# The tagged-commit check in a scratch repository: refs/remotes/origin/main and an unrelated branch, each one commit
+# on top of a shared root.
+def on_main_repo(tmp_path: Path, with_origin_main: bool = True) -> dict[str, str]:
+    def git(*args: str) -> str:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        done = subprocess.run(
+            ["git", "-C", str(tmp_path), *args], env=env, capture_output=True, text=True, check=True
+        )
+        return done.stdout.strip()
+
+    git("init", "-q", "-b", "root")
+    commit = ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m")
+    git(*commit, "root")
+    shas = {}
+    for branch in ("main", "other"):
+        git("checkout", "-q", "-b", branch, "root")
+        git(*commit, branch)
+        shas[branch] = git("rev-parse", "HEAD")
+    if with_origin_main:
+        git("update-ref", "refs/remotes/origin/main", shas["main"])
+    return shas
+
+
+def tag_in(tmp_path: Path, name: str, sha: str) -> None:
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(tmp_path), "tag", name, sha], env=env, check=True)
+
+
+def on_main(tmp_path: Path, sha: str) -> subprocess.CompletedProcess[str]:
+    check = next(s for s in steps(JOBS["validate"]) if "merge-base --is-ancestor" in str(s.get("run", "")))
+    return subprocess.run(
+        ["bash", "-c", check["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "GITHUB_SHA": sha},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_on_main_check_accepts_main_and_refuses_a_commit_off_it(tmp_path: Path) -> None:
+    shas = on_main_repo(tmp_path)
+    assert on_main(tmp_path, shas["main"]).returncode == 0
+    refused = on_main(tmp_path, shas["other"])
+    assert refused.returncode == 1
+    assert "is not on main" in refused.stdout
+
+
+def test_the_on_main_check_refuses_when_origin_main_is_absent(tmp_path: Path) -> None:
+    shas = on_main_repo(tmp_path, with_origin_main=False)
+    assert on_main(tmp_path, shas["main"]).returncode != 0
+
+
+def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(tmp_path: Path) -> None:
+    # `origin/main` resolves to a tag of that name before a remote-tracking branch; the check must not.
+    shas = on_main_repo(tmp_path)
+    tag_in(tmp_path, "origin/main", shas["other"])
+    assert on_main(tmp_path, shas["other"]).returncode == 1
+    assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
 # The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
@@ -261,13 +323,15 @@ def test_the_provenance_workflow_checks_out_the_commit_it_is_given() -> None:
             assert checkout["with"].get("ref") == "${{ inputs.sha }}", job_name
 
 
-def test_the_release_is_created_on_and_published_from_the_validated_commit() -> None:
+def test_the_release_is_adopted_on_and_published_from_the_validated_commit() -> None:
     assert RELEASE["env"]["SHA"] == SHA
     draft, publish = lines(step(RELEASE, "draft")["run"]), lines(step(RELEASE, "publish")["run"])
-    create = next(i for i, line in enumerate(draft) if "-X POST" in line)
-    # The tag is asked of the API on the line right before the create, and first thing before the publication.
-    assert draft[create - 1] == TAG_TARGET
-    assert 'target_commitish="${SHA}"' in draft[create]
+    target = draft.index(TAG_TARGET)
+    lookup = next(i for i, line in enumerate(draft) if '"repos/${GH_REPO}/releases"' in line)
+    adopt = next(i for i, line in enumerate(draft) if "-X PATCH" in line)
+    # The tag is asked of the API before the lookup by tag and the adoption, and first thing before the publication.
+    assert target < lookup < adopt
+    assert 'if [ "${draft}" != true ] || [ "${target}" != "${SHA}" ]; then' in draft
     assert publish[1] == TAG_TARGET
     # The API calls use validate's output; GITHUB_SHA appears only in the checkout check.
     assert "GITHUB_SHA" not in step(RELEASE, "draft")["run"] + step(RELEASE, "publish")["run"]
@@ -276,17 +340,14 @@ def test_the_release_is_created_on_and_published_from_the_validated_commit() -> 
 # --- the release is bound to its id ---
 
 
-def test_the_draft_is_created_through_the_api_and_its_id_recorded() -> None:
+def test_the_draft_step_never_creates_a_release_and_records_the_adopted_id() -> None:
     draft = step(RELEASE, "draft")["run"]
-    create = next(line for line in lines(draft) if "-X POST" in line)
-    assert create.startswith('id="$(gh api -X POST "repos/${GH_REPO}/releases"')
-    for field in ('-f tag_name="${TAG}"', "-F draft=true", "-F prerelease=true", "--jq .id"):
-        assert field in create
-    assert 'echo "id=${id}" >> "${GITHUB_OUTPUT}"' in draft
+    assert "-X POST" not in draft and "POST" not in draft
+    assert 'echo "id=${id}" >> "${GITHUB_OUTPUT}"' in lines(draft)
 
 
 @pytest.mark.parametrize("step_id", ["assets", "publish"])
-def test_the_assets_and_the_publication_go_to_the_created_release_by_id(step_id: str) -> None:
+def test_the_assets_and_the_publication_go_to_the_adopted_release_by_id(step_id: str) -> None:
     found = step(RELEASE, step_id)
     assert found["env"]["RELEASE_ID"] == RELEASE_ID
     assert "/releases/${RELEASE_ID}" in found["run"]
@@ -328,9 +389,11 @@ def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
 
 
 RUN_TAG, RUN_SHA, RUN_ID, RUN_REPO = "rc/v0.3.0-rc.1", "a" * 40, "42", "o/r"
+BOT = "benchhand-release[bot]"
 
 # A stand-in for `gh api`: it answers each call from state.json, applies --jq with the real jq, logs every call,
-# and once a PATCH has run answers from the "after" routes, so a test can change the release under the job.
+# and once a PATCH has run answers from the "after" routes, so a test can change the release under the job. A route
+# of {"sequence": [...]} answers each call with the next item, and "fail" names a call that exits 1.
 FAKE_GH = """\
 import json, pathlib, subprocess, sys
 here = pathlib.Path(__file__).parent
@@ -349,13 +412,22 @@ while args:
 with (here / "calls").open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 key = f"{method} {url}"
+if state.get("fail") == key:
+    sys.exit(f"fake gh: {key} failed")
 if method == "PATCH":
     state["patched"] = True
     (here / "state.json").write_text(json.dumps(state))
 routes = state["after"] if state["patched"] and key in state["after"] else state["routes"]
 if key not in routes:
     sys.exit(f"fake gh: no answer for {key}")
-body = json.dumps(routes[key])
+answer = routes[key]
+if isinstance(answer, dict) and "sequence" in answer:
+    # Each call of this route gets the next answer, and the last one repeats.
+    count = state.setdefault("count", {}).get(key, 0)
+    state["count"][key] = count + 1
+    (here / "state.json").write_text(json.dumps(state))
+    answer = answer["sequence"][min(count, len(answer["sequence"]) - 1)]
+body = json.dumps(answer)
 if jq is None:
     print(body)
 else:
@@ -386,7 +458,30 @@ def uploaded() -> list[dict]:
 
 
 def release(draft: bool, prerelease: bool = True) -> dict:
-    return {"tag_name": RUN_TAG, "target_commitish": RUN_SHA, "draft": draft, "prerelease": prerelease}
+    return {
+        "tag_name": RUN_TAG,
+        "target_commitish": RUN_SHA,
+        "draft": draft,
+        "prerelease": prerelease,
+        "author": {"login": BOT},
+    }
+
+
+def install_fake_gh(tmp_path: Path, state: dict) -> Path:
+    """Put the fake `gh`, and a `sleep` that only logs its delay, first on a PATH; return that directory."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    (bin_dir / "gh").write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
+    (bin_dir / "sleep").write_text(f'#!/bin/sh\necho "$1" >> "{bin_dir / "sleeps"}"\n', encoding="utf-8")
+    for name in ("gh", "sleep"):
+        (bin_dir / name).chmod(0o755)
+    return bin_dir
+
+
+def logged_calls(bin_dir: Path) -> list[list[str]]:
+    log = bin_dir / "calls"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
 
 def publish_with(
@@ -411,11 +506,7 @@ def publish_with(
         "after": {f"GET {BY_RUN_ID}": release(draft=False), f"GET {BY_RUN_ID}/assets": listed}
         | (after or {}),
     }
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    (bin_dir / "gh").write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
-    (bin_dir / "gh").chmod(0o755)
+    bin_dir = install_fake_gh(tmp_path, state)
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "PYTHONPATH": str(ROOT / "tools" / "release"),
@@ -433,15 +524,246 @@ def publish_with(
         text=True,
         check=False,
     )
-    calls = [json.loads(line) for line in (bin_dir / "calls").read_text(encoding="utf-8").splitlines()]
-    return done, calls
+    return done, logged_calls(bin_dir)
 
 
 def patches(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "PATCH" in call]
 
 
+START, END = "<!-- benchhand:install-notes -->", "<!-- /benchhand:install-notes -->"
+NOTES = f"{START}\nbenchhand 0.3.0rc1, built from the commit.\n{END}\n"
+CHANGELOG = "## Features\n\n* a feat"
+LIST = f"GET repos/{RUN_REPO}/releases"
+
+
+def listed(*releases: dict) -> list[dict]:
+    """The releases list: each given release of RUN_TAG, and a release of another tag the lookup must skip."""
+    other = {"id": 7, "tag_name": "rc/v0.2.0-rc.1", "target_commitish": "b" * 40, "draft": True}
+    return [other, *releases]
+
+
+def draft_with(
+    tmp_path: Path,
+    listings: list[list[dict]],
+    fail_list: bool = False,
+    body: str = CHANGELOG,
+    bot: str = BOT,
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]], Path]:
+    """Run the draft step against the fake API, which answers each list call with the next of ``listings``."""
+    (tmp_path / "notes.md").write_text(NOTES, encoding="utf-8")
+    adopted = release(draft=True) | {"id": int(RUN_ID), "body": body}
+    state = {
+        "patched": False,
+        "fail": LIST if fail_list else None,
+        "routes": {
+            f"GET repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}": {
+                "ref": f"refs/tags/{RUN_TAG}",
+                "object": {"type": "commit", "sha": RUN_SHA},
+            },
+            LIST: {"sequence": listings},
+            f"GET {BY_RUN_ID}": adopted,
+            f"PATCH {BY_RUN_ID}": adopted,
+        },
+        "after": {},
+    }
+    bin_dir = install_fake_gh(tmp_path, state)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(ROOT / "tools" / "release"),
+        "TAG": RUN_TAG,
+        "SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "RELEASE_BOT": bot,
+        "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+    }
+    done = subprocess.run(
+        ["bash", "-c", step(RELEASE, "draft")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, logged_calls(bin_dir), bin_dir
+
+
+def output(tmp_path: Path) -> str:
+    path = tmp_path / "github-output"
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq, which every runner has")
+
+
+# --- the draft release-please made is adopted; the job never creates a release ---
+
+
+def lookups(calls: list[list[str]]) -> list[list[str]]:
+    return [call for call in calls if "--paginate" in call and f"repos/{RUN_REPO}/releases" in call]
+
+
+def writes(calls: list[list[str]]) -> list[list[str]]:
+    return [call for call in calls if "-X" in call]
+
+
+@needs_jq
+def test_the_draft_step_adopts_release_pleases_draft_and_appends_the_install_pointer(tmp_path: Path) -> None:
+    done, calls, bin_dir = draft_with(tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert output(tmp_path) == f"id={RUN_ID}\n"
+    [patch] = writes(calls)
+    assert BY_RUN_ID in patch and "PATCH" in patch and "body=@body.md" in patch
+    assert f"tag_name={RUN_TAG}" in patch  # a PATCH of a draft without its tag name loses the tag
+    assert (tmp_path / "body.md").read_text(encoding="utf-8") == f"{CHANGELOG}\n\n{NOTES}"
+    assert not (bin_dir / "sleeps").exists()
+
+
+@needs_jq
+def test_the_draft_step_adopts_a_draft_that_appears_after_the_first_lookups(tmp_path: Path) -> None:
+    late = release(draft=True) | {"id": int(RUN_ID)}
+    done, calls, bin_dir = draft_with(tmp_path, [listed(), listed(), listed(late)])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert output(tmp_path) == f"id={RUN_ID}\n"
+    assert (bin_dir / "sleeps").read_text(encoding="utf-8").split() == ["2", "4"]
+    assert len(lookups(calls)) == 3
+    [patch] = writes(calls)
+    assert "PATCH" in patch and BY_RUN_ID in patch
+
+
+@needs_jq
+def test_the_draft_step_creates_no_release_when_the_tag_never_gets_a_draft(tmp_path: Path) -> None:
+    done, calls, bin_dir = draft_with(tmp_path, [listed()])
+    assert done.returncode == 1
+    assert f"no release-please draft for {RUN_TAG}; cut candidates by merging the release PR" in done.stdout
+    assert output(tmp_path) == ""
+    assert (bin_dir / "sleeps").read_text(encoding="utf-8").split() == ["2", "4", "8", "16"]
+    assert len(lookups(calls)) == 5
+    assert writes(calls) == []
+
+
+@needs_jq
+def test_a_failed_list_request_makes_no_write_and_no_adoption(tmp_path: Path) -> None:
+    done, calls, _ = draft_with(tmp_path, [listed(release(draft=True) | {"id": 42})], fail_list=True)
+    assert done.returncode != 0
+    assert output(tmp_path) == ""
+    assert len(lookups(calls)) == 1
+    assert writes(calls) == []
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    ("releases", "message"),
+    [
+        ([release(draft=True) | {"id": 42}, release(draft=True) | {"id": 44}], "has more than one release"),
+        ([release(draft=False) | {"id": 42}], "not a draft at"),
+        ([release(draft=True) | {"id": 42, "target_commitish": "c" * 40}], "not a draft at"),
+    ],
+)
+def test_the_draft_step_adopts_nothing_unless_the_tag_has_exactly_one_draft_on_the_commit(
+    releases: list[dict], message: str, tmp_path: Path
+) -> None:
+    done, calls, _ = draft_with(tmp_path, [listed(*releases)])
+    assert done.returncode == 1
+    assert message in done.stdout
+    assert output(tmp_path) == ""
+    assert writes(calls) == []
+
+
+@needs_jq
+def test_a_matching_draft_by_another_author_is_not_adopted_and_nothing_is_written(tmp_path: Path) -> None:
+    foreign = release(draft=True) | {"id": int(RUN_ID), "author": {"login": "someone"}}
+    done, calls, _ = draft_with(tmp_path, [listed(foreign)])
+    assert done.returncode == 1
+    assert f"release {RUN_ID} of {RUN_TAG} was made by someone, not by {BOT}; adopt none" in done.stdout
+    assert output(tmp_path) == ""
+    assert writes(calls) == []
+
+
+@needs_jq
+def test_a_draft_with_no_author_is_not_adopted(tmp_path: Path) -> None:
+    anonymous = release(draft=True) | {"id": int(RUN_ID), "author": None}
+    done, calls, _ = draft_with(tmp_path, [listed(anonymous)])
+    assert done.returncode == 1
+    assert "was made by none" in done.stdout
+    assert writes(calls) == []
+
+
+@needs_jq
+def test_the_draft_step_fails_before_any_call_when_the_bot_login_variable_is_unset(tmp_path: Path) -> None:
+    done, calls, _ = draft_with(tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})], bot="")
+    assert done.returncode == 1
+    assert "RELEASE_APP_BOT_LOGIN is not set" in done.stdout
+    assert calls == []
+    assert step(RELEASE, "draft")["env"]["RELEASE_BOT"] == "${{ vars.RELEASE_APP_BOT_LOGIN }}"
+
+
+@needs_jq
+def test_a_rerun_replaces_the_install_notes_instead_of_appending_them_again(tmp_path: Path) -> None:
+    draft = [listed(release(draft=True) | {"id": int(RUN_ID)})]
+    (tmp_path / "first").mkdir()
+    (tmp_path / "second").mkdir()
+    first, _, _ = draft_with(tmp_path / "first", draft)
+    assert first.returncode == 0, first.stdout + first.stderr
+    after_first = (tmp_path / "first" / "body.md").read_text(encoding="utf-8")
+    # The first run failed after the notes PATCH, so the rerun finds the body it wrote.
+    second, _, _ = draft_with(tmp_path / "second", draft, body=after_first)
+    assert second.returncode == 0, second.stdout + second.stderr
+    after_second = (tmp_path / "second" / "body.md").read_text(encoding="utf-8")
+    assert after_second == after_first == f"{CHANGELOG}\n\n{NOTES}"
+    assert after_second.count(START) == 1
+
+
+@needs_jq
+def test_a_rerun_replaces_an_older_notes_block_and_keeps_the_changelog_around_it(tmp_path: Path) -> None:
+    old = f"{CHANGELOG}\n\n{START}\nbenchhand 0.3.0rc1, built from an older commit.\n{END}\n"
+    done, _, _ = draft_with(tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})], body=old)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "body.md").read_text(encoding="utf-8") == f"{CHANGELOG}\n\n{NOTES}"
+
+
+@needs_jq
+def test_a_notes_block_with_no_end_marker_fails_and_leaves_the_changelog_unwritten(tmp_path: Path) -> None:
+    broken = f"{START}\nbenchhand 0.3.0rc1, built from an older commit.\n{CHANGELOG}\n"
+    done, calls, _ = draft_with(tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})], body=broken)
+    assert done.returncode != 0
+    assert "broken install-notes block" in done.stdout
+    assert not any("PATCH" in call for call in calls)
+
+
+@needs_jq
+def test_reversed_notes_markers_fail_and_leave_the_changelog_unwritten(tmp_path: Path) -> None:
+    reversed_block = f"{END}\n{START}\n{CHANGELOG}\n"
+    done, calls, _ = draft_with(
+        tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})], body=reversed_block
+    )
+    assert done.returncode != 0
+    assert "reverse order" in done.stdout
+    assert not any("PATCH" in call for call in calls)
+
+
+def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_replaces(
+    tmp_path: Path,
+) -> None:
+    notes = next(s for s in steps(RELEASE) if s.get("name") == "Checksums and the release notes")
+    for path, data in JOB_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_bytes(data)
+    for folder, manifest in (("dist", "SHA256SUMS"), ("release-schemas", "SCHEMAS-SHA256SUMS")):
+        (tmp_path / folder / manifest).unlink()
+    schemas = tmp_path / "release-schemas"
+    (schemas / "SCHEMAS-SHA256SUMS").write_text(
+        f"{hashlib.sha256(b'schemas').hexdigest()}  benchhand-schemas-v0.3.0rc1.tar.gz\n", encoding="utf-8"
+    )
+    env = {**os.environ, "VERSION": "0.3.0rc1", "SHA": RUN_SHA, "GH_REPO": RUN_REPO}
+    done = subprocess.run(
+        ["bash", "-c", notes["run"]], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    written = (tmp_path / "notes.md").read_text(encoding="utf-8").splitlines()
+    assert written[0] == START and written[-1] == END
+    assert written.count(START) == written.count(END) == 1
+    assert f"sed '/^{START}$/,/^{END.replace('/', chr(92) + '/')}$/d'" in step(RELEASE, "draft")["run"]
 
 
 def test_the_patch_sets_prerelease_true_beside_draft_false() -> None:

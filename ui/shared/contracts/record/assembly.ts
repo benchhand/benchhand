@@ -824,7 +824,18 @@ export interface Placement1 {
  * What carries the drive torque across a torque: transmitted joint; required on a fixed joint, optional on a revolute driven through an unmodelled shaft. Hardware types (key, set_screw, pin) name their modelled occurrences in parts
  */
 export interface TorquePath {
-  type: "key" | "set_screw" | "d_flat" | "press_fit" | "spline" | "clamp" | "pin" | "adhesive";
+  type:
+    | "key"
+    | "set_screw"
+    | "d_flat"
+    | "press_fit"
+    | "spline"
+    | "clamp"
+    | "pin"
+    | "adhesive"
+    | "weld"
+    | "braze"
+    | "solder";
   /**
    * @minItems 1
    */

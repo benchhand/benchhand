@@ -109,7 +109,7 @@ def test_an_extra_property_is_refused_on_the_table_and_on_a_policy() -> None:
 def test_a_class_key_that_is_not_a_known_service_class_is_refused(name: str) -> None:
     table = _table()
     table["classes"][name] = table["classes"]["appearance_concept"]
-    assert [violation.pointer for violation in violations(SERVICE_SCOPE_ID, table)] == ["/classes"]
+    assert [violation.pointer for violation in violations(SERVICE_SCOPE_ID, table)] == [f"/classes/{name}"]
 
 
 @pytest.mark.parametrize("field", ["trial", "waivers"])

@@ -48,7 +48,11 @@ delivers its piece as an early feature, and this plan stubs those pieces and nam
   already refuses a duplicate key with its line (`formats.py:43`).
 - Spec 002's CEL host adapter (`load`, `check`, `program`, `eval`, `identity`) on `cel-expr-python`, its rules
   bundles and its scope files. `cel-expr-python` is a dev dependency on `main` at `bb817137`, and spec 002 makes it a runtime one.
-  Spec 002 sets no CEL cost budget (002, Assumptions), so FR-063 bounds the activation lists instead.
+  Spec 002 sets no CEL cost budget (002, Assumptions), and FR-063 sets no activation-list bound, so
+  `cel-expr-python`'s own iteration budget stops a long comprehension.
+
+  Superseded by security cut S23 (bead `bhn-5wqf.23`). History: "Spec 002 sets no CEL cost budget (002,
+  Assumptions), so FR-063 bounds the activation lists instead."
 - The record service on `main`: `record.store` (read, write, `save_decision`), `record.evidence.assess`, the
   acceptance digest in `record.evidence.digest` and the fingerprints in `record.evidence.fingerprints`.
 - Spec 011's `StageCheck` protocol in `benchhand_core.middleware.policy` (its B4).
@@ -168,7 +172,9 @@ packages/benchhand-core/src/benchhand_core/flow/
 ├── limits.py                        # the FR-063 bounds, one module of constants
 ├── loader.py                        # structure, cross-references, standalone checks, contributions
 ├── definition.py                    # LoadedFlow, the checked in-process view of one flow
-├── boundary.py                      # the write boundary and confined file access (FR-061, FR-062)
+├── boundary.py                      # the write boundary, on one record transaction (FR-061; security cut S13)
+├── files.py                         # contained file access: the plain read path (FR-062; security cut S13)
+├── legacy_settle.py                 # deleted by security cut S26 (bhn-5wqf.26); History: settled an earlier release's flow commits once (FR-061; S12, S13)
 ├── policy.py                        # PolicyService: effective modes, the key-gate rule, set()
 ├── decisions.py                     # DecisionWriter protocol and the record-service writer (swap: spec 16)
 ├── facts.py                         # FactReader: the late facts' read interface (FR-060; swap: Phase 4)
@@ -189,7 +195,8 @@ packages/benchhand-core/tests/flow/
 ├── test_loader.py                   # US2
 ├── test_shipped_flow.py             # FR-002, SC-002
 ├── test_policy.py                   # US5
-├── test_write_boundary.py           # FR-061, FR-062, SC-012
+├── test_flow_write.py               # FR-061, SC-012 (security cut S13)
+├── test_legacy_settle.py            # deleted by security cut S26 (bhn-5wqf.26); History: FR-061, the saved trees of an earlier release's flow state
 ├── test_transition.py               # US1, US3
 ├── test_transition_integration.py   # the public transition over next actions, obligations and the merge
 ├── test_obligations.py              # US4
@@ -204,6 +211,13 @@ tools/flow_run/                                           # dev tool, not packag
 tests/test_flow_contract.py, test_policy_contract.py, test_flow_activation_contract.py
 docs/contract/flow.md, policy.md, versioning.md          # the contract changes and their notes
 ```
+
+*Superseded by security cut S13:* `files.py` holds the confined file access, as the plain contained read.
+`test_flow_write.py` tests the boundary. Superseded by security cut S26 (bead bhn-5wqf.26): the settler and `test_legacy_settle.py` are deleted.
+History: `test_legacy_settle.py` tests the settler on saved trees.
+
+History: `boundary.py  # the write boundary and confined file access (FR-061, FR-062)` and
+`test_write_boundary.py  # FR-061, FR-062, SC-012`.
 
 **Structure decision**: the engine is a module of `benchhand-core`, whose package description already names the
 flow engine (`packages/benchhand-core/pyproject.toml:6`). The shipped flow is package data of that module
@@ -277,8 +291,9 @@ Spec 008 owns `flow.guide` and `contracts/flow/guide.tsp` (lead 001-Q2), so this
 the expected checks, commitments, findings with dispositions, trials and the profile identity (spec FR-066 to
 FR-075). The new task beads they need are listed in the spec's amendment section.
 
-Each provisional contract goes to `1.0.0` when spec 24 registers the tools in Phase 3, as spec 011 does for its
-own.
+Each provisional contract stays at 0.x while benchhand is pre-release, as spec 011's do. A break bumps the minor
+version, and registration gates on the compatible version (ADR-0026, cut 13). *Superseded: the earlier plan promoted
+each to `1.0.0` when spec 24 registered the tools in Phase 3.*
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
@@ -303,7 +318,7 @@ through a `related` link with a stub and a swap bead (beads ledger rule); the on
 | **B1. Flow contracts** (first deliverable) | 2 | nothing | none |
 | **B2. Loader** | 2 | B1; spec 002's adapter `check` (002, FR-026) and bundle verification (002, FR-024, FR-039); spec 008's read-error finding (008, FR-035) | `CelHostUnavailable` refuses every load with `flow.load.cel_unavailable`. Tests use a test-only stand-in that checks syntax only. **Swap**: `FlowCel` takes spec 002's adapter; the type-check cases, such as a requirement that gives a number, run from then on. YAML errors use `record.formats.FormatError` as a finding; **swap** to spec 008's read-error finding, and the disclosure cases of FR-064 rerun on it. |
 | **B3. Shipped flow** | 2 | B1, B2; spec 002's B8, which writes the shipped lists and bundles (002, FR-021; ledger 002-M1) | Without shipped bundles, the loader refuses in production; tests load with the stand-in. B3 publishes the guide fragment names, checked against `FlowGuideFragment`'s pattern, so spec 008 can write the files (critique C2). **Swap**: once spec 008's guide files land, a test resolves every fragment to a packaged file. |
-| **B4. Policy service and write boundary** | 2 | B1, B2; the approvals spec's contract feature, for its decision writer (AP-1; lead 001-Q1); spec 003's no-replace publish and no-follow folder handles (003, FR-008 and FR-063) | `DecisionWriter`'s default renders the decision through `record.store`. **Swap**: spec 16's writer. The boundary calls spec 003's no-follow handles and no-replace rename directly (003 beads `bhn-kumu` and `bhn-q6ve`, Phase 2), through `related` links, and starts after they land; no stub. |
+| **B4. Policy service and write boundary** | 2 | B1, B2; the approvals spec's contract feature, for its decision writer (AP-1; lead 001-Q1); spec 003's project lock (003, FR-069) and spec 005's record transaction (005, FR-081) | `DecisionWriter`'s default renders the decision through `record.store`. **Swap**: spec 16's writer. The boundary calls the project lock and the record transaction directly and starts after they land; no stub (ADR-0026). |
 | **B5. Transitions and VOID** | 2 | B2 to B4; the approvals spec's contract feature, for the gate-decision fields (M1; lead 001-Q1); spec 003's version snapshots (003, FR-016, Phase 2 service) | A gate decision's transition is the one edge through its gate, until spec 16 adds the field. Versions are read as the evidence service reads them on `main` (`record/evidence/reader.py`, into `built.py`'s types); **swap** to spec 003's sealed-version reader. The late facts come through `FactReader`, which reads none until Phase 4; **swap** to their producers. |
 | **B6. Gate obligations and merge** | 2 | B5; spec 002's `eval` and bundles; spec 007's B1, the IR-049 table and `scope.in_scope()` (lead 001-Q4) | Without the table, no obligation is out of scope. FR-020's information row isn't produced, IR-048 stays open, and nothing passes that shouldn't. **Swap**: `scope.in_scope()`. |
 | **B7. Next actions** | 2 | B5 | none. The shape is `EnvelopeNextAction` on `main`. |
@@ -339,8 +354,7 @@ What each block holds:
   - `boundary.py`, `policy.py` and `decisions.py`;
   - FR-025 to FR-031: modes, the default, rigor, relaxation citations, the key gates and the test-only override;
   - `set()` writing its decision record;
-  - the write boundary of FR-061 (one commit per decision, published by spec 003's no-replace rename, with its
-    pending and effective rule) and the confined file access of FR-062, with their consumer tests once B5 and B9
+  - the write boundary of FR-061 (one record transaction per decision, under the project lock) and the confined file access of FR-062, with their consumer tests once B5 and B9
     land;
   - FR-034's validation rule in `record/rules/decisions.py`.
 - **B5**:

@@ -18,10 +18,13 @@
 # the run. validate asks the API that the tag still points at it and that main holds it, and every checkout here
 # and in the called workflows takes that default commit, never one handed on as an input or a job output, so a
 # tag moved during the run can't swap the tree; each job that builds from its checkout first checks HEAD is
-# GITHUB_SHA. The release job asks the API where the tag points just before
-# it creates the release and again before it publishes it, and stops unless it is still that commit. It creates
-# the release through the API, keeps the id the API returns, and uploads to, checks and publishes that id only:
-# it never looks the release up by its tag again, so another release of the same tag can't take its place.
+# GITHUB_SHA. The release job asks the API where the tag points just before it adopts the release and again before
+# it publishes it, and stops unless it is still that commit. A candidate is cut by merging the release PR
+# (release-please.yml): release-please creates the tag on the merge commit, then a draft prerelease on that commit.
+# The job waits for that draft, adopts exactly it and never creates a release: a tag with no draft fails the job.
+# Two releases of the tag, or one that isn't a draft on that commit, fail it too. From then on it keeps that id
+# and uploads to, checks and publishes that id only: it never looks the release up by its tag again, so another
+# release of the same tag can't take its place.
 #
 # A stable tag `vX.Y.Z` creates no release. validate fails on it: stable publication is tracked in the bead
 # bhn-bn3w.1, which ships it before 0.3.0 final. The `v[0-9]*` trigger stays so a pushed stable tag gets a
@@ -70,12 +73,14 @@ jobs:
       - name: The checkout is the event's commit
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
       # Runs first, before any checked-out code, so none of it runs before the commit is known to be on main.
-      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing.
+      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing. The exact remote ref
+      # is named, because `origin/main` alone would resolve to a tag of that name first.
       - name: The tagged commit is on main
         if: github.event_name == 'push'
         run: |
           set -euo pipefail
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+          git show-ref --verify --quiet refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
             echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
             exit 1
           fi
@@ -266,26 +271,87 @@ jobs:
           (cd dist && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
           (cd release-schemas && sha256sum --check SCHEMAS-SHA256SUMS)
           {
+            echo "<!-- benchhand:install-notes -->"
             echo "benchhand ${VERSION}, built from ${SHA}."
             echo
             echo "Install and try it: docs/release/candidates.md, \"Install a candidate\". Verify a file with"
             echo "\`gh attestation verify <file> -R ${GH_REPO}\`."
+            echo "<!-- /benchhand:install-notes -->"
           } > notes.md
-      # The API returns the new release's id, and every later step works on that id. A lookup by tag could find
-      # another release of the same tag.
-      - name: Create the draft prerelease on the validated commit
+      # The one lookup by tag. release-please creates the tag, then its draft prerelease on the tagged commit, so an
+      # absent release is looked up again with a short backoff. The pipeline fails if the list call does, and the job
+      # stops. This job never creates a release: no draft after the last look fails the job. Exactly one release of
+      # the tag, a draft on the validated commit made by the release app, is adopted, and the install notes (the
+      # marked block of notes.md) replace any earlier block in its changelog body, or are appended, so a rerun
+      # never doubles them. Two releases, or one that is published, on another commit or by another author, fail
+      # the job. The expected author is the variable RELEASE_APP_BOT_LOGIN, `<app-slug>[bot]`, which the repository
+      # owner sets at the organization level; it is a variable because the app token is minted in release-please.yml
+      # only, and this job holds no secret. Every later step works on the id kept here.
+      - name: Adopt the release-please draft prerelease on the validated commit
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT: ${{ vars.RELEASE_APP_BOT_LOGIN }}
         run: |
           set -euo pipefail
+          if [ -z "${RELEASE_BOT}" ]; then
+            echo "::error::the variable RELEASE_APP_BOT_LOGIN is not set; set it to the release app's bot login, <app-slug>[bot]"
+            exit 1
+          fi
           kind="$(python3 -m release_gate tag "${TAG}" | sed -n 's/^kind=//p')"
           if [ "${kind}" != rc ]; then
             echo "::error::${TAG} is not a candidate tag; only rc/vX.Y.Z-rc.N creates a release (stable: bhn-bn3w.1)"
             exit 1
           fi
           python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
-          id="$(gh api -X POST "repos/${GH_REPO}/releases" -f tag_name="${TAG}" -f target_commitish="${SHA}" -F draft=true -F prerelease=true -f name="${TAG}" -F body=@notes.md --jq .id)"
+          found=""
+          for delay in 2 4 8 16 0; do
+            found="$(gh api --paginate "repos/${GH_REPO}/releases" | jq -r --arg tag "${TAG}" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft) \(.target_commitish) \(.author.login // "none")"')"
+            if [ -n "${found}" ]; then break; fi
+            if [ "${delay}" = 0 ]; then
+              echo "::error::no release-please draft for ${TAG}; cut candidates by merging the release PR"
+              exit 1
+            fi
+            sleep "${delay}"
+          done
+          if [ "$(wc -l <<< "${found}")" -ne 1 ]; then
+            echo "::error::${TAG} has more than one release; adopt none:"
+            echo "${found}"
+            exit 1
+          fi
+          read -r id draft target author <<< "${found}"
+          if [ "${draft}" != true ] || [ "${target}" != "${SHA}" ]; then
+            echo "::error::release ${id} of ${TAG} is at ${target} (draft ${draft}), not a draft at ${SHA}"
+            exit 1
+          fi
+          if [ "${author}" != "${RELEASE_BOT}" ]; then
+            echo "::error::release ${id} of ${TAG} was made by ${author}, not by ${RELEASE_BOT}; adopt none"
+            exit 1
+          fi
+          existing="$(gh api "repos/${GH_REPO}/releases/${id}" --jq '.body // ""')"
+          opens="$(grep -cxF '<!-- benchhand:install-notes -->' <<< "${existing}" || true)"
+          closes="$(grep -cxF '<!-- /benchhand:install-notes -->' <<< "${existing}" || true)"
+          if [ "${opens}" != "${closes}" ] || [ "${opens}" -gt 1 ]; then
+            echo "::error::release ${id} of ${TAG} has a broken install-notes block (${opens} open, ${closes} close markers); fix its body by hand, then rerun"
+            exit 1
+          fi
+          if [ "${opens}" = 1 ]; then
+            open_at="$(grep -nxF '<!-- benchhand:install-notes -->' <<< "${existing}" | cut -d: -f1)"
+            close_at="$(grep -nxF '<!-- /benchhand:install-notes -->' <<< "${existing}" | cut -d: -f1)"
+            if [ "${open_at}" -gt "${close_at}" ]; then
+              echo "::error::release ${id} of ${TAG} has its install-notes markers in reverse order; fix its body by hand, then rerun"
+              exit 1
+            fi
+          fi
+          existing="$(sed '/^<!-- benchhand:install-notes -->$/,/^<!-- \/benchhand:install-notes -->$/d' <<< "${existing}")"
+          { printf '%s\n\n' "${existing}"; cat notes.md; } > body.md
+          # tag_name goes with the body: a PATCH of a draft without it detaches the draft from its tag
+          # (tag_name comes back as untagged-<hash>), as rc.2's first run found (run 47766328059).
+          adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -f tag_name="${TAG}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
+          if [ "${adopted}" != "${TAG} true" ]; then
+            echo "::error::adding the notes to release ${id} returned ${adopted}"
+            exit 1
+          fi
           if [[ ! "${id}" =~ ^[0-9]+$ ]]; then
             echo "::error::the API returned no release id for ${TAG} (got '${id}')"
             exit 1

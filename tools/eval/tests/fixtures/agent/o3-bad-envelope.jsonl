@@ -1,0 +1,5 @@
+{"kind": "launch", "tree": "t0"}
+{"after": "t0", "approvals": {}, "before": "t0", "changed": {}, "envelope": {"findings": [], "next_actions": [], "payload": {"version": 3}, "status": "ok", "warm": true}, "kind": "call", "seconds": 0.4, "status": "ok", "tool": "version.parts"}
+{"at": 1030.0, "breach": null, "exit": 0, "kind": "host_end", "readable": true, "session": true, "traceback": false, "tree": "t0", "turns": 2}
+{"kind": "end", "reason": "done"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

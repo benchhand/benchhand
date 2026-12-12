@@ -142,11 +142,11 @@ Each is rechecked when the dependency is added.
   3. the bounded body reader of R2. It refuses a body over the request bound in force, keeps the argument bytes,
      and hands the SDK the body with the arguments placeholder.
 - **Header values in the SDK's log**: the SDK logs a rejected value as `Invalid Host header: <value>` and
-  `Invalid Origin header: <value>` (`server/transport_security.py:69`, `:91`). FR-047 keeps header values out of
-  every log. Layer 1 refuses those requests before the SDK sees them, and a logging filter on the
-  `mcp.server.transport_security` logger drops both records as a backstop. A B6 test sends a seeded secret as the
-  `Host` value and another as the `Origin` value. Each request is refused, and neither secret appears on stderr or
-  in any log record the process emits.
+  `Invalid Origin header: <value>` (`server/transport_security.py:69`, `:91`). Layer 1 refuses those requests
+  before the SDK sees them, and logs only the fact of the refusal.
+  Superseded by ADR-0026 (FR-047 is deleted): the logging filter on the `mcp.server.transport_security` logger
+  and the B6 test that sent a seeded secret as the `Host` and `Origin` values are not built. The transport checks
+  (layers 1 to 3) and the bearer token, written with mode `0600`, stay.
 - **The SDK's body cap**: the SDK's streamable HTTP app refuses a body over `max_request_body_size` with 413, and
   its default is 4 MiB (`server/transport_security.py:15`, `server/streamable_http_manager.py:95`). Left at the
   default, it would undercut a `server.max_request_bytes` above 4 MiB without a word. The server passes
@@ -195,7 +195,7 @@ Each is rechecked when the dependency is added.
      request fails, or the discovery deadline passes. The deadline is one absolute instant, fixed when the client
      sends `initialized` (or at the first request on 2026-07-28): that instant plus
      `server.roots_discovery_timeout_s`, default 2 s. That limit is registered like the other `server.*` entries
-     (data-model.md), `project may raise` false, and its code default carries `STUB(bhn-ektj)` until spec 009's
+     (data-model.md), and its code default carries `STUB(bhn-ektj)` until spec 009's
      swap. The startup budget's value is used, because the deadline is fixed before any late project binds. A
      longer wait only delays the working-directory fallback
      (estimate: hosts in probe run 1 answer `roots/list` within milliseconds, untested). Only then does the
@@ -284,9 +284,7 @@ Each is rechecked when the dependency is added.
   a user or `--limit` value is a start error (FR-038). It fixes the SDK's HTTP body cap (R7) and the size of the
   worker pool (R4).
 - **A later binding**: when a root, the working-directory fallback or `project.open` binds a project after start,
-  the server resolves the limits again with that project's file as the project layer. A project may lower any
-  `server.*` value and may raise none (FR-040, ADR-0024 decision 5). `resolve_limits` already ignores a raise and
-  refuses an out-of-range value, and the layer below gives that limit.
+  the server resolves the limits again with that project's file as the project layer. A project's value overrides the lower layers within the ceiling (FR-040, ADR-0024 amendment; superseded by ADR-0026: a project could once only lower a `server.*` value, and `resolve_limits` ignored a raise). `resolve_limits` refuses an out-of-range value, and the layer below gives that limit.
 - **Cross-checks on the new values**: the request bound must still be at least the argument bound the chain
   actually enforces, plus 64 KiB (FR-038). Until spec 009's swap `bhn-ektj` lands, the chain enforces its
   constant `MAX_ARGUMENTS_BYTES` (`packages/benchhand-core/src/benchhand_core/middleware/parse.py:22`), whatever a

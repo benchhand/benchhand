@@ -1,0 +1,65 @@
+...@../../classes
+direction: right
+
+"aggregate__flow_flow__TransitionRequest": {
+  class: aggregate
+  label: "TransitionRequest"
+  "flow_flow__TransitionRequest": {
+    class: owned
+    label: "TransitionRequest  «type»"
+    shape: sql_table
+    "to": "stage"
+    "version": "version"
+    "decision": "TransitionDecision"
+    "approval": "TransitionApproval"
+    "listing_sha256": "sha256"
+  }
+  "flow_flow__ReleaseDecision": {
+    class: owned
+    label: "ReleaseDecision  «type»"
+    shape: sql_table
+    "gate": "const release" { constraint: "req" }
+    "status": "const approved" { constraint: "req" }
+  }
+  "flow_flow__TransitionApproval": {
+    class: owned
+    label: "TransitionApproval  «type»"
+    shape: sql_table
+    "channel": "TransitionApprovalChannel = app|chat" { constraint: "req" }
+    "by": "nonblank_text" { constraint: "req" }
+    "quote": "nonblank_text" { constraint: "req" }
+  }
+}
+"aggregate__flow_flow__ApprovalScope": {
+  class: aggregate
+  label: "ApprovalScope"
+  "flow_flow__ApprovalScope": {
+    class: owned
+    label: "ApprovalScope  «type»"
+    shape: sql_table
+    "items": "ApprovedItem[]" { constraint: "req" }
+  }
+  "flow_flow__ApprovedItem": {
+    class: owned
+    label: "ApprovedItem  «type»"
+    shape: sql_table
+    "kind": "ApprovedItemKind" { constraint: "req" }
+    "id": "string" { constraint: "req" }
+    "fingerprint": "sha256" { constraint: "req" }
+    "reapproves": "decision"
+  }
+}
+"flow_flow__ApprovedItemState": {
+  class: owned
+  label: "ApprovedItemState  «type»"
+  shape: sql_table
+  "kind": "ApprovedItemKind" { constraint: "req" }
+  "id": "string" { constraint: "req" }
+  "decision": "decision" { constraint: "req" }
+  "status": "ApprovedItemStatus = approved|changed_since_approval|remove…" { constraint: "req" }
+  "fingerprint": "sha256"
+}
+
+"aggregate__flow_flow__TransitionRequest"."flow_flow__TransitionRequest"."decision" -> "aggregate__flow_flow__TransitionRequest"."flow_flow__ReleaseDecision": "decision [0..1]" { class: composition }
+"aggregate__flow_flow__TransitionRequest"."flow_flow__TransitionRequest"."approval" -> "aggregate__flow_flow__TransitionRequest"."flow_flow__TransitionApproval": "approval [0..1]" { class: composition }
+"aggregate__flow_flow__ApprovalScope"."flow_flow__ApprovalScope"."items" -> "aggregate__flow_flow__ApprovalScope"."flow_flow__ApprovedItem": "items [0..*]" { class: composition }

@@ -161,7 +161,7 @@ Expected:
   with no re-run call and no tool name.
 - At the session limits the oldest results are dropped, their handles are refused as expired, and the other
   handles still work.
-- A seeded secret-like value is absent from every finding, saved row and captured log.
+- A seeded secret-like value is absent from every finding, saved row and captured log. (Superseded by ADR-0026; see 008 FR-035 and FR-040: nothing scans or hides values, and the seeded-secret check is not built.)
 - After a reconnect to the same server process, a handle still works.
 - An `x-bounded` mark on a list with `minItems` or `contains`, or under a conditional, fails
   `test_bounded_payloads.py`.

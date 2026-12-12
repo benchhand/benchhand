@@ -28,13 +28,10 @@ from benchhand_core.middleware.registry import (
     CONTRACT_UNAVAILABLE,
     REGISTRY_INVALID,
     SCHEMA_CONTRACT_MISMATCH,
-    SCHEMA_DIALECT_UNSUPPORTED,
     SCHEMA_ID_FRAGMENT,
     SCHEMA_ID_MISMATCH,
-    SCHEMA_METADATA_MALFORMED,
     SCHEMA_MISSING,
     SCHEMA_OUTSIDE_PACKAGE,
-    SCHEMA_REF_NOT_LOCAL,
     SCHEMA_UNREADABLE,
     SCHEMA_VERSION_MISMATCH,
 )
@@ -250,36 +247,6 @@ def test_a_packaged_envelope_contract_with_no_version_is_refused(folder: Path, p
     unavailable(folder, "common/envelope")
 
 
-ANCHORED = {"properties": {"payload": {"$ref": "#payload"}}, "$defs": {"P": {"$anchor": "payload"}}}
-"""A local reference that resolves under 2020-12 but dangles under draft-07, which has no ``$anchor``."""
-
-
-@pytest.mark.parametrize(
-    "dialect",
-    [
-        pytest.param("http://json-schema.org/draft-07/schema#", id="draft-07"),
-        pytest.param("https://json-schema.org/draft/2019-09/schema", id="2019-09"),
-        pytest.param("https://example.com/dialect", id="unknown"),
-        pytest.param(5, id="not-a-string"),
-    ],
-)
-def test_an_output_bundle_that_declares_another_dialect_is_refused(folder: Path, dialect: object) -> None:
-    edit(folder / OUTPUT, ANCHORED | {"$schema": dialect})
-
-    assert found(folder) == [(SCHEMA_DIALECT_UNSUPPORTED, READ, READ_OUTPUT)]
-
-
-@pytest.mark.parametrize(
-    "dialect",
-    ["https://json-schema.org/draft/2020-12/schema", "https://json-schema.org/draft/2020-12/schema#"],
-    ids=["bare", "with-empty-fragment"],
-)
-def test_an_output_bundle_that_declares_the_validator_dialect_loads(folder: Path, dialect: str) -> None:
-    edit(folder / OUTPUT, ANCHORED | {"$schema": dialect})
-
-    load(folder)
-
-
 def test_a_bundle_path_is_never_quoted(folder: Path) -> None:
     """A path the contract admits can hold control characters; the finding names the entry's field instead."""
     registry = json.loads((folder / "registry.json").read_text())
@@ -350,74 +317,6 @@ def test_an_unreadable_bundled_schema_is_refused_with_the_errno_name(folder: Pat
     assert "EACCES" in finding.message
 
 
-REMOTE = {"$ref": "https://example.com/other.schema.json"}
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        pytest.param({"properties": {"value": REMOTE}}, id="remote-ref"),
-        pytest.param({"properties": {"value": {"$ref": "other.schema.json#/$defs/X"}}}, id="relative-ref"),
-        pytest.param(
-            {"properties": {"value": {"allOf": [{"$dynamicRef": "https://example.com/x"}]}}},
-            id="dynamic-ref-in-a-list",
-        ),
-        pytest.param(
-            {
-                "properties": {"value": {"$id": "https://example.com/nested", "$ref": "#/$defs/X"}},
-                "$defs": {"X": {}},
-            },
-            id="nested-id",
-        ),
-        pytest.param(
-            {"properties": {"value": {"$ref": "#/x-hidden"}}, "x-hidden": REMOTE}, id="via-an-annotation"
-        ),
-        pytest.param(
-            {"properties": {"value": {"$ref": "#/properties/data/const"}, "data": {"const": REMOTE}}},
-            id="via-data",
-        ),
-        pytest.param(
-            {"properties": {"value": {"$ref": "#/x-a"}}, "x-a": {"$ref": "#/x-b"}, "x-b": REMOTE},
-            id="via-a-chain",
-        ),
-        pytest.param({"properties": {"value": {"$ref": "#/$defs/Missing"}}}, id="to-nothing"),
-        pytest.param({"properties": {"value": {"$ref": "#/x-version"}}}, id="to-no-schema"),
-        pytest.param(
-            {"properties": {"value": {"$ref": "#/x-list/name"}}, "x-list": []}, id="bad-array-index"
-        ),
-        pytest.param({"properties": {"value": {"allOf": 5}}}, id="subschema-list-that-is-not-one"),
-        pytest.param(
-            {
-                "properties": {
-                    "value": {"$schema": "http://json-schema.org/draft-07/schema#", "$ref": "#/$defs/X"}
-                },
-                "$defs": {"X": {}},
-            },
-            id="nested-other-dialect",
-        ),
-    ],
-)
-def test_a_bundled_schema_that_can_reach_a_non_local_reference_is_refused(
-    folder: Path, change: dict[str, Any]
-) -> None:
-    edit(folder / INPUT, change)
-
-    assert found(folder) == [(SCHEMA_REF_NOT_LOCAL, READ, READ_INPUT)]
-
-
-def test_a_ref_key_inside_data_or_an_annotation_no_reference_reaches_is_not_a_reference(folder: Path) -> None:
-    value = {
-        "const": REMOTE,
-        "examples": [REMOTE],
-        "default": REMOTE,
-        "x-note": REMOTE,
-        "$ref": "#/$defs/Local",
-    }
-    edit(folder / INPUT, {"properties": {"value": value}, "$defs": {"Local": {"$ref": "#"}}})
-
-    load(folder)
-
-
 def test_a_bundled_schema_whose_id_differs_from_its_entry_is_refused(folder: Path) -> None:
     edit(
         folder / OUTPUT,
@@ -438,41 +337,6 @@ def test_a_bundle_whose_file_name_holds_a_fragment_is_refused(folder: Path) -> N
     edit(folder / renamed, {"$id": f"{registry_module.TOOLS_BASE_URI}{renamed}"})
 
     assert found(folder) == [(SCHEMA_ID_FRAGMENT, READ, READ_OUTPUT)]
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        pytest.param({"$schema": 5, "$anchor": "a"}, id="schema"),
-        pytest.param({"$id": 5}, id="id"),
-        pytest.param({"$anchor": 5}, id="anchor"),
-        pytest.param({"$dynamicAnchor": 5}, id="dynamic-anchor"),
-    ],
-)
-def test_a_subschema_whose_metadata_is_not_a_string_is_refused_before_any_anchor_is_resolved(
-    folder: Path, value: dict[str, Any]
-) -> None:
-    """Resolving ``#a`` crawls every subschema for anchors, and the resolver raises on such a value."""
-    edit(
-        folder / INPUT,
-        {"properties": {"value": {"$ref": "#a"}, "other": value}, "$defs": {"A": {"$anchor": "a"}}},
-    )
-
-    (finding,) = refusals(folder)
-
-    assert (finding.code, finding.subject, finding.pointer) == (SCHEMA_METADATA_MALFORMED, READ, READ_INPUT)
-    assert "5" not in finding.message
-
-
-def test_a_subschema_in_another_dialect_is_refused_before_its_rules_are_crawled(folder: Path) -> None:
-    """Draft-04 reads ``id`` as the identifier, and its resolver raises when that isn't a string."""
-    other = {"$schema": "http://json-schema.org/draft-04/schema#", "properties": {"x": {"id": 5}}}
-    edit(
-        folder / INPUT,
-        {"properties": {"value": {"$ref": "#a"}, "other": other}, "$defs": {"A": {"$anchor": "a"}}},
-    )
-
-    assert found(folder) == [(SCHEMA_REF_NOT_LOCAL, READ, READ_INPUT)]
 
 
 @pytest.mark.parametrize("file", [INPUT, OUTPUT])

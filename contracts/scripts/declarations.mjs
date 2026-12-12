@@ -9,7 +9,9 @@
 // backticked name, an @id, a template or a declaration in a nested namespace needs no parsing of our own.
 //
 // Usage: node scripts/declarations.mjs <main.tsp>. Prints {"declarations": [...], "namespaces": [...]}:
-// - declarations: {"id", "file"} of each declaration the emitter writes, sorted by file and position;
+// - declarations: {"id", "file", "extensions"} of each declaration the emitter writes, sorted by file and
+//   position. "extensions" lists the key of each @extension on it, once per decorator, for tests of what the
+//   compiler reads rather than of how the source spells it;
 // - namespaces: {"baseUri", "extensions"} of each @jsonSchema namespace, with the @extension values on
 //   the namespace itself, which the emitter doesn't write.
 import { compile, NodeHost, getSourceLocation, formatDiagnostic, resolveCompilerOptions } from "@typespec/compiler";
@@ -35,7 +37,8 @@ const declarations = [];
 const namespaces = [];
 for (const type of getJsonSchemaTypes(program)) {
   const baseUri = findBaseUri(program, type);
-  const extensions = Object.fromEntries(getExtensions(program, type).map(({ key, value }) => [key, value]));
+  const declared = getExtensions(program, type);
+  const extensions = Object.fromEntries(declared.map(({ key, value }) => [key, value]));
   if (type.kind === "Namespace") {
     namespaces.push({ baseUri, extensions });
     continue;
@@ -49,11 +52,16 @@ for (const type of getJsonSchemaTypes(program)) {
     process.exit(1);
   }
   const location = getSourceLocation(type);
-  declarations.push({ id, file: relative(root, location.file.path), position: location.pos });
+  declarations.push({
+    id,
+    file: relative(root, location.file.path),
+    position: location.pos,
+    extensions: declared.map(({ key }) => key),
+  });
 }
 declarations.sort((a, b) => (a.file === b.file ? a.position - b.position : a.file < b.file ? -1 : 1));
 const output = {
-  declarations: declarations.map(({ id, file }) => ({ id, file })),
+  declarations: declarations.map(({ id, file, extensions }) => ({ id, file, extensions })),
   namespaces,
 };
 process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

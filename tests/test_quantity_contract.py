@@ -7,7 +7,10 @@ FR-049 to FR-051, FR-059, FR-061; SC-010, SC-014)."""
 
 from __future__ import annotations
 
+import copy
 import json
+import posixpath
+import re
 import shutil
 import subprocess
 from collections.abc import Iterator
@@ -144,3 +147,642 @@ def test_quantity_and_units_are_defined_only_in_common_quantity() -> None:
     definitions = json.loads((SCHEMAS / "record/common.schema.json").read_text())["$defs"]
     assert definitions["quantity"] == {"$ref": "../common/quantity.schema.json#/$defs/quantity"}
     assert definitions["units"] == {"$ref": "../common/quantity.schema.json#/$defs/units"}
+
+
+# --- x-dimension: each quantity property declares its dimension (spec 005 B2; FR-053, FR-058; 005-Q3) ------
+
+DIMENSIONS = frozenset(QUANTITY["$defs"]["dimension"]["enum"])
+PUBLISHED = {
+    path.relative_to(SCHEMAS).as_posix(): json.loads(path.read_text()) for path in SCHEMAS.rglob("*.json")
+}
+QUANTITY_TARGETS = frozenset(
+    {
+        "common/quantity.schema.json#/$defs/quantity",
+        "record/common.schema.json#/$defs/quantity",
+        "record/common.schema.json#/$defs/quantity_fact",
+    }
+)
+"""The quantity, record/common's alias of it, and the fact that holds one."""
+
+UNSWEPT = frozenset({"if", "then", "else", "not", "dependentSchemas", "examples", "default", "const", "enum"})
+"""Keywords whose subschemas narrow a property declared elsewhere, or that hold data, not schemas."""
+
+QUANTITY_PROPERTIES = {
+    "record/common.schema.json": 5,
+    "record/part.schema.json": 10,
+    "record/product.schema.json": 7,
+    "record/manufacturing-capabilities.schema.json": 20,
+    "record/assembly.schema.json": 7,
+    "record/interfaces.schema.json": 10,
+    "record/manufacturing-guideline.schema.json": 4,
+    "record/manufacturing-materials.schema.json": 2,
+    "record/manufacturing-selection.schema.json": 4,
+    "record/requirements.schema.json": 1,
+    "record/selection-assessment.schema.json": 1,
+}
+"""The eleven record contracts that hold a quantity, and how many quantity properties each declares, a list of
+quantities or of loads counted once, on its items."""
+
+LOAD = "record/common.schema.json#/$defs/load"
+"""record/common's load: several quantities, each declaring its own dimension."""
+
+
+def _target(ref: str, file: str) -> str:
+    """The `<file>#<pointer>` that `ref`, written in `file`, names."""
+    path, _, pointer = ref.partition("#")
+    if path:
+        file = posixpath.normpath(posixpath.join(posixpath.dirname(file), path))
+    return f"{file}#{pointer}"
+
+
+def _resolve(target: str) -> Any:
+    file, _, pointer = target.partition("#")
+    node = PUBLISHED[file]
+    for token in pointer.split("/")[1:]:
+        key = token.replace("~1", "/").replace("~0", "~")
+        node = node[int(key)] if isinstance(node, list) else node[key]
+    return node
+
+
+def _holds_quantity(schema: Any, file: str, seen: frozenset[str] = frozenset()) -> bool:
+    """Whether `schema` is a quantity or a fact of one: a `$ref` to one of QUANTITY_TARGETS or to a definition
+    that narrows one, itself or in an `allOf`, `anyOf` or `oneOf` branch."""
+    if not isinstance(schema, dict):
+        return False
+    if "$ref" in schema:
+        target = _target(schema["$ref"], file)
+        if target in QUANTITY_TARGETS:
+            return True
+        if target not in seen and _is_quantity_definition(
+            _resolve(target), target.partition("#")[0], seen | {target}
+        ):
+            return True
+    return any(
+        _holds_quantity(branch, file, seen)
+        for key in ("allOf", "anyOf", "oneOf")
+        for branch in schema.get(key, [])
+    )
+
+
+def _is_quantity_definition(schema: Any, file: str, seen: frozenset[str] = frozenset()) -> bool:
+    """A definition that holds a quantity, or narrows one: a qty_* definition pins the units of a quantity, and a
+    fact_* definition narrows a fact's known value to one."""
+    if _holds_quantity(schema, file, seen):
+        return True
+    units = schema.get("properties", {}).get("units", {}).get("enum")
+    if isinstance(units, list) and set(units) <= set(X_UNITS["units"]):
+        return True
+    return _holds_quantity(schema.get("then", {}).get("properties", {}).get("value"), file, seen)
+
+
+def _swept(node: Any, pointer: str, file: str) -> Iterator[tuple[str, Any]]:
+    """(pointer, schema) of each property below `node` and their subschemas, outside conditionals and outside the
+    quantity definitions themselves."""
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _swept(item, f"{pointer}/{index}", file)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key not in UNSWEPT and not key.startswith("x-"):
+                yield from _swept_keyword(key, value, pointer, file)
+
+
+def _swept_keyword(key: str, value: Any, pointer: str, file: str) -> Iterator[tuple[str, Any]]:
+    if key == "$defs":
+        for name, definition in value.items():
+            if f"{file}#/$defs/{name}" not in QUANTITY_TARGETS and not _is_quantity_definition(
+                definition, file
+            ):
+                yield from _swept(definition, f"{pointer}/$defs/{name}", file)
+    elif key == "properties" and isinstance(value, dict):
+        for name, schema in value.items():
+            yield f"{pointer}/properties/{name}", schema
+            yield from _swept(schema, f"{pointer}/properties/{name}", file)
+    else:
+        yield from _swept(value, f"{pointer}/{key}", file)
+
+
+def _holds_quantity_or_load(schema: Any, file: str) -> bool:
+    if isinstance(schema, dict) and "$ref" in schema and _target(schema["$ref"], file) == LOAD:
+        return True
+    return _holds_quantity(schema, file)
+
+
+def _lists(schema: Any) -> Iterator[tuple[str, Any]]:
+    """(pointer suffix, items) of the list `schema` is, and of each list among its `oneOf` or `anyOf` branches,
+    as `use_case.loads`, a list of loads or an open fact, is."""
+    if not isinstance(schema, dict):
+        return
+    if isinstance(schema.get("items"), dict):
+        yield "/items", schema["items"]
+    for key in ("oneOf", "anyOf"):
+        for index, branch in enumerate(schema.get(key, [])):
+            if isinstance(branch, dict) and isinstance(branch.get("items"), dict):
+                yield f"/{key}/{index}/items", branch["items"]
+
+
+def _quantity_properties(file: str) -> list[tuple[str, Any]]:
+    """Each property of `file` that holds a quantity or a load, or a list of them, with its declared
+    `x-dimension` (None when it declares none). A list declares it on its items."""
+    found = []
+    for pointer, schema in _swept(PUBLISHED[file], "", file):
+        if _holds_quantity_or_load(schema, file):
+            found.append((pointer, schema.get("x-dimension")))
+            continue
+        for suffix, items in _lists(schema):
+            if _holds_quantity_or_load(items, file):
+                found.append((f"{pointer}{suffix}", items.get("x-dimension")))
+    return found
+
+
+def _declarations(node: Any, pointer: str) -> Iterator[tuple[str, Any]]:
+    """(pointer, value) of every `x-dimension` below `node`."""
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _declarations(item, f"{pointer}/{index}")
+    elif isinstance(node, dict):
+        if "x-dimension" in node:
+            yield pointer, node["x-dimension"]
+        for key, value in node.items():
+            yield from _declarations(value, f"{pointer}/{key}")
+
+
+def test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts() -> None:
+    """FR-053: each field that takes a quantity declares the dimension it expects, so 0 lack it."""
+    found = {file: _quantity_properties(file) for file in QUANTITY_PROPERTIES}
+    assert [
+        f"{file}#{pointer}" for file, rows in found.items() for pointer, value in rows if value is None
+    ] == []
+    assert {file: len(rows) for file, rows in found.items()} == QUANTITY_PROPERTIES
+
+
+def test_x_dimension_sits_only_on_a_quantity_property() -> None:
+    """No contract declares `x-dimension` anywhere else, the eleven contracts' quantity definitions included."""
+    declared = {
+        f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
+    }
+    expected = {
+        f"{file}#{pointer}" for file in QUANTITY_PROPERTIES for pointer, _ in _quantity_properties(file)
+    }
+    assert declared == expected
+
+
+def test_x_dimension_is_a_listed_dimension_a_list_of_them_or_any() -> None:
+    for file, schema in PUBLISHED.items():
+        for pointer, value in _declarations(schema, ""):
+            where = f"{file}#{pointer}"
+            if isinstance(value, str):
+                assert value == "any" or value in DIMENSIONS, where
+            else:
+                assert isinstance(value, list), where
+                assert value, where
+                assert len(set(value)) == len(value), where
+                assert set(value) <= DIMENSIONS, where
+
+
+def _pinned_units(schema: Any, file: str) -> set[str]:
+    """The units a qty_* definition behind `schema` pins, followed through `$ref`, branches and a fact's
+    `then`; empty when none does."""
+    if not isinstance(schema, dict):
+        return set()
+    units = set(schema.get("properties", {}).get("units", {}).get("enum", []))
+    nested = [*(schema.get(key, []) for key in ("allOf", "anyOf", "oneOf"))]
+    for branch in [item for group in nested for item in group] + [
+        schema.get("then", {}).get("properties", {}).get("value")
+    ]:
+        units |= _pinned_units(branch, file)
+    if "$ref" in schema:
+        target = _target(schema["$ref"], file)
+        if target not in QUANTITY_TARGETS:
+            units |= _pinned_units(_resolve(target), target.partition("#")[0])
+    return units
+
+
+def test_x_dimension_holds_the_dimension_of_each_unit_a_property_pins() -> None:
+    """Where a qty_* definition pins a property's units, as manufacturing-capabilities' parameters do, each
+    pinned unit is of a declared dimension."""
+    checked = []
+    for file in QUANTITY_PROPERTIES:
+        for pointer, value in _quantity_properties(file):
+            units = _pinned_units(_resolve(f"{file}#{pointer}"), file)
+            if units:
+                dimensions = {X_UNITS["units"][unit]["dimension"] for unit in units}
+                assert dimensions <= set([value] if isinstance(value, str) else value), (file, pointer, value)
+                checked.append(pointer)
+    assert len(checked) == 14
+
+
+def _declared(file: str, pointer: str) -> set[str]:
+    value = _resolve(f"{file}#{pointer}")["x-dimension"]
+    return {value} if isinstance(value, str) else set(value)
+
+
+WIDER_THAN_A_LENGTH = {
+    # A shrinkage allowance (part.tsp purpose shrinkage) is commonly a fraction of the dimension.
+    "shrinkage-allowance-in-percent": (
+        "record/part.schema.json",
+        "/$defs/allowance/properties/amount",
+        {"value": 0.5, "units": "percent"},
+    ),
+    # A bed-contact calibration (the oracle's min_bed_contact_area, in mm2) is scoped by an area.
+    "calibration-scope-size-in-mm2": (
+        "record/manufacturing-capabilities.schema.json",
+        "/$defs/calibration/properties/scope/properties/size",
+        {"value": 20, "units": "mm2"},
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("file", "pointer", "quantity"), WIDER_THAN_A_LENGTH.values(), ids=WIDER_THAN_A_LENGTH.keys()
+)
+def test_x_dimension_allows_a_quantity_that_validates_today(file: str, pointer: str, quantity: Any) -> None:
+    """A ratio allowance and an area scope validate as quantities, so the declaration lists their dimension and
+    the record service's validator (bead bhn-gi0j) won't refuse them; a length still fits."""
+    assert violations(f"{RECORD_COMMON_ID}#/$defs/quantity", quantity) == []
+    assert {X_UNITS["units"][quantity["units"]]["dimension"], "length"} <= _declared(file, pointer)
+
+
+def test_x_dimension_sweep_fails_on_a_list_of_loads_without_items_x_dimension() -> None:
+    """use_case.loads, a list of record/common loads, declares x-dimension on its items like a list of
+    quantities does."""
+    found = dict(_quantity_properties("record/product.schema.json"))
+    assert found["/$defs/use_case/properties/loads/oneOf/0/items"] == "any"
+
+
+UNIT_SUFFIX = re.compile(r"_(mm|mm3|um|deg|rad|n|pct)$")
+"""FR-058's unit suffixes, and `_um` of drawing's `limit_um`."""
+
+UNIT_SUFFIXED_FIELDS: dict[str, Any] = {
+    "assembly.schema.json#/$defs/coupling/oneOf/1/properties/phase_deg": {"type": "number"},
+    "assembly.schema.json#/$defs/profile/properties/period_deg": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 360,
+    },
+    "assembly.schema.json#/$defs/mechanism/properties/origin_mm": {
+        "$ref": "common.schema.json#/$defs/vector"
+    },
+    "assembly.schema.json#/$defs/mechanism/properties/crank_radius_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 1000,
+    },
+    "assembly.schema.json#/$defs/mechanism/properties/rod_length_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 1000,
+    },
+    "assembly.schema.json#/$defs/mechanism/properties/phase_deg": {"type": "number"},
+    "assembly.schema.json#/$defs/placement/properties/translation_mm": {
+        "$ref": "common.schema.json#/$defs/vector"
+    },
+    "assembly.schema.json#/$defs/placement/properties/rotation/properties/angle_deg": {"type": "number"},
+    "assembly.schema.json#/$defs/assembly_drawing/properties/explode/items/properties/offset_mm": {
+        "$ref": "common.schema.json#/$defs/vector"
+    },
+    "drawing.schema.json#/$defs/tolerance/oneOf/1/properties/deviation_mm": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {"type": "number", "minimum": -10, "maximum": 10},
+    },
+    "drawing.schema.json#/$defs/tolerance_policy/oneOf/1/properties/linear_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 5,
+    },
+    "drawing.schema.json#/$defs/tolerance_policy/oneOf/1/properties/angular_deg": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 10,
+    },
+    "drawing.schema.json#/$defs/feature_intent/properties/profile_tolerance_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 5,
+    },
+    "drawing.schema.json#/$defs/texture_requirement/properties/limit_um": {
+        "type": "number",
+        "minimum": 0.01,
+        "maximum": 500,
+    },
+    "drawing.schema.json#/$defs/geometric_tolerance/properties/zone_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 10,
+    },
+    "drawing.schema.json#/$defs/fit/properties/engagement_length_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+    },
+    "drawing.schema.json#/$defs/heat_set/properties/hole_diameter_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+    },
+    "drawing.schema.json#/$defs/heat_set/properties/hole_deviation_mm": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {"type": "number"},
+    },
+    "drawing.schema.json#/$defs/heat_set/properties/min_depth_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 100,
+    },
+    "drawing.schema.json#/$defs/heat_set/properties/engagement_length_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+    },
+    "interfaces.schema.json#/properties/interfaces/items/properties/min_clearance_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 5,
+    },
+    "interfaces.schema.json#/properties/interfaces/items/properties/margin_mm": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+    },
+    "interfaces.schema.json#/$defs/functional/properties/print_in_place/items/properties/break_free/properties/force_n": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+    },
+    "part.schema.json#/properties/manufacture/properties/volume_abs_tolerance_mm3": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 1000,
+    },
+    "part.schema.json#/properties/manufacture/properties/mesh/properties/linear_deflection_mm": {
+        "type": "number",
+        "minimum": 0.001,
+        "maximum": 1,
+    },
+    "part.schema.json#/properties/manufacture/properties/mesh/properties/angular_deflection_rad": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 3.141592653589793,
+    },
+    "part.schema.json#/$defs/orientation/properties/rotation/oneOf/1/properties/angle_deg": {
+        "type": "number"
+    },
+    "product.schema.json#/properties/build_volume/properties/x_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 2000,
+    },
+    "product.schema.json#/properties/build_volume/properties/y_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 2000,
+    },
+    "product.schema.json#/properties/build_volume/properties/z_mm": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 2000,
+    },
+    "product.schema.json#/properties/build_volume/properties/margin_mm": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1000,
+    },
+    "product.schema.json#/properties/design/properties/clearance_margin_mm": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+    },
+    "product.schema.json#/properties/manufacturing/properties/min_wall_mm": {
+        "type": "object",
+        "additionalProperties": False,
+        "minProperties": 1,
+        "properties": {
+            "fdm": {"type": "number", "minimum": 0.2, "maximum": 25},
+            "cnc": {"type": "number", "minimum": 0.2, "maximum": 25},
+        },
+    },
+    "product.schema.json#/$defs/fea/properties/fast_band_pct": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 50,
+    },
+    "product.schema.json#/$defs/fdm_profile/properties/overhang_deg": {
+        "oneOf": [
+            {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 90},
+            {"type": "string", "enum": ["calibrated", "off"]},
+        ]
+    },
+    "product.schema.json#/$defs/fdm_profile/properties/bridge_mm": {"$ref": "#/$defs/limit"},
+    "product.schema.json#/$defs/fdm_profile/properties/min_wall_mm": {"$ref": "#/$defs/limit"},
+    "product.schema.json#/$defs/fdm_profile/properties/min_feature_mm": {"$ref": "#/$defs/limit"},
+    "product.schema.json#/$defs/fdm_profile/properties/pip_clearance_mm": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["xy", "z"],
+        "properties": {"xy": {"$ref": "#/$defs/clearance"}, "z": {"$ref": "#/$defs/clearance"}},
+    },
+}
+"""SC-013: every unit-suffixed field of the record contracts, by location, with its validation keywords."""
+
+
+def _validation_keywords(node: Any) -> Any:
+    """`node` without its annotations: a field's shape."""
+    if isinstance(node, dict):
+        return {
+            key: _validation_keywords(value)
+            for key, value in node.items()
+            if key not in {"description", "title", "examples", "default"} and not key.startswith("x-")
+        }
+    if isinstance(node, list):
+        return [_validation_keywords(item) for item in node]
+    return node
+
+
+def test_x_dimension_sweep_finds_no_new_or_changed_unit_suffixed_field() -> None:
+    """SC-013 and FR-058: the 34 unit-suffixed names keep their shape, take no `x-dimension`, and no new one
+    exists; a new field takes the quantity type."""
+    found = {
+        f"{file.removeprefix('record/')}#{pointer}": _validation_keywords(schema)
+        for file, document in PUBLISHED.items()
+        if file.startswith("record/")
+        for pointer, schema in _swept(document, "", file)
+        if UNIT_SUFFIX.search(pointer.rsplit("/", 1)[1])
+    }
+    assert found == UNIT_SUFFIXED_FIELDS
+    assert len({pointer.rsplit("/", 1)[1] for pointer in found}) == 34
+    declared = {
+        f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
+    }
+    assert not {pointer for pointer in declared if UNIT_SUFFIX.search(pointer.rsplit("/", 1)[1])}
+
+
+UNIT_NAME = re.compile(
+    "_(?:" + "|".join(sorted(map(re.escape, X_UNITS["units"]), key=len, reverse=True)) + ")$", re.IGNORECASE
+)
+"""A name ending in `_<unit>` for any unit spelling of common/quantity's units list, such as `_kg`."""
+
+DATA_KEYWORDS = frozenset({"examples", "default", "const", "enum"})
+"""Keywords that hold data, not schemas."""
+SAME_OBJECT = frozenset({"allOf", "anyOf", "oneOf", "if", "then", "else", "not"})
+"""Keywords whose subschemas apply to the object that holds them."""
+CONDITIONAL = frozenset({"if", "then", "else", "not", "dependentSchemas"})
+"""Keywords whose subschemas narrow a property declared elsewhere."""
+SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
+"""Keywords that map a name to a subschema."""
+
+
+def _declared_properties(
+    node: Any, pointer: str, siblings: frozenset[str] = frozenset(), conditional: bool = False
+) -> Iterator[tuple[str, bool]]:
+    """(pointer, constraint) of every property declared below `node`, in every subschema: conditionals and
+    combinators, items, `$defs` and the quantity definitions too. A declaration under a conditional is a
+    constraint when an ordinary `properties` of the object that holds the conditional declares the same name;
+    any other declaration names a field."""
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _declared_properties(item, f"{pointer}/{index}", siblings, conditional)
+    elif isinstance(node, dict):
+        if not conditional and isinstance(node.get("properties"), dict):
+            siblings = frozenset(node["properties"])
+        for key, value in node.items():
+            if key not in DATA_KEYWORDS and not key.startswith("x-"):
+                yield from _declared_under(key, value, f"{pointer}/{key}", siblings, conditional)
+
+
+def _declared_under(
+    key: str, value: Any, pointer: str, siblings: frozenset[str], conditional: bool
+) -> Iterator[tuple[str, bool]]:
+    inner = conditional or key in CONDITIONAL
+    if key == "properties" and isinstance(value, dict):
+        for name in value:
+            yield f"{pointer}/{name}", conditional and name in siblings
+    if key in SCHEMA_MAPS and isinstance(value, dict):
+        kept = siblings if key == "dependentSchemas" else frozenset()
+        for name, schema in value.items():
+            yield from _declared_properties(schema, f"{pointer}/{name}", kept, inner)
+    else:
+        yield from _declared_properties(
+            value, pointer, siblings if key in SAME_OBJECT else frozenset(), inner
+        )
+
+
+def _unit_named_fields(document: Any, pinned: set[str]) -> set[str]:
+    """The pointer of each field `document` declares, outside the `pinned` pointers, that ends in a unit spelling.
+    A pinned name is exempt only at its published location, so the same spelling anywhere else is a field.
+    A constraint under a conditional names no field: the ordinary declaration it narrows is checked instead."""
+    return {
+        pointer
+        for pointer, constraint in _declared_properties(document, "")
+        if not constraint and UNIT_NAME.search(pointer.rsplit("/", 1)[1]) and pointer not in pinned
+    }
+
+
+def _pinned_at(file: str) -> set[str]:
+    """The pointers of the pinned unit-suffixed fields in the published `file`, such as `record/part.schema.json`."""
+    name = file.removeprefix("record/")
+    return {pointer for key in UNIT_SUFFIXED_FIELDS for at, _, pointer in [key.partition("#")] if at == name}
+
+
+CONDITIONAL_FIELDS = {
+    "type": "object",
+    "properties": {"kind": {"type": "string"}, "length_mm": {"type": "number"}},
+    "allOf": [
+        {
+            "if": {"properties": {"kind": {"const": "coupon"}}},
+            "then": {"properties": {"mass_kg": {"type": "number"}, "length_mm": {"maximum": 10}}},
+            "else": {"anyOf": [{"properties": {"load_n": {"type": "number"}}}]},
+        }
+    ],
+    "dependentSchemas": {"kind": {"properties": {"kind": {"minLength": 1}, "span_m": {"type": "number"}}}},
+    "$defs": {"plate": {"not": {"properties": {"plate_g": {"type": "number"}}}}},
+}
+"""A schema whose conditionals constrain two existing fields and declare four new unit-spelled ones."""
+
+
+def test_the_unit_spelling_guard_finds_a_field_declared_only_under_a_conditional() -> None:
+    """SC-013: a new `mass_kg` under `then` is a field; `kind` and `length_mm` under a conditional only narrow
+    the fields the object declares."""
+    assert _unit_named_fields(CONDITIONAL_FIELDS, {"/properties/length_mm"}) == {
+        "/allOf/0/then/properties/mass_kg",
+        "/allOf/0/else/anyOf/0/properties/load_n",
+        "/dependentSchemas/kind/properties/span_m",
+        "/$defs/plate/not/properties/plate_g",
+    }
+    constraints = {
+        pointer for pointer, constraint in _declared_properties(CONDITIONAL_FIELDS, "") if constraint
+    }
+    assert constraints == {
+        "/allOf/0/if/properties/kind",
+        "/allOf/0/then/properties/length_mm",
+        "/dependentSchemas/kind/properties/kind",
+    }
+
+
+def test_no_new_property_of_the_ten_record_contracts_ends_in_a_unit_spelling() -> None:
+    """SC-013: beyond FR-058's suffixes, a property named for any unit of the closed list, a new `mass_kg` say,
+    is a bare number in a unit's clothes; only the 34 pinned names may end in one, each at its published place."""
+    pinned = {pointer.rsplit("/", 1)[1] for pointer in UNIT_SUFFIXED_FIELDS}
+    assert len(pinned) == 34
+    found = {
+        f"{file}#{pointer}"
+        for file in QUANTITY_PROPERTIES
+        for pointer in _unit_named_fields(PUBLISHED[file], _pinned_at(file))
+    }
+    assert found == set()
+
+
+def test_a_pinned_unit_spelling_under_an_unrelated_object_is_flagged() -> None:
+    """SC-013: the exemption is keyed by file and pointer. A new `rod_length_mm`, a pinned spelling, declared
+    under an unrelated object's `then.properties` is a new field, not the pinned mechanism one."""
+    file = "record/assembly.schema.json"
+    assert "/$defs/mechanism/properties/rod_length_mm" in _pinned_at(file)
+    document = copy.deepcopy(PUBLISHED[file])
+    document["$defs"]["bracket"] = {
+        "type": "object",
+        "properties": {"kind": {"type": "string"}},
+        "allOf": [
+            {
+                "if": {"properties": {"kind": {"const": "rod"}}},
+                "then": {"properties": {"rod_length_mm": {"type": "number"}}},
+            }
+        ],
+    }
+    assert _unit_named_fields(document, _pinned_at(file)) == {
+        "/$defs/bracket/allOf/0/then/properties/rod_length_mm"
+    }
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
+    reason="needs node and `pnpm install` in ui/",
+)
+def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators(tmp_path: Path) -> None:
+    """FR-086: the generated TypeScript validators accept `x-dimension` and don't apply it. A calibration's
+    scope thickness in N, a force, is still valid to Ajv; the record service's validator owns the rule."""
+    path = "record/manufacturing-capabilities.schema.json"
+    scope = PUBLISHED[path]["$defs"]["calibration"]["properties"]["scope"]["properties"]
+    assert scope["thickness"]["x-dimension"] == "length"
+    fixture = json.loads((EXAMPLES / "record/manufacturing-capabilities.examples.json").read_text())
+    document = json.loads(json.dumps(fixture["cases"][0]["valid"][1]))
+    document["profiles"][0]["calibrations"][0]["scope"]["thickness"] = {"value": 2, "units": "N"}
+    runner = tmp_path / "run.mjs"
+    module = UI_SHARED / "contracts/record/manufacturing-capabilities.validate.js"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps(module.as_uri())});\n"
+        f"console.log(JSON.stringify(validate({json.dumps(document)})));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) is True
+
+
+def test_x_dimension_leaves_the_generated_typescript_types_shared() -> None:
+    """The type generator compiles without `x-dimension`, so a declared quantity property keeps the shared
+    QuantityFact or Quantity type instead of a numbered copy of it."""
+    load = PUBLISHED["record/common.schema.json"]["$defs"]["load"]["properties"]
+    assert load["duration"] == {"x-dimension": "time", "$ref": "#/$defs/quantity_fact"}
+    supports = PUBLISHED["record/part.schema.json"]["$defs"]["supports"]["properties"]
+    assert supports["allowance"] == {"x-dimension": "length", "$ref": "common.schema.json#/$defs/quantity"}
+    common = (UI_SHARED / "contracts/record/common.ts").read_text()
+    assert "  duration?: QuantityFact;\n  frequency?: QuantityFact;\n  cycles?: QuantityFact;\n" in common
+    assert "  allowance?: Quantity;\n" in (UI_SHARED / "contracts/record/part.ts").read_text()

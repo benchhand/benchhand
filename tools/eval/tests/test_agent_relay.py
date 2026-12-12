@@ -1,0 +1,235 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The stdio relay between a host and the server (spec 017 FR-021 to FR-023, FR-047), and each host's stream
+parser, offline: a scripted server stands in for ``benchhand mcp`` and recorded stream lines for each host. The
+relay in front of the candidate's ``benchhand mcp`` waits for spec 014 (bhn-3ca0)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_fakes import DUMMY_ANTHROPIC, FIXTURES, harness_environ
+from release_eval.agent_hosts import PROFILES, RunPaths, listed_tools, server_environment
+from release_eval.agent_log import read_log
+from release_eval.agent_relay import call_entry, trace_line
+from release_eval.agent_runner import RELEASE_EVAL_PARENT, waiting_gate
+
+SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
+
+
+def _relay(tmp_path: Path, server: list[str], requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+    paths.project.mkdir()
+    env_file = paths.root / "server-env.json"
+    env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
+    argv = [sys.executable, "-m", "release_eval.agent_relay", "--log", str(paths.log), "--project"]
+    argv += [str(paths.project), "--raw", str(paths.raw), "--server-env", str(env_file), "--", *server]
+    relay_env = {**harness_environ(tmp_path), "PYTHONPATH": str(RELEASE_EVAL_PARENT)}
+    lines = b"".join(json.dumps(request).encode() + b"\n" for request in requests)
+    done = subprocess.run(argv, input=lines, capture_output=True, env=relay_env, timeout=60, check=True)
+    assert [json.loads(line)["id"] for line in done.stdout.splitlines()] == [
+        request["id"] for request in requests
+    ]
+    return read_log(paths.log)
+
+
+def _call(number: int, act: str, name: str = "version.parts") -> dict[str, Any]:
+    params = {"name": name, "arguments": {"act": act}}
+    return {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params}
+
+
+def test_the_relay_logs_each_call_with_its_envelope_and_the_paths_it_changed(tmp_path: Path) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+    initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}
+
+    log = _relay(tmp_path, server, [initialize, _call(1, "wait"), _call(2, "refuse")])
+
+    calls = [entry for entry in log if entry["kind"] == "call"]
+    assert [(call["tool"], call["status"]) for call in calls] == [
+        ("version.parts", "ok"),
+        ("version.parts", "refused"),
+    ]
+    assert all(isinstance(call["seconds"], float) for call in calls)
+    assert calls[0]["before"] == calls[0]["after"] == calls[1]["before"] != calls[1]["after"]
+    assert sorted(calls[1]["changed"]) == ["design", "design/notes.txt"]
+    assert waiting_gate(log) == (False, None)
+    assert [entry["kind"] for entry in log] == ["call_start", "call", "call_start", "call"]
+    assert waiting_gate(log[:2]) == (True, "variant")
+
+
+def test_the_relay_logs_a_provider_host_trace_line_from_the_server_s_stderr(tmp_path: Path) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+
+    log = _relay(tmp_path, server, [_call(1, "build")])
+
+    assert {"kind": "trace", "runtime": "freecad-runtime", "step": "build"} in log
+    assert trace_line(b"a line that isn't a trace\n") is None
+
+
+def test_the_server_the_relay_starts_gets_no_credential_from_the_harness(tmp_path: Path) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+
+    _relay(tmp_path, server, [_call(1, "inspect")])
+
+    environ = json.loads((tmp_path / "run" / "raw" / "server-environ.json").read_text(encoding="utf-8"))
+    assert DUMMY_ANTHROPIC not in json.dumps(environ)
+    assert {"HOME", "PATH", "TMPDIR"} <= set(environ)
+    assert not set(environ) & {
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CODEX_API_KEY",
+    }
+
+
+def test_a_json_rpc_error_or_a_missing_reply_is_an_error_call_with_no_envelope() -> None:
+    request = _call(1, "inspect", "flow.guide")
+
+    assert call_entry(request, {"jsonrpc": "2.0", "id": 1, "error": {"code": -32602}}) == {
+        "tool": "flow.guide",
+        "status": "error",
+        "envelope": None,
+    }
+    assert call_entry(request, None)["status"] == "error"
+
+
+def _stream(*events: dict[str, object]) -> bytes:
+    return b"".join(json.dumps(event).encode() + b"\n" for event in events)
+
+
+def test_claude_s_stream_gives_the_session_the_turns_the_listed_tools_and_its_own_tool_uses() -> None:
+    stream = _stream(
+        {"type": "system", "subtype": "init", "session_id": "s-1", "tools": ["mcp__benchhand__flow_guide"]},
+        {
+            "type": "assistant",
+            "message": {"content": [{"type": "tool_use", "name": "mcp__benchhand__flow_guide"}]},
+        },
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}},
+        {"type": "result", "session_id": "s-1", "num_turns": 3, "result": "Done."},
+    )
+
+    turn = PROFILES["claude"].parse(stream)
+
+    assert (turn.session, turn.turns, turn.own_tools) == ("s-1", 3, ("Bash",))
+    assert listed_tools(turn) == (("mcp__benchhand__flow_guide",), True)
+
+
+def test_codex_s_stream_counts_turns_and_names_its_shell_and_patch_items() -> None:
+    stream = _stream(
+        {"type": "thread.started", "thread_id": "t-1"},
+        {
+            "type": "item.started",
+            "item": {"type": "mcp_tool_call", "server": "benchhand", "tool": "flow.guide"},
+        },
+        {"type": "item.started", "item": {"type": "command_execution", "command": "ls"}},
+        {"type": "item.started", "item": {"type": "file_change"}},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "flow.guide\n- flow.impact"}},
+        {"type": "turn.completed", "usage": {}},
+    )
+
+    turn = PROFILES["codex"].parse(stream)
+
+    assert (turn.session, turn.turns, turn.own_tools) == ("t-1", 1, ("shell", "apply_patch"))
+    assert listed_tools(turn) == (("flow.guide", "flow.impact"), False)
+
+
+def test_a_host_stream_line_that_isn_t_json_makes_the_output_unreadable() -> None:
+    assert not PROFILES["claude"].parse(b'{"type": "result"}\nnot json\n').readable
+
+
+def test_codex_s_written_config_turns_off_its_shell_and_hooks(tmp_path: Path) -> None:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+
+    config = PROFILES["codex"].configure(
+        paths, ["python", "-m", "release_eval.agent_relay"], {"PYTHONPATH": "x"}
+    )
+
+    assert (config.own_tools, config.mcp_servers, config.hooks) == ((), ("benchhand",), ())
+
+
+@pytest.mark.skipif(
+    not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
+)
+def test_the_relay_carries_a_call_to_the_candidate_s_stdio_server(tmp_path: Path) -> None:
+    benchhand = shutil.which("benchhand")
+    assert benchhand is not None
+    project = tmp_path / "run" / "project"
+    initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}
+
+    log = _relay(
+        tmp_path, [benchhand, "mcp", "--project", str(project)], [initialize, _call(1, "list", "config.list")]
+    )
+
+    calls = [entry for entry in log if entry["kind"] == "call"]
+    assert calls[0]["status"] in ("ok", "refused", "error")
+
+
+def test_a_relay_killed_mid_call_leaves_the_call_s_start_in_the_log(tmp_path: Path) -> None:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+    paths.project.mkdir()
+    env_file = paths.root / "server-env.json"
+    env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
+    server = [sys.executable, str(FIXTURES / "fake_benchhand.py"), "--project", str(paths.project)]
+    argv = [sys.executable, "-m", "release_eval.agent_relay", "--log", str(paths.log), "--project"]
+    argv += [str(paths.project), "--raw", str(paths.raw), "--server-env", str(env_file), "--", *server]
+    relay_env = {**harness_environ(tmp_path), "PYTHONPATH": str(RELEASE_EVAL_PARENT)}
+    relay = subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=relay_env, start_new_session=True
+    )
+    assert relay.stdin is not None
+    relay.stdin.write(json.dumps(_call(1, "hang")).encode() + b"\n")
+    relay.stdin.flush()
+    for _ in range(200):
+        if paths.log.read_text(encoding="utf-8"):
+            break
+        time.sleep(0.05)
+    os.killpg(relay.pid, signal.SIGKILL)
+    relay.wait(10)
+
+    log = read_log(paths.log)
+    assert [(entry["kind"], entry["tool"]) for entry in log] == [("call_start", "version.parts")]
+    assert isinstance(log[0]["at"], float)
+
+
+def test_a_traceback_on_the_server_s_stderr_is_logged_as_a_crash_without_its_text(tmp_path: Path) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+
+    log = _relay(tmp_path, server, [_call(1, "crash")])
+
+    assert {"kind": "crash", "source": "server"} in log
+    assert "Traceback" not in (tmp_path / "run" / "log.jsonl").read_text(encoding="utf-8")

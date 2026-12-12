@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/version.parts.input.schema.json",
+  "x-version": "0.2.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json",
+    "version": "0.2.0"
+  },
+  "title": "version.parts arguments, provisional",
+  "description": "Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The root carries the VersionPartsTool descriptor, and the payload is VersionPartsPayload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The sealed version to read; absent reads the latest one",
+      "$ref": "#/$defs/record.common.version"
+    },
+    "pn": {
+      "description": "The one part to read; absent reads every part and the assembly-wide outputs",
+      "$ref": "#/$defs/record.common.pn"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "version": "v4",
+      "pn": "LMP-0001"
+    }
+  ],
+  "$defs": {
+    "record.common.pn": {
+      "description": "A part number",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "record.common.version": {
+      "description": "A built version label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

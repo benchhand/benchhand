@@ -21,6 +21,7 @@ from benchhand_contracts.models.flow.migration_schema import PreviewStatus as Co
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow import migration_surface as surface_module
 from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.findings import NOT_REGULAR
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import HYBRID, PREVIEW_CHANGED, SECTION_NOT_AVAILABLE, PreviewStatus
 from benchhand_core.flow.migration_surface import (
@@ -37,6 +38,7 @@ from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 from .test_migration import (
     LEGACY_GATES,
     TODAY,
+    Facts,
     facts_of,
     files_under,
     killed_record_writer,
@@ -168,13 +170,13 @@ def test_the_digest_binds_the_record_and_the_project_folder(
 
 
 @pytest.mark.parametrize("listing", ["plain", "would-refuse"])
-def test_an_apply_that_meets_a_live_record_writer_gives_one_record_busy_before_any_preview_or_listing(
+def test_an_apply_that_meets_a_live_record_writer_gives_one_storage_busy_before_any_preview_or_listing(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, listing: str
 ) -> None:
     """PR #184 review r4, P1 (spec 001 FR-075, spec 005 FR-081): an apply previewed before its write session
-    settled the record journal, so it refused with something other than record.busy. A child holds a record
-    transaction of assembly.yaml mid-way with its lock. An apply of the digest shown before it gives exactly one
-    record.busy, and neither previews, judges nor lists a decision file first; `would-refuse` makes the decision
+    settled the record journal, so it refused with something other than storage.busy. A child holds a record
+    transaction of assembly.yaml mid-way with the project lock. An apply of the digest shown before it waits out
+    the lock's bound, here shortened, and gives exactly one storage.busy, and neither previews, judges nor lists a decision file first; `would-refuse` makes the decision
     folder a link the listing refuses. Every file of the project is byte-identical."""
     target = _target(legacy, hybrid)
     digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
@@ -197,7 +199,7 @@ def test_an_apply_that_meets_a_live_record_writer_gives_one_record_busy_before_a
 
     assert call.refused and not call.result.applied
     assert [(finding.code, finding.path) for finding in call.findings] == [
-        ("record.busy", ".benchhand/record-txn/lock")
+        ("storage.busy", ".benchhand/lock")
     ]
     assert call.result.preview.status.value == "refused"
     assert (listed, previewed) == ([], [])
@@ -229,13 +231,13 @@ def test_an_apply_over_an_interrupted_record_journal_restores_it_and_moves_on_th
 
 
 @pytest.mark.parametrize("at", [documents.DECISIONS_DIR, documents.PRODUCT.path])
-def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_never_reads_it_as_absent(
+def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_and_writes_nothing(
     legacy: Path, hybrid: Flow, at: str
 ) -> None:
-    """PR #184 review r4, sweep (b): the session lists the decision files and reads product.yaml without following
-    a link, and a missing folder lists no decision and a missing file reads as None. A dangling link at the
-    decision folder or at product.yaml is refused with flow.file.outside_root, never taken for no decisions or no
-    product, and nothing is written."""
+    """PR #184 review r4, sweep (b), on the plain read path (security cut S13): a link inside the project is
+    followed, so a dangling link at the decision folder or at product.yaml reads as absent. The record then no
+    longer gives the preview the call names, so the apply refuses with flow.migration.preview_changed and nothing
+    is written."""
     target = _target(legacy, hybrid)
     digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
     link = legacy / at
@@ -249,5 +251,20 @@ def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_never_
     call = run_migration(legacy, _apply(digest), target, today=TODAY)
 
     assert call.refused and not call.result.applied
-    assert [finding.code for finding in call.findings] == ["flow.file.outside_root"]
+    assert [finding.code for finding in call.findings] == [PREVIEW_CHANGED]
     assert files_under(legacy) == before
+
+
+def test_an_apply_whose_session_read_refuses_a_folder_named_like_a_decision_file(
+    legacy: Path, hybrid: Flow
+) -> None:
+    """S13 review r2, P1: a folder named like a decision file is refused by the apply's session read as not a
+    regular file. The call refuses with that finding."""
+    (legacy / documents.decision_path("DR-900-a-folder.md")).mkdir()
+
+    call = run_migration(legacy, _apply("0" * 64), MigrationTarget(hybrid, Facts(snapshot=None)), today=TODAY)
+
+    assert call.refused and not call.result.applied
+    assert [(finding.code, finding.path) for finding in call.findings] == [
+        (NOT_REGULAR, documents.decision_path("DR-900-a-folder.md"))
+    ]

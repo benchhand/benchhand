@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/activation 0.4.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
-FR-014, FR-045, FR-057, FR-059, FR-060, FR-070, FR-071).
+"""flow/activation 0.6.0: the variables each flow slot and rule-list kind sees (spec 001, FR-001, FR-004,
+FR-014, FR-045, FR-057, FR-059, FR-060, FR-070, FR-071; spec 012, FR-030, FR-067).
 
 Each activation is typed by the contracts generator's structural walk (``contracts_gen.cel_scopes``), as one
 message per slot. Every member read of the prototype fixture's expressions and rule lists is then resolved
@@ -31,12 +31,13 @@ PROTOTYPE = Path(__file__).parent / "fixtures" / "flow" / "prototype-412b5d9"
 ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
 
-# The model each standalone slot of flow.yaml and each rule-list kind sees. The approval-scope selector has no
-# scope here: the approvals spec owns it (spec 002, Assumptions).
+# The model each standalone slot of flow.yaml and each rule-list kind sees. The approval-scope selector's model
+# is spec 012's (FR-067); its scope in contracts/cel/scopes.yaml comes with spec 002's bhn-efb0.
 ACTIVATIONS = {
     "gate_requirement": "GateActivation",
     "edge_guard": "EdgeActivation",
     "void_scope": "VoidScopeActivation",
+    "approval_scope_selector": "ReapprovalScopeActivation",
     "stage_check": "StageCheckActivation",
     "checks_by_iteration": "ChecksByIterationActivation",
     "dispatch": "DispatchActivation",
@@ -227,9 +228,13 @@ def test_each_slot_and_kind_has_its_activation_as_one_message(scopes: dict[str, 
     }
 
 
-def test_the_fixture_has_an_expression_of_every_slot_but_the_stage_check() -> None:
-    # The prototype has no stage checks. test_flow_contract.py covers their shape.
-    assert {slot for slot, _, _ in FIXTURE_EXPRESSIONS} == set(ACTIVATIONS) - {"stage_check"}
+def test_the_fixture_has_an_expression_of_every_slot_but_the_stage_check_and_the_reapproval_scope() -> None:
+    # The prototype has no stage checks and no reapproval_scope. test_flow_contract.py covers the stage checks'
+    # shape, and the reapproval_scope tests below read the flow schema's example.
+    assert {slot for slot, _, _ in FIXTURE_EXPRESSIONS} == set(ACTIVATIONS) - {
+        "stage_check",
+        "approval_scope_selector",
+    }
 
 
 @pytest.mark.parametrize(
@@ -254,6 +259,14 @@ def test_every_variable_the_prototype_fixture_reads_is_declared(
         ("edge_guard", "answer.approved", ["answer"]),
         # A finding carries its effective disposition's status and decision, never the disposition row.
         ("gate_requirement", "version.findings.items.all(f, has(f.waiver))", ["f.waiver"]),
+        # FR-067: the change is a message, never a bare list, and the gate activation gains no approvals.
+        ("approval_scope_selector", "change.exists(c, c.id == item.id)", ["change.exists() on a message"]),
+        (
+            "approval_scope_selector",
+            "change.items.exists(c, c.fingerprint != item.fingerprint)",
+            ["c.fingerprint"],
+        ),
+        ("gate_requirement", "approvals.all(a, a.approved)", ["approvals"]),
     ],
 )
 def test_a_read_the_activation_doesnt_declare_is_unresolved(
@@ -653,6 +666,114 @@ def test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version(
     assert holds(flow["void_scope"], data) is reopened
 
 
+def _flow_example() -> dict[str, Any]:
+    """flow/flow's example flow, the one that sets reapproval_scope."""
+    examples = json.loads((files("benchhand_contracts") / "examples/flow/flow.examples.json").read_text())
+    (flow,) = [
+        valid
+        for case in examples["cases"]
+        if case["schema_id"].endswith("/flow/flow.schema.json")
+        for valid in case["valid"]
+        if "reapproval_scope" in valid
+    ]
+    return flow
+
+
+def _approved_item() -> dict[str, Any]:
+    """One approved item, from flow/flow's ApprovalScope example: an interface with no reapproves."""
+    examples = json.loads((files("benchhand_contracts") / "examples/flow/flow.examples.json").read_text())
+    scopes = [
+        valid
+        for case in examples["cases"]
+        if case["schema_id"].endswith("/flow/flow.schema.json#/$defs/ApprovalScope")
+        for valid in case["valid"]
+    ]
+    (item,) = [item for scope in scopes for item in scope["items"] if item["kind"] == "interface"]
+    return item
+
+
+REAPPROVAL_SCOPE = f"{ACTIVATION_ID}#/$defs/ReapprovalScopeActivation"
+
+
+def test_the_reapproval_scope_activation_is_one_approved_item_and_the_change(tmp_path: Path) -> None:
+    # FR-067: two variables, the approved item {kind, id, fingerprint} and the change, a message whose items
+    # hold the {kind, id} of each item whose fingerprint differs. Each is a message, never a bare list.
+    item = _approved_item()
+    assert (
+        violations(
+            "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json#/$defs/ApprovedItem", item
+        )
+        == []
+    )
+    activation = {"item": item, "change": {"items": [{"kind": "part", "id": "LMP-0003"}]}}
+    assert violations(REAPPROVAL_SCOPE, activation) == []
+
+    scope = _per_variable_scope(tmp_path, "approval_scope_selector", ["item", "change"])
+    assert [(v.name, v.type.kind) for v in scope.variables] == [("item", "message"), ("change", "message")]
+    assert _message_fields(scope, "ReapprovalItem") == {"kind": True, "id": True, "fingerprint": True}
+    assert _message_fields(scope, "ReapprovalChange") == {"items": True}
+    assert _message_fields(scope, "ReapprovalChangedItem") == {"kind": True, "id": True}
+
+
+def test_the_reapproval_scope_activation_refers_to_the_approved_item() -> None:
+    definitions = _schema()["$defs"]
+    assert definitions["ReapprovalScopeActivation"]["x-status"] == "provisional"
+    top = definitions["ReapprovalScopeActivation"]
+    assert (set(top["properties"]), set(top["required"])) == ({"item", "change"}, {"item", "change"})
+    flow = _published("flow/flow")["$defs"]["ApprovedItem"]["properties"]
+    for model in ("ReapprovalItem", "ReapprovalChangedItem"):
+        properties = definitions[model]["properties"]
+        assert properties["kind"] == {"$ref": "flow.schema.json#/$defs/ApprovedItemKind"}
+        assert properties["id"] == flow["id"]
+    assert definitions["ReapprovalItem"]["properties"]["fingerprint"] == {
+        "$ref": "../record/common.schema.json#/$defs/sha256"
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "refused"),
+    [
+        ([{"kind": "part", "id": "LMP-0003"}], "type"),
+        ({"items": [{"kind": "drawing", "id": "DWG-001"}]}, "enum"),
+        ({"items": [{"kind": "part", "id": ""}]}, "minLength"),
+        ({"items": [{"kind": "part", "id": "LMP-0003"}, {"kind": "part", "id": "LMP-0003"}]}, "uniqueItems"),
+    ],
+    ids=["bare-list", "unknown-kind", "empty-id", "repeated-item"],
+)
+def test_the_reapproval_scope_activation_refuses_a_change_off_the_model(change: Any, refused: str) -> None:
+    activation = {"item": _approved_item(), "change": change}
+    assert [v.schema_path.rsplit("/", 1)[-1] for v in violations(REAPPROVAL_SCOPE, activation)] == [refused]
+
+
+def test_the_reapproval_scope_activation_holds_no_reapproves() -> None:
+    # The item is {kind, id, fingerprint}: the baseline decision an approval reapproves after isn't the selector's.
+    activation = {"item": {**_approved_item(), "reapproves": "DR-013"}, "change": {"items": []}}
+    assert [v.pointer for v in violations(REAPPROVAL_SCOPE, activation)] == ["/item"]
+
+
+def test_the_flow_examples_reapproval_scope_reads_only_the_model(scopes: dict[str, TypedScope]) -> None:
+    expression = _flow_example()["reapproval_scope"]
+    assert _Reads(scopes["approval_scope_selector"], expression).unresolved == []
+
+
+@pytest.mark.parametrize(
+    ("changed", "affected"),
+    [
+        ([{"kind": "interface", "id": "IF-001"}], True),
+        ([{"kind": "part", "id": "IF-001"}], False),
+        ([{"kind": "interface", "id": "IF-002"}], False),
+        ([], False),
+    ],
+    ids=["same-item", "other-kind", "other-item", "empty-change"],
+)
+def test_the_flow_examples_reapproval_scope_picks_the_item_the_change_holds(
+    changed: list[dict[str, str]], affected: bool
+) -> None:
+    activation = {"item": _approved_item(), "change": {"items": changed}}
+    assert violations(REAPPROVAL_SCOPE, activation) == []
+    assert holds(_flow_example()["reapproval_scope"], activation) is affected
+
+
 def test_an_assembly_wide_output_names_no_part() -> None:
     # FR-072: each drawing's sheets are outputs, and a top-level or subassembly sheet belongs to no made part.
     sheet = {"path": "drawings/assembly/sheet-1.pdf", "sha256": "a" * 64, "sealed": True}
@@ -707,9 +828,9 @@ def _property_names(node: Any) -> Iterator[str]:
             yield from _property_names(child)
 
 
-def test_no_model_declares_a_when_or_an_approval_scope_slot() -> None:
-    # FR-004: the flow contract has no when field (ledger 001-M4), and the approval-scope selector's scope is
-    # the approvals spec's (spec 002, Assumptions).
+def test_no_model_declares_a_when_and_every_activation_has_a_slot() -> None:
+    # FR-004: the flow contract has no when field (ledger 001-M4). Every activation model is the model of one
+    # slot or rule-list kind.
     definitions = _schema()["$defs"]
     assert "when" not in set(_property_names(definitions))
     assert {name for name in definitions if name.endswith("Activation")} == set(ACTIVATIONS.values())

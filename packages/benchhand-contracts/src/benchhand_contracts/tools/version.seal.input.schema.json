@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/version.seal.input.schema.json",
+  "x-version": "0.3.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
+    "version": "0.3.0"
+  },
+  "title": "version.seal arguments, provisional",
+  "description": "Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "idempotency_key": {
+      "description": "The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026)",
+      "$ref": "#/$defs/jobs.job.IdempotencyKey"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "idempotency_key": "seal:2026-03-02:01"
+    }
+  ],
+  "$defs": {
+    "jobs.job.IdempotencyKey": {
+      "description": "The caller's key for one start. With the same tool and inputs digest, the key replays a queued, running or succeeded job, returning its handle, and starts a fresh run after a failed, cancelled or interrupted one. With another tool or digest it is refused.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

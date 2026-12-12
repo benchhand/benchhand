@@ -42,6 +42,8 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 # exits 5 when the marker selects no test, so a candidate whose acceptance tests don't exist fails.
 TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc1": ("uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"),
+    "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
+    "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
 }
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}

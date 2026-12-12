@@ -1,0 +1,1110 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 002
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S002-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A rule is typed from the contracts, so a typo fails
+      before it runs
+  bound_sha256: bb0f9ffe993dec807b940cc24b64219fb8f647726f11a1d59eaaac82130ae234
+
+- id: S002-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a scope over a sealed record node
+    when: an expression reads a field that doesn't exist, compares
+      a string with an integer, reads a field the scope omits or
+      names an undeclared variable
+    then: the check refuses each one with its location.
+  bound_sha256: bd0ac6ae7a0d51c933f7f9e39c3f35b7762147cad8c63b8ea2bcef812575fbe6
+
+- id: S002-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a scope that reaches a `oneOf` whose branches carry shapes
+    when: the environment is generated
+    then: generation fails and names the schema path and the reason.
+  bound_sha256: d4e5a878ddad73f5c62fb0ac340aaad9e8dace1ed1c82dc27064718fc61c9eac
+
+- id: S002-US1-AS3
+  kind: simple
+  surface: internal
+  expected:
+    given: a generated environment
+    when: someone edits a generated file by hand
+    then: the drift check fails.
+  bound_sha256: 9061fc16d84d4b9a4d6c571975c8ebd6def246b840fcbfe4e0b3f026d00c3303
+
+- id: S002-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: one manifest
+    when: the host and the compile tool compute its digest
+    then: both give the committed test vector's canonical bytes
+      and digest exactly.
+  bound_sha256: aa926b11150edf4269128a34cc38766f14c913489829f3418e5647c717fefddd
+
+- id: S002-US2
+  kind: simple
+  surface: internal
+  expected:
+    outcome: Each rule list compiles into its own bundle, and a
+      stale shipped bundle fails CI
+  bound_sha256: d0c7b941068d18798f25bcbb3b12b2b43aa4bdd494343f9ce53b41be3468ba3b
+
+- id: S002-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a list that uses `variables`, `aggregate`, a nested `rule`
+      or `imports`
+    when: it is compiled
+    then: compilation fails before the policy compiler runs.
+  bound_sha256: 7b7dff9ccfad86c489e0b64503057b90c8d8dbc0cc9f3235d9573d28e9e34681
+
+- id: S002-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a `dispatch` list whose outputs are all lists
+    when: it is compiled
+    then: compilation fails because the result type isn't the kind's
+      `string`.
+  bound_sha256: ea22f1e7dd1acda01acc93e80f387c59ab07df722d410458fb84cc34962f225d
+
+- id: S002-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a list in which only some choices have an `explanation`,
+      or one whose explanation isn't a `string`
+    when: it is compiled
+    then: compilation fails.
+  bound_sha256: c679682dcdacf6c6271ce151dd972dee35e4df37d9e6a687239560c221302402
+
+- id: S002-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a compiled list
+    when: its source or the profile digest changes
+    then: its bundle's identity changes.
+  bound_sha256: 68cbdab7a534374ca26dc8a7bd54474d02c2ec3d47330197faa0d3e732961bf1
+
+- id: S002-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The host runs only a verified bundle, and a project's
+      own list compiles itself
+  bound_sha256: 03413b73d5da95128c8861a7563acfdd6189066b3240a7b41924e96f6dad3a82
+
+- id: S002-US3-AS1
+  kind: simple
+  surface: cli
+  expected:
+    given: a provider bundle compiled against another profile's
+      digest
+    when: the host loads it
+    then: the load stops with a refusal that names the bundle file
+      and `benchhand rules compile`.
+  bound_sha256: c6933d7bfb44388a6a436bebc23421211cc3aac69762e382fdb924b1b2763a68
+
+- id: S002-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider bundle whose checker isn't of record in the
+      manifest
+    when: the host loads it
+    then: the load is refused.
+  bound_sha256: 5761e109cd6afadf1d967f107579b2532308e2f86c990e8d42072a476df82487
+
+- id: S002-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider's rule-list source edited after compilation,
+      or a provider list with no bundle
+    when: the host loads it
+    then: the load is refused and names that list.
+  bound_sha256: ec9e756810e9274bb96f195f4394174c2a36d8abbbc0a0f202d73333f0405772
+
+- id: S002-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project's own list with no bundle, or with a bundle
+      that is malformed, stale or bound to another list
+    when: the host loads it
+    then: the host compiles the list, writes the bundle under `.benchhand/rules/`,
+      evaluates the new bundle and reports the compile with the
+      list and the reason.
+  bound_sha256: 1f8d081e15063d1a416ec14d5fcf23dbcace9443f2055a3aa23cd375817a9828
+
+- id: S002-US3-AS5
+  kind: simple
+  surface: mcp
+  expected:
+    given: a project's own list that doesn't compile
+    when: the host loads it
+    then: the load stops with the compile's findings, and no old
+      bundle of that list is evaluated.
+  bound_sha256: 24f0e453d98d31b46d7830850c7ff6c259f17ed3e90969a1ff7d5413d084eb5a
+
+- id: S002-US3-AS6
+  kind: simple
+  surface: mcp
+  expected:
+    given: a descriptor set whose bytes differ from the manifest's
+      SHA-256
+    when: the host starts
+    then: it refuses before it builds any environment.
+  bound_sha256: 86de086c81474e5dc74b74108e510aace90438596ea355da0eee105a299f7ce4
+
+- id: S002-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A rule that can't decide never passes
+  bound_sha256: 56a26e02aec2acdb791bd910716ef8783ae0984886a6ab4b259706c50b010d6d
+
+- id: S002-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a rule whose evaluation fails
+    when: the host evaluates it
+    then: the result is a finding with UNKNOWN coverage.
+  bound_sha256: 51b6d1faeb2936f270e5cad751d959e357404e94dc1ff032c41fe9ab6a816b64
+
+- id: S002-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a matching choice with an explanation
+    when: the host evaluates the list
+    then: the finding's text is the result of the explanation, evaluated
+      on the same input as the output.
+  bound_sha256: f4834c1b9b4bb6a519d6b4256b4e2674b5cca870bd9f94f1d174c01d38ec0f24
+
+- id: S002-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a record that its schema refuses, such as an explicit
+      `null` on a field that forbids it
+    when: it would enter a rule
+    then: validation stops it with a named finding first.
+  bound_sha256: 2476a2b986ef96dcfc68187a7e1b9d0e70a07ea1cc090e4475861671b904edbe
+
+- id: S002-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: benchhand's rule lists reproduce the prototype's tables
+  bound_sha256: e70edf4909724b62ba3d0f182e76e0bf56328977622e42c4f95f5bd8bcbe4f9d
+
+- id: S002-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a commit iteration at the `parts` stage
+    when: the checks-by-iteration list is evaluated
+    then: it gives the form check and the changed-only check, in
+      that order.
+  bound_sha256: 29635b11fd47eeedffb27d4224883fd1170bf26d0620e4b1958afd024e2f245f
+
+- id: S002-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a process, operation and material with no handler
+    when: the dispatch list is evaluated
+    then: it gives `"unknown"`.
+  bound_sha256: 3be3d4788cce1fa304807976de082810213214e4cda2869f28e339e0ea3b5b63
+
+- id: S002-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: any stage the fidelity list doesn't name
+    when: it is evaluated
+    then: it gives its explicit default, `"F0"`.
+  bound_sha256: 7ee0fbca3411de2686eb37d04aa6347eba133b9de4120250bc9a49a74e400df0
+
+- id: S002-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A read that can't tell a value from its absence is
+      refused
+  bound_sha256: d0b7c7a127f33894d838f2182306ac201ded91f259c19bf9d1855e37b2ea78f6
+
+- id: S002-US6-AS1
+  kind: simple
+  surface: internal
+  expected:
+    given: a bare read of a nullable or an optional field
+    when: the lint runs
+    then: it flags the read with its location.
+  bound_sha256: 8a93543b285afb0b7a656bf22d93380802664354ef6670173a137aadd207337a
+
+- id: S002-US6-AS2
+  kind: simple
+  surface: internal
+  expected:
+    given: the same read inside a `has()` guard, or written as an
+      optional read such as `a.?b.orValue(0)`
+    when: the lint runs
+    then: it doesn't flag it.
+  bound_sha256: 3508f0f1bf44cd7f6aac704b1bd41e192dfcf602a9eeb0bd0e40ab93924877f1
+
+- id: S002-US6-AS3
+  kind: simple
+  surface: internal
+  expected:
+    given: a `has()` on a required scalar
+    when: the lint runs
+    then: it flags it.
+  bound_sha256: 31b9a4c88aa104ac50d70898b2f3e9ccafdad2a8a89652b8e8b1ec9aef11d69b
+
+- id: S002-US6-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a flagged standalone expression
+    when: the flow loads
+    then: the load stops. **Given** a flagged rule list, **When**
+      it is compiled, **Then** compilation fails.
+  bound_sha256: 9fcdb124fe7fb8a1ef8b2e592fe83e12138454d9277b4e280debdb2b17fd3a92
+
+- id: S002-US7
+  kind: simple
+  surface: internal
+  expected:
+    outcome: CI proves that both engines agree
+  bound_sha256: 7aa21ce6ae725dab2c2437fec2ed92b04397ae988ec31830718780d283e0323c
+
+- id: S002-US7-AS1
+  kind: simple
+  surface: internal
+  expected:
+    given: a fixture expression whose output type differs between
+      the two checkers
+    when: CI runs
+    then: it fails.
+  bound_sha256: 93a88f21f62c07fcafbdccb89e4f2f6e264efe91bdf09e7e5d8d1461a9a0fb93
+
+- id: S002-US7-AS2
+  kind: simple
+  surface: internal
+  expected:
+    given: a new failure or a new pass outside the baseline
+    when: the specification tests run
+    then: CI fails.
+  bound_sha256: c3ce2ae0a26be00fad4ca7cc5c63752aafaae6926a79786ebd22b6d5a3117541
+
+- id: S002-US7-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an unknown extension version in a manifest
+    when: either engine loads it
+    then: it is refused.
+  bound_sha256: 64064fd85137cd9e8918edfacedff189da0c2a58bb9067338f733e0e3aa05e01
+
+- id: S002-US7-AS4
+  kind: simple
+  surface: internal
+  expected:
+    given: an enabled extension whose cases fail on one engine
+    when: CI runs
+    then: it fails with a named finding that names the extension,
+      its version and the engine, and the extension stays in the
+      profile until the owner decides.
+  bound_sha256: 84c22d20ff508ff201c3c4ddaa51ede0ef7557285747946718512b76b25fe4d6
+
+- id: S002-US8
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: A policy provider's rule lists load from its package
+  bound_sha256: b379f5364976916db2234001a84ba3c1f52f979e78e7972f7b1f4dc7792d0b8a
+
+- id: S002-US8-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a provider list with its bundle next to it
+    when: the flow loads
+    then: the host verifies the bundle and hands the list to the
+      flow engine.
+  bound_sha256: 3e066de98536dff9c295539283c0f1a067d3350e4e79aa35e3ff17ce18a2f4e1
+
+- id: S002-US8-AS2
+  kind: simple
+  surface: cli
+  expected:
+    given: a provider bundle compiled before a benchhand upgrade
+      changed its scope
+    when: the flow loads
+    then: the host refuses it, names `benchhand rules compile`,
+      and writes no bundle into the provider's package.
+  bound_sha256: 7654685990f4a3b578bb866b87d6d5a822dff90bff2cf4d61c180bfd0b36b571
+
+- id: S002-EDGE-1-840a1d
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A contract change alters a scope. Its profile digest
+      changes, so every bundle in that profile is stale. CI recompiles
+      benchhand's own, the host recompiles a project's at its next
+      load, and the host refuses a provider's until its author ships
+      a recompiled one.
+  bound_sha256: 840a1d7851b95a24d52d6588106487689a64dd8272daf1a7612084c9049b8216
+
+- id: S002-EDGE-2-5e2f33
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A project''s bundle is present but its payload hash
+      doesn''t match: the host treats it as stale and recompiles
+      it, because the list''s source is the record and the bundle
+      is derived from it.'
+  bound_sha256: 5e2f338e19d3909742d1b4e02c64967cec755dce55790d57fd6d418e15856050
+
+- id: S002-EDGE-3-6d264e
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'The compile tool is missing from the install: a project
+      list that needs compiling stops the load with a finding that
+      names the missing tool, and a list whose bundle verifies still
+      loads.'
+  bound_sha256: 6d264e6d7cbe7f489dc6b46c6171d09335562a99e954f628dd0e55d7db4b506b
+
+- id: S002-EDGE-4-e207f6
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'No profile enables `bindings`: a rule that uses `cel.bind`
+      fails the check.'
+  bound_sha256: e207f61c97e8fbbb2fe40052bdfa2f42b1d1abab274e413a7a8f902265343eb6
+
+- id: S002-EDGE-5-1d2265
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A manifest holds a float, a non-ASCII string or an
+      integer beyond 2^53 - 1 in either sign: generation fails.'
+  bound_sha256: 1d226589b199e3939ccf0e9791029f9a4c3be343b58bec9eb99284157483cb01
+
+- id: S002-EDGE-6-6f5f1f
+  kind: simple
+  surface: internal
+  expected:
+    outcome: The canonical bytes end at the closing brace, although
+      some encoders append a newline.
+  bound_sha256: 6f5f1fd5ba2020ba37c545b609ebbf801ffe6e25d17d618f581a20d1c0507128
+
+- id: S002-EDGE-7-168d1c
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A list has an explanation on its final choice only:
+      compilation fails, because that explanation would explain
+      every output.'
+  bound_sha256: 168d1cab226301bcac3783086fa4c87cb6469691c2d617ba3ed0104e4b9d652d
+
+- id: S002-EDGE-8-754bb8
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A condition that is always false without being the
+      literal `false` compiles. That is a known limit of the policy
+      compiler.
+  bound_sha256: 754bb864fcf0304d34e72cd44e60920cc6668f57dbeda327c5dac78a705a5eaf
+
+- id: S002-EDGE-9-1dca5f
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A comparison with an enum value that doesn't exist,
+      such as `decision.status == "aproved"`, passes the check and
+      is always false. The checker doesn't check enum values, and
+      no enum lint is decided.
+  bound_sha256: 1dca5f44e176c1bea11eaf8134d5a2ac48c47f0b771748cdbe7dcc3d1ee3901a
+
+- id: S002-EDGE-10-753d41
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A required scalar at its zero value can't be told from
+      missing. `has()` on it is refused (story 6).
+  bound_sha256: 753d41e7ae5fe476281bdf3190758100d01ff99d69c07619432bd2b80f0f5efc
+
+- id: S002-EDGE-11-3449d9
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A record field holds an explicit `null`. For a nullable
+      scalar or a message it means absent. Where the schema forbids
+      `null`, validation refuses the record before activation.
+  bound_sha256: 3449d998a84498e964833c1f1304c49ae42c9c1f2b4074ea5d47d3e9a31f1dde
+
+- id: S002-EDGE-12-e3d362
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A cel-go version that isn''t a checker of record compiled
+      the bundle: the host refuses a provider''s bundle, and recompiles
+      a project''s.'
+  bound_sha256: e3d362165b864f3baab2bfef3c53d6944c63e1637d86e602eb38409304fa2fac
+
+- id: S002-EDGE-13-195d4d
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A project''s `.benchhand/rules/` is copied from another
+      machine: a bundle whose recorded source and profile digests
+      match is used, and any other is stale and compiles once (FR-045).
+      No key or MAC is involved.'
+  bound_sha256: 195d4d93f249e617d897fa31960ccd3b6b717c20d93e14951eee5d6f9e8cd2dc
+
+- id: S002-EDGE-14-673572
+  kind: simple
+  surface: internal
+  expected:
+    outcome: A cel-spec test that newly passes fails the run as
+      well, so the baseline stays current.
+  bound_sha256: 673572341ad50968114e6e1c76f68f24f8f3fa99f736f7f4388149d6bebd8241
+
+- id: S002-FR-001
+  kind: cited
+  test: tests/test_contracts_gen_cel.py::test_scope_two_variables_over_separate_schemas_with_an_omitted_required_field
+  bound_sha256: 0701827074beabdd57380f1662be7abe8cc8bab829bc3f7acd0b5d918093bbcb
+
+- id: S002-FR-002
+  kind: cited
+  test: tests/test_contracts_gen_cel.py::test_each_shipped_scope_reads_every_field_of_its_slots_flow_activation_model
+  bound_sha256: 23541167645c5acb21e26d4fba6b5c527cefbe98b33720036f4d7620282f1c5e
+
+- id: S002-FR-044
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'A scope MUST exist for rules across one part''s
+      design parameters, over that part''s `parameters`. Each parameter''s
+      `default`, `min` and `max` MUST be read in its dimension''s
+      canonical unit, which spec 005''s normalization gives (`record/units.py`,
+      `to_canonical`), so that a rule never compares values in two
+      units. A rule across parameters, such as a hole that must
+      stay clear of a boss, MUST be a condition-and-message pair
+      in the part record; there is no fifth rule-list kind. The
+      pipeline MUST check each condition, with the presence lint,
+      when the flow loads, and evaluate it there: - a condition
+      that doesn''t check, and one that compares, adds or subtracts
+      two parameters of different dimensions, MUST stop the load
+      like a refused standalone expression, with `cel.parameters.dimension_mismatch`
+      for the second, naming the part, the rule and both parameters;
+      - a condition that evaluates to `true` gives no finding; -
+      a condition that evaluates to `false` MUST give an error finding
+      `cel.parameters.rule_failed` whose message is the rule''s,
+      naming the part and the rule. The load goes on, so the author
+      can correct the part; - a condition that can''t decide MUST
+      give UNKNOWN (FR-028), never a pass.'
+  bound_sha256: e4577124c99a2a2a62916ecf78a8b51ea2d74714903e21243b4e5b9196d00cd0
+
+- id: S002-FR-003
+  kind: cited
+  test: tests/test_contracts_gen_cel.py::test_scope_refuses_each_non_structural_shape_once_naming_path_and_reason
+  bound_sha256: 606eaff4e2c8cab303b17c279c3ae5133bca7d1d4013773c0bcebde6af86f542
+
+- id: S002-FR-004
+  kind: cited
+  test: tests/test_contracts_gen_cel.py::test_scope_ignores_validation_only_keywords
+  bound_sha256: 4ce6729868ae895678260fa83e72cc8c1707d14193e17300f4339349a9ee1c50
+
+- id: S002-FR-005
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py::test_an_untyped_enum_or_const_gets_the_generators_scalar_type_or_none
+  bound_sha256: dc72a427323284cbdb9f5f5b7ee9d1f30fdacf096e38af12a12577916bbbc1cb
+
+- id: S002-FR-006
+  kind: cited
+  test: tests/test_contracts_gen_cel.py
+  bound_sha256: 73be3ec1cd62a969acca265cd62361d6860f89bdaf09b8316825d91e310651a5
+
+- id: S002-FR-007
+  kind: cited
+  test: tests/test_contracts_gen_cel.py
+  bound_sha256: 347524ece985f9d99042d7b0730e798e4776d623a99c2fb7b1dab498da81f1af
+
+- id: S002-FR-008
+  kind: cited
+  test: tests/test_contracts_gen_cel.py
+  bound_sha256: 1a9e2d471157c1feb39f0773efb302b36af9e6337d0894cb1d92fd06ce931302
+
+- id: S002-FR-009
+  kind: cited
+  test: tests/test_contracts_gen_cel.py
+  bound_sha256: 005717cbb46ff800c95775dc0b1c7c9f4654159ae35e0f1eb1bbb80de75af4d1
+
+- id: S002-FR-010
+  kind: cited
+  test: tests/test_contracts_gen_cel.py
+  bound_sha256: f22d0dbcadec677e1d2c80ea1f9f1b5fc422cdbba648055ef129696cbfc1da69
+
+- id: S002-FR-011
+  kind: cited
+  test: tests/test_cel_contracts.py
+  bound_sha256: 02d742d95898cd855666894248820a2c88ca0ba7dbc343e5ef2d04a5de0500f6
+
+- id: S002-FR-012
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_identity.py
+  bound_sha256: fad767969d50dbda867cb4e0ea1ee6285142006ebbbd6d781cd578fb489fc8e2
+
+- id: S002-FR-013
+  kind: cited
+  test: tests/test_cel_contracts.py
+  bound_sha256: 03ec3c6e9fb547e97ec89d30d9f295a27a56f4b6aa1fadf8fbfc236ec3e1082a
+
+- id: S002-FR-014
+  kind: cited
+  test: tests/test_contracts_gen_cel.py
+  bound_sha256: a5873e58ccd66d927266d2a8f11292b53b57654db414c4a17f809abc5bab2f5f
+
+- id: S002-FR-043
+  kind: cited
+  test: tests/test_contracts_gen_cel.py::test_scope_file_invalid_is_refused_before_any_scope_is_walked
+  bound_sha256: 13dffa282df8f6ff7d783053380514b7b93d47df05c14dbbd5e723af1ad23062
+
+- id: S002-FR-015
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: One compile tool MUST be pinned to one cel-go version
+      and its matching policy module. Before it builds an environment,
+      it MUST verify the descriptor-set bytes against the manifest
+      and refuse a mismatch. It MUST build its environment from
+      the manifest with explicit options and append no extension.
+  bound_sha256: c289db961e26b13efd8b6962726d96a51d49ca41ad7d5b8237dd7e98645b48e9
+
+- id: S002-FR-016
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The compile tool MUST refuse an extension version
+      outside its own inventory and a manifest option it can't set.
+  bound_sha256: 71855eb8893a5ca155b0d275ef1aabf0b46a78d7ccf7eee4cb5e9581e97d21f1
+
+- id: S002-FR-017
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The compile tool MUST compile only the restricted
+      profile: a `name` and a `rule` with one first-match `match`
+      block, in which every choice has an `output`, every choice
+      but the final one has a `condition`, and the final one has
+      none. It MUST refuse `variables`, `aggregate`, a nested `rule`,
+      `imports` and every other excluded field before the policy
+      compiler runs.'
+  bound_sha256: 22d5f4a123bf381f90d9c96d5fc463ad20b496c358f8b40c33137bebb6dabde8
+
+- id: S002-FR-018
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The compile tool MUST refuse a list whose compiled
+      result type differs from its kind''s slot type: `list(string)`
+      for `checks_by_iteration` and `rigor`, and `string` for `dispatch`
+      and `fidelity`.'
+  bound_sha256: a62fda3e9ad83ab70a9813e238d3eb1596b285c5103633538b1188942fdc2d59
+
+- id: S002-FR-019
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_shipped_scopes.py::test_every_condition_output_and_explanation_of_a_prototype_rule_list_checks_against_its_kinds_scope
+  bound_sha256: be610118596e361f763187479bea2bcbe0321c317d730e6e99480a77a44cc8bf
+
+- id: S002-FR-020
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The compile tool MUST write each compiled list
+      into its own bundle of the bundle contract, with the identity
+      and the fields of FR-012, at the destination FR-013 gives
+      its origin: next to the list for benchhand''s and a provider''s
+      lists, and under `.benchhand/rules/` when the host compiles
+      a project''s list.'
+  bound_sha256: 01fe98c38a9f14f95d1a444b218962a25b13120114cb5bc6bcfa8cb208f06f33
+
+- id: S002-FR-021
+  kind: simple
+  surface: internal
+  expected:
+    requirement: CI MUST compile benchhand's own rule lists into
+      their shipped bundles, and MUST fail when a shipped bundle
+      is stale.
+  bound_sha256: aefe8b1793d3ea58370245faea31ab058eb6518b5045521cdeebc7f25008d2d4
+
+- id: S002-FR-041
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'Compiling a rule list MUST be one operation, run
+      by the same pinned tool at the same version whether CI, the
+      host (FR-040) or `benchhand rules compile` runs it. It covers
+      FR-015 to FR-020 and the presence lint of FR-031, and it writes
+      the list''s bundle. Its callers differ by origin: - CI compiles
+      benchhand''s own lists, and writes each bundle next to its
+      list; - a provider''s author compiles the provider''s lists
+      with `benchhand rules compile` in the provider''s source folder,
+      and writes each bundle next to its list. The host refuses
+      a provider''s stale bundle instead of compiling it (FR-024);
+      - the host compiles a project''s own lists, at a load (FR-040)
+      or when `benchhand rules compile` names the project, and writes
+      each bundle under `.benchhand/rules/` (FR-013, FR-045). Spec
+      009 owns the command and its interface, and distribution (list
+      item 42) ships the tool.'
+  bound_sha256: 45ac28c19ed4b9d3dd08cdc2f86507b49dbb3a668e4c24727c0fec87cf480a95
+
+- id: S002-FR-022
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_identity.py
+  bound_sha256: cbff2d53613f4c2420c2c167abc27d4e563b4867de2d0f133904e9a27c631cb7
+
+- id: S002-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_profile.py
+  bound_sha256: 89a02a1cb7c55cfff5e7335a3f55be7bf2a606372e41e7efe5a8353ff1c4f323
+
+- id: S002-FR-024
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'At load, the host MUST: 1. refuse a descriptor
+      set that doesn''t match the manifest, and stop the load. The
+      refusal names the file and reinstalling benchhand as the action,
+      because no command repairs an installed file; 2. build its
+      environment and compute the profile digest; 3. judge each
+      rule list''s bundle. FR-045 alone sets the order of the checks
+      and the one recovery table, each judgement with its own reason:
+      `missing`, `malformed`, `wrong_list`, then the stale judgements
+      (profile digest, checker of record, source SHA-256) and `payload_mismatch`.
+      For one of benchhand''s own lists or a policy provider''s,
+      a bundle that fails any judgement of that table MUST stop
+      the load. The refusal names the file and `benchhand rules
+      compile`. A project''s own list follows FR-040 instead.'
+  bound_sha256: e5eae1069110c7220091820c7d3c7e4fca2ff52c313923b36eec7e1a57c35196
+
+- id: S002-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_check.py
+  bound_sha256: 6d7e57fecac4b0f9b74c4b864ad2b4c1e3913c92ad381a8d94b3d9a3f0acb8a0
+
+- id: S002-FR-026
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_check.py
+  bound_sha256: 4c945705b2d5ad00b76eba1c524a6a02fdfa5b4b92880b3c9af69d744b4e6a2f
+
+- id: S002-FR-027
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py::test_activation_invalid
+  bound_sha256: f9976f92d8066dc1be2a2151769781ada647964c84688af25d8402b0e72ccf9e
+
+- id: S002-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py::test_eval_unknown
+  bound_sha256: 16e46bc96eba144928584acd5ef35608b3598763419c423cc277b7915aa1094a
+
+- id: S002-FR-029
+  kind: simple
+  surface: internal
+  expected:
+    requirement: When the matching choice of a list has an explanation,
+      the host MUST evaluate the explanation's compiled expression
+      on the same input as the output's. The finding's text MUST
+      be its result.
+  bound_sha256: 29a3415925c90f9e745a51b16ee6b08dd9c8c7388c008570f291c8dc4035c2e8
+
+- id: S002-FR-030
+  kind: cited
+  test: packages/benchhand-core/tests/flow/test_merge.py::test_a_contributed_list_that_does_not_match_gives_its_no_match_value_and_falls_through
+  bound_sha256: f3a8fc3fdaac68dc6b39dcc0ac1369987817da301de091fdfe1b001b8104d2e4
+
+- id: S002-FR-031
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The presence lint MUST refuse a bare read of an
+      optional or a nullable field that no `has()` guard protects,
+      and a `has()` on a required scalar. A read through the optional
+      syntax, such as `a.?b`, and a value taken with `orValue`,
+      count as guarded. The lint MUST run on standalone expressions
+      and on rule-list sources, and report each refusal with its
+      location. A refused standalone expression MUST stop the load,
+      and a refused rule list MUST fail its compile. A read is guarded
+      only where its own `has()` decides it: in the right operand
+      of `&&` after `has(p)`, in the right operand of `||` after
+      `!has(p)`, in the first branch of `has(p) ? x : y`, or in
+      the second branch of `!has(p) ? x : y`. A guard protects only
+      its own path: `has(a.b.c)` doesn''t guard a read of an optional
+      `a.b`, and every optional or nullable field on a read''s path
+      needs its own guard or an optional read. Both lints MUST run
+      one shared case file covering short-circuit guards, negated
+      guards, optional ancestors and optional reads with a fallback,
+      and give the same verdict on each case.'
+  bound_sha256: 69c7a0cadeccfdbff72ec550dda1abeb01dc4e1612d458d9a04c8ed1b1c90d63
+
+- id: S002-FR-032
+  kind: simple
+  surface: internal
+  expected:
+    requirement: 'benchhand MUST ship one rule list of each kind:
+      `checks_by_iteration`, `dispatch`, `fidelity` and `rigor`.
+      Each has the output type and the last choice of the flow contract''s
+      table. Every list but dispatch MUST end with an explicit default
+      of its output type, and dispatch MUST end with `"unknown"`.'
+  bound_sha256: 9dea86deb432d7c5f18f30b857546771c396307fcc1ece0622179be04f91f015
+
+- id: S002-FR-033
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The shipped lists MUST carry the prototype's tables
+      as the fixture of the reference commit writes them. The ported
+      oracle cases MUST give the prototype's values through the
+      compiled bundles. The lists SHOULD use the enabled extensions
+      where an extension makes a rule clearer.
+  bound_sha256: 86b9ad256ebd9d8e0f3b03a2a6e72e49a3a649b0f993ff9c0695dcf97dad4d81
+
+- id: S002-FR-034
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The test stand-in that evaluates rule lists with
+      every variable untyped MUST be replaced by the typed environment
+      and the compiled bundles.
+  bound_sha256: f2140de87d3a3a8da978c697ed36d8c06ccd9a945b36acee9d98b17c1c2a5a8c
+
+- id: S002-FR-035
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'For every profile, the compile tool MUST pass
+      in CI: - the accept, reject, profile and presence cases; -
+      the reject cases for a wrong field, a wrong operand type,
+      an omitted field and an undeclared variable; - a refusal fixture
+      for each excluded cel-policy feature and for a wrong slot
+      type; - the explanation cases; - the three stale-bundle cases:
+      an edited source, another profile''s digest and a checker
+      not of record. The host MUST pass the same typed cases, with
+      the presence cases run through the activation path. It MUST
+      also refuse the stale bundles of a provider, recompile those
+      of a project (FR-040), and evaluate every compiled expression
+      the tool shipped to its expected value, explanations included.
+      The tamper cases are dropped (ADR-0026).'
+  bound_sha256: 37e9e6627ee60b5fc8ea973260d141f549dbd06d80bf2a36861f57a4b279da78
+
+- id: S002-FR-036
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Both checkers of record MUST check every standalone
+      expression that benchhand ships, and both MUST accept it with
+      its slot's output type. CI MUST fail when they disagree on
+      whether it checks or on its output type, when both refuse
+      it, and when both accept it with a type other than its slot's.
+  bound_sha256: 6192b9d6c0d11bd9ef77e3f461c5a150e8f78257cb7eb181ab0a7dc4320e5f01
+
+- id: S002-FR-037
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The CEL specification's simple tests MUST run on
+      both engines against a committed failure baseline. The suite
+      starts as the research's subset of 1,640 tests. A missing
+      engine, a new failure or a new pass MUST fail the run.
+  bound_sha256: bcff3b0b6785cef7b4117826a09de2d945cc29286cb375b6ebb454f614211404
+
+- id: S002-FR-038
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_profile.py
+  bound_sha256: 6e5109ef9575f71c7fedc0f79b2900a7acb041036a15184a61b1cbca8bd04673
+
+- id: S002-FR-042
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Before a profile ships, the conformance run MUST
+      prove each enabled extension on both engines, with cases that
+      check and evaluate its functions on each. An extension that
+      fails on either engine MUST give a named finding that names
+      the extension, its version and the engine, and MUST fail CI.
+      The finding MUST be reported to the owner, and the extension
+      MUST NOT leave the profile without the owner's decision.
+  bound_sha256: 2787af892be995ed49f36825ef7e4e4a96715478be2163df9673eb764aca8536
+
+- id: S002-FR-039
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The host MUST read the bundle of a policy provider's
+      list from next to the list, and of a project's list from `.benchhand/rules/`
+      (FR-013), and judge it by FR-024 before it hands the list
+      to the flow engine. It MUST NOT write into a provider's package.
+  bound_sha256: 467a3a0f773c25602e91be44acd37f033f42d5c135b2e6fb5cbec3e441286201
+
+- id: S002-FR-040
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: When the host loads a project's own rule list whose
+      bundle is missing, malformed, stale or bound to another list
+      (the table of FR-045), it MUST compile the list once (FR-041),
+      write the bundle under `.benchhand/rules/` (FR-013) and evaluate
+      the new bundle. The load MUST report each list it compiled,
+      with the reason. A list that doesn't compile, or a compile
+      tool that is missing from the install, MUST stop the load
+      with a finding that names the list and the reason, and no
+      older bundle of that list MAY be evaluated. A load, the compile
+      included, MUST leave `design/`, sealed and released output
+      and the flow state unchanged. Its only writes are the bundles
+      under `.benchhand/rules/`. There is no MAC, no per-user key
+      and no `cel.bundle.key_unavailable` warning (ADR-0026).
+  bound_sha256: 579431bb898543a771834e2670fe4eb5e12bef6205ddc621074a6f981de503fa
+
+- id: S002-FR-045
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The host MUST judge a compiled bundle in one fixed
+      order and recover from each judgement by the same table. Before
+      it deserializes a payload, it checks in this order: 1. the
+      bundle''s size against the fixed artifact cap (FR-048). The
+      cap stops the read, and the table below governs the recovery:
+      an oversized project bundle is judged `malformed`, and an
+      oversized benchhand or provider bundle is refused with `cel.limit.exceeded`;
+      2. its JSON against the bundle contract, each payload''s base64
+      form included, reason `malformed` (`cel.bundle.malformed`);
+      3. its `rule_list` against the expected list path, scope,
+      kind and output type, reason `wrong_list` (`cel.bundle.wrong_list`);
+      4. the profile, checker and source judgements of FR-024 step
+      3: the recorded `profile_sha256` against the computed profile
+      digest (which already binds the descriptor set), the checker
+      against the manifest''s checkers of record, and the recorded
+      `source_sha256` against the SHA-256 of the list''s bytes.
+      A difference is stale, with the reason `profile_changed`,
+      `checker_changed` or `source_changed`; 5. each payload''s
+      SHA-256 over its base64-decoded bytes, reason `payload_mismatch`.
+      A payload that then fails to deserialize as a `CheckedExpr`
+      is `malformed` too. A bundle with no file is `missing`. `RulesBundle`
+      carries no descriptor-set digest, so none is compared here.
+      The host checks the loaded descriptor set against the manifest
+      (FR-023, FR-024 step 1) before any bundle, and a mismatch
+      refuses the load with its own finding and the action "reinstall
+      benchhand", for every origin. It never triggers a recompile.
+      Recovery, one table for every judgement above (`missing`,
+      `malformed`, `wrong_list`, any stale reason and `payload_mismatch`):
+      | Origin of the list | Outcome | | --- | --- | | A project''s
+      own list | Recompile once (FR-040), write the bundle under
+      `.benchhand/rules/` and evaluate the new bundle. The load
+      reports each compile with its reason. An oversized project
+      bundle is rebuilt once, with the reason `malformed`. A compile
+      that fails stops the load (FR-040). | | One of benchhand''s
+      own lists, or a provider''s list | Refuse the load with a
+      finding that names the file and `benchhand rules compile`.
+      An oversized bundle is refused with `cel.limit.exceeded` naming
+      the cap. | A bundle isn''t signed: there is no MAC and no
+      per-user key.'
+  bound_sha256: 4c9d74bb100b4e8d853b5184a39dded531abf885dafdea7b5add46d06e74da1e
+
+- id: S002-FR-046
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The host and the compile tool MUST read and write
+      only paths that resolve inside the root their origin allows,
+      and read only regular files. The roots are benchhand''s installed
+      package data for its own lists, manifests and descriptor sets;
+      the provider''s package folder for a provider''s lists and
+      bundles; `design/rules/` for a project''s lists; and `.benchhand/rules/`
+      for a project''s bundles. A path outside its root, or a file
+      that isn''t regular, MUST be refused with `cel.path.outside_root`
+      naming the path as given. Within a tool call, the loader reads
+      each input it reports (FR-050) through the file handle that
+      spec 011''s step interface returns (its FR-065). The host
+      MUST read a project list''s bytes once, pass those bytes to
+      the compile tool, and check that the published `source_sha256`
+      is the SHA-256 of those bytes. A bundle MUST be published
+      whole: written to a temporary file in its folder, then renamed
+      into place. A reader or a concurrent compile never sees a
+      partial bundle. No compile MAY write to a list source, `design/`,
+      sealed or released output, or a provider''s package.'
+  bound_sha256: 10ab2e3be07a7c05f8d5592d4861ed8a7884ec3f4ebc9514e292cd110924f563
+
+- id: S002-FR-047
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The host MUST run only a compile tool whose origin
+      it trusts, and MUST establish that before it runs the tool''s
+      `version`. It MUST look in this order: 1. the absolute path
+      that the installed `benchhand-celcheck` distribution lists;
+      2. a development build, only when one is explicitly selected:
+      the path in the environment variable `BENCHHAND_CELCHECK`.
+      A selected path MUST be absolute, a regular file and outside
+      the loaded project; 3. otherwise none, which gives `infra.celcheck.missing`
+      naming `BENCHHAND_CELCHECK`. The host MUST NOT find a tool
+      in benchhand''s source checkout without that selection, and
+      MUST NOT take one from the loaded project, the working folder
+      or `PATH`. It MUST launch the tool with a list of arguments
+      and no shell, in a fresh temporary working folder, with an
+      environment holding only the variables the tool needs.'
+  bound_sha256: e7c32f0879f71c03578b2ee64de682a4864990be4d6158d5dfa5d9352965d044
+
+- id: S002-FR-048
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_check.py::test_the_expression_depth_bound_is_the_parsers_own_limit
+  bound_sha256: 8f1499abc8f3483a7019abe09f0660385795ea3db04824495fef30c19189fc8d
+
+- id: S002-FR-049
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_check.py::test_messages_hold_no_literal_of_the_expression
+  bound_sha256: e1bd16478ffcd8fa62a33c3f006314fce69655ed5bc7844444c1171bab9d19d0
+
+- id: S002-FR-050
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A load MUST return a `RuleLoadReport` to its caller,
+      a refused load included. It lists every rule list, bundle,
+      manifest and descriptor set the load read, each by its spec
+      011 root (the project folder, `package` for benchhand's installed
+      files, `provider` for a provider's) and a path relative to
+      it; every bundle it wrote; and each policy provider whose
+      lists it applied. A refused load lists every input read before
+      the refusal. The loader reads each input once, through the
+      handle of FR-046, and evaluates only the bytes it read there,
+      so the calling tool's stamp is a digest of the bytes the load
+      used. The calling tool stamps the inputs; the adapter neither
+      stamps nor audits.
+  bound_sha256: 46e3a3c315d6f91b9f9b4d584cc7889700eac2c8156ad063ef0ff76e340ce463
+
+- id: S002-FR-051
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py::test_unrepresentable
+  bound_sha256: 0a576e57e864e48cfa49c1781dbe1ce8ceab957f5d6c555f98e0d9a8352b167a
+
+- id: S002-FR-052
+  kind: cited
+  test: tests/test_cel_contracts.py
+  bound_sha256: 9ee2080f083d6846db9b73ef0b5c48cb3b7d0b0240164de660d0d68e84dec225
+
+- id: S002-SC-001
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_check.py::test_each_sc_001_reject_case_fails_the_check_at_its_line_and_column
+  bound_sha256: 1bad6a953d478a21ccfc5ac52fa51251a17ce314688d5a2c9195d58c527e71c9
+
+- id: S002-SC-002
+  kind: cited
+  test: tests/test_contracts_gen_cel.py::test_scope_refuses_each_non_structural_shape_once_naming_path_and_reason
+  bound_sha256: bb6e13d7a6832b5e32dcd374996beded8a49cc024cc0db4df79d535a2a69cce0
+
+- id: S002-SC-003
+  kind: simple
+  surface: cli
+  expected:
+    requirement: Every stale-bundle case of story 3 (an edited source,
+      another profile, a checker not of record, a malformed bundle,
+      a payload that differs from its digest) is refused at load
+      with a finding naming the file, for a provider's bundle. So
+      are a list with no bundle and a bundle bound to another list.
+      Each bundle refusal names `benchhand rules compile`. A descriptor
+      set that differs from its manifest is a separate refusal for
+      every origin and names reinstalling benchhand (FR-024).
+  bound_sha256: e55bb42630a091fe6a055631722b670f57d64d3deb47c4ace668eeebeb241f11
+
+- id: S002-SC-004
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The ported prototype oracle cases give the prototype's
+      values through the shipped bundles.
+  bound_sha256: 90e3f8b3574bd0852949cda2b41675b7dffdd2c66f01f16b8834e6112b88a977
+
+- id: S002-SC-005
+  kind: cited
+  test: packages/benchhand-core/tests/cel/test_eval.py
+  bound_sha256: 4b218f05601cf8c69725a953e8ca1352125b947a712317091c74ac90da006bb6
+
+- id: S002-SC-006
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Both engines reproduce the test vector byte for
+      byte. Both checkers agree, on whether it checks and on its
+      output type, for every standalone expression that benchhand
+      ships.
+  bound_sha256: a8d3aae4a2474355a21411fa454fbb4685cbb99c1e52252a5cb6b4ec5dfc49ec
+
+- id: S002-SC-007
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Editing any shipped rule list without recompiling
+      fails CI.
+  bound_sha256: 7041ff5867cc072917f4176e8d7e4dbd96364f66ec63d3838d1c64e77d5df3b1
+
+- id: S002-SC-008
+  kind: simple
+  surface: internal
+  expected:
+    requirement: The CEL specification run shows no change against
+      the committed baseline on either engine.
+  bound_sha256: f0dc25ec3f35767d2c41015a691a1263879f0fc8490b923301bdf4f97fad1efd
+
+- id: S002-SC-009
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'A maintainer can act on each refusal from its
+      message alone: it names the file, the location where one applies,
+      and the command to run.'
+  bound_sha256: 1f0abc32f41787ef3fabeec78d4ae35a5e66c9ddaf9dbe9b193965e99b177cff
+
+- id: S002-SC-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: A project list with no bundle, and one with each
+      other judgement of FR-045's table (a malformed bundle, a bundle
+      bound to another list, each stale reason and a payload that
+      differs from its digest), loads after one compile by the host
+      with no command run by hand. Every such compile appears in
+      the load's report. A project whose descriptor set differs
+      from the manifest is refused instead, with the reinstall action.
+  bound_sha256: 415ecca8610ed3687312a734da7b20c48080e8d914d1fb2094c1c0d8b964ca13
+
+- id: S002-SC-011
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Each of the four enabled extensions passes its
+      conformance cases on both engines, or the run fails with a
+      finding that names it.
+  bound_sha256: f78acad73b204d11b7a9599f24fc37d3b823c4c6fcf23908b84c9de26fabc2f5

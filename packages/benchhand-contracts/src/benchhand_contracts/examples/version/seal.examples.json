@@ -4,7 +4,10 @@
     {
       "schema_id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
       "valid": [
-        {}
+        {},
+        {
+          "idempotency_key": "seal:2026-03-02:01"
+        }
       ],
       "invalid": [
         {
@@ -22,6 +25,23 @@
           "instance": [
             "not-an-object"
           ]
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "idempotency_key": "seal:2026-03-02:01",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/idempotency_key",
+          "instance": {
+            "idempotency_key": 12345
+          }
         }
       ]
     },
@@ -79,7 +99,13 @@
           ],
           "staging_retained_bytes": 1048576,
           "recovered": {
-            "version": "v3"
+            "version": "v3",
+            "completed": [
+              "claim",
+              "carried_checks",
+              "managed_files",
+              "staging_cleanup"
+            ]
           }
         },
         {
@@ -151,7 +177,13 @@
             ],
             "staging_retained_bytes": 1048576,
             "recovered": {
-              "version": "v3"
+              "version": "v3",
+              "completed": [
+                "claim",
+                "carried_checks",
+                "managed_files",
+                "staging_cleanup"
+              ]
             }
           }
         },
@@ -210,7 +242,13 @@
             ],
             "staging_retained_bytes": 1048576,
             "recovered": {
-              "version": "v3"
+              "version": "v3",
+              "completed": [
+                "claim",
+                "carried_checks",
+                "managed_files",
+                "staging_cleanup"
+              ]
             },
             "x-conformance-unknown": true
           }
@@ -270,7 +308,13 @@
             ],
             "staging_retained_bytes": 1048576,
             "recovered": {
-              "version": "v3"
+              "version": "v3",
+              "completed": [
+                "claim",
+                "carried_checks",
+                "managed_files",
+                "staging_cleanup"
+              ]
             }
           }
         },

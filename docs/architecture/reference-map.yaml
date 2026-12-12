@@ -711,9 +711,11 @@ entries:
     phase: 1
     status: partial
     note: >-
-      Ported: the occurrence inventory and placements. Left out: the drawing
-      item resolver (`drawing_item`) for the drawing tools and the joint tree
-      (`joint_tree`) for the motion tools, both Phase 4.
+      Ported: the occurrence inventory and placements, and the validator's use
+      of `joint_tree` (two parents and a cycle as `assembly.joint_tree`, a self
+      joint as `assembly.joint_reference`). Left out: the drawing item resolver
+      (`drawing_item`) for the drawing tools, and the motion tools' ordered
+      joint tree, both Phase 4.
     basis: inferred
   - path: skills/cad-record/scripts/assembly_operations.py
     home: packages/benchhand-core/src/benchhand_core/record/rules/assembly_steps.py

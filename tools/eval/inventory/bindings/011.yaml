@@ -1,0 +1,995 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The case bindings of spec 011
+# (spec 017 FR-008 to FR-014).
+# Each `expected` is written from the source text, never from a run
+# (FR-034). A `cited` binding names a test that cites the item (R14).
+# A pytest node id can't wrap, so long lines stay.
+# yamllint disable rule:line-length
+---
+- id: S011-US1
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Every tool declares one descriptor, and the host sees
+      what it says
+  bound_sha256: c9a82fa10fc32aac12cf5d1bd08025f88f01f84b76aeae4172b4d5b7dc79d5bd
+
+- id: S011-US1-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a tool with a descriptor
+    when: the server starts
+    then: the tool is registered with the input schema of its input
+      contract, the output schema of the envelope with its payload
+      contract, and the annotations its descriptor gives.
+  bound_sha256: b66d8d0d0220ed0e6c425e736ec464d176ebafc971ea5102efd1e77f9ac29cff
+
+- id: S011-US1-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a tool without a descriptor
+    when: the server starts
+    then: the start is refused with a finding that names the tool.
+  bound_sha256: ec34b9b9577253d6d0128b79f7809035cbf42e6a68b24931e4d02e6c71ec3939
+
+- id: S011-US1-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a read tool whose descriptor marks it destructive or
+      not read-only
+    when: the descriptors are checked
+    then: the check fails and names the tool and the hint.
+  bound_sha256: 0262c50222df32f25cfb6f624ed01e277a2c1fb5a0621d941564dd822dcf7fa9
+
+- id: S011-US1-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a tool behind a flag that is off
+    when: the server starts
+    then: the tool is not registered.
+  bound_sha256: 30365bc4690440d248189270383ceda3dd9872f826f5c4128642058060996619
+
+- id: S011-US1-AS5
+  kind: simple
+  surface: cli
+  expected:
+    given: a descriptor with access `admin`
+    when: the server starts
+    then: it registers no MCP tool for it, and the command line
+      runs it.
+  bound_sha256: 80055f9952dad3d8335bf006d3f048354ea178117aa0b9deee455c9a5fdd1c4d
+
+- id: S011-US2
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Bad input gives a named finding, never a crash
+  bound_sha256: 6306e9c921a54cd9df84753041d21f32012171431234f0257e1d5e083868b5b6
+
+- id: S011-US2-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: arguments with a wrong type and a missing field
+    when: the tool is called
+    then: the envelope has status `error` and two findings, each
+      with a stable code, the JSON Pointer of the argument and the
+      schema path of the rule.
+  bound_sha256: a6b0a45940a31eb1457367342cd14fc9a9b20dfe641fa4a369ddc815c674b986
+
+- id: S011-US2-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: invalid arguments
+    when: the tool is called
+    then: the tool's body does not run and the record is unchanged.
+  bound_sha256: 177436b1d18d62da55c92fa1fc4fde94a15cbe25325abf5a6810ab732de4977f
+
+- id: S011-US2-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an argument the contract doesn't name
+    when: the tool is called
+    then: it is refused with a finding, not dropped silently.
+  bound_sha256: 12134248c2ad8ac1e3ad47af2712240d3ba7e98163cc81d0527a0be991a4b4b7
+
+- id: S011-US2-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a tool that returns a payload its contract refuses
+    when: the call ends
+    then: the envelope has status `error`, no payload, and a finding
+      with the pointer and the schema path.
+  bound_sha256: 240553d4efaa3306377fa9d90a35f13b168d4fe67fefaa02c92a3b0e59fd8eb2
+
+- id: S011-US3
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: No tool can skip the chain, and a failing step is named
+  bound_sha256: 4df9908965608df1048e5f7bb6aa1306b6db2ff678e09ea653124d318f9dbff0
+
+- id: S011-US3-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: any registered tool
+    when: it is called over MCP or through `debug call`
+    then: all six steps act on the call in the chain's order.
+  bound_sha256: 0721e576157632fc1711dc74996b1c2c2df59a2fb8ec8198f02bcc998461881d
+
+- id: S011-US3-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a validation or policy step that fails unexpectedly
+    when: a tool is called
+    then: the envelope has status `error` with a finding that names
+      the step, and the tool does not run.
+  bound_sha256: 3ef2281db9eb57ef03994f4f905038760384c7ec34596e83e275f088cf151bad
+
+- id: S011-US3-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: an audit step that fails after a writing tool succeeded
+    when: the call ends
+    then: the envelope keeps status `ok` and the tool's payload,
+      and adds a warning finding that names the audit step.
+  bound_sha256: c838f50c4a901739894a9a6ad81dc8607b8a9659347e289181673d15c2c8e16c
+
+- id: S011-US3-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a refused call
+    when: the call ends
+    then: it has an audit entry and a provenance stamp.
+  bound_sha256: 92b4e4983f52f67579856b3d8f4e4bee9dbaa5361152a64672604483acb0de97
+
+- id: S011-US4
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Seal, freeze and release calls meet the stage check
+  bound_sha256: 89826b3e4d500555bda1672a390eaa7ac1bb80c7b7c0f3ecc4125926672248ff
+
+- id: S011-US4-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: any stage
+    when: a tool with stage-gate class `none` is called
+    then: the policy step never refuses it for the stage.
+  bound_sha256: de125b1f9f1f32fc2e71230cf1ef2f9af721038cece1ee1aa5d1018b0ee60fc4
+
+- id: S011-US4-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a stage before design freeze
+    when: a tool of class `release` is called
+    then: the envelope has status `refused`, a reason and at least
+      one next action, and the tool does not run.
+  bound_sha256: cf20c05dd7867b03fa46946e44aefabb2ed14ce8f41190fe556232be0c0b7d0e
+
+- id: S011-US4-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a release started as a job
+    when: the job is started at the wrong stage
+    then: the start is refused in the same way and no job runs.
+  bound_sha256: b99e23fdd719deb2b27973bdaf528516ba48ca428f7eeec2c2757dde137654b7
+
+- id: S011-US4-AS4
+  kind: simple
+  surface: mcp
+  expected:
+    given: a stage check that can't read the stage
+    when: a stage-checked tool is called
+    then: it is refused with a finding, never let through.
+  bound_sha256: fb911507693178a087847599dfe0de5a210d134321a30021553bec9451224e40
+
+- id: S011-US5
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Every result says where it came from
+  bound_sha256: d325847bc1df7d05b6250e97678ecc2d8a6617737ffd8ccc4904f1a6f8815301
+
+- id: S011-US5-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: two identical calls on unchanged inputs
+    when: both end
+    then: their stamps are equal.
+  bound_sha256: ad0f8771cdba4cabab149a1e0d02a858e3d3588a3f474c3028d886456a1a4dae
+
+- id: S011-US5-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: an input file changed between two calls
+    when: both end
+    then: the stamps differ in that file's digest only.
+  bound_sha256: 279c472169d193cf380631dced482ec58efe3646fc59888df38b451d0ab50b7d
+
+- id: S011-US5-AS3
+  kind: simple
+  surface: mcp
+  expected:
+    given: a call that used a provider
+    when: it ends
+    then: the stamp names the provider, its version and its code
+      digest when the provider reports one.
+  bound_sha256: f1831d915132c39628fcc0c64b613d620f6359cd535c2f442b68317e1b88991e
+
+- id: S011-US6
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: Every call leaves an audit entry, and deleting the
+      audit loses no work
+  bound_sha256: 18cca5d6ad631923198964099af08dac09bd8fe80edd7853adb0f74b319ad391
+
+- id: S011-US6-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: a sequence of calls
+    when: the user reads the audit
+    then: each call has one entry with its tool, status, finding
+      codes and arguments digest, and no argument values.
+  bound_sha256: 140cfa5c31dae603195068e378a7ff10fa8511b6fb7c929b7471746d31e42509
+
+- id: S011-US6-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a deleted audit
+    when: the flow continues
+    then: every gate, decision and seal behaves as before.
+  bound_sha256: 46bad721e164be3cbc56647968019e1d0e759d386567d214fd4d0d06901297a6
+
+- id: S011-US6-AS3
+  kind: simple
+  surface: cli
+  expected:
+    given: a `benchhand policy set` from the command line
+    when: it runs
+    then: it has an audit entry and its decision record is in the
+      record.
+  bound_sha256: e8f138a3344da8787a3a90759c932093fddf15fdfcc9975563791b30a7f56cb5
+
+- id: S011-US7
+  kind: journey
+  surface: mcp
+  expected:
+    outcome: The cache and telemetry slots wait without changing
+      results
+  bound_sha256: 7d9d617ad6e8911b78f638d9d2b99d0d25303665362b5dcecd4f5e3a26f00b2b
+
+- id: S011-US7-AS1
+  kind: simple
+  surface: mcp
+  expected:
+    given: empty cache and telemetry slots
+    when: any tool is called
+    then: the envelope is the same as with stand-in steps that only
+      record.
+  bound_sha256: b22d25a3d1b15d7a453615f552a573e6b7096f9f2ec215ec21b477a5d2a7d71e
+
+- id: S011-US7-AS2
+  kind: simple
+  surface: mcp
+  expected:
+    given: a call refused by validation or policy
+    when: the chain runs
+    then: the cache slot is never asked for an answer.
+  bound_sha256: 16925d89c083fc38579c177ad07deb8009e9eeb83b76e84f76d7de17c479e12d
+
+- id: S011-EDGE-1-e8ca2b
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A tool with no arguments: its input contract accepts
+      only an empty object, so an unexpected argument is a finding.'
+  bound_sha256: e8ca2b6430a401eef7d08f826f35aaef400e395c411e42d2e169e7f52d70181b
+
+- id: S011-EDGE-2-0debb6
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'Arguments that aren''t a JSON object, or that the
+      protocol layer can''t parse: the server still returns an envelope
+      with a finding where the protocol allows a result, and never
+      crashes.'
+  bound_sha256: 0debb6e844499009f7a84bbe336662afccae5113bcba409c9ede304945f3349b
+
+- id: S011-EDGE-3-af97da
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A violation inside a large argument: every violation
+      is reported, each with its pointer, and none is dropped. Arguments
+      over the budget of FR-069 are refused before validation.'
+  bound_sha256: af97da6e4983f1b672ce78c8db1a5a900d12731b4ecf628920235b6677a0faa1
+
+- id: S011-EDGE-4-962fbf
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A refused call: audit and provenance still act; the
+      stamp names no provider and has no arguments digest.'
+  bound_sha256: 962fbff0c6b8747d3177d9c50e88c18e89c6d40af699adc80dd28adcf2118207
+
+- id: S011-EDGE-5-5af43f
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A job: its start passes the inbound steps with the
+      descriptor of the tool whose work it runs, and its final result
+      passes the outbound steps once, through the result finaliser,
+      before `jobs.result` returns it.'
+  bound_sha256: 5af43f9e556f6400b7da1b6941e3d28c308158140faaf8a02979ecd82a43197d
+
+- id: S011-EDGE-6-5a00ef
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A server that restarts mid-job: the audit holds the
+      start entry and no completion entry, and spec 004 answers
+      `interrupted`.'
+  bound_sha256: 5a00ef1eb4fd8a0ac8f6dc66c9ad1f5edfd20172bed7d605ba2a5ba87042bcdf
+
+- id: S011-EDGE-7-ea62c3
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'An admin operation offered over MCP by a misconfigured
+      registration: the server refuses to start. A call that names
+      an admin tool over MCP anyway is refused at dispatch.'
+  bound_sha256: ea62c389ae82aec84aee6c4cf6c8e20106a6c52ceea9d3691e5866d07af6ffe3
+
+- id: S011-EDGE-8-b5b414
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'An input path that resolves through a link outside
+      every allowed root: a finding, and no digest.'
+  bound_sha256: b5b414ac99880e5581c2caf39b798659c85932db4f3f904a9159c312b821f831
+
+- id: S011-EDGE-9-754191
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Arguments with a duplicate key or a NaN: the edge
+      or validation refuses them with a named finding.'
+  bound_sha256: 7541911435de4639ef180bdf9f41ba0f400967747c4fb6e0e0dfdee7aab534c4
+
+- id: S011-EDGE-10-916bc5
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A result that the chain''s own warnings would push
+      over spec 008''s bound: the cut leaves room for them.'
+  bound_sha256: 916bc5031a16c43797c09608e5421197b4e0d4474d28fbbb74b1b2a3896bbc3c
+
+- id: S011-EDGE-11-774a94
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A read tool that writes machine data such as a cache
+      entry or a log: it stays `read`, because `read` means it changes
+      nothing in the record, the sealed output or the flow state.'
+  bound_sha256: 774a94078223945b77c7ff6813d6696b89c09633e4b579253845dc4a84e8045b
+
+- id: S011-EDGE-12-2c9474
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'Two steps adding findings: the first actionable finding
+      stays first.'
+  bound_sha256: 2c9474c476c030e296dc18210044ec4db257d7fddef9a8a7654ea101dd5bd3ca
+
+- id: S011-EDGE-13-c91cfa
+  kind: simple
+  surface: internal
+  expected:
+    outcome: 'A step adding a finding after the cut: a warning is
+      appended after the part shown, and an outbound validation
+      error goes first (FR-028).'
+  bound_sha256: c91cfae4a5b5011215403ce2482f081240ff061b6b9a3cda25ae20507059fccc
+
+- id: S011-EDGE-14-7eb301
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'A flag that turns off at the next run: the tool disappears
+      from the list, and a next action that names it is not offered.'
+  bound_sha256: 7eb3011a409b5a254fb1b61b12ebbced00de1b1715b9690e5c9642d087e73381
+
+- id: S011-EDGE-15-e3b18c
+  kind: simple
+  surface: mcp
+  expected:
+    outcome: 'An audit file that can''t be written, such as a read-only
+      project: the call keeps its outcome and gets a warning finding.'
+  bound_sha256: e3b18c0deb8bf72fbff505afdcc3d94823d17bd5956785e7d0c1c153ce536f20
+
+- id: S011-FR-001
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_flow_migrate.py
+  bound_sha256: f3d6a3a0f178b8f14cb3ceb11891eec4e7a5fb3a9ae4b2c59caf76ae14d22638
+
+- id: S011-FR-002
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A descriptor MUST hold these fields: - the tool''s
+      name, title and description; - its access and its stage-gate
+      class; - its input contract and its payload contract; - its
+      execution mode and its idempotency key field, if any; - its
+      phase and its flag, if any; - its MCP annotations.'
+  bound_sha256: c3f3074226a9b45fff09ef4ee606c2de7b2db00aeeb429c850ecaf105bdc1579
+
+- id: S011-FR-003
+  kind: cited
+  test: tests/test_contracts_gen_tools.py
+  bound_sha256: 99fd622943f841f11e0cf3f5512d4b017a8ad9434458c92b757d85ff7cd499ac
+
+- id: S011-FR-004
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A tool's name MUST be unique and MUST match the
+      pattern that a next action uses to name a tool, so that a
+      next action can name any tool.
+  bound_sha256: 77413eccb3161bb6c759f5508821be120690aac51de7a334a6608dfa59cba22d
+
+- id: S011-FR-005
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A tool's description MUST say what the tool does
+      and its preconditions, and MUST NOT say when to use it, which
+      is the guide's job.
+  bound_sha256: f801a34996cbe747c7fc6c9fbfdd9ef2834c6b715f5d0e9acf9e73c6e42a3523
+
+- id: S011-FR-006
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_build.py::test_a_stub_body_fails_with_tool_not_built_through_the_chain
+  bound_sha256: 0270929c7185cc7db5e7a3f8f92cd86326cd18cd37b7c6dcc71b1a0e21eb6ef2
+
+- id: S011-FR-007
+  kind: cited
+  test: tests/test_provider_contracts.py::test_provider_cli_is_offered_everywhere_and_cli_admin_on_the_cli_only
+  bound_sha256: 65db5b8c75b288709aa4a2bf977c07c421e97dab19c2499067e38393c6d9f92f
+
+- id: S011-FR-008
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_guidance.py
+  bound_sha256: 3ad08ef297c964561c8ae5dc071ef04112693c9020e6d19c101398684ae0a2c8
+
+- id: S011-FR-009
+  kind: cited
+  test: tests/test_contracts_gen_tools.py
+  bound_sha256: f7673620b3aa02f0f4b37e0376b88bb9b5aab67a2bf5876b9b37fdc920ba21dd
+
+- id: S011-FR-010
+  kind: cited
+  test: tests/test_contracts_gen_bundles.py
+  bound_sha256: 33b064e3ecf8e54c7d91d54d1062b54a4818a7a55b26917b477eb612bb850f55
+
+- id: S011-FR-011
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The execution mode MUST be one of: - `sync`: the
+      result comes back in the call and is never `pending`; - `sync-or-job`:
+      the result comes back in the call, or as `pending` with a
+      job handle when the work would pass the long-call threshold;
+      - `job`: the result is always `pending` with a job handle.
+      The threshold is 30 s of wall time, measured from the start
+      of the tool''s body to the end of its work. That is ADR-0018''s
+      figure, which design plan §11 restates. It leaves a margin
+      under the 60 s host timeouts that §11 names, Codex `tool_timeout_sec`
+      and Pi''s timeout. A `sync-or-job` tool MUST decide before
+      it starts the work, from its own estimate of that work: over
+      30 s, it returns `pending`, and otherwise the result comes
+      back in the call. A `sync` tool''s work MUST stay under 30
+      s. The chain doesn''t time a call or turn it into a job.'
+  bound_sha256: 88271e3eeaa2316a0edb24f0ea1637819cee65c2423203b93deec382d2ea984b
+
+- id: S011-FR-012
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The idempotency key MUST name the input field that
+      carries the key, or be absent. The field MUST exist in the
+      tool's input contract. The replay and conflict rules of a
+      key are spec 004's.
+  bound_sha256: 8ab3f7c183b23a1041fa427b07a7a90696b3c1430eae08b574c19e48025498fc
+
+- id: S011-FR-013
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_registry.py
+  bound_sha256: d7ecbee054b31b530b1295ca532962f6c8c3b12a2db40cfdd9dab09c89d55870
+
+- id: S011-FR-014
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The annotations MUST be generated from the descriptor:
+      the title, read-only, destructive, idempotent and open-world
+      hints. A `read` tool MUST be read-only, not destructive and
+      idempotent. A `write` tool MUST NOT be read-only. A tool MUST
+      be open-world only when it reaches beyond the project and
+      the local machine. A descriptor whose declared hints contradict
+      its access MUST fail the descriptor check. The hints guide
+      the host and are not a security control.'
+  bound_sha256: aa0eb980de5177946f6a30a5e33057c9299f231c9c96ed59c2e0d3d937f9dd4a
+
+- id: S011-FR-015
+  kind: cited
+  test: tests/test_capability_catalogue.py::test_a_registry_that_agrees_with_the_catalogue_has_no_problems
+  bound_sha256: c71e4f7a9471a2e4bfd32f8fb1b878dc152baeeb27b11b5d897a784752f2002d
+
+- id: S011-FR-016
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'For tools not yet built, the catalogue MUST use
+      the descriptor''s vocabularies: access adds `admin`; the `gate`
+      field becomes the stage-gate class, and `records-decision`,
+      `requests-transition`, `records-policy-change` and `unspecified`
+      are retired; `job-handle` becomes `job`.'
+  bound_sha256: d1eff32a03f0b65265fe63aecedf68cad1370407dcca3d4f537440fd29348655
+
+- id: S011-FR-017
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'Every writing tool in the catalogue MUST have
+      a stage-gate class. By the owner''s rule, the catalogue entries
+      at `bb817137` classify as: - `release.package`: `release`;
+      - every other writing tool, building, checking, analysis,
+      drawing, rendering, record operations, work units and `jobs.start`
+      included: `none`; - `flow.transition`: `none`. The flow engine''s
+      own transition rules are the freeze''s stage check (spec 001,
+      FR-008, FR-010 and FR-047); - the `project.*` tool that creates
+      a new project''s record: `write` and `none`, once spec 24
+      or the GROUND spec names it; - `version.seal`: access `write`,
+      class `seal`, execution mode `sync-or-job`, phase 3. It snapshots
+      the record and the latest build outputs into `.benchhand/sealed/versions/<V>/`.
+      Spec 003 owns its behaviour. A build writes only to staging
+      and stays `none`. A check before a seal cites the staged build.
+      No catalogue tool at `bb817137` has class `freeze`, because
+      a freeze is recorded through `flow.transition`.'
+  bound_sha256: 88143567a40af55c4796e5db05dff9bb35c7ca2ce96b3b5f427658b479b790f0
+
+- id: S011-FR-018
+  kind: simple
+  surface: cli
+  expected:
+    requirement: 'The catalogue MUST list no MCP tool for an admin
+      command: none that writes the gate policy and none that runs
+      setup. The gate policy MUST change through `benchhand policy
+      set` and through no MCP tool.'
+  bound_sha256: 6ceb53aa418dbe969973ee71b064962d1d6198fccd21c8ffb7449395f307989a
+
+- id: S011-FR-019
+  kind: simple
+  surface: cli
+  expected:
+    requirement: The catalogue MUST give the `middleware-chain`
+      capability phase 2, and the provider host phase 4. The open
+      question `no-phase` MUST no longer cover either, and MUST
+      keep `policy-default` and the recheck and work modules. The
+      CLI entry `benchhand <provider> <cmd>` MUST move from access
+      `write` to `read` and `admin`.
+  bound_sha256: 84b5bfd229cdd59a6ce8ab9def1a4df47dae4651935bbee3ce029af1663decb0
+
+- id: S011-FR-020
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_result.py::test_a_keyed_starts_inputs_digest_is_the_arguments_digest_of_its_audit_entry
+  bound_sha256: 3d93e47edcd5acbfa5368ba7cfbfec0562486896ff4c82badb427c2fa75a06a0
+
+- id: S011-FR-021
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_wiring.py
+  bound_sha256: 021280ba7991e2d095c5e9ccd08b08e5aeeb698ad615829eade7e5884f03959c
+
+- id: S011-FR-022
+  kind: cited
+  test: tests/test_call_path_imports.py
+  bound_sha256: 23486fd8c7331b3b53d68022034afd44340669fb8e90ef5bbe5bb5f58a271194
+
+- id: S011-FR-023
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_result.py::test_each_finished_job_is_finalised_once_under_the_starting_tools_descriptor_and_audited_once
+  bound_sha256: c41d7c7978a969414803b5081e6a7057d916b1f6e2554bec56f9816206ff6455
+
+- id: S011-FR-024
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain.py
+  bound_sha256: 7b6606f512beefc3ddffe15af4df4b134391975b253f1e3d9f7fb5c8ca289a07
+
+- id: S011-FR-025
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain.py
+  bound_sha256: df9a7a8f96143f2558bf52ba3d51f66d3817db81313b41708d25f428369041f1
+
+- id: S011-FR-026
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A step MUST refuse by returning an envelope: status
+      `error` with findings for bad input, or status `refused` with
+      a reason and at least one next action for an out-of-order
+      call. A step MUST NOT refuse by raising an error to the transport.'
+  bound_sha256: ac93f232b977a6925a0f14fe22238b7429144fca2f28d561ae9ca3f89e332356
+
+- id: S011-FR-027
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'A step MUST add to the envelope only through the
+      chain: findings, the provenance stamp and the other parts
+      the envelope defines for the chain. A step MUST NOT change
+      the tool''s payload, status or verdict, except as FR-037 allows.'
+  bound_sha256: bd6f3f9124ba6b63d65027b119ad20a51390cfc795eff8a6e73b4a74cc0cf187
+
+- id: S011-FR-028
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_guidance.py::test_debug_neither_reorders_nor_refreshes
+  bound_sha256: 57a057f3e6865734560200a291518b753b7afdc4717d418f602f69bb8e1637d1
+
+- id: S011-FR-029
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain.py
+  bound_sha256: 51607dc26f45320d900fbfd29e4699543a630ce53dd1710dd1e5d35c9d0edec7
+
+- id: S011-FR-030
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The step list MUST be fixed. A tool MUST NOT add,
+      remove or reorder steps for itself. A slot whose step isn't
+      built MUST pass the call through and add nothing.
+  bound_sha256: c117619f7d17fdaaad798a10173feabea30a94b05090c5b9e0708c2494c4564d
+
+- id: S011-FR-031
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain_failures.py
+  bound_sha256: 71983b5556e756a22ab81b10672ad758aed31e90e67108650308c3733a4f9708
+
+- id: S011-FR-032
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain_failures.py
+  bound_sha256: 37ab8fe6bd2fa18a5a1308aebc8ff0a35d836d1d083e57643b09ea5202ec10bc
+
+- id: S011-FR-033
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain_failures.py
+  bound_sha256: a896ddd887f104f566b2e83042b2c9bc94ba9e78cb791d672abdc8915b187975
+
+- id: S011-FR-034
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_stamp_the_body_set_is_replaced_by_the_steps_own
+  bound_sha256: 3813aa1ece60b51a47b317a9f40753672e4553d755066133d9919caf005923eb
+
+- id: S011-FR-035
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_validation_step.py
+  bound_sha256: dfd4e5f2f05ca46e42e56db44108cb001c980938b929df5db1ee54644700672c
+
+- id: S011-FR-036
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_validation_step.py
+  bound_sha256: 5557fc35b4c83bdb037f5e7d7ecf584ae6e2f423bf975cc90bcc2d0d44677f91
+
+- id: S011-FR-037
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_guidance.py::test_an_invalid_body_result_is_left_for_outbound_validation
+  bound_sha256: 805a94a61dd98021e57f31ba96a8e3a31a7a9a76e55ab229d22df5b164746a53
+
+- id: S011-FR-038
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A finding about a tool argument MUST be able to
+      name the argument without a project file. Spec 008 owns the
+      finding and envelope shapes, and this spec depends on it for
+      that change.
+  bound_sha256: 641225561cc8ff76efa118723ea4b664c4df763f503c66aad1f3e4e9e56d9e5a
+
+- id: S011-FR-039
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_policy_step.py
+  bound_sha256: c089fa781613738936f5da91cd4aea4d8d8d6d1116f3ffd3dbeed4ab73c739b6
+
+- id: S011-FR-040
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_policy_step.py
+  bound_sha256: aca530ec8749540a22c6107a4001100c618c1ddc91a2819efa75b8fd5dfbbd59
+
+- id: S011-FR-041
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_policy_step.py
+  bound_sha256: cc0a57e839b9b1c105ce0b1ef361cc40a2b581f7fcfb253a89d7ed2e9b918a4d
+
+- id: S011-FR-042
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`benchhand policy set` MUST pass the chain like
+      any other operation, and MUST write its decision record through
+      the flow engine''s policy service.'
+  bound_sha256: ef4081ab2b9317e6da1033f2045f2fd53640b5567ce319de042a596d9325b162
+
+- id: S011-FR-043
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_violation
+  bound_sha256: b1ec187fe638013d60f59da5d9ae0bf0d147c2193be24e1e707b63398fcf7405
+
+- id: S011-FR-044
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_allowlists.py
+  bound_sha256: d52fcd6b1a6a8b7e48fe30fbf1c8f6670991798f46897bb7e21bf04745596c05
+
+- id: S011-FR-045
+  kind: cited
+  test: packages/benchhand/tests/test_cli_project.py::test_the_state_directory_is_the_absolute_value_else_none_for_the_platform_folder
+  bound_sha256: d6efc6370a001049ce2beabe58535228e23653ede6ad287644af1d8df2e810de
+
+- id: S011-FR-046
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_audit_step.py
+  bound_sha256: 362ce2759777fbc5abae9e90d1952d26498028654141e3f4ba0f2e07c36266ca
+
+- id: S011-FR-047
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_audit_step.py
+  bound_sha256: 76ccb478770a0ff70aa2ad5e57b9a8fcf108b7123eb76e3bb997b3e94c72a05c
+
+- id: S011-FR-048
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_body_that_reads_an_input_and_then_raises_stamps_that_input
+  bound_sha256: bb08a5d1c8f7419015f7787c65cd1ca97dd2ea0a69483cd14334aaff9010dba8
+
+- id: S011-FR-049
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_known_tools_stamp_holds_its_name_version_contracts_and_digest
+  bound_sha256: 3b49a48f2b7eceb9cefa2fc6d5fd4029d6b30d89d03cc7ad95dc38ddac86c020
+
+- id: S011-FR-050
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_identical_calls_on_unchanged_files_give_equal_stamps
+  bound_sha256: d5b0ddf6b363389ae216ddb0350e5786f3bab3211e1bc48ae82cba8e58429ed5
+
+- id: S011-FR-051
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_known_tools_stamp_holds_its_name_version_contracts_and_digest
+  bound_sha256: b5936ef668c5dcab77bc39ec0582e85ade835fa22e8b3daf4d17253ca5346b49
+
+- id: S011-FR-052
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py
+  bound_sha256: beb99c1c698d7352e1e768df79a21f8c4273fe14c1d1032a80af17a0bfdb7274
+
+- id: S011-FR-053
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Until the fact cache lands in Phase 4, the cache
+      step MUST pass every call through. Whatever fills it MUST
+      run only after validation and policy, so that a refused call
+      never gets a cached answer, MUST mark a cache answer in the
+      stamp, and MUST NOT make any result depend on whether the
+      cache exists.
+  bound_sha256: a6bd52735a339b71f00c72ca673c6a39771be41345442b2e521da5c2be3bb561
+
+- id: S011-FR-054
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_allowlists.py
+  bound_sha256: 5e42dbe8104c3cbc21ca0585a9a4d477f3714ad95e658adbe2a2811c1a4a2dcf
+
+- id: S011-FR-055
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The descriptor, the chain, the validation, audit
+      and provenance steps, and the policy slot MUST land in Phase
+      2, and run without the MCP server. The MCP server hosts the
+      chain in Phase 3.
+  bound_sha256: 812b18a44094f73603567ffe82e2c2c18ee3f9615a2a149469e6c8ffed356647
+
+- id: S011-FR-056
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py
+  bound_sha256: cdb4295b669f568fd495918b3289c80ce640b885765e472db6200e1ecd62410c
+
+- id: S011-FR-057
+  kind: cited
+  test: tests/test_env_contracts.py::test_each_example_reports_the_fold_of_its_checks
+  bound_sha256: 2de55d0eb59d6f9cba340596d8e6b885ce32ed4e6066b385df292d0ae6037038
+
+- id: S011-FR-058
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Spec 008's retrieve call MUST be the tool `result.retrieve`,
+      with access `read`, stage-gate class `none`, execution mode
+      `sync`, no idempotency key field and phase 3. Spec 008 owns
+      its input contract, which holds the retrieve handle, and its
+      payload contract. It passes the chain like every other tool.
+  bound_sha256: 1a6981bec8f0ba8aba37223d3c7426d0380064a0351797ad26d31d076a237db1
+
+- id: S011-FR-059
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: The catalogue at `bb817137` lists neither `version.seal`
+      nor `result.retrieve`. When this spec merges, the catalogue's
+      `tools:` MUST gain both, with the access, stage-gate class,
+      execution mode and phase that FR-017 and FR-058 give them,
+      and `just capabilities` MUST pass.
+  bound_sha256: 0dc8861fd96d6a5270769065586684ad4fc899038a9b31fca8599b43ebcea7ef
+
+- id: S011-FR-060
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py
+  bound_sha256: 591d284f0e210f35503149b0149493a0ad160d76910c734deea4287cc00993bc
+
+- id: S011-FR-061
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain_failures.py::test_a_warning_on_a_refused_call_follows_all_the_refusals_findings
+  bound_sha256: 60a59ae41c29347404e297b3ffdd8bfdc541d001e4e4146714d8d56710bc5c32
+
+- id: S011-FR-062
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_job_result.py::test_each_finished_job_is_finalised_once_under_the_starting_tools_descriptor_and_audited_once
+  bound_sha256: 265f557566fbe0c2152b0d6a69f4158a64b314a1f245479ce467134b00fe1c98
+
+- id: S011-FR-063
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_guidance.py
+  bound_sha256: bd883e2f5175f70acd74848b53c2bdc9b2ac15214bd29bf31bc8cfae6c20ae5e
+
+- id: S011-FR-064
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_dispatch.py
+  bound_sha256: dd13fd6eb295ac8b07aa2dbbed8c822284bcc8c5b9f94acc40da3e048df368f7
+
+- id: S011-FR-065
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_an_input_read_before_the_call_is_stamped_with_the_digest_of_the_bytes_given
+  bound_sha256: 2677528895d9f720d1a239ec180cfda9e3f527c5253790c64b1530247ee38157
+
+- id: S011-FR-066
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_allowlists.py::test_no_input_contract_in_the_registry_declares_a_credential_field
+  bound_sha256: 624229779484865e3d2ece3b74ce0b79f8ef29fbc271ef52ec50a730c4a76eee
+
+- id: S011-FR-067
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_validation_step.py::test_a_duplicate_key_a_nan_and_a_lone_surrogate_are_not_json_at_dispatch
+  bound_sha256: 5cb7d13218f7ddccbd2df839cb7815aa2751229a66b8016e257019ba0b22a893
+
+- id: S011-FR-068
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_audit_step.py
+  bound_sha256: 9d1ac4fef8fb8ea90c4363b4ba3e412b0dee4adee7eb007bd63b30e35b627e64
+
+- id: S011-FR-069
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_dispatch.py
+  bound_sha256: f01e199c00e6e96a050d1a698e2521996b650de5e1d0db3722124f7450dce51b
+
+- id: S011-FR-070
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_build.py::test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both
+  bound_sha256: cffd3ca31eb661579483f5bc9937a6a808d32f377ccbc3626127e76c290c33b8
+
+- id: S011-FR-071
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: 'The audit MUST rotate by UTC day and at its size
+      limit, default 8 MiB (registry entry `audit.rotate_bytes`;
+      ceiling 128 MiB), whichever comes first. It MUST prune files
+      older than the retention, default 30 days (registry entry
+      `audit.retention_days`; ceiling 480), at chain start and at
+      each rotation. A write or prune that fails MUST add `chain.audit.not_written`,
+      and the tool''s outcome MUST stay. There is no byte budget
+      (ADR-0024, amendment). (Source: analyze S8; ADR-0026.) Research
+      R21 lists the entries.'
+  bound_sha256: 2654759eb28570b90a1eb816e127b349777cac4cba2b49a7f73660380b33f7c4
+
+- id: S011-SC-001
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_wiring.py
+  bound_sha256: 9488361ee704fb0b790f783427421d46cd101519a15e7b09ae82c738522886c9
+
+- id: S011-SC-002
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py
+  bound_sha256: 2435b04840cd09ecd730828e4d204c177ba499c869a583b3e042e15bd41e1e58
+
+- id: S011-SC-003
+  kind: cited
+  test: tests/test_capability_catalogue.py::test_a_registry_that_agrees_with_the_catalogue_has_no_problems
+  bound_sha256: 22f1fbd1e425d93413920910f821fe71bef244a43a32c410c92fb37feaa0c872
+
+- id: S011-SC-004
+  kind: cited
+  test: packages/benchhand-core/tests/api/test_chain_acceptance.py
+  bound_sha256: b5dbf45a2f398ab4a3b90857fb49f41d00693c7049cef2694dc6d86b73370e2e
+
+- id: S011-SC-005
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_every_outcome_carries_a_stamp_that_validates
+  bound_sha256: fc290692e3a28c2d00a200b53b758258433844c817d4475c14b9757b4efa4a60
+
+- id: S011-SC-006
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_audit_step.py
+  bound_sha256: f61ed452da8c77ea57504a80ba957d50979a21e51b93ab8b0f87dc0595e7f1a2
+
+- id: S011-SC-007
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_chain_failures.py
+  bound_sha256: ebde0db3348af17367d8f63ff61205d81234f2ee8d70941c5899b7bf1347b2b7
+
+- id: S011-SC-008
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: A tool author adds a new tool by declaring its
+      descriptor and writing its body, with no line of validation,
+      stage check, audit or provenance code of their own.
+  bound_sha256: 621a22eebbd37e04e6e98d3482916c850e0c9206bc978ef20f0319c7131734e4
+
+- id: S011-SC-009
+  kind: cited
+  test: packages/benchhand-core/tests/middleware/test_allowlists.py::test_a_secret_argument_value_and_input_content_reach_no_output_of_an_ok_call
+  bound_sha256: ffa2988cfdaca4b758fba92e2cdca722fcd207d3866120fb2bc4fb953f9212e9
+
+- id: S011-SC-010
+  kind: simple
+  surface: internal
+  expected:
+    requirement: Removed (ADR-0026).
+  bound_sha256: debe27d43fa7ce7129fd633db11f5236f14e71583b3ac493244204aebdc0e0fa
+
+- id: S011-SC-011
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: In a long-lived run, audit files older than the
+      retention are pruned, and 100% of tool outcomes are unchanged.
+  bound_sha256: f61182139e5e41797c4ee0d3f80ecf6c11554f0cd3d71a1fa2159f5a0cca2068
+
+- id: S011-SC-012
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: In the cut-seam test, 100% of oversized results
+      validate, fit under spec 008's bound after the chain's additions,
+      keep the whole result's verdict and return the rest through
+      `result.retrieve`. A handle whose save failed answers `envelope.handle_not_saved`,
+      and one dropped at the session limits answers `envelope.handle_expired`.
+  bound_sha256: b59c37ee5cfbb9d43130a9f30443cd90367dd9dc478e99183719f65fdb558a6e

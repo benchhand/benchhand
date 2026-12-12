@@ -25,11 +25,17 @@ import time
 from pathlib import Path
 
 import benchhand_core
-from benchhand_core.jobs import JobService, JobSpec
+from benchhand_core.jobs import JobService, JobSpec, JobStart
+
+
+class Empty:
+    def finalise(self, finished):
+        return b"{}"
+
 
 assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
 with JobService(Path(sys.argv[2])) as service:
-    job_id = service.start(JobSpec("smoke/run", [sys.executable, "-c", "pass"])).job_id
+    job_id = service.start(JobStart("jobs.start", {}, JobSpec("smoke/run", [sys.executable, "-c", "pass"]), finaliser=Empty())).job_id
     deadline = time.monotonic() + 60
     while service.status(job_id).status.value in ("queued", "running"):
         assert time.monotonic() < deadline, "the job never ended"

@@ -6,6 +6,15 @@
       "valid": [
         {},
         {
+          "select": [
+            "solver-casadi",
+            "kernel-local"
+          ]
+        },
+        {
+          "select": []
+        },
+        {
           "manifests": [
             "providers/kernel-local/benchhand-provider.toml",
             {
@@ -45,6 +54,37 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
+            "select": [
+              "solver-casadi",
+              "kernel-local"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/select",
+          "instance": {
+            "select": {
+              "not": "an-array"
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "select": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
             "manifests": [
               "providers/kernel-local/benchhand-provider.toml",
               {
@@ -56,7 +96,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/manifests",
           "instance": {
@@ -66,7 +106,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 4,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -80,7 +120,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/timeouts",
           "instance": {

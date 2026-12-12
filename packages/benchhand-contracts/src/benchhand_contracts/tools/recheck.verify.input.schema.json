@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/recheck.verify.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of recheck.verify (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "committed": {
+      "description": "Judge the HEAD commit rather than the staged record",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "examples": [
+    {},
+    {
+      "committed": true
+    }
+  ]
+}

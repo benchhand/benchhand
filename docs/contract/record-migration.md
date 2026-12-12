@@ -76,6 +76,16 @@ The prototype at `reference_commit` 412b5d9 reads `record_version: 2` only and h
 
 The prototype read BOM numbers with `int()` and `float()`, which accept surrounding white space. The record v3 reader stays strict, so `bom-number-spacing` strips the ASCII white space (space, tab, CR, LF, form feed, vertical tab) around a number in those cells, and nothing else. It reports one info finding per file, `migrate.csv_number_spacing`. `int()` and `float()` also read spellings record v3 doesn't, such as non-ASCII digits (`０`), digit grouping (`1_000`), `inf`, and padding with a no-break space. The migration doesn't rewrite these. It refuses the file with `migrate.csv_number_unreadable`, one finding per cell, naming the file, the row, the column and the value.
 
+## Documented, not applied
+
+These rules describe a future migration. No row of `RULES` holds them, and nothing applies them (owner answer 003-Q4).
+
+| Document | Field | Future rule | Source |
+|---|---|---|---|
+| `product.yaml` | `flow.profile.storage_results_in_git` and `storage.results_in_git` | `true` becomes `storage.sealed_binaries: git`, and `false` becomes `storage.sealed_binaries: ignored` | spec 005, FR-087; spec 003, FR-028; ledger 003-M4 |
+
+Since `record/product` 1.3.0 the booleans are optional and recording writes neither. A record that holds one still validates. The booleans leave the contract only in a `2.0.0` `record/product`, which spec 005 doesn't make.
+
 ## How the service edits
 
 - **YAML** is edited in place at the character positions that PyYAML's composer reports. It is not dumped again, so comments, key order, quoting, flow or block style and line endings stay as written. ruamel.yaml round-trip was not used: it adds a dependency, and it re-flows the long flow mappings the prototype writes.
@@ -122,7 +132,7 @@ The supervisor settled the first three open items as conservative, reversible de
 1. **`flow.profile.human_approval`.** Migration writes no `design/policy.yaml`, so every gate asks, which is the v3 default. It removes the key and its `flow.profile.asked` entry. A value other than `all` let a passing full check approve the middle gates without the user. For such a value, the info finding `migrate.gates_now_ask` says those gates now ask, and its action says how to set `design/policy.yaml`.
 2. **A MADR decision with `gate: {from, to}`** stays `kind: design` with its mapped status. It does not become `kind: gate`, because a migrated record has no approval channel, approver or quote to give it. Each such file gets the info finding `migrate.gate_decision`.
    - The `gate` key becomes `migrated_gate: {from, to}` (`decision.schema.json` 1.2.0), with the same two stages. The trace is provenance only and grants no consent. A move to the hybrid flow profile takes an unconfirmed commitment from an accepted one, on the gate the profile puts on that edge, and never a brief (spec 001, FR-075). The trace names no version, so the move reads the version from its version facts, and refuses while they can't supply it. A trace on an edge the profile puts no gate on gives nothing, and the preview warns about it with `flow.migration.trace_ungated` (provisional).
-   - Only `record migrate` writes `migrated_gate`. That is an exception to spec 001's FR-018 and FR-061, under which the engine is the normal writer, through the write boundary. The engine only reads the trace, and its write boundary refuses a decision that carries one with `flow.write.migrated_gate` (spec 012, FR-053).
+   - Only the migration rule produces `migrated_gate`; `record migrate` previews the converted files. That is an exception to spec 001's FR-018 and FR-061, under which the engine is the normal writer, through the write boundary. The engine only reads the trace. Its write boundary refuses a new decision that carries one, and an update that adds, changes or removes one, with `flow.write.migrated_gate`. The record store refuses a save that adds, changes or removes one with `decision.migrated_gate`, and a save over an existing decision file it can't read or whose front matter isn't a mapping, since that file may hold a trace. A save that keeps the trace as the file has it, such as a retitle, succeeds (spec 012, FR-053). The check guards against a mistaken write, and a hand edit stays possible.
    - A `gate` value the trace can't hold, such as a scalar, a missing `to`, an extra key or a name that isn't a stage, refuses the file with `migrate.gate_unreadable`. The prototype's own reader refuses the same values. The key is never dropped as if it were absent. Neither finding quotes the value.
    - A prototype decision that already holds a `migrated_gate` key, with or without `gate`, refuses the file with `migrate.migrated_gate_reserved` (provisional). Only the migration writes the trace, so one in the input would pass for the migrator's provenance. A decision the migration already converted has `kind`, and the rule leaves it alone.
    - The note's action promises an unconfirmed commitment only for an accepted decision, and only when the hybrid profile puts a commitment gate on its edge.

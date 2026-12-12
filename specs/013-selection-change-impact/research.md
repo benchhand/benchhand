@@ -28,10 +28,13 @@ Each entry states the decision, the reason and the alternatives considered. All 
   that the assessment reads:
   - the use case, the requirements with their structured acceptance, and the interfaces;
   - the capabilities and materials documents;
-  - each part's intent, material and route, and the candidates.
+  - each part's intent, material and route, and the candidates;
+  - the occurrence-to-part bindings the resolver reads for the selection, and the evidence the identity,
+    coverage and value rules read (FR-053; added by analyze, C1).
 
   Colour, `status`, `assessment` and `recommendation` are left out (FR-001), so confirming a choice doesn't change
-  the digest. The canonical form is spec 007's (D4, lead ruling): `input_digest()` hashes through `digest()` in
+  the digest. The digest covers what the assessment rules read. The left-out metadata only displays or diagnoses
+  the recorded choice, and each layer has its own test (FR-067). The canonical form is spec 007's (D4, lead ruling): `input_digest()` hashes through `digest()` in
   `benchhand_core.record.evidence.fingerprints` (`fingerprints.py:134`), on `main`, and keeps no copy of it.
 - **Rationale**: the prototype's tests fix the scope: a colour change keeps a confirmed selection current, and a
   material profile change reopens it (`test_impact.py` class `Selection`). One digest function for the
@@ -53,15 +56,15 @@ Each entry states the decision, the reason and the alternatives considered. All 
   - `absent`: there is no `selection.yaml`; no write, since candidates are authored and a placeholder is never
     written (IR-077).
 
-  `apply(plan)` writes through `record.store` while it holds spec 001's flow lock (001 FR-061, "One writer at a
+  `apply(plan)` writes through `record.store` while it holds the project lock (001 FR-061; ADR-0026 replaced the flow lock, "One writer at a
   time"). The engine calls the refresh after the transition's commit is done, so the transition's commit never
   includes it (plan, Refresh cost and the write boundary). The date comes from an injected clock, so the refresh
   tests are deterministic.
 - **Confirmation (D3, owner)**: the user confirms in chat, as a design decision before the gate.
-  `confirm(decision, reviewed_sha256)` re-runs the assessment under the flow lock and refuses when its report
+  `confirm(decision, reviewed_sha256)` re-runs the assessment under the project lock and refuses when its report
   digest differs from the one the user reviewed, or when the chosen candidate is ineligible (FR-049). Otherwise
   it gives the write of `status: confirmed` with that assessment, its input digest and `assessment.decision`,
-  which publishes with the decision as one commit, or not at all (FR-051). The new decision cites the one it
+  which publishes with the decision in one record transaction, or not at all (FR-051; ADR-0026 replaced the flow commit). The new decision cites the one it
   replaces (ADR-0019 §3). The design-decision tool is task `bhn-qnui` of the typed record operations spec (epic
   `bhn-32ac`), which calls `confirm()` (spec FR-046).
 - **Rationale**: clarify Q1 rules out writing the digest alone, and Q5 makes `layout_freeze` require a current
@@ -116,8 +119,9 @@ Each entry states the decision, the reason and the alternatives considered. All 
 
 - **Decision**: the proposal is the earliest stage whose table entry names a changed domain, never later than the
   recorded `recheck_from` (FR-026). Spec 001's engine applies it (FR-043). By the lead's ruling on D1, the table
-  is a data field on each stage in `flow.yaml`, `recheck_domains`, which spec 001 adds to `FlowStage` and fills
-  from the prototype's table.
+  is a data field on each stage of the new profile revision, `recheck_domains`, which spec 001 adds to
+  `FlowStage` and fills from the prototype's table. The legacy `flow.yaml` doesn't change (FR-078). Superseded
+  by FR-078 (bead bhn-h0b4.speckit.analyze). History: "a data field on each stage in `flow.yaml`".
 - **Rationale**: the stage outputs in `flow.yaml` cover three stages only (ground, specify, layout), so they can't
   give `detail` for an orientation change. The table is part of the stage graph, which constitution IV puts in
   `flow.yaml`. It holds no condition, so ADR-0014's CEL rule doesn't call for a rule list.
@@ -127,7 +131,8 @@ Each entry states the decision, the reason and the alternatives considered. All 
 ## R8. The change set for list item 16 (FR-027)
 
 - **Decision**: the change set lists each subject key (a PN, an interface, an operation or a requirement) with
-  its changed domains, and each new subject as an addition. The impact result carries it, and list item 16's
+  its changed domains, each new subject as an addition, and each subject only on the earlier side as a removal.
+  The keys are `fingerprints.subject_key` values (FR-057). The impact result carries it, and list item 16's
   affected-items rule reads it. This spec doesn't evaluate that rule.
 - **Rationale**: clarify Q4, matched by list item 16's own Q4.
 
@@ -148,22 +153,30 @@ Each entry states the decision, the reason and the alternatives considered. All 
 ## R11. The recheck stamp (D2)
 
 - **Decision**: the stamp holds the stage, the gate, the decision id, the version and its manifest digest, a
-  manifest of the staged record files with its digest (FR-048), and spec 007's expected-obligation digest
-  (`assess.py:432`). It binds to the
+  manifest of the staged record files, each with its `blob` id and `sha256` (FR-048, FR-079), and spec 007's
+  expected-obligation digest (`assess.py:432`). It binds to the
   gate decision and never to a date (RULE-35, IR-087). Verify reads the decision and the profile from the tree
-  it judges, the index in staged mode and HEAD in committed mode, and compares the stamp's record digest with
-  that tree's digest (FR-035).
-- **git**: through `git -C <root>` as `record/evidence/path_judge.py:46` does: `git show :<path>` for the index,
-  `git show HEAD:<path>` for HEAD, and `git ls-files` for stray files. git missing or failing gives one named
-  finding.
+  it judges, the index in staged mode and HEAD in committed mode, and compares the manifest's `blob` values with
+  that tree's blob ids (FR-035, FR-079). Superseded by FR-079 (bead bhn-h0b4.speckit.analyze). History: "a
+  manifest of the staged record files with its digest (FR-048)" and "compares the stamp's record digest with
+  that tree's digest (FR-035)."
+- **git**: one snapshot per call, read by object id (FR-060), with the read limits of FR-061, through
+  `env.probe.run_probe` as `storage/git.py` does. git missing or failing gives one named finding. Staged capture
+  reads HEAD, the index, then HEAD again, and an unborn HEAD has no baseline (FR-073). A committed verify on an
+  unborn HEAD refuses with `recheck.no_target` (FR-077). The entry cap holds while
+  Git lists (FR-072), and the stamp's assessment reads the pinned blobs (FR-071). Superseded by FR-060 and
+  FR-073 (bead bhn-h0b4.speckit.analyze; SEC-001, SEC-003). History: "through `git -C <root>` as
+  `record/evidence/path_judge.py:46` does: `git show :<path>` for the index, `git show HEAD:<path>` for HEAD,
+  and `git ls-files` for stray files."
 - **Place (D2, lead ruling A)**: `.benchhand/recheck.json`, tool state outside the record, with the contract
   `record/recheck-stamp` (spec FR-045). Spec 003 FR-003 makes `.benchhand/` the tool's place for machine data.
-  The write takes spec 001's flow lock, goes to a temporary file, and is renamed over `recheck.json` in one step.
+  The write takes the project lock (superseded by ADR-0026: it was spec 001's flow lock), goes to a temporary file, and is renamed over `recheck.json` in one step.
   FR-003's list of places doesn't yet name `recheck.json`, and a note on `bhn-zmoz` asks for it.
 - **Rationale**: the stamp is written by a tool, and spec 003 FR-001 keeps generated output out of `design/`.
   The prototype's stamp sat in `hw/.cad/`, which ADR-0023 also moves into machine data. Because `.benchhand/`
   is ignored by default (003 FR-027), the stamp isn't in git, so verify binds the stamp to the index or HEAD
-  tree by its record digest instead of reading the stamp from git.
+  tree by its manifest's blob ids instead of reading the stamp from git (FR-079). Superseded by FR-079 (bead
+  bhn-h0b4.speckit.analyze). History: "by its record digest".
 - **Alternatives**: `design/recheck.json` (generated output in the record, against 003 FR-001);
   `.benchhand/sealed/` (immutable bundles, and a stamp is replaced at each commit); a git note (not pushed by
   default).
@@ -178,6 +191,13 @@ Each entry states the decision, the reason and the alternatives considered. All 
 
 ## R13. Limits (ADR-0024)
 
+*Superseded by FR-041 and FR-061 (bead bhn-h0b4.speckit.analyze). Every bound is a fixed constant. No `impact`
+table is added, and no 013 key ever shipped, so none is retired. [ADR-0026](../../docs/adr/0026-threat-model.md)
+and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md) had already superseded part of
+it.* History:
+
+- "The 'project may raise' column is dropped, because precedence is plain. A key that became a fixed constant or
+  was removed is retired and gives `settings.retired_key`. The table below stays as history."
 - **Decision**: register two limits in an `impact` table: `impact.max_entries`, the longest list in an impact
   result (entries), and `impact.max_changed_inputs`, the longest changed-inputs list in a verify finding
   (entries). Over a limit, the list is cut and the result says how many entries were left out.

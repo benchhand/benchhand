@@ -20,6 +20,7 @@ import pytest
 from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
 from benchhand_contracts.models.tool import provenance_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings, BenchhandAuditEntryProvisional
+from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
 from benchhand_contracts.provenance import PROVENANCE_BRANCH_NAMES, ProvenanceStampBranch
 from pydantic import TypeAdapter, ValidationError
 
@@ -99,6 +100,38 @@ def test_a_name_outside_the_tool_name_pattern_is_refused(name: str) -> None:
 @pytest.mark.parametrize("phase", [-1, 8])
 def test_a_phase_outside_the_design_plan_is_refused(phase: int) -> None:
     assert _pointers(DESCRIPTOR_ID, {**_descriptor("read"), "phase": phase}) == ["/phase"]
+
+
+def test_an_admin_descriptor_may_name_its_command_line() -> None:
+    # bhn-mol-rk7c.11: tool/descriptor 0.2.0 adds the optional cli_command.
+    descriptor = {**_descriptor("admin"), "cli_command": "benchhand <provider> <admin-cmd>"}
+
+    assert _schema("tool/descriptor")["x-version"] == "0.2.0"
+    assert violations(DESCRIPTOR_ID, descriptor) == []
+    model = BenchhandToolDescriptorProvisional.model_validate(descriptor)
+    assert model.cli_command == "benchhand <provider> <admin-cmd>"
+    assert BenchhandToolDescriptorProvisional.model_validate(_descriptor("admin")).cli_command is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "provider cli_admin",
+        "benchhand",
+        "benchhand ",
+        "benchhand  setup",
+        "benchhand \t",
+        "benchhand \n",
+        "benchhand setup\nrm",
+        "benchhand setup ",
+    ],
+)
+def test_a_command_line_that_is_not_a_benchhand_command_is_refused(command: str) -> None:
+    descriptor = {**_descriptor("admin"), "cli_command": command}
+
+    assert _pointers(DESCRIPTOR_ID, descriptor) == ["/cli_command"]
+    with pytest.raises(ValidationError):
+        BenchhandToolDescriptorProvisional.model_validate(descriptor)
 
 
 @pytest.mark.parametrize("definition", ["NoArguments", "NoPayload"])
@@ -203,14 +236,21 @@ def test_the_arguments_digest_is_optional() -> None:
     assert violations(PROVENANCE_ID, stamp) == []
 
 
-@pytest.mark.parametrize("field", ["arguments_sha256", "tool_sha256"])
-def test_a_digest_is_sha256_hex(field: str) -> None:
-    stamp = {**_stamp(known=field == "arguments_sha256"), field: "A" * 64}
-    assert _pointers(PROVENANCE_ID, stamp) == [f"/{field}"]
+def test_the_arguments_digest_is_sha256_hex() -> None:
+    stamp = {**_stamp(), "arguments_sha256": "A" * 64}
+    assert _pointers(PROVENANCE_ID, stamp) == ["/arguments_sha256"]
+
+
+def test_an_unknown_tool_stamp_holds_neither_a_name_nor_a_hash_of_one() -> None:
+    stamp = _stamp(known=False)
+    assert stamp["unknown_tool"] is True
+    assert {"tool", "tool_sha256"} & set(stamp) == set()
+    assert _pointers(PROVENANCE_ID, {**stamp, "tool_sha256": "0" * 64}) == [""]
+    assert _pointers(PROVENANCE_ID, {**stamp, "unknown_tool": False}) == ["/unknown_tool"]
 
 
 def test_a_stamp_names_a_tool_or_its_digest_but_not_both() -> None:
-    both = {**_stamp(), "tool_sha256": _stamp(known=False)["tool_sha256"]}
+    both = {**_stamp(), "unknown_tool": True}
     neither = _stamp()
     del neither["tool"], neither["contracts"]
     assert _pointers(PROVENANCE_ID, both) == [""]
@@ -253,9 +293,9 @@ def test_a_provider_with_an_empty_name_or_version_is_refused(field: str) -> None
 
 
 def _identity_cases() -> dict[str, tuple[dict[str, Any], bool]]:
-    """Each stamp the oneOf of tool and tool_sha256, or the dependentRequired of tool and contracts, decides,
+    """Each stamp the oneOf of tool and unknown_tool, or the dependentRequired of tool and contracts, decides,
     and whether the contract accepts it."""
-    both = {**_stamp(), "tool_sha256": _stamp(known=False)["tool_sha256"]}
+    both = {**_stamp(), "unknown_tool": True}
     neither = _stamp()
     del neither["tool"], neither["contracts"]
     known_without_contracts = _stamp()
@@ -267,8 +307,8 @@ def _identity_cases() -> dict[str, tuple[dict[str, Any], bool]]:
     return {
         "a known tool": (_stamp(), True),
         "an unknown tool": (_stamp(known=False), True),
-        "both a tool and a tool digest": (both, False),
-        "neither a tool nor a tool digest": (neither, False),
+        "both a tool and unknown_tool": (both, False),
+        "neither a tool nor unknown_tool": (neither, False),
         "a known tool without contracts": (known_without_contracts, False),
         "an unknown tool with contracts": (
             {**_stamp(known=False), "contracts": _stamp()["contracts"]},
@@ -276,7 +316,7 @@ def _identity_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         ),
         "a drive path": (drive_path, False),
         "a drive path under a named root": (named_root_drive_path, False),
-        "a known tool with a null tool digest": ({**_stamp(), "tool_sha256": None}, False),
+        "a known tool with a null unknown_tool": ({**_stamp(), "unknown_tool": None}, False),
         "an unknown tool with a null tool": ({**_stamp(known=False), "tool": None}, False),
     }
 
@@ -331,7 +371,7 @@ def test_every_validator_holds_a_stamp_to_one_identity_and_a_project_relative_pa
 def test_the_generated_branches_alone_accept_both_a_tool_and_a_tool_digest() -> None:
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.ProvenanceStamp runs
     # the schema.
-    both, _ = _identity_cases()["both a tool and a tool digest"]
+    both, _ = _identity_cases()["both a tool and unknown_tool"]
     TypeAdapter(ProvenanceStampBranch).validate_python(both)
     with pytest.raises(ContractRefusal, match="oneOf|valid under each"):
         ProvenanceStamp.model_validate(both)
@@ -437,7 +477,13 @@ def test_a_reason_code_other_than_the_first_finding_code_is_refused() -> None:
     with pytest.raises(ContractRefusal) as refused:
         AuditEntry.model_validate(entry)
     assert refused.value.errors() == [
-        {"pointer": "/reason_code", "schema_path": "", "rule": "first of finding_codes", "missing": None}
+        {
+            "pointer": "/reason_code",
+            "schema_path": "",
+            "rule": "first of finding_codes",
+            "missing": None,
+            "quote": None,
+        }
     ]
 
 
@@ -516,7 +562,7 @@ def test_the_entry_refers_to_the_shared_scalars() -> None:
         "time": "../jobs/job.schema.json#/$defs/Timestamp",
         "call_id": None,
         "tool": "descriptor.schema.json#/$defs/ToolName",
-        "tool_sha256": "../provider/protocol.schema.json#/$defs/Sha256",
+        "unknown_tool": None,
         "access": "descriptor.schema.json#/$defs/Access",
         "stage_gate_class": "descriptor.schema.json#/$defs/StageGateClass",
         "arguments_sha256": "../provider/protocol.schema.json#/$defs/Sha256",
@@ -534,15 +580,10 @@ def test_a_finding_code_and_an_audit_reason_code_share_one_scalar() -> None:
 
 
 def test_audit_settings_take_their_defaults_when_unset() -> None:
-    assert AuditSettings().model_dump() == {
-        "retention_days": 30,
-        "budget_bytes": 64 * 1024 * 1024,
-        "rotate_bytes": 8 * 1024 * 1024,
-        "lock_wait_ms": 1000,
-    }
+    assert AuditSettings().model_dump() == {"retention_days": 30, "rotate_bytes": 8 * 1024 * 1024}
 
 
-@pytest.mark.parametrize("field", ["retention_days", "budget_bytes", "rotate_bytes", "lock_wait_ms"])
+@pytest.mark.parametrize("field", ["retention_days", "rotate_bytes"])
 def test_an_audit_setting_below_one_is_refused(field: str) -> None:
     assert _pointers(AUDIT_SETTINGS_ID, {field: 0}) == [f"/{field}"]
     with pytest.raises(ValidationError, match=field):
@@ -553,10 +594,9 @@ def test_an_audit_settings_table_is_closed() -> None:
     assert _pointers(AUDIT_SETTINGS_ID, {"retention": 30}) == [""]
 
 
-def test_a_rotate_size_over_the_budget_is_left_to_the_registry() -> None:
-    # research R21: rotate_bytes at most budget_bytes is a ceiling on the merged layers, so one layer that sets
-    # only budget_bytes stays valid on its own.
-    assert violations(AUDIT_SETTINGS_ID, {"budget_bytes": 4 * 1024 * 1024}) == []
+@pytest.mark.parametrize("field", ["budget_bytes", "lock_wait_ms"])
+def test_a_retired_audit_setting_is_no_longer_in_the_table(field: str) -> None:
+    assert _pointers(AUDIT_SETTINGS_ID, {field: 1}) == [""]
 
 
 def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
@@ -566,7 +606,7 @@ def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         del neither[field]
     pending_without_job = _entry("pending", job=True)
     del pending_without_job["job_id"]
-    bad_stamp = {**_entry()["provenance"], "tool_sha256": "0" * 64}
+    bad_stamp = {**_entry()["provenance"], "unknown_tool": True}
     refused_without_reason = _entry("refused")
     del refused_without_reason["reason_code"]
     unknown_stamp_with_digest = _entry("error", known=False)
@@ -578,8 +618,8 @@ def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         "an unknown tool": (_entry("error", known=False), True),
         "a pending start": (_entry("pending", job=True), True),
         "a finalised job": (_entry("ok", job=True), True),
-        "both a tool and a tool digest": ({**_entry(), "tool_sha256": "0" * 64}, False),
-        "neither a tool nor a tool digest": (neither, False),
+        "both a tool and unknown_tool": ({**_entry(), "unknown_tool": True}, False),
+        "neither a tool nor unknown_tool": (neither, False),
         "a reason code on an ok entry": (
             {
                 **_entry(),
@@ -603,10 +643,10 @@ def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         ),
         "access without a class": ({**_entry("error", known=False), "access": "read"}, False),
         "a free-text reason": ({**_entry("refused"), "reason": "the stage gate is closed"}, False),
-        "a known tool with a null tool digest": ({**_entry(), "tool_sha256": None}, False),
+        "a known tool with a null unknown_tool": ({**_entry(), "unknown_tool": None}, False),
         # Pydantic alone would coerce "1" to 1; the wrapper checks the wire form first.
         "a duration given as a string": ({**_entry(), "duration_ms": "1"}, False),
-        "a stamp with both a tool and a tool digest": ({**_entry(), "provenance": bad_stamp}, False),
+        "a stamp with both a tool and unknown_tool": ({**_entry(), "provenance": bad_stamp}, False),
     }
 
 
@@ -638,10 +678,10 @@ def test_every_validator_holds_an_entry_to_the_audit_rules(validator: str) -> No
     }
 
 
-def test_the_generated_audit_model_alone_accepts_both_a_tool_and_a_tool_digest() -> None:
+def test_the_generated_audit_model_alone_accepts_both_a_tool_and_unknown_tool() -> None:
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.AuditEntry runs the
     # schema.
-    both, _ = _audit_cases()["both a tool and a tool digest"]
+    both, _ = _audit_cases()["both a tool and unknown_tool"]
     BenchhandAuditEntryProvisional.model_validate(both)
     with pytest.raises(ContractRefusal, match="oneOf"):
         AuditEntry.model_validate(both)
@@ -655,7 +695,7 @@ def _seeded_refusals() -> dict[str, Callable[[], object]]:
     validator's own message for a broken oneOf or not quotes the whole object, marker included."""
     seeded = {"token": SEEDED_MARKER}
     at_root = {**_entry("refused"), "arguments": seeded}
-    quoted = {**_entry(), "tool_sha256": "0" * 64, "arguments": seeded}
+    quoted = {**_entry(), "unknown_tool": True, "arguments": seeded}
     reason_on_ok = {
         **_entry(),
         "finding_codes": ["flow.stage.gate_closed"],
@@ -663,7 +703,7 @@ def _seeded_refusals() -> dict[str, Callable[[], object]]:
     }
     reason_on_ok["arguments"] = seeded
     in_stamp = _entry()
-    in_stamp["provenance"].update(arguments=seeded, tool_sha256="0" * 64)
+    in_stamp["provenance"].update(arguments=seeded, unknown_tool=True)
     with_a_type_error = {**quoted, "duration_ms": "1"}
     return {
         "an unknown field": lambda: AuditEntry.model_validate(at_root),
@@ -689,5 +729,5 @@ def test_no_refusal_carries_a_value_from_the_arguments(build: str) -> None:
 
 def test_the_schema_validators_own_messages_would_carry_the_marker() -> None:
     # The control for the test above: unredacted, a broken oneOf quotes the entry, arguments and all.
-    quoted = {**_entry(), "tool_sha256": "0" * 64, "arguments": {"token": SEEDED_MARKER}}
+    quoted = {**_entry(), "unknown_tool": True, "arguments": {"token": SEEDED_MARKER}}
     assert any(SEEDED_MARKER in str(violation) for violation in violations(AUDIT_ID, quoted))

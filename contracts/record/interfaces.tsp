@@ -13,7 +13,7 @@ namespace Records.Interfaces;
 /** The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description. */
 @summary("benchhand interfaces record (design/interfaces.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json")
-@extension("x-version", "1.0.1")
+@extension("x-version", "1.1.0")
 model Interfaces {
   interfaces: InterfacesInterfacesItem[];
 }
@@ -180,9 +180,16 @@ model functional {
 
     finish?: Common.text_fact;
     lubrication?: Common.text_fact;
+
+    @extension("x-dimension", "force")
     load?: Common.quantity_fact;
+
+    @extension("x-dimension", #["speed", "frequency"])
     speed?: Common.quantity_fact;
+
     duty?: Common.text_fact;
+
+    @extension("x-dimension", #["time", "cycle_count"])
     life?: Common.quantity_fact;
 
     @minItems(1)
@@ -193,15 +200,27 @@ model functional {
   /** The joint's free movement at this interface: each component the total play about the nominal, centred pose (an interval's upper bound governs the extremes), axial along the joint axis, radial across it, angular as tilt of the axis, backlash along the joint's own coordinate; compliance the elastic displacement under the interface's declared loads (spring preload, operating loads), sourced from a calculation or test, added to the play at the extremes. A component the interface function needs and the record does not declare is unknown, never zero. scenario_cases name the motion cases evaluated under play */
   @minProperties(1)
   play?: {
+    @extension("x-dimension", "length")
     axial?: Common.quantity_fact;
+
+    @extension("x-dimension", "length")
     radial?: Common.quantity_fact;
+
+    @extension("x-dimension", "plane_angle")
     angular?: Common.quantity_fact;
+
+    @extension("x-dimension", #["length", "plane_angle"])
     backlash?: Common.quantity_fact;
 
     @minProperties(1)
     compliance?: {
+      @extension("x-dimension", "length")
       axial?: Common.quantity_fact;
+
+      @extension("x-dimension", "length")
       radial?: Common.quantity_fact;
+
+      @extension("x-dimension", "plane_angle")
       angular?: Common.quantity_fact;
     };
 

@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel
+from benchhand_contracts.base import ContractModel
+from . import activation_schema, flow_schema
 from ..record import (
     decision_schema,
     manufacturing_check_result_schema,
@@ -12,9 +15,6 @@ from ..record import (
     trial_schema,
     verification_row_schema,
 )
-from typing import Annotated, Literal
-from benchhand_contracts.base import ContractModel
-from . import activation_schema, flow_schema
 
 
 class FindingsOfActivity(ContractModel):
