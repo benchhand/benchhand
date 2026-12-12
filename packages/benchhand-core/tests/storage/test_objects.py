@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.storage import objects
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStoreRefusedError
+from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStore, ObjectStoreRefusedError
 
 STEP = b"ISO-10303-21; one"
 STEP_SHA256 = hashlib.sha256(STEP).hexdigest()
@@ -94,13 +94,23 @@ def test_three_puts_of_the_same_bytes_leave_one_object_and_no_other_file(
     assert not layout.object_pins.exists()
 
 
-def test_a_put_leaves_its_source_as_it_was(store: FilesystemObjectStore, work: Path) -> None:
+def test_a_put_leaves_its_source_as_it_was(
+    store: FilesystemObjectStore, layout: ProjectLayout, work: Path
+) -> None:
     source = _file(work, "a.step", STEP)
 
     store.put(source)
 
     assert source.read_bytes() == STEP
-    assert not os.path.samefile(source, store._layout.object_file(STEP_SHA256))  # noqa: SLF001 - the store's own file
+    assert not os.path.samefile(source, layout.object_file(STEP_SHA256))
+
+
+def test_the_filesystem_store_is_an_object_store(layout: ProjectLayout, work: Path) -> None:
+    store: ObjectStore = FilesystemObjectStore(layout)  # the protocol a later `store` provider implements
+
+    digest = store.put(_file(work, "a.step", STEP))
+
+    assert (store.has(digest), store.verify(digest)) == (True, True)
 
 
 def test_the_same_bytes_linked_into_two_bundles_share_the_one_object(
