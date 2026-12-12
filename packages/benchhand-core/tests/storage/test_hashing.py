@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The record tree's snapshot and tree hash (spec 003, FR-009, FR-017, FR-018, FR-063; data-model.md,
-`version.flow_unsettled`). Oracles: `reference/skills/cad-model/tests/test_store.py:277`, junk is never a build
+"""The record tree's snapshot and tree hash (spec 003, FR-009, FR-017, FR-018, FR-063). Oracles: `reference/skills/cad-model/tests/test_store.py:277`, junk is never a build
 input, and `reference/skills/cad-record/tests/test_layout.py:544`, junk and strays."""
 
 from __future__ import annotations
@@ -29,9 +28,6 @@ SNAPSHOT = {
     "product.yaml": "65ec37f69f1ead3ec1b6daef1b038c362eee49dddb553cfacee619e220767d15",
 }
 TREE_SHA256 = "51338b9d421c85bad6be1bd4c69037ab5a9cf796ee04ce36ee83f9058166e131"
-FLOW_ACTION = (
-    "Call a flow tool, such as flow.guide, to settle the interrupted flow write, then build or seal again."
-)
 
 
 @pytest.fixture
@@ -135,23 +131,3 @@ def test_a_same_size_edit_with_the_old_mtime_and_inode_changes_the_hash(project:
         == "5774ad655c5ce23041e68879e3d9d6a65faa19aff12d94cb100a240e1044070a"
     )
     assert tree_sha256(project) != TREE_SHA256
-
-
-@pytest.mark.parametrize(
-    "leftover", ["design/policy.yaml.flow-prev-DR-003", "design/parts/TST-0001/model.py.flow-prev-DR-012"]
-)
-def test_a_flow_leftover_refuses_the_walk_with_a_flow_call_as_next_action(
-    project: Path, leftover: str
-) -> None:
-    (project / leftover).write_bytes(b"policy: before the flow write\n")
-
-    for walk in (snapshot, tree_sha256):
-        with pytest.raises(TreeRefusedError) as caught:
-            walk(project)
-        finding = caught.value.finding
-        assert (finding.code, finding.path, finding.action) == (
-            "version.flow_unsettled",
-            leftover,
-            FLOW_ACTION,
-        )
-        assert leftover in finding.message

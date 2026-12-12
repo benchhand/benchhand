@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Streamed sha256 of the record tree, skipping OS and tool junk by one fixed rule set (spec 003, FR-009, FR-017,
-FR-018, FR-063; data-model.md, `version.flow_unsettled`).
+FR-018, FR-063).
 
 `snapshot` walks a record tree such as `design/` with plain pathlib and maps every file's path below the tree to
 its sha256. Each file is read and hashed in full through `hashlib.file_digest` (`storage.inside.sha256_regular`):
@@ -18,10 +18,9 @@ The walk refuses, with `TreeRefusedError` carrying the finding, rather than hash
 
 - a link anywhere in the record tree, the tree folder itself included, whatever its target
   (`storage.path_refused`);
-- anything but a regular file or a folder, such as a FIFO (`storage.path_refused`);
-- a `*.flow-prev-*` entry, the copy an interrupted flow write left beside its target
-  (`version.flow_unsettled`), with a flow call as next action. No build input hash or seal snapshot walk
-  exists yet; both are to be built on this walk, which is where the refusal lives.
+- anything but a regular file or a folder, such as a FIFO (`storage.path_refused`).
+
+The build input hash and the seal's snapshot walk aren't built yet; both are to be built on this walk.
 
 A folder that can't be listed and a file that can't be read raise `OSError`; nothing is skipped silently.
 """
@@ -30,7 +29,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import Finding, violations
@@ -40,17 +38,10 @@ from benchhand_core.record.ignore import is_junk
 from benchhand_core.storage.inside import NotRegularFileError, PathOutsideRootError, inside, sha256_regular
 
 PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
-FLOW_UNSETTLED = "version.flow_unsettled"  # spec 003, data-model.md
-
-FLOW_LEFTOVER = "*.flow-prev-*"
-"""The name of a target that a flow write renamed aside and never settled (spec 001, research R17)."""
 
 _SUBJECT = "record tree"
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
-)
-_FLOW_ACTION = (
-    "Call a flow tool, such as flow.guide, to settle the interrupted flow write, then build or seal again."
 )
 
 
@@ -100,12 +91,8 @@ def _root(project: Path, tree: str) -> Path:
 
 
 def _kept(top: Path, tree: str, relative: Path) -> bool:
-    """Whether the entry `relative` below the tree root `top` is record; False for junk. A flow leftover and a
-    link are refused."""
+    """Whether the entry `relative` below the tree root `top` is record; False for junk. A link is refused."""
     named = f"{tree}/{relative.as_posix()}"
-    if fnmatchcase(relative.name, FLOW_LEFTOVER):
-        message = f"{named} was left by an interrupted flow write, so the record tree wasn't hashed."
-        raise TreeRefusedError(_finding(FLOW_UNSETTLED, named, message, _FLOW_ACTION))
     if is_junk(relative):
         return False
     if (top / relative).is_symlink():
@@ -122,7 +109,7 @@ def _digest(top: Path, tree: str, relative: Path) -> str:
 
 def snapshot(project: Path, tree: str = "design") -> dict[str, str]:
     """The sha256 of every record file below `project`/`tree`, keyed by its POSIX path below the tree and sorted;
-    junk skipped. Raises `TreeRefusedError` for a link, a non-regular file or a flow leftover."""
+    junk skipped. Raises `TreeRefusedError` for a link or a non-regular file."""
     top = _root(project, tree)
     files: dict[str, str] = {}
     for folder, folders, names in top.walk(on_error=_raise):
