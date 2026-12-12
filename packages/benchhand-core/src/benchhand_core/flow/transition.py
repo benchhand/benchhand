@@ -9,7 +9,8 @@ and merge producers are wired into it by bead `bhn-qgpq`.
 `transition(state, to, version, request)` runs a fixed list of step functions over one `TransitionState` (R9). Each
 returns None to go on, or the result that ends the call:
 
-1. `_load`: the record, the effective policy and the derived gate states, read once under the project lock;
+1. `_load`: the record, the effective policy and the derived gate states, read once under the project lock. A
+   record past the assembly size budget (FR-055) is an error here, before any version is read;
 2. `_merge`: the call's `to` and `version` and the request's are one;
 3. `_check_order`: every gate behind the stage is closed. A record whose `flow.stage` was edited by hand past an
    unapproved gate isn't prevented (FR-018); the engine reports `flow.stage.unapproved` naming the gate, and refuses
@@ -81,7 +82,7 @@ from benchhand_core.record.evidence.reader import version_digest
 from benchhand_core.record.finding import error, pointer
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Record, as_json
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 
 __all__ = [
     "GUIDE_TOOL",
@@ -229,18 +230,19 @@ def _load(call: TransitionState) -> FlowResult | None:
     read = read_evaluation_record(root)
     if read.record is None:
         return _failed(call, read.findings)
+    call.record = read.record
+    try:  # the size budget of the record (FR-055) is judged before any version is read, named or not
+        refuse_too_large(as_json(read.record.assembly))
+    except AssemblyTooLargeError as too_large:
+        return _failed(call, too_large.findings())
     loaded = PolicyService(call.boundary, call.flow.flow).load()
     if loaded.policy is None:
         return _failed(call, loaded.findings)
-    call.record = read.record
-    try:
-        sealed = {
-            label: found
-            for label in sorted(_labels(call, read.record))
-            if (found := read_sealed_version(root, read.record, label, legacy_record=call.legacy_record))
-        }
-    except AssemblyTooLargeError as too_large:
-        return _failed(call, too_large.findings())
+    sealed = {
+        label: found
+        for label in sorted(_labels(call, read.record))
+        if (found := read_sealed_version(root, read.record, label, legacy_record=call.legacy_record))
+    }
     inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts)
     call.policy, call.sealed = loaded.policy, sealed
     call.context = gate_context(inputs, call.cel, sealed)
@@ -292,15 +294,23 @@ def _closed(gate: DerivedGate, edge: FlowEdge) -> bool:
 
 def unapproved_edges(flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stage) -> tuple[FlowEdge, ...]:
     """The gated edges the stage `stage` stands past, in stage order, whose gate no decision closes: the state a hand
-    edit of `flow.stage` leaves (FR-018)."""
+    edit of `flow.stage` leaves (FR-018). A gate on more than one edge is closed by a decision that names any one of
+    them, so the edge the record didn't take needs none; it is reported once, by its first edge."""
     by_id = {gate.id: gate for gate in gates}
+    closed = {
+        edge.gate for edge in flow.flow.edges if edge.gate is not None and _closed(by_id[edge.gate], edge)
+    }
     behind = [
         edge
         for edge in flow.flow.edges
         if edge.gate is not None and STAGES.index(edge.to) <= STAGES.index(stage)
     ]
     behind.sort(key=lambda edge: STAGES.index(edge.to))
-    return tuple(edge for edge in behind if not _closed(by_id[edge.gate or ""], edge))
+    first: dict[str, FlowEdge] = {}
+    for edge in behind:
+        if edge.gate not in closed:
+            first.setdefault(edge.gate or "", edge)
+    return tuple(first.values())
 
 
 def stage_findings(edges: Sequence[FlowEdge]) -> tuple[Finding, ...]:

@@ -1283,6 +1283,63 @@ def test_a_record_past_the_assembly_budget_is_an_error_with_one_too_large_findin
     assert _project(lamp_arm) == before
 
 
+def test_a_versionless_plain_edge_on_a_record_past_the_assembly_budget_is_an_error_and_writes_nothing(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    plain = _edited_flow(flow_folder, ("guard: record.use_case.present", "guard: record.interfaces.present"))
+    _at(lamp_arm, "ground")
+    nest_a_deep_chain(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, plain))
+
+    assert result.status is EnvelopeStatus.error
+    assert [f.code for f in result.findings] == ["assembly.too_large"]
+    assert _stage_of(lamp_arm) == "ground"
+    assert _project(lamp_arm) == before
+
+
+def _two_edges_through_detail(flow_folder: Path) -> LoadedFlow:
+    """The `bom` flow with a second edge, `parts` to `bom`, through the same gate as `detail` to `bom`."""
+    return _edited_flow(
+        flow_folder,
+        ("guard: record.bom.reconciled", "guard: record.interfaces.present"),
+        (
+            "  - {from: detail, to: bom, gate: detail}\n",
+            "  - {from: detail, to: bom, gate: detail}\n  - {from: parts, to: bom, gate: detail}\n",
+        ),
+    )
+
+
+def test_a_gate_on_two_edges_is_closed_by_a_decision_naming_the_edge_the_record_took(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    flow = _two_edges_through_detail(flow_folder)
+    _approve_gates_before_bom(
+        lamp_arm, detail={"status": "provisional", "transition": {"from": "detail", "to": "bom"}}
+    )
+
+    result = transition(_state(lamp_arm, flow), to=Stage.analysis)
+
+    assert result.reason is None
+    assert (result.status, result.stage) == (EnvelopeStatus.ok, Stage.analysis)
+    assert _stage_of(lamp_arm) == "analysis"
+
+
+def test_a_gate_on_two_edges_is_not_closed_by_a_decision_naming_neither(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    flow = _two_edges_through_detail(flow_folder)
+    _approve_gates_before_bom(lamp_arm, detail={"status": "provisional"})
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), to=Stage.analysis)
+
+    _refused_with(result, stage="bom")
+    assert [(f.code, f.subject) for f in result.findings] == [("flow.stage.unapproved", "detail")]
+    assert _project(lamp_arm) == before
+
+
 def test_a_hand_edit_to_the_last_stage_reports_the_unapproved_gates_not_a_missing_edge(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
