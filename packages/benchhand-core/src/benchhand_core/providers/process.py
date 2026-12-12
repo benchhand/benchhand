@@ -78,6 +78,12 @@ DARWIN_REFUSAL = (
 UNUSABLE_COMMAND = "a provider command argument holds a NUL or an unencodable character"
 
 
+def _on_macos() -> bool:
+    """A call rather than a comparison, so a type checker running on macOS does not take the rest of
+    `ProviderProcess.__init__` for unreachable."""
+    return sys.platform == "darwin"
+
+
 class ExitUnconfirmed(RuntimeError):
     """The provider's exit could not be confirmed: a process may have outlived the teardown."""
 
@@ -243,7 +249,7 @@ class ProviderProcess:
         """Raises Unsupported on macOS, before any process starts (bead bhn-arv0.1); ValueError for
         a variable `provider_environment` refuses; and what `subprocess.Popen` raises when the
         command cannot be executed, for example FileNotFoundError or PermissionError."""
-        if sys.platform == "darwin":  # STUB(bhn-arv0.1)
+        if _on_macos():  # STUB(bhn-arv0.1)
             raise Unsupported(DARWIN_REFUSAL)
         require_posix()
         if not command:

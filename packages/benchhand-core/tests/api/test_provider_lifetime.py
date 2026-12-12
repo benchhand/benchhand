@@ -296,7 +296,7 @@ def child_state(pid: int, state: int, seconds: float = KILL_SECONDS) -> bool:
     supervisor anchor's poll period."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if os.waitid(os.P_PID, pid, state | os.WNOHANG | os.WNOWAIT) is not None:
+        if os.waitid(os.P_PID, pid, state | os.WNOHANG | os.WNOWAIT) is not None:  # pyright: ignore[reportAttributeAccessIssue]
             return True
     return False
 
@@ -535,7 +535,7 @@ def test_a_status_the_reap_returns_after_the_deadline_leaves_the_exit_unconfirme
 
     def late_poll() -> int | None:
         if not calls:  # the first poll after the kill comes back once the deadline has passed
-            os.waitid(os.P_PID, provider.pid, os.WEXITED | os.WNOWAIT)  # the supervisor is dead
+            os.waitid(os.P_PID, provider.pid, os.WEXITED | os.WNOWAIT)  # the supervisor is dead  # pyright: ignore[reportAttributeAccessIssue]
             time.sleep(0.3)
         calls.append(time.monotonic())
         return real_poll()
@@ -554,7 +554,7 @@ def test_a_wait_whose_reap_comes_after_its_timeout_times_out(
     real_poll = provider._popen.poll
 
     def late_poll() -> int | None:
-        os.waitid(os.P_PID, provider.pid, os.WEXITED | os.WNOWAIT)  # the supervisor is dead
+        os.waitid(os.P_PID, provider.pid, os.WEXITED | os.WNOWAIT)  # the supervisor is dead  # pyright: ignore[reportAttributeAccessIssue]
         time.sleep(0.2)
         return real_poll()
 
