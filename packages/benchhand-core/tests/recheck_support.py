@@ -80,9 +80,11 @@ APPROVED = fixture_assessment()
 def digest(assessment: EvidenceAssessment) -> str:
     """The canonical digest a gate decision's ``evidence_sha256`` holds, computed here rather than by the code
     under test."""
-    dumped = json.dumps(
-        assessment.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
+    wire = assessment.model_dump(mode="json")
+    for status in wire["statuses"]:
+        if status["causes"] is None:  # a field nobody set is no part of the digest
+            del status["causes"]
+    dumped = json.dumps(wire, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(dumped.encode()).hexdigest()
 
 

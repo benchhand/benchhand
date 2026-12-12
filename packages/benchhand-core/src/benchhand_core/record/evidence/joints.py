@@ -39,8 +39,26 @@ PartOf = Callable[[str], str | None]
 
 @dataclass(frozen=True)
 class JointFinding:
+    """One reason a joint is not a pass: its outcome, the finding code that names the rule, a fixed text that
+    quotes no record value, and the subject (the operation id) the text is about."""
+
     outcome: str  # fail or unknown
+    code: str
     text: str
+    subject: str
+
+
+@dataclass(frozen=True)
+class JointResult:
+    """A joining operation's result, the reasons joined, and the findings of the deciding outcome."""
+
+    result: str
+    reason: str
+    findings: tuple[JointFinding, ...]
+
+
+def _finding(op: JsonMap, outcome: str, code: str, text: str) -> JointFinding:
+    return JointFinding(outcome, code, text, str(op.get("id")))
 
 
 @dataclass(frozen=True)
@@ -143,10 +161,12 @@ def length_mm(value: object, where: str) -> tuple[float, float] | Unknown | None
 
 def _edge_distance(op: JsonMap) -> JointFinding | None:
     """A hole-based joint's edge distance against its criterion (assembly_operations.py:683)."""
-    ident, edge = op.get("id"), op.get("edge_distance")
+    edge = op.get("edge_distance")
     if not isinstance(edge, Mapping):
         if op.get("kind") in EDGE_DISTANCE_KINDS:
-            return JointFinding("unknown", f"{ident}: the {op.get('kind')} records no edge distance")
+            return _finding(
+                op, "unknown", "joint.edge_distance_missing", "the joint records no edge distance"
+            )
         return None
     bounds = _criterion_mm(mapping(edge.get("criterion")))
     distance = mapping(edge.get("distance"))
@@ -154,67 +174,83 @@ def _edge_distance(op: JsonMap) -> JointFinding | None:
         length_mm(distance.get("value"), "the edge distance") if distance.get("status") == "known" else None
     )
     if bounds is None:
-        return JointFinding("unknown", f"{ident}: the edge distance criterion is not a length bound")
+        return _finding(
+            op, "unknown", "joint.edge_criterion_invalid", "the edge distance criterion is not a length bound"
+        )
     if isinstance(measured, Unknown):
-        return JointFinding("unknown", f"{ident}: {measured.message}")
+        return _finding(op, "unknown", measured.code, measured.message)
     if measured is None:
-        reason = distance.get("reason") or "not a known length"
-        return JointFinding(
-            "unknown", f"{ident}: the edge distance is {distance.get('status', 'unknown')}: {reason}"
+        return _finding(
+            op, "unknown", "joint.edge_distance_unknown", "the edge distance is not a known length"
         )
     (minimum, maximum), (lower, upper) = bounds, measured
     if lower < minimum or (maximum is not None and upper > maximum):
-        limit = f">= {minimum:g} mm" if maximum is None else f"between {minimum:g} and {maximum:g} mm"
-        return JointFinding(
-            "fail", f"{ident}: the edge distance is {lower:g}..{upper:g} mm, the criterion {limit}"
+        return _finding(
+            op, "fail", "joint.edge_distance_outside", "the edge distance is outside its criterion"
         )
     return None
 
 
-def _host_profile(op: JsonMap, record: RecordView, part_of: PartOf) -> tuple[JsonMap | None, str]:
+def _host_profile(op: JsonMap, record: RecordView, part_of: PartOf) -> tuple[JsonMap | None, JointFinding]:
+    """The host's material profile, or None with the finding that says why it has none."""
     pn = part_of(str(op.get("into")))
     part = record.parts.get(pn) if pn else None
     if part is None:
-        return None, f"{op.get('into')} resolves to no part"
+        return None, _finding(
+            op, "unknown", "joint.host_no_part", "the host is unknown: it resolves to no part"
+        )
     profile_id = mapping(part.get("intent")).get("material_profile")
     profile = record.materials.get(profile_id) if isinstance(profile_id, str) else None
-    return profile, f"{pn} has no resolved material profile"
+    return profile, _finding(
+        op,
+        "unknown",
+        "joint.host_no_material",
+        "the host is unknown: its part has no resolved material profile",
+    )
+
+
+def _limit_finding(op: JsonMap, upper: float, resolved: list[tuple[str, Resolution]]) -> JointFinding | None:
+    """The host's temperature limit against the use-case temperature `upper`: an estimated or unsourced limit
+    can only fail it (assembly_operations.py:752)."""
+    qualified = next((found for found in resolved if _qualified(found[1])), None)
+    limit = temperature_c((qualified or resolved[0])[1].value)
+    if limit is None:
+        return _finding(
+            op, "unknown", "joint.host_limit_invalid", "the host temperature limit is no valid temperature"
+        )
+    if upper > limit[0]:
+        return _finding(
+            op,
+            "fail",
+            "joint.host_temperature_exceeded",
+            "the use-case temperature is above the host temperature limit",
+        )
+    if qualified is None:
+        text = (
+            "the host temperature limit is not a qualified limit (an estimate, or no "
+            f"{', '.join(sorted(QUALIFYING_SOURCES))} source): it cannot show the host holds up to the "
+            "use-case temperature"
+        )
+        return _finding(op, "unknown", "joint.host_limit_unqualified", text)
+    return None
 
 
 def _host_temperature(op: JsonMap, record: RecordView, part_of: PartOf) -> JointFinding | None:
-    """The host of an insert, heat-set or press fit against the use-case temperature; an estimated or
-    unsourced limit can only fail it (assembly_operations.py:752)."""
-    ident = op.get("id")
+    """The host of an insert, heat-set or press fit against the use-case temperature."""
     if op.get("kind") not in HOST_TEMPERATURE_KINDS or op.get("into") is None:
         return None
     profile, missing = _host_profile(op, record, part_of)
     if profile is None:
-        return JointFinding("unknown", f"{ident}: the host is unknown: {missing}")
+        return missing
     resolved = [(n, r) for n in TEMPERATURE_LIMITS if (r := resolve_property(profile, n)) is not None]
     upper = _upper_deg_c(fact_at(record.use_case, "environment.temperature"))
-    if not resolved or upper is None:
-        what = "the use-case temperature" if upper is None else f"{profile.get('id')} temperature limit"
-        return JointFinding("unknown", f"{ident}: {what} is unknown")
-    qualified = next(((n, r) for n, r in resolved if _qualified(r)), None)
-    name, resolution = qualified or resolved[0]
-    limit = temperature_c(resolution.value)
-    if limit is None:
-        return JointFinding("unknown", f"{ident}: {profile.get('id')} {name} is no valid temperature")
-    limit_c = limit[0]
-    if upper > limit_c:
-        return JointFinding(
-            "fail",
-            f"{ident}: the use-case temperature reaches {upper:g} deg_C, above {profile.get('id')} {name} "
-            f"{limit_c:g} deg_C ({resolution.basis})",
+    if upper is None:
+        return _finding(
+            op, "unknown", "joint.use_case_temperature_unknown", "the use-case temperature is unknown"
         )
-    if qualified is None:
-        return JointFinding(
-            "unknown",
-            f"{ident}: {profile.get('id')} {name} {limit_c:g} deg_C ({resolution.basis}) is not a qualified "
-            f"limit (an estimate, or no {', '.join(sorted(QUALIFYING_SOURCES))} source): it cannot show the "
-            f"host holds up to {upper:g} deg_C",
-        )
-    return None
+    if not resolved:
+        return _finding(op, "unknown", "joint.host_limit_unknown", "the host temperature limit is unknown")
+    return _limit_finding(op, upper, resolved)
 
 
 def _qualified(resolution: Resolution) -> bool:
@@ -225,31 +261,40 @@ def _qualified(resolution: Resolution) -> bool:
 
 
 def _findings(op: JsonMap, record: RecordView, part_of: PartOf) -> list[JointFinding]:
-    ident, kind = op.get("id"), op.get("kind")
     found = []
     if not sourced(op.get("retention")):
-        found.append(JointFinding("unknown", f"{ident}: retention of the {kind} is not a sourced fact"))
-    if kind == "fasten":
+        found.append(
+            _finding(
+                op, "unknown", "joint.retention_unsourced", "retention of the joint is not a sourced fact"
+            )
+        )
+    if op.get("kind") == "fasten":
         for name in ("engagement", "torque"):
             if not sourced(op.get(name)):
-                found.append(JointFinding("unknown", f"{ident}: thread {name} is not a sourced fact"))
+                text = f"thread {name} is not a sourced fact"
+                found.append(_finding(op, "unknown", f"joint.{name}_unsourced", text))
     for finding in (_edge_distance(op), _host_temperature(op, record, part_of)):
         if finding is not None:
             found.append(finding)
     return found
 
 
-def _covering(reason: str, held: tuple[str, ...]) -> str:
-    """`reason`, and the parts the joint's retaining `place` steps hold (FR-020), when it holds any."""
-    return f"{reason}; coverage: holds {', '.join(held)}" if held else reason
+COVERAGE_TEXT = "the joint's retaining place steps hold the part"
+
+
+def _covering(held: tuple[str, ...]) -> tuple[JointFinding, ...]:
+    """One `joint.coverage` finding per part the joint's retaining `place` steps hold (FR-020). The text is
+    fixed; the part number is the subject."""
+    return tuple(JointFinding("covers", "joint.coverage", COVERAGE_TEXT, pn) for pn in held)
 
 
 def joint_results(
     record: RecordView, part_of: PartOf, held: Mapping[str, tuple[str, ...]] | None = None
-) -> dict[str, tuple[str, str]]:
-    """assembly.joint obligation id -> (result, reason) for every joining operation. `held` maps a retaining
-    step id to the part numbers its place steps hold (`record_decided.held_parts`); the reason names them as
-    coverage. AssemblyTooLargeError, before any step is read, for a record past the size budget (FR-055)."""
+) -> dict[str, JointResult]:
+    """assembly.joint obligation id -> its result for every joining operation. `held` maps a retaining step
+    id to the part numbers its place steps hold (`record_decided.held_parts`); each becomes a `joint.coverage`
+    finding and the reason says the joint holds a part. AssemblyTooLargeError, before any step is read, for a
+    record past the size budget (FR-055)."""
     refuse_too_large(record.assembly)
     results = {}
     for op in items(record.operations):
@@ -258,7 +303,11 @@ def joint_results(
         found = _findings(op, record, part_of)
         outcomes = {f.outcome for f in found}
         outcome = "fail" if "fail" in outcomes else "unknown" if "unknown" in outcomes else "pass"
-        reason = "; ".join(f.text for f in found if f.outcome == outcome) or JOINT_METHOD
+        deciding = tuple(f for f in found if f.outcome == outcome)
+        reason = "; ".join(f.text for f in deciding) or JOINT_METHOD
         ident = str(op.get("id"))
-        results[f"assembly.joint@op:{ident}"] = (outcome, _covering(reason, (held or {}).get(ident, ())))
+        covers = _covering((held or {}).get(ident, ()))
+        if covers:
+            reason = f"{reason}; coverage: {COVERAGE_TEXT}"
+        results[f"assembly.joint@op:{ident}"] = JointResult(outcome, reason, (*deciding, *covers))
     return results
