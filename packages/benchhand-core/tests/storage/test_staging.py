@@ -14,6 +14,10 @@ import hashlib
 import json
 import os
 import re
+import selectors
+import signal
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -386,5 +390,344 @@ def test_a_full_disk_gives_disk_full_and_no_build_json(
 
     assert caught.value.code == "storage.disk_full"
     assert caught.value.finding().code == "storage.disk_full"
-    assert listing(layout.staging / "job-1") == ["build", "results"]  # no build.json, no temporary file
+    assert listing(layout.staging / "job-1") == ["build"]  # no build.json, no temporary file, no results/
     assert not is_complete(layout, "job-1")
+
+
+def test_a_full_disk_on_the_directory_sync_after_the_rename_removes_the_build_json_it_published(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = finished(layout)
+    folder = layout.staging / "job-1"
+    real = atomic.sync_folder
+    published: list[bool] = []
+
+    def full_after_rename(path: Path) -> None:
+        if path == folder:  # write_atomic's own sync of the folder that holds build.json
+            published.append((folder / "build.json").exists())
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(path)
+
+    monkeypatch.setattr(atomic, "sync_folder", full_after_rename)
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+
+    assert published == [True]  # the rename had happened when the sync failed
+    assert caught.value.code == "storage.disk_full"
+    assert listing(folder) == ["build"]
+    assert not is_complete(layout, "job-1")
+    assert completed_builds(layout) == []
+
+    monkeypatch.undo()
+    assert complete(writer) == FIXED_DIGEST  # the build can still finish
+    assert is_complete(layout, "job-1")
+
+
+def test_a_full_disk_before_the_rename_removes_the_results_folder_this_call_made(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = finished(layout)
+    monkeypatch.setattr(
+        staging, "write_atomic", lambda *_: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full"))
+    )
+
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+
+    assert caught.value.code == "storage.disk_full"
+    assert listing(layout.staging / "job-1") == ["build"]
+
+
+def test_a_results_folder_that_was_already_there_is_kept_when_the_publication_fails(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = finished(layout)
+    (layout.staging / "job-1" / "results").mkdir()
+    monkeypatch.setattr(
+        staging, "write_atomic", lambda *_: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full"))
+    )
+
+    with pytest.raises(StagingError):
+        complete(writer)
+
+    assert listing(layout.staging / "job-1") == ["build", "results"]
+
+
+def test_a_full_disk_taking_the_lock_in_start_is_disk_full_not_a_raw_error(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(_folder: Path) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(lock, "sync_folder", full)  # ProjectLock.hold creating .benchhand/
+    with pytest.raises(StagingError) as caught:
+        BuildWriter.start(layout, "job-1")
+
+    assert caught.value.code == "storage.disk_full"
+
+
+def test_the_rename_of_build_json_happens_while_the_project_lock_is_held(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = finished(layout)
+    with ProjectLock.hold(layout.root):
+        pass  # creates .benchhand/lock
+    real = os.replace
+    held_at_rename: list[bool] = []
+
+    def spy(source: Path, destination: Path) -> None:
+        if Path(destination).name == "build.json":
+            fd = os.open(layout.lock, os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held_at_rename.append(True)  # someone else holds it: the publisher
+            else:
+                held_at_rename.append(False)
+            finally:
+                os.close(fd)
+        real(source, destination)
+
+    monkeypatch.setattr(os, "replace", spy)
+    complete(writer)
+
+    assert held_at_rename == [True]
+
+
+def test_a_writer_killed_mid_publication_leaves_the_folder_incomplete_and_the_lock_free(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = """
+import os, sys, time
+from pathlib import Path
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.staging import BuildWriter
+
+writer = BuildWriter.start(ProjectLayout(Path(sys.argv[1])), "job-1")
+writer.write_output("half.txt", b"half")
+real = os.replace
+
+def stuck(source, destination):
+    if Path(destination).name == "build.json":
+        print("ready", flush=True)
+        time.sleep(600)
+    real(source, destination)
+
+os.replace = stuck
+writer.complete({})
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(layout.root)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout is not None
+        with selectors.DefaultSelector() as selector:
+            selector.register(child.stdout, selectors.EVENT_READ)
+            assert selector.select(timeout=60), "the writer never reached its rename"
+        assert child.stdout.readline().strip() == "ready"
+        child.send_signal(signal.SIGKILL)
+        child.wait(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=30)
+
+    assert not layout.staged_build_manifest("job-1").exists()
+    assert not is_complete(layout, "job-1")
+    assert completed_builds(layout) == []
+    monkeypatch.setattr(lock, "LOCK_WAIT_SECONDS", 2.0)
+    with ProjectLock.hold(layout.root):  # the kernel dropped the dead writer's lock
+        pass
+
+
+def test_a_copy_and_the_results_folder_are_synced_before_build_json_is_published(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha256 = put_object(layout, STL)
+    monkeypatch.setattr(
+        os, "link", lambda *_: (_ for _ in ()).throw(OSError(errno.EXDEV, "cross-device link"))
+    )
+    events: list[str] = []
+    real_file, real_folder, real_replace = staging.sync_file, staging.sync_folder, os.replace
+
+    def file_spy(path: Path) -> None:
+        events.append(f"file:{path.parent.name}:{path.read_bytes() == STL}")
+        real_file(path)
+
+    def folder_spy(path: Path) -> None:
+        events.append(f"folder:{path.name}")
+        real_folder(path)
+
+    def replace_spy(source: Path, destination: Path) -> None:
+        events.append(f"replace:{Path(destination).name}")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(staging, "sync_file", file_spy)
+    monkeypatch.setattr(staging, "sync_folder", folder_spy)
+    monkeypatch.setattr(os, "replace", replace_spy)
+    writer = BuildWriter.start(layout, "job-1")
+    events.clear()
+    writer.link_binary(sha256, "arm.stl")
+    writer.complete({"product.yaml": INPUT}, completed_at=FIXED)
+
+    assert events[0] == "file:build:True"  # the copy's verified bytes, before it took its name
+    assert events.index("folder:results") < events.index("replace:build.json")
+    assert events.index("folder:job-1") < events.index("replace:build.json")
+
+
+def test_an_output_written_to_a_path_linked_as_a_binary_is_refused(layout: ProjectLayout) -> None:
+    writer = finished(layout)
+
+    with pytest.raises(StagingError) as caught:
+        writer.write_output("arm.stl", b"overwrite")
+
+    assert caught.value.code == "staging.path_taken"
+    assert layout.object_file(STL_SHA).read_bytes() == STL
+    assert (layout.staging / "job-1" / "build" / "arm.stl").read_bytes() == STL
+
+
+def test_a_binary_linked_to_a_path_already_written_as_an_output_is_refused(layout: ProjectLayout) -> None:
+    sha256 = put_object(layout, STL)
+    writer = BuildWriter.start(layout, "job-1")
+    writer.write_output("arm.stl", b"text")
+
+    with pytest.raises(StagingError) as caught:
+        writer.link_binary(sha256, "arm.stl")
+
+    assert caught.value.code == "staging.path_taken"
+    assert (layout.staging / "job-1" / "build" / "arm.stl").read_bytes() == b"text"
+
+
+def test_a_binary_linked_twice_to_one_path_is_refused_also_where_files_are_copied(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha256 = put_object(layout, STL)
+    other = put_object(layout, b"solid other\n")
+    monkeypatch.setattr(
+        os, "link", lambda *_: (_ for _ in ()).throw(OSError(errno.EXDEV, "cross-device link"))
+    )
+    writer = BuildWriter.start(layout, "job-1")
+    writer.link_binary(sha256, "arm.stl")
+
+    with pytest.raises(StagingError) as caught:
+        writer.link_binary(other, "arm.stl")  # a copy's rename would have replaced the first
+
+    assert caught.value.code == "staging.path_taken"
+    assert (layout.staging / "job-1" / "build" / "arm.stl").read_bytes() == STL
+
+
+def test_a_complete_build_takes_no_write_link_or_second_complete(layout: ProjectLayout) -> None:
+    sha256 = put_object(layout, b"solid late\n")
+    writer = finished(layout)
+    complete(writer)
+    folder = layout.staging / "job-1"
+    before = (folder / "build.json").read_bytes()
+
+    for step in (
+        lambda: writer.write_output("late.txt", b"x"),
+        lambda: writer.link_binary(sha256, "late.stl"),
+        lambda: complete(writer),
+    ):
+        with pytest.raises(StagingError) as caught:
+            step()
+        assert caught.value.code == "staging.build_complete"
+
+    assert (folder / "build.json").read_bytes() == before
+    assert listing(folder / "build") == ["arm.stl", "metrics"]
+    assert is_complete(layout, "job-1")
+
+
+def test_a_build_json_over_the_size_limit_is_refused_with_a_named_code_and_none_is_published(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = finished(layout)
+    monkeypatch.setattr(staging, "MANIFEST_CAP", 100)
+
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+
+    assert caught.value.code == "staging.manifest_too_large"
+    assert caught.value.finding().code == "staging.manifest_too_large"
+    assert listing(layout.staging / "job-1") == ["build"]
+    assert not is_complete(layout, "job-1")
+
+
+def test_a_build_json_at_the_size_limit_is_published_and_read_back(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = finished(layout)
+    size = len(json.dumps(json.loads(complete_size_probe(layout)), separators=(",", ":")))
+    monkeypatch.setattr(staging, "MANIFEST_CAP", size)
+
+    digest = complete(writer)
+
+    assert is_complete(layout, "job-1")
+    assert build_digest(layout, "job-1") == digest
+
+
+def complete_size_probe(layout: ProjectLayout) -> bytes:
+    """The bytes `complete` writes for `finished(layout, 'probe')`, in a project of its own."""
+    probe = ProjectLayout((layout.root / "probe-project").resolve())
+    probe.root.mkdir()
+    complete(finished(probe))
+    return probe.staged_build_manifest("job-1").read_bytes()
+
+
+def test_the_build_digest_refuses_an_empty_manifest_a_manifest_of_another_job_and_a_missing_one(
+    layout: ProjectLayout,
+) -> None:
+    complete(finished(layout, "job-1"))
+    empty = layout.staging / "job-2"
+    empty.mkdir()
+    (empty / "build.json").write_bytes(b"{}")
+    other = layout.staging / "job-3"
+    other.mkdir()
+    (other / "build.json").write_bytes(layout.staged_build_manifest("job-1").read_bytes())
+    layout.staging.joinpath("job-4").mkdir()
+
+    for job_id in ("job-2", "job-3", "job-4"):
+        with pytest.raises(StagingError) as caught:
+            build_digest(layout, job_id)
+        assert caught.value.code == "staging.build_incomplete"
+    assert build_digest(layout, "job-1") == FIXED_DIGEST
+
+
+def test_a_link_that_resolves_inside_build_is_followed_and_hashed(layout: ProjectLayout) -> None:
+    writer = finished(layout)
+    (writer.build_dir / "alias.json").symlink_to("metrics/report.json")
+    (writer.build_dir / "linked-metrics").symlink_to("metrics", target_is_directory=True)
+
+    complete(writer)
+
+    outputs = json.loads(layout.staged_build_manifest("job-1").read_bytes())["outputs"]
+    assert outputs["alias.json"] == REPORT_SHA
+    assert outputs["linked-metrics/report.json"] == REPORT_SHA
+
+
+def test_a_link_that_resolves_outside_build_is_refused_and_writes_no_build_json(
+    layout: ProjectLayout,
+) -> None:
+    writer = finished(layout)
+    (layout.root / "secret.txt").write_text("outside")
+    (writer.build_dir / "leak.txt").symlink_to(layout.root / "secret.txt")
+
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+
+    assert caught.value.code == "storage.path_refused"
+    assert not layout.staged_build_manifest("job-1").exists()
+
+
+def test_a_dangling_link_and_a_fifo_in_build_are_refused(layout: ProjectLayout) -> None:
+    writer = finished(layout)
+    (writer.build_dir / "dangling").symlink_to("nowhere")
+
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+    assert caught.value.code == "storage.path_refused"
+
+    (writer.build_dir / "dangling").unlink()
+    os.mkfifo(writer.build_dir / "pipe")
+    with pytest.raises(StagingError) as caught:
+        complete(writer)
+    assert caught.value.code == "storage.path_refused"

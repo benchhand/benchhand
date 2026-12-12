@@ -18,6 +18,11 @@ its name; a folder that is gone (spec 004's start renamed it to `.removing-<job-
 `build.json`, holds the project lock (FR-045, FR-069), the lock spec 004's removal holds, so the two never
 interleave. A CAD run in between takes no lock.
 
+Once `build.json` exists the folder is complete and closed: a later write, link or second `complete` is refused with
+`staging.build_complete`. A path holds either an output or a binary, never both. A failure on either side of the
+rename of `build.json`, a full disk included, leaves no `build.json` and no `results/` this call made, so the folder
+never reads as complete unless the whole publication reached the disk.
+
 `completed_builds` lists the folders whose name is a `JobId` and that hold `build.json`; `.seal-*` and
 `.removing-*` folders never match a job id, so they are never builds.
 """
@@ -42,16 +47,19 @@ from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
 from benchhand_contracts.models.record.staged_build_schema import (
     BenchhandStagedBuildManifestBuildJsonProvisional as StagedBuildManifest,
 )
-from pydantic import ValidationError
 
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
-from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic
+from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_atomic
 from benchhand_core.storage.inside import NotRegularFileError, inside, read_regular, sha256_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 
 BUILD_GONE = "staging.build_gone"
 BUILD_EXISTS = "staging.build_exists"
+BUILD_COMPLETE = "staging.build_complete"
+BUILD_INCOMPLETE = "staging.build_incomplete"
+MANIFEST_TOO_LARGE = "staging.manifest_too_large"
+PATH_TAKEN = "staging.path_taken"
 DISK_FULL = "storage.disk_full"
 OBJECT_UNUSABLE = "storage.object_unusable"
 PATH_REFUSED = "storage.path_refused"
@@ -118,6 +126,7 @@ class BuildWriter:
         self.folder = layout.staged_build(job_id)
         self.build_dir = self.folder / BUILD_FOLDER
         self._binaries: set[str] = set()
+        self._outputs: set[str] = set()
 
     @classmethod
     def start(cls, layout: ProjectLayout, job_id: str, lock: ProjectLock | None = None) -> Self:
@@ -125,7 +134,7 @@ class BuildWriter:
         complete or not, is refused with `staging.build_exists` and left as it is. An invalid job id raises
         `ValueError`."""
         writer = cls(layout, job_id)
-        with _locked(layout, lock), writer._guard():
+        with writer._guard(gone=False), _locked(layout, lock):
             make_dirs(layout.staging)
             try:
                 writer.folder.mkdir()
@@ -151,8 +160,8 @@ class BuildWriter:
         )
 
     @contextlib.contextmanager
-    def _guard(self) -> Iterator[None]:
-        """Turn a full disk into `storage.disk_full`, and a missing folder, found by name, into
+    def _guard(self, *, gone: bool = True) -> Iterator[None]:
+        """Turn a full disk into `storage.disk_full`, and, when `gone`, a missing folder, found by name, into
         `staging.build_gone`."""
         try:
             yield
@@ -163,13 +172,20 @@ class BuildWriter:
                     "the disk is full, so no build.json was written",
                     "free disk space and run the build again",
                 ) from error
-            if isinstance(error, FileNotFoundError) and not self.folder.is_dir():
+            if gone and isinstance(error, FileNotFoundError) and not self.folder.is_dir():
                 raise self._gone() from error
             raise
 
-    def _require_folder(self) -> None:
+    def _require_open(self) -> None:
+        """The folder is there, by name, and holds no `build.json`: a complete build takes no more steps."""
         if not self.folder.is_dir():
             raise self._gone()
+        if os.path.lexists(self.layout.staged_build_manifest(self.job_id)):
+            raise self._error(
+                BUILD_COMPLETE,
+                f"the build of job {self.job_id} is complete, so it takes no more steps",
+                "run a new build under a new job id",
+            )
 
     def _make_below(self, folder: Path) -> None:
         """Create `folder`, below `build/`, and each missing folder above it down from `build/`. `build/` is never
@@ -193,21 +209,38 @@ class BuildWriter:
                 "name outputs by a path below build/",
             ) from None
 
+    def _claim(self, destination: Path, claimed: set[str], other: set[str]) -> str:
+        """The key of `destination` below `build/`; refused when `other` holds it, as a binary where an output is
+        written or an output where a binary is linked, or `claimed` holds it already."""
+        key = destination.relative_to(self.build_dir.resolve()).as_posix()
+        if key in other or key in claimed:
+            raise self._error(
+                PATH_TAKEN,
+                f"{key} is already an output or a binary of this build",
+                "name each output and each binary by its own path",
+            )
+        return key
+
     def write_output(self, relative: str, data: bytes) -> None:
-        """Write the output `relative`, a path below `build/`, whole and atomically."""
+        """Write the output `relative`, a path below `build/`, whole and atomically. A path linked as a binary is
+        refused with `staging.path_taken`."""
         destination = self._destination(relative)
         with self._guard():
-            self._require_folder()
+            self._require_open()
+            key = self._claim(destination, set(), self._binaries)
             self._make_below(destination.parent)
             write_atomic(destination, data)
+            self._outputs.add(key)
 
     def link_binary(self, sha256: str, relative: str) -> None:
         """Put the object-store file of `sha256` at `relative` below `build/`: a hard link, or where the file
-        system can't link, a copy whose sha256 is checked before it takes its name."""
+        system can't link, a copy whose sha256 is checked and synced before it takes its name. A path already
+        linked, or written as an output, is refused with `staging.path_taken`."""
         source = self.layout.object_file(sha256)
         destination = self._destination(relative)
         with self._guard():
-            self._require_folder()
+            self._require_open()
+            key = self._claim(destination, self._binaries, self._outputs)
             if not source.is_file():
                 raise self._unusable(sha256, "is not in the object store")
             self._make_below(destination.parent)
@@ -217,7 +250,7 @@ class BuildWriter:
                 if error.errno not in _NO_LINK:
                     raise
                 self._copy_verified(source, destination, sha256)
-        self._binaries.add(destination.relative_to(self.build_dir.resolve()).as_posix())
+            self._binaries.add(key)
 
     def _unusable(self, sha256: str, why: str) -> StagingError:
         return self._error(
@@ -232,32 +265,42 @@ class BuildWriter:
             shutil.copyfile(source, temporary)
             if sha256_regular(temporary) != sha256:
                 raise self._unusable(sha256, "changed while it was copied")
+            sync_file(temporary)
             os.rename(temporary, destination)
         finally:
             temporary.unlink(missing_ok=True)
 
+    def _hash_output(self, entry: Path) -> str:
+        """The sha256 of the regular file `entry`: a link is followed when it resolves inside `build/`."""
+        try:
+            inside(self.build_dir, entry.relative_to(self.build_dir))
+        except ValueError:
+            raise self._error(
+                PATH_REFUSED, f"{entry.name} resolves outside build/", "build outputs stay inside build/"
+            ) from None
+        try:
+            return sha256_regular(entry)
+        except NotRegularFileError:
+            pass
+        except FileNotFoundError:
+            if not entry.is_symlink():
+                raise
+        raise self._error(
+            PATH_REFUSED, f"{entry.name} isn't a regular file", "build outputs are regular files"
+        )
+
     def _hash_outputs(self) -> dict[str, str]:
-        """The sha256 of every file below `build/`, by its path there. Anything that isn't a regular file is
-        refused."""
+        """The sha256 of every file below `build/`, by its path there. Anything that isn't a regular file, or
+        resolves outside `build/`, is refused."""
 
         def fail(error: OSError) -> None:
             raise error
 
         outputs: dict[str, str] = {}
-        for folder, names, files in os.walk(self.build_dir, onerror=fail):
-            for name in [*names, *files]:
-                entry = Path(folder, name)
-                if entry.is_symlink():
-                    raise self._error(PATH_REFUSED, f"{name} is a link", "build outputs are regular files")
+        for folder, _names, files in os.walk(self.build_dir, onerror=fail, followlinks=True):
             for name in files:
                 entry = Path(folder, name)
-                try:
-                    digest = sha256_regular(entry)
-                except NotRegularFileError:
-                    raise self._error(
-                        PATH_REFUSED, f"{name} isn't a regular file", "build outputs are regular files"
-                    ) from None
-                outputs[entry.relative_to(self.build_dir).as_posix()] = digest
+                outputs[entry.relative_to(self.build_dir).as_posix()] = self._hash_output(entry)
         return outputs
 
     def complete(
@@ -273,23 +316,50 @@ class BuildWriter:
         A folder that is gone gives `staging.build_gone`, with no `build.json` and nothing recreated; a full disk
         gives `storage.disk_full`, with no `build.json`."""
         with self._guard():
-            self._require_folder()
-            outputs = self._hash_outputs()
+            self._require_open()
             manifest = StagedBuildManifest(
                 job_id=self.job_id,
                 completed_at=completed_at or datetime.now(UTC),
                 inputs=dict(inputs),
-                outputs=outputs,
+                outputs=self._hash_outputs(),
                 binaries=sorted(self._binaries),
                 parts=dict(parts or {}),
             )
             _check_part_outputs(manifest)
             document = manifest.model_dump(mode="json", exclude_none=True)
+            data = canonical_json(document)
+            try:
+                judge_manifest(document, len(data), self.job_id)
+            except ManifestTooLargeError:
+                raise self._error(
+                    MANIFEST_TOO_LARGE,
+                    f"build.json would be {len(data)} bytes, over the {MANIFEST_CAP} byte limit",
+                    "build fewer outputs per job",
+                ) from None
             with _locked(self.layout, lock):
-                self._require_folder()  # by name again, under the lock spec 004's removal holds
-                (self.folder / "results").mkdir(exist_ok=True)
-                write_atomic(self.folder / BUILD_FILE, canonical_json(document))
+                self._require_open()  # by name again, under the lock spec 004's removal holds
+                self._publish(data)
         return canonical_sha256(document)
+
+    def _publish(self, data: bytes) -> None:
+        """Create `results/`, sync what the marker vouches for, then write `build.json`. A failure on either side
+        of its rename removes the `build.json` and the `results/` this call made, then raises."""
+        results = self.folder / "results"
+        made = not results.exists()
+        results.mkdir(exist_ok=True)
+        marker = self.layout.staged_build_manifest(self.job_id)
+        try:
+            sync_folder(results)
+            sync_folder(self.folder)
+            write_atomic(marker, data)
+        except BaseException:
+            marker.unlink(missing_ok=True)  # it didn't exist before this call: it is this call's rename
+            if made:
+                with contextlib.suppress(OSError):
+                    results.rmdir()
+            with contextlib.suppress(OSError):
+                sync_folder(self.folder)
+            raise
 
 
 def _check_part_outputs(manifest: StagedBuildManifest) -> None:
@@ -299,21 +369,45 @@ def _check_part_outputs(manifest: StagedBuildManifest) -> None:
                 raise ValueError(f"part {pn} lists {output}, which isn't an output of the build")
 
 
-def build_digest(layout: ProjectLayout, job_id: str) -> str:
-    """The build digest of the completed staged build `job_id`: the RFC 8785 sha256 of its `build.json`."""
-    return canonical_sha256(json.loads(read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)))
+class ManifestTooLargeError(ValueError):
+    """A `build.json` over `MANIFEST_CAP` bytes."""
+
+
+def judge_manifest(document: object, size: int, job_id: str) -> StagedBuildManifest:
+    """The one check of a completed manifest, for the writer before it publishes and for every reader: the
+    serialized `size` within `MANIFEST_CAP`, the document valid, and its job id `job_id`. A failure raises
+    `ValueError`."""
+    if size > MANIFEST_CAP:
+        raise ManifestTooLargeError(f"build.json is {size} bytes, over {MANIFEST_CAP}")
+    manifest = StagedBuildManifest.model_validate(document)
+    if manifest.job_id != job_id:
+        raise ValueError(f"build.json names job {manifest.job_id}, not {job_id}")
+    return manifest
 
 
 def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
     """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`."""
     try:
-        data = json.loads(read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP))
-        manifest = StagedBuildManifest.model_validate(data)
-    except (OSError, ValueError, ValidationError):
-        return None
-    if manifest.job_id != job_id:
+        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
+        data = json.loads(raw)
+        manifest = judge_manifest(data, len(raw), job_id)
+    except (OSError, ValueError):  # a ValidationError is a ValueError
         return None
     return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+
+
+def build_digest(layout: ProjectLayout, job_id: str) -> str:
+    """The build digest of the completed staged build `job_id`: the RFC 8785 sha256 of its `build.json`. A folder
+    with no valid `build.json` of its own job gives `staging.build_incomplete`."""
+    build = _completed(layout, job_id)
+    if build is None:
+        raise StagingError(
+            BUILD_INCOMPLETE,
+            _relative(layout, layout.staged_build_manifest(job_id)),
+            f"job {job_id} has no valid build.json of its own",
+            "run the build to its end",
+        )
+    return build.digest
 
 
 def completed_builds(layout: ProjectLayout) -> list[CompletedBuild]:
