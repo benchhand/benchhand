@@ -262,13 +262,26 @@ class TreeDamage:
 
 
 def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.SearchStrategy[Any]:
-    """F6's random combinations: one family, and one to six damages, each on its own file."""
-    damage = st.fixed_dictionaries(
-        {
-            "kind": st.sampled_from([kind.value for kind in DamageKind]),
-            "file": st.sampled_from(sorted(files)),
-            "offset": st.integers(0, OFFSET_LIMIT),
-        }
+    """F6's random combinations: one family, and one to six damages, each on its own file. A damage is drawn only
+    where it reaches what the recheck tools read, as the matrix does: a content damage to the stamp, a temporary
+    file beside a record file under ``design/``, or a stale lock. A draw of damage that reaches nothing would
+    pass without anything observed."""
+    record_files = sorted(file for file in files if file != STAMP_FILE)
+    offset = st.integers(0, OFFSET_LIMIT)
+    damage = st.one_of(
+        st.fixed_dictionaries(
+            {"kind": st.sampled_from(sorted(CONTENT_DAMAGES)), "file": st.just(STAMP_FILE), "offset": offset}
+        ),
+        st.fixed_dictionaries(
+            {
+                "kind": st.just(DamageKind.half_written_temporary),
+                "file": st.sampled_from(record_files),
+                "offset": offset,
+            }
+        ),
+        st.fixed_dictionaries(
+            {"kind": st.just(DamageKind.stale_lock), "file": st.just(LOCK_FILE), "offset": offset}
+        ),
     )
     return st.fixed_dictionaries(
         {
@@ -277,7 +290,7 @@ def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.Sea
                 damage,
                 min_size=1,
                 max_size=len(DamageKind),
-                unique_by=lambda item: LOCK_FILE if item["kind"] == DamageKind.stale_lock else item["file"],
+                unique_by=lambda item: item["file"],
             ),
         }
     )

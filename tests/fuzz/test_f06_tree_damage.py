@@ -27,6 +27,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.record import documents
+from hypothesis import given, settings
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, BudgetCounter, Deadline, target_budget
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
@@ -34,6 +35,7 @@ from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles
 from release_eval.runner import ContainedRun, OutsideScratchError
 from release_eval.tree_states import (
     CONTENT_DAMAGES,
+    LOCK_FILE,
     OFFSET_LIMIT,
     STAMP_FILE,
     DamageKind,
@@ -302,6 +304,17 @@ def test_f06_random_combinations(
     cell.generate(damage_combinations(f06_context.families.runnable, damaged_files(seed_project)))
 
     assert_clean(cell, round_dir)
+
+
+@settings(max_examples=300, deadline=None)
+@given(example=damage_combinations(["recheck"], (STAMP_FILE, MATRIX_FILE)))
+def test_a_random_example_never_draws_damage_that_reaches_no_recheck_input(example: dict[str, Any]) -> None:
+    reaching = {(kind, STAMP_FILE) for kind in CONTENT_DAMAGES} | {
+        (DamageKind.half_written_temporary, MATRIX_FILE),
+        (DamageKind.stale_lock, LOCK_FILE),
+    }
+
+    assert {(DamageKind(item["kind"]), item["file"]) for item in example["damages"]} <= reaching
 
 
 # The oracles catch a tool that loses data or passes a damaged record (FR-036)
