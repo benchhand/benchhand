@@ -645,6 +645,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand
   as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04
   on the review of PR #191; bead bhn-iabc.)
+- **FR-060**: A ledger entry that names an obligation the record doesn't expect credits nothing. The assessment states `evidence.unexpected_obligation` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-mol-592.2.)
 
 ### Key Entities
 
