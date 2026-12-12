@@ -44,7 +44,15 @@ from release_eval.job_fuzz import (
     still_running,
     wait_for,
 )
-from release_eval.oracles import CaseKind, OracleId, OracleResult, Outcome, applicable_oracles, tree_snapshot
+from release_eval.oracles import (
+    CallLimit,
+    CaseKind,
+    OracleId,
+    OracleResult,
+    Outcome,
+    applicable_oracles,
+    tree_snapshot,
+)
 
 pytestmark = pytest.mark.fuzz
 
@@ -175,6 +183,21 @@ def test_a_service_kill_never_signals_a_group_after_its_leader_was_reaped(
         *(process.pid for process in result.kept),
         *result.groups,
     }
+
+
+def test_a_checkpoint_request_that_times_out_is_not_followed_by_a_second_group_signal(
+    job_place: HostPlace, tmp_path: Path, signals: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setattr(job_fuzz, "REQUEST_LIMIT", CallLimit("job host request", 0.001, None))
+
+    result = cycle(job_place, project, KillTarget.service, Checkpoint.child_running, "sleep")
+
+    assert result.problems
+    assert result.groups == result.groups[:1]
+    assert [target for kind, target in signals if kind == "killpg"] == result.groups
+    assert cycle_state(result, "interrupted").outcome is not Outcome.passed
 
 
 def test_a_process_outside_the_cycle_is_never_signalled(

@@ -421,7 +421,7 @@ class ContainedChild:
         try:
             return launched_processes(process_table(), self.group)
         except (OSError, subprocess.SubprocessError) as error:
-            _signal_processes(self._live_group(), [])
+            _signal_processes(self.live_group(), [])
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.process.wait(REAP_SECONDS)
             reason = (
@@ -430,7 +430,7 @@ class ContainedChild:
             self._lane.stopped = reason
             raise CleanupFailedError(reason) from error
 
-    def _live_group(self) -> int | None:
+    def live_group(self) -> int | None:
         """The child's process group while its leader is unreaped, which keeps the group id its own; None once the
         leader is reaped, when the number could belong to another group and only the launched processes are
         signalled."""
@@ -442,7 +442,7 @@ class ContainedChild:
         if self._reaped:
             return
         launched = self._launched()
-        _signal_processes(self._live_group(), launched)
+        _signal_processes(self.live_group(), launched)
         try:
             self.process.wait(REAP_SECONDS)
         except subprocess.TimeoutExpired:

@@ -241,10 +241,27 @@ def test_a_random_save_that_lands_after_the_call_returned_leaves_the_example_uno
     assert example.judged.results[OracleId.O4].outcome is Outcome.incomplete
 
 
+STALE = "recheck.stamp_stale"
+
+
+def verify_codes(worker: DebugWorker, project: Path) -> list[str]:
+    """The finding codes of a ``recheck.verify`` of the staged record, straight after the stamp."""
+    _, envelope = worker.call_envelope(project, "recheck.verify", "{}", 120.0)
+    assert envelope is not None
+    assert envelope["status"] == "ok", envelope
+    return [finding["code"] for finding in envelope.get("findings", [])]
+
+
 @pytest.mark.parametrize("ordering", SCRIPTED)
 def test_a_save_that_changes_the_stamp_s_input_is_stamped_or_left_alone(
     ordering: Ordering, debug_worker: DebugWorker, f08_offered: list[str], stamp_copies: ProjectCopies
 ) -> None:
+    """The editor saves the record file and stages it. ``before`` the call, the stamp is built on the save. A save
+    staged ``during`` the call, after the stamp read its inputs, is not in the stamp: this is an approved exception
+    to R10's "built on the save or a conflict" (lead ruling on PR #393, fix round r2), because ``recheck.stamp`` pins
+    the index when it reads it and must not pick up a later save. So ``during`` asserts three things: the save
+    survives whole, in the file and in the index; the stamp written describes the earlier input; and a
+    ``recheck.verify`` straight afterwards reports that stamp stale. ``after`` the call is the same."""
     seed = require_seed("recheck.stamp", f08_offered)
     cell = edit_cell(f"F8/recheck.stamp/staged-{ordering}", seed, debug_worker, stamp_copies)
     earlier = (stamp_copies.seed / seed.save_path).read_bytes()
@@ -256,8 +273,9 @@ def test_a_save_that_changes_the_stamp_s_input_is_stamped_or_left_alone(
     stamped = stamp["manifest"][seed.save_path]["sha256"]
     assert example.judged.failure is None, example.judged.detail
     assert example.final == saved
-    assert stamped == hashlib.sha256(saved if ordering is Ordering.before else earlier).hexdigest()
     assert git_staged(stamp_copies.work, seed.save_path) == saved
+    assert stamped == hashlib.sha256(saved if ordering is Ordering.before else earlier).hexdigest()
+    assert (STALE in verify_codes(debug_worker, stamp_copies.work)) is (ordering is not Ordering.before)
 
 
 def git_staged(project: Path, path: str) -> bytes:

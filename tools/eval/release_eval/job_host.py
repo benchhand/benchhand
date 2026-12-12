@@ -21,14 +21,17 @@ Each request is one JSON object per line, and each reply one JSON line:
   ``{"job": <handle>, "process": {"pid": ..., "identity": ...}}``, the identity of the job's supervisor;
 - ``{"op": "burst", "argv": [...], "count": <n>}``: ``count`` starts back to back, ``{"results": [...]}``, each a
   ``{"job": <handle>}`` or an ``{"error": <name>}``;
-- ``{"op": "race", "argv": [...], "cancel_after": <seconds>}``: one start and, on a thread of its own, a cancel of
-  that job, both released together at a barrier inside the start, before its commit, so the cancel is issued
-  while the start is in flight; the cancel waits ``cancel_after`` seconds after the barrier. The reply holds the
-  start's ``{"job": ...}``, the cancel's ``{"job": ...}`` or ``{"error": ...}``, and ``"overlapped"``, whether
-  the cancel was issued before the start returned;
+- ``{"op": "race", "argv": [...], "cancel_after": <seconds>, "hold": <bool>}``: one start and, on a thread of its
+  own, a cancel of that job, both released together at a barrier inside the start, before its commit; the cancel
+  waits ``cancel_after`` seconds after the barrier. With ``hold`` the start waits, still inside its commit, until
+  the cancel thread is about to call the service, so the cancel enters while the start holds the service's lock. The
+  reply holds the start's ``{"job": ...}``, the cancel's ``{"job": ...}`` or ``{"error": ...}``, and
+  ``"overlapped"``, whether the cancel was issued before the start returned;
 - ``{"op": "status" | "cancel", "job_id": <id>}``: the job's handle and, for ``status``, the next action of an
   interrupted job, ``"rerun"``;
-- ``{"op": "kept", "job_id": <id>}``: the finalised result the service kept, ``{"kept": <object>}``;
+- ``{"op": "kept", "job_id": <id>}``: the finalised result the service kept, ``{"kept": <object>}``; when it
+  can't be given, ``{"absent": true}`` for a result whose file isn't there, ``{"unreadable": <name>}`` for one
+  whose file is there and can't be read, and ``{"error": <name>}`` for the service's refusal;
 - ``{"op": "list"}``: ``{"jobs": [<handle>, ...]}``.
 
 A refusal of the service is ``{"error": <exception type>, "message": <text>}``. Any other exception ends the host
@@ -50,6 +53,7 @@ from typing import Any
 from benchhand.flags import decide, file_provider
 from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_core.jobs import JobError, JobService, JobStart
+from benchhand_core.jobs.errors import ResultMissing
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.process import CommandLauncher
 from benchhand_core.jobs.service import WorkSpec
@@ -151,6 +155,8 @@ def _race(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
     def at_barrier(job_id: str) -> None:
         seen["job_id"] = job_id
         barrier.wait()
+        if request.get("hold") and not issued.wait(BARRIER_SECONDS):
+            raise RuntimeError("the cancel never reached the service")
 
     canceller = threading.Thread(target=cancel, daemon=True)
     canceller.start()
@@ -171,6 +177,17 @@ def _burst(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
         except JobError as error:
             results.append({"error": type(error).__name__})
     return {"results": results}
+
+
+def _kept(service: JobService, job_id: str) -> dict[str, Any]:
+    """The kept result, or why it can't be given: no file there is verified absence, a file that can't be read is
+    its own answer, and the service's other refusals keep their names."""
+    try:
+        return {"kept": service.kept_result(job_id).result}
+    except ResultMissing as missing:
+        if service._kept_path(job_id).exists():  # noqa: SLF001
+            return {"unreadable": type(missing).__name__}
+        return {"absent": True}
 
 
 def _report(service: JobService) -> dict[str, Any]:
@@ -199,7 +216,7 @@ def _serve(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
     if op == "cancel":
         return {"job": _wire(service.cancel(request["job_id"]))}
     if op == "kept":
-        return {"kept": service.kept_result(request["job_id"]).result}
+        return _kept(service, request["job_id"])
     raise ValueError(f"unknown op {op!r}")
 
 

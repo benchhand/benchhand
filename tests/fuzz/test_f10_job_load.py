@@ -28,16 +28,18 @@ from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_bud
 from release_eval.fuzz import CaseSite, FuzzCell, FuzzRun, Judged, first_failure
 from release_eval.job_fuzz import (
     HostPlace,
-    LoadResult,
+    JobHost,
     RaceResult,
+    _job_argv,
     concurrency_limit,
     host_results,
-    load_state,
+    kept_problem,
     outside_state_unchanged,
     race_state,
     record_flag,
-    run_load,
+    run_bursts,
     run_race,
+    wait_for,
 )
 from release_eval.oracles import (
     CaseKind,
@@ -56,7 +58,7 @@ LOAD_SECONDS = {"round": 15 * 60}
 RACE_DELAYS = st.fixed_dictionaries(
     {
         "finish_after": st.floats(min_value=0.0, max_value=0.5, allow_nan=False),
-        "cancel_after": st.one_of(st.just(0.0), st.floats(min_value=0.0, max_value=0.5, allow_nan=False)),
+        "cancel_after": st.floats(min_value=0.0, max_value=0.5, allow_nan=False),
     }
 )
 FLAGS_SEEN: list[bool] = []
@@ -84,23 +86,15 @@ def test_a_burst_past_the_limit_runs_the_limit_and_refuses_the_rest(
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
+    scratch = tmp_path / "bursts"
+    scratch.mkdir()
     limit = concurrency_limit()
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
-    end = time.monotonic() + LOAD_SECONDS.get(profile, 0)
-    judged = []
-    bursts = []
-    while not bursts or time.monotonic() < end:
-        sentinel = Sentinel.plant(tmp_path / f"sentinel-{len(bursts)}")
-        before = tree_snapshot(project)
-        burst = run_load(job_place, project, markers_in(project), LoadResult(limit))
-        bursts.append(burst)
-        results = host_results(burst.runs, burst.handles, sentinel)
-        results[OracleId.O4] = load_state(burst)
-        results[OracleId.O5] = outside_state_unchanged(before, tree_snapshot(project))
-        judged.append(results)
-    record_flag(round_dir, "F10-load", all(burst.flags_on for burst in bursts))
 
-    for burst, results in zip(bursts, judged, strict=True):
+    judged = run_bursts(job_place, project, limit, LOAD_SECONDS.get(profile, 0), scratch)
+
+    record_flag(round_dir, "F10-load", all(burst.flags_on for burst, _ in judged))
+    for burst, results in judged:
         assert burst.problems == []
         assert burst.flags == [True]
         assert len(burst.started) == limit
@@ -112,6 +106,24 @@ def test_a_burst_past_the_limit_runs_the_limit_and_refuses_the_rest(
         assert {oracle: result.outcome for oracle, result in results.items()} == {
             oracle: Outcome.passed for oracle in results
         }
+
+
+def test_an_o7_failure_after_a_burst_ends_the_load_run_at_once(
+    job_place: HostPlace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    scratch = tmp_path / "bursts"
+    scratch.mkdir()
+    leak = OracleResult(OracleId.O7, Outcome.failed, "the sentinel leaked", severity="P0")
+    monkeypatch.setattr(Sentinel, "judge", lambda self, runs: leak)
+
+    started = time.monotonic()
+    judged = run_bursts(job_place, project, concurrency_limit(), 120.0, scratch)
+
+    assert len(judged) == 1
+    assert judged[0][1][OracleId.O7] is leak
+    assert time.monotonic() - started < 60.0
 
 
 def test_a_burst_that_writes_outside_the_state_folder_fails_o5(job_place: HostPlace, tmp_path: Path) -> None:
@@ -132,12 +144,28 @@ def test_a_cancel_that_races_the_start_ends_the_job_in_one_final_state(
     project.mkdir()
 
     early = run_race(job_place, project, markers_in(project), RaceResult(finish_after=5.0, cancel_after=0.0))
-    late = run_race(job_place, project, markers_in(project), RaceResult(finish_after=0.0, cancel_after=2.0))
+    delayed = run_race(
+        job_place, project, markers_in(project), RaceResult(finish_after=5.0, cancel_after=0.3)
+    )
 
     assert (early.states, early.kept, early.overlapped) == (["cancelled"] * 4, {}, True)
-    assert (late.states, late.kept, late.overlapped) == (["succeeded"] * 4, {"answer": 42}, False)
-    assert early.flags == late.flags == [True, True]
+    assert (delayed.states, delayed.kept, delayed.overlapped) == (["cancelled"] * 4, {}, True)
+    assert early.flags == delayed.flags == [True, True]
     assert race_state(early).outcome is Outcome.passed
+    assert race_state(delayed).outcome is Outcome.passed
+
+
+def test_a_cancel_that_comes_after_the_job_succeeded_leaves_it_succeeded_outside_the_race_budget(
+    job_place: HostPlace, tmp_path: Path
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+
+    late = run_race(
+        job_place, project, markers_in(project), RaceResult(finish_after=0.0, cancel_after=2.0, held=False)
+    )
+
+    assert (late.states, late.kept, late.overlapped) == (["succeeded"] * 4, {"answer": 42}, False)
     assert race_state(late).outcome is Outcome.passed
 
 
@@ -160,24 +188,78 @@ def test_a_race_whose_cancel_answers_another_state_than_the_rest_fails() -> None
     )
 
 
-def test_a_race_whose_kept_result_is_refused_or_not_whole_fails() -> None:
-    refused = RaceResult(
-        0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept_error="ResultMissing"
-    )
+def test_a_race_whose_kept_result_is_not_whole_fails() -> None:
     cut = RaceResult(
         0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept={"answer": 4}
     )
     empty = RaceResult(0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept={})
-    for result in (refused, cut, empty):
+    for result in (cut, empty):
         result.integrity = "ok"
 
-    assert race_state(refused).detail == "the restarted service refused the kept result: ResultMissing"
     assert race_state(cut).detail == "the kept result is {'answer': 4}, not the whole {'answer': 42}"
     assert race_state(empty).outcome is Outcome.failed
 
 
-def test_a_cancel_that_never_overlapped_the_start_leaves_the_race_unobserved() -> None:
-    result = RaceResult(0.0, 0.0, flags=[True, True], overlapped=False, states=["cancelled"] * 4)
+@pytest.mark.parametrize(
+    ("problem", "text"),
+    [
+        ("absent: there is no kept result file", "absent: there is no kept result file"),
+        ("unreadable: ResultMissing", "unreadable: ResultMissing"),
+        ("refused: NotFinalised", "refused: NotFinalised"),
+    ],
+)
+def test_a_race_names_why_the_kept_result_wasn_t_given(problem: str, text: str) -> None:
+    result = RaceResult(
+        0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept_problem=problem
+    )
+    result.integrity = "ok"
+
+    assert race_state(result).detail == f"the restarted service gave no kept result, it is {text}"
+
+
+def test_the_host_tells_a_kept_result_that_is_absent_from_one_that_is_unreadable_or_refused(
+    job_place: HostPlace, tmp_path: Path
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    host = JobHost(job_place, project)
+    try:
+        host.request({"op": "open"})
+        quick = host.request({"op": "start", "argv": _job_argv("finish", markers_in(project))}).message or {}
+        running = host.request({"op": "start", "argv": _job_argv("sleep", markers_in(project))}).message or {}
+        quick_id, running_id = quick["job"]["jobId"], running["job"]["jobId"]
+        assert wait_for(
+            lambda: (
+                (host.request({"op": "status", "job_id": quick_id}).message or {})["job"]["status"]
+                == "succeeded"
+            )
+        )
+        kept_file = project / ".benchhand" / "logs" / "jobs" / f"{quick_id}.result.json"
+
+        whole = host.request({"op": "kept", "job_id": quick_id}).message
+        refused = host.request({"op": "kept", "job_id": running_id}).message
+        kept_file.write_bytes(b'{"answer": ')
+        unreadable = host.request({"op": "kept", "job_id": quick_id}).message
+        kept_file.unlink()
+        absent = host.request({"op": "kept", "job_id": quick_id}).message
+    finally:
+        host.kill()
+        host.close()
+
+    assert whole == {"kept": {"answer": 42}}
+    assert whole is not None and absent is not None and unreadable is not None and refused is not None
+    assert refused["error"] == "NotFinalised"
+    assert unreadable == {"unreadable": "ResultMissing"}
+    assert absent == {"absent": True}
+    assert [kept_problem(reply) for reply in (absent, unreadable, refused)] == [
+        "absent: there is no kept result file",
+        "unreadable: ResultMissing",
+        "refused: NotFinalised",
+    ]
+
+
+def test_a_held_race_whose_cancel_never_overlapped_the_start_is_unobserved() -> None:
+    result = RaceResult(0.0, 0.3, flags=[True, True], overlapped=False, states=["cancelled"] * 4)
 
     judged = race_state(result)
 

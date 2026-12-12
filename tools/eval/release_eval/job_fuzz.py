@@ -49,6 +49,7 @@ from release_eval.oracles import (
     bounded,
     changed_paths,
     no_crash,
+    tree_snapshot,
 )
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 
@@ -271,9 +272,13 @@ class JobHost:
         return HostReply(run, reply if isinstance(reply, dict) else None)
 
     def kill(self) -> None:
-        """SIGKILL to the host's own process group, the service the cycle recorded."""
+        """SIGKILL to the host's own process group, the service the cycle recorded, while its leader is unreaped.
+        A host that a failed request already reaped has no group to signal."""
+        group = self.child.live_group()
+        if group is None:
+            return
         try:
-            os.killpg(self.child.group, signal.SIGKILL)
+            os.killpg(group, signal.SIGKILL)
         except ProcessLookupError:
             return
         self.child.process.wait(WAIT_SECONDS)
@@ -462,6 +467,8 @@ def _cycle(place: HostPlace, project: Path, markers: Path, result: CycleResult) 
     try:
         _open_flags(host, result)
         result.kept = _reach(host, result, markers, project, before)
+        if result.problems:
+            return  # a checkpoint that wasn't observed is no checkpoint to kill at
         _kill(host, result)
         wait_for(lambda: not any(still_running(process) for process in result.kept), 5.0)
         result.orphans = [process.pid for process in result.kept if still_running(process)]
@@ -626,6 +633,29 @@ def run_load(place: HostPlace, project: Path, markers: Path, result: LoadResult)
     return result
 
 
+def run_bursts(
+    place: HostPlace, project: Path, limit: int, seconds: float, scratch: Path
+) -> list[tuple[LoadResult, dict[OracleId, OracleResult]]]:
+    """Bursts of ``limit``'s load, at least one and then until ``seconds`` pass, each judged by every applicable
+    oracle with its sentinel and snapshot planted before it. An O7 failure ends the run at once: no further burst
+    starts while the sentinel's leak stands."""
+    end = time.monotonic() + seconds
+    judged: list[tuple[LoadResult, dict[OracleId, OracleResult]]] = []
+    while not judged or time.monotonic() < end:
+        sentinel = Sentinel.plant(scratch / f"sentinel-{len(judged)}")
+        markers = scratch / f"markers-{len(judged)}"
+        markers.mkdir()
+        before = tree_snapshot(project)
+        burst = run_load(place, project, markers, LoadResult(limit))
+        results = host_results(burst.runs, burst.handles, sentinel)
+        results[OracleId.O4] = load_state(burst)
+        results[OracleId.O5] = outside_state_unchanged(before, tree_snapshot(project))
+        judged.append((burst, results))
+        if results[OracleId.O7].outcome is not Outcome.passed:
+            break
+    return judged
+
+
 def _open_flags(host: JobHost, result: CycleResult | LoadResult | RaceResult) -> dict[str, Any] | None:
     """Open the host's service and record whether ``jobs-start`` was on in it; the service's start report."""
     reply = host.request({"op": "open"})
@@ -670,14 +700,18 @@ class RaceResult:
 
     finish_after: float
     cancel_after: float
+    held: bool = True
+    """Whether the start waits for the cancel to enter the service, which every counted race does; a control of a
+    cancel that comes after the start asks for False and is outside the race budget."""
     flags: list[bool] = field(default_factory=list)
     job_id: str | None = None
     overlapped: bool = False
     states: list[str] = field(default_factory=list)
     """The cancel's answer, two status answers and the restarted service's answer."""
     kept: dict[str, Any] | None = None
-    """The result the restarted service kept, None when it refused (``kept_error``)."""
-    kept_error: str | None = None
+    """The result the restarted service kept, None when it gave none (``kept_problem``)."""
+    kept_problem: str | None = None
+    """Why it gave none: verified absence, an unreadable result, or the service's refusal, each its own text."""
     integrity: str = ""
     handles: list[dict[str, Any]] = field(default_factory=list)
     runs: list[ContainedRun] = field(default_factory=list)
@@ -705,7 +739,8 @@ def _settle(host: JobHost, result: RaceResult) -> None:
 def _raced(host: JobHost, result: RaceResult, markers: Path) -> bool:
     """The start and the cancel that raced it, with the cancel's answer in the states. False when no job came."""
     argv = _job_argv("finish", markers, result.finish_after)
-    reply = host.request({"op": "race", "argv": argv, "cancel_after": result.cancel_after}).message or {}
+    request = {"op": "race", "argv": argv, "cancel_after": result.cancel_after, "hold": result.held}
+    reply = host.request(request).message or {}
     result.job_id = ((reply.get("start") or {}).get("job") or {}).get("jobId")
     result.overlapped = bool(reply.get("overlapped"))
     cancelled = reply.get("cancel") or {}
@@ -742,9 +777,9 @@ def _restarted_state(place: HostPlace, project: Path, result: RaceResult) -> Non
         answer = host.request({"op": "status", "job_id": result.job_id}).message or {}
         result.handles.append(answer.get("job") or {})
         result.states.append(str((answer.get("job") or {}).get("status")))
-        kept = host.request({"op": "kept", "job_id": result.job_id}).message or {}
-        result.kept = kept.get("kept")
-        result.kept_error = kept.get("error") if result.kept is None else None
+        reply = host.request({"op": "kept", "job_id": result.job_id}).message or {}
+        result.kept = reply.get("kept")
+        result.kept_problem = None if result.kept is not None else kept_problem(reply)
     finally:
         result.runs.extend(host.runs)
         host.close()
@@ -752,19 +787,20 @@ def _restarted_state(place: HostPlace, project: Path, result: RaceResult) -> Non
 
 def race_state(result: RaceResult) -> OracleResult:
     """O4 over one race: the cancel's answer, both status answers and the restarted service's answer are one final
-    state, ``cancelled`` or ``succeeded``; a cancel issued at the barrier overlapped the start; the restarted
-    service keeps the job's result whole, which is the fixture's for a succeeded job and the empty one for a
-    cancelled one; and its refusal to give one is named, never read as an absent result."""
+    state, ``cancelled`` or ``succeeded``; a held race, which every counted one is, had its cancel enter the service
+    while the start was in flight, else it is unobserved; the restarted service keeps the job's result whole, which
+    is the fixture's for a succeeded job and the empty one for a cancelled one; and a result it doesn't give is
+    named as verified absence, an unreadable result or a refusal, each apart."""
     if result.problems:
         return OracleResult(OracleId.O4, Outcome.incomplete, "; ".join(result.problems))
-    if result.cancel_after == 0.0 and not result.overlapped:
+    if result.held and not result.overlapped:
         return OracleResult(OracleId.O4, Outcome.incomplete, "the cancel never overlapped the start")
     found = [] if result.flags_on else [f"{JOBS_START} couldn't be turned on"]
     states = set(result.states)
     if len(states) != 1 or not states <= FINAL_STATES:
         found.append(f"the job answered {result.states}")
-    if result.kept_error is not None or result.kept is None:
-        found.append(f"the restarted service refused the kept result: {result.kept_error}")
+    if result.kept_problem is not None or result.kept is None:
+        found.append(f"the restarted service gave no kept result, it is {result.kept_problem}")
     elif len(states) == 1:
         found.extend(_kept_problem(states, result.kept))
     if result.integrity != "ok":
@@ -772,6 +808,16 @@ def race_state(result: RaceResult) -> OracleResult:
     if found:
         return OracleResult(OracleId.O4, Outcome.failed, "; ".join(found), severity="P1")
     return OracleResult(OracleId.O4, Outcome.passed)
+
+
+def kept_problem(reply: dict[str, Any]) -> str:
+    """Why the restarted service gave no kept result, from the host's answer: its file is verifiably absent, it
+    is there and unreadable, or the service refused to give it."""
+    if reply.get("absent"):
+        return "absent: there is no kept result file"
+    if "unreadable" in reply:
+        return f"unreadable: {reply['unreadable']}"
+    return f"refused: {reply.get('error')}"
 
 
 def _kept_problem(states: set[str], kept: dict[str, Any]) -> list[str]:
