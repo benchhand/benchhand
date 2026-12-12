@@ -742,18 +742,34 @@ def _subject_keys(record: RecordView, view: _Values) -> list[str]:
     return keys + sorted(record.requirements)
 
 
+def _reaching(record: RecordView, view: _Values, parts: set[str]) -> frozenset[str]:
+    """`parts` and every subject one of them is a member of."""
+    return frozenset(
+        key
+        for key in _subject_keys(record, view)
+        if key in parts or (key not in record.parts and parts & set(view.members(key)))
+    )
+
+
 def guideline_subjects(
     record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
 ) -> frozenset[str]:
     """The subject keys whose `source` domain holds a guideline set: a part whose route's capability
     profile resolves one, and every subject that part is a member of."""
     view = _Values(record, inventory, geometry)
-    resolving = {pn for pn in record.parts if view._guideline_sources(pn)}
-    return frozenset(
-        key
-        for key in _subject_keys(record, view)
-        if key in resolving or (key not in record.parts and resolving & set(view.members(key)))
-    )
+    return _reaching(record, view, {pn for pn in record.parts if view._guideline_sources(pn)})
+
+
+def profile_subjects(
+    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+) -> frozenset[str]:
+    """The subject keys a guideline set may reach: each part whose route names a capability profile, whether or
+    not its `source` holds a set now, and every subject that part is a member of (spec 013 FR-070)."""
+    view = _Values(record, inventory, geometry)
+    on_profile = {
+        pn for pn in record.parts if any(isinstance(op.get("capability"), str) for op in view.route(pn))
+    }
+    return _reaching(record, view, on_profile)
 
 
 def subject_fingerprints(

@@ -566,17 +566,12 @@ def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_w
     assert_emitted_window(payload(impact, found), (Stage.layout,), f"design/{SELECTION}")
 
 
-@pytest.mark.parametrize(
-    "unread",
-    ["design/manufacturing/guidelines/fdm.yaml", "design/parts/LMP-0001/part.yaml"],
-    ids=["guideline", "other"],
-)
 def test_an_unread_input_other_than_the_selection_opens_every_stage_at_or_before_flow_stage(
-    lamp_arm: Path, unread: str
+    lamp_arm: Path,
 ) -> None:
-    """An unread input other than the selection leaves the rest of the record not compared, so it opens every
-    stage at or before flow.stage: for a guideline file that holds parts, the stage that names `source`. Neither
-    invents a proposal."""
+    """An unread input other than the selection or a guideline file leaves the rest of the record not compared, so
+    it opens every stage at or before flow.stage. It invents no proposal."""
+    unread = "design/parts/LMP-0001/part.yaml"
     flow(lamp_arm, stage="analysis", recheck_from="analysis")
     side = read_side(lamp_arm)
     impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ("LMP-0001",)),))
@@ -586,40 +581,103 @@ def test_an_unread_input_other_than_the_selection_opens_every_stage_at_or_before
     assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
 
 
+@pytest.mark.parametrize(
+    ("unread", "stage", "window"),
+    [
+        ("design/manufacturing/guidelines/fdm.yaml", "analysis", (Stage.parts,)),
+        ("hw/versions/v1/record/manufacturing/guidelines/fdm.yaml", "analysis", (Stage.parts,)),
+        ("design/manufacturing/guidelines", "release", (Stage.parts,)),
+        ("design/manufacturing/guidelines/fdm.yaml", "layout", ()),
+    ],
+    ids=["current", "sealed", "folder", "before-parts"],
+)
+def test_an_unread_guideline_of_two_read_sides_opens_the_stages_that_name_source(
+    lamp_arm: Path, unread: str, stage: str, window: tuple[Stage, ...]
+) -> None:
+    """A guideline file feeds `source` alone, so with both sides read it opens each stage at or before flow.stage
+    whose recheck_domains names `source`, and invents no proposal (FR-070)."""
+    flow(lamp_arm, stage=stage, recheck_from=stage)
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ("LMP-0001",)),))
+    found = reopened(lamp_arm, impact, side, side)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (None, window)
+    assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
+
+
+def test_an_unread_guideline_opens_no_stage_when_no_stage_names_source(lamp_arm: Path) -> None:
+    """The window of an unread guideline file is the stages that name `source`: under a flow where none does, it
+    is empty and never widens to every stage at or before flow.stage, and the finding still names the file
+    (FR-070)."""
+    unread = "design/manufacturing/guidelines/fdm.yaml"
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    side = read_side(lamp_arm)
+    impact = in_process(status="incomplete", incomplete=(UnreadInput(unread, ("LMP-0001",)),))
+    no_source = replace(
+        TEST_FLOW,
+        recheck_domains={stage: domains - {"source"} for stage, domains in TEST_FLOW.recheck_domains.items()},
+    )
+    found = reopen(impact, side, side, no_source)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (None, ())
+    assert [(item.code, item.path) for item in found.findings] == [(COMPARISON_INCOMPLETE, unread)]
+
+
 def test_a_refused_guideline_gives_an_incomplete_verdict_with_its_window_and_names_its_subjects(
     lamp_arm: Path,
 ) -> None:
-    """FR-070 end to end: a guideline file of the current record that doesn't read leaves no current side. The
-    window holds the stages that name `source`, and every other stage, because the current flow state was not
-    read. No evidence carries forward, and the finding names the first NAMED_SUBJECTS subjects it may affect and
-    the count of the rest. The subjects are every subject of the earlier side and each part the current record
-    read, wider than the guideline's profile, which fails closed."""
+    """FR-070 end to end (analyze ruling, FR-059): a guideline file of the current record that doesn't read gives
+    the loader's finding and leaves the current side formed. The comparison is incomplete and proves no `source`
+    change. It names the file with every part whose route names a capability profile, the two PETG parts on h2d,
+    and no evidence of theirs carries forward. The window is the stages at or before flow.stage whose
+    recheck_domains names `source`, with one recheck.comparison_incomplete finding, and no proposal."""
     flow(lamp_arm, stage="analysis", recheck_from="analysis")
     built_with_ledger(lamp_arm)
     record = load_record(lamp_arm)
     readable = compared(lamp_arm, sealed_v1(lamp_arm, record), current_record(lamp_arm))
-    assert readable.carry_forward != ()
-    guideline = f"{documents.GUIDELINES_DIR}/fdm.yaml"
-    (lamp_arm / guideline).parent.mkdir(parents=True, exist_ok=True)
-    (lamp_arm / guideline).write_text("status: [not, a, status\n", encoding="utf-8")
+    assert [item.evidence for item in readable.carry_forward] == ["EV-001", "EV-002"]
+    guideline = refused_guideline(lamp_arm)
+    current = current_read_side(lamp_arm, read_record(lamp_arm))
+    assert isinstance(current, Side)
+    earlier = sealed_v1(lamp_arm, record)
+    impact = compared(lamp_arm, earlier, current)
+    found = reopened(lamp_arm, impact, earlier, current)
+    shown = payload(impact, found)
+    assert shown.status.value == shown.recheck.status.value == "incomplete"
+    assert [stage.value for stage in shown.recheck.stages] == ["parts"]
+    assert found.proposed_recheck_from is None and shown.proposed_recheck_from is None
+    assert dict(impact.changed) == {}
+    assert impact.incomplete == (UnreadInput(guideline, ("LMP-0001", "LMP-0004")),)
+    assert [item.evidence for item in impact.carry_forward] == ["EV-002"]
+    assert [(item.code, item.path) for item in shown.findings] == [
+        ("record.unreadable", guideline),
+        (COMPARISON_INCOMPLETE, guideline),
+    ]
+    assert shown.findings[1].message == (
+        f"the comparison is incomplete: {guideline!r} could not be read, so it may affect 2 subject(s): "
+        "LMP-0001, LMP-0004, and stage(s) parts need a recheck"
+    )
+
+
+def test_an_unread_input_of_an_unformed_side_names_the_first_subjects_and_counts_the_rest(
+    lamp_arm: Path,
+) -> None:
+    """A part.yaml of the current record that doesn't read leaves no current side, so the input may affect every
+    subject of the earlier side: the finding names the first NAMED_SUBJECTS of them and the count of the rest,
+    and the window is every stage, because the current flow state was not read."""
+    built_with_ledger(lamp_arm)
+    record = load_record(lamp_arm)
+    unread_part = "design/parts/LMP-0002/part.yaml"
+    (lamp_arm / unread_part).write_text("PN: [not, a, pn\n", encoding="utf-8")
     current = current_read_side(lamp_arm, read_record(lamp_arm))
     assert isinstance(current, NoSide)
     earlier = sealed_v1(lamp_arm, record)
     impact = compared(lamp_arm, earlier, current)
     shown = payload(impact, reopened(lamp_arm, impact, earlier, current))
-    assert shown.status.value == shown.recheck.status.value == "incomplete"
-    stages = [stage.value for stage in shown.recheck.stages]
-    assert stages == [stage.value for stage in Stage]
-    assert {stage.value for stage, domains in TEST_FLOW.recheck_domains.items() if "source" in domains} <= {
-        *stages
-    }
-    assert impact.carry_forward == () and shown.carry_forward == []
+    assert [stage.value for stage in shown.recheck.stages] == [stage.value for stage in Stage]
     (unread,) = impact.incomplete
-    assert unread.input == guideline
+    assert unread.input == unread_part
     assert set(LAMP_PARTS) <= set(unread.subjects)
     assert len(unread.subjects) > NAMED_SUBJECTS
     (finding,) = [found for found in shown.findings if found.code == COMPARISON_INCOMPLETE]
-    assert finding.path == guideline
     named = ", ".join(sorted(unread.subjects)[:NAMED_SUBJECTS])
     rest = len(unread.subjects) - NAMED_SUBJECTS
     assert f"{len(unread.subjects)} subject(s): {named} and {rest} more," in finding.message
@@ -634,15 +692,14 @@ def refused_guideline(root: Path) -> str:
 
 
 def test_a_refused_guideline_names_a_part_only_the_current_record_has(lamp_arm: Path) -> None:
-    """A printed part added after v1 is sealed exists on the current side only, which the refused guideline
-    leaves unformed. It is still among the subjects the guideline may affect, and the finding counts and names it
-    (FR-070)."""
+    """A printed part added after v1 is sealed exists on the current side only. It is still among the subjects
+    the refused guideline may affect, and the finding counts and names it (FR-070)."""
     built_with_ledger(lamp_arm)
     record = load_record(lamp_arm)
     add_unlinked_part(lamp_arm)
     guideline = refused_guideline(lamp_arm)
     current = current_read_side(lamp_arm, read_record(lamp_arm))
-    assert isinstance(current, NoSide)
+    assert isinstance(current, Side)
     earlier = sealed_v1(lamp_arm, record)
     impact = compared(lamp_arm, earlier, current)
     shown = payload(impact, reopened(lamp_arm, impact, earlier, current))

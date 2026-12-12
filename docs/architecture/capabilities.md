@@ -1471,7 +1471,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### version-snapshots
 
-**Version snapshots, seal and verify.** Capture the version a build is made from, seal it under .benchhand/sealed/versions/<V>/ with a files sha256 map and its binaries in the object store, and verify it later. The freeze and the --since-version baselines use it, and it honours the project ignore rules.
+**Version snapshots, seal and verify.** Capture the version a build is made from, seal it under .benchhand/sealed/versions/<V>/ with a files sha256 map and its binaries in the object store, and verify it later. The freeze and the --since-version baselines use it, and it honours the fixed junk rule set.
 
 - Layer and container: core, `containers.md:versions`
 - Phase and status: P2, planned, baseline

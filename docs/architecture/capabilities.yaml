@@ -827,7 +827,7 @@ capabilities:
       .benchhand/sealed/versions/<V>/ with a files sha256 map and its
       binaries in the object store, and verify it later. The freeze
       and the --since-version baselines use it, and it honours the
-      project ignore rules.
+      fixed junk rule set.
     layer: core
     container: containers.md:versions
     phase: 2
