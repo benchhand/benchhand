@@ -260,9 +260,10 @@ class _Watch:
         return None
 
 
-def _signal_processes(group: int, processes: Sequence[Process]) -> None:
-    """SIGKILL to ``group`` and to each of ``processes``, gone ones ignored."""
-    for kill, target in [(os.killpg, group), *((os.kill, process.pid) for process in processes)]:
+def _signal_processes(group: int | None, processes: Sequence[Process]) -> None:
+    """SIGKILL to ``group``, when there is one, and to each of ``processes``, gone ones ignored."""
+    targets = [(os.kill, process.pid) for process in processes]
+    for kill, target in [*([(os.killpg, group)] if group is not None else []), *targets]:
         try:
             kill(target, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -420,7 +421,7 @@ class ContainedChild:
         try:
             return launched_processes(process_table(), self.group)
         except (OSError, subprocess.SubprocessError) as error:
-            _signal_processes(self.group, [])
+            _signal_processes(self._live_group(), [])
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.process.wait(REAP_SECONDS)
             reason = (
@@ -429,12 +430,19 @@ class ContainedChild:
             self._lane.stopped = reason
             raise CleanupFailedError(reason) from error
 
+    def _live_group(self) -> int | None:
+        """The child's process group while its leader is unreaped, which keeps the group id its own; None once the
+        leader is reaped, when the number could belong to another group and only the launched processes are
+        signalled."""
+        return self.group if self.process.poll() is None else None
+
     def reap(self) -> None:
-        """Kill the group and every process it launched, wait for them, and stop the lane if one survives."""
+        """Kill the group and every process it launched, wait for them, and stop the lane if one survives. A group
+        whose leader was already reaped isn't signalled by its old number."""
         if self._reaped:
             return
         launched = self._launched()
-        _signal_processes(self.group, launched)
+        _signal_processes(self._live_group(), launched)
         try:
             self.process.wait(REAP_SECONDS)
         except subprocess.TimeoutExpired:

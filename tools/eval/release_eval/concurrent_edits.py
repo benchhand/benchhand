@@ -11,8 +11,9 @@ landed and what the call wrote (``debug_worker.py``).
 
 The ordering's expected result is the cell's ``Intended`` check, under O4 as in F1. Whatever the ordering, a
 completed save that is gone with no conflict finding fails at P0 (lost user data), and so does a file that holds
-neither the save, its earlier bytes, nor a version the call wrote whole: a mixed file. O5 leaves out the editor's
-own save, and O6 doesn't apply to F8 (FR-034)."""
+neither the save nor its earlier bytes, a mixed file, whatever the call's findings say. A random save that its
+timer lands after the call returned interleaved with nothing, so the example is unobserved. O5 leaves out the
+editor's own save, and O6 doesn't apply to F8 (FR-034)."""
 
 from __future__ import annotations
 
@@ -41,6 +42,11 @@ from release_eval.oracles import (
 )
 from release_eval.runner import ContainedRun
 
+AFTER_RETURN = "timer after return"
+"""Where the worker reports a random save that its timer landed after the call returned (``debug_worker.py``)."""
+JOIN_MARGIN_SECONDS = 5.0
+"""How long past its call's bound a two-session example waits for a session's thread: the runner has already
+ended a call that overran, so a thread that is still there after this is a hung session."""
 SAVED_LINE = "# saved by the editor during the release eval (F8)\n"
 """What the editor's save appends to the file, so the save is a whole new version of it."""
 
@@ -68,17 +74,15 @@ class EditorSave:
     saved: bytes
 
 
-def save_problem(
-    save: EditorSave, final: bytes | None, written: Collection[str], conflict: bool
-) -> str | None:
+def save_problem(save: EditorSave, final: bytes | None, conflict: bool) -> str | None:
     """What went wrong with a completed ``save`` once both finished, None when nothing did. ``final`` is the file's
-    bytes after both, None when it is gone; ``written`` holds the SHA-256 of each version the call wrote whole;
-    ``conflict`` says the call gave a conflict finding."""
+    bytes after both, None when it is gone; ``conflict`` says the call gave a conflict finding. The whole versions
+    of the file are the two the harness knows, its earlier bytes and the save: a call's own write of the file isn't
+    one, whatever it records."""
     if final == save.saved:
         return None
-    whole = {_digest(save.earlier), _digest(save.saved), *written}
-    if final is not None and _digest(final) not in whole:
-        return f"{save.path} holds a mix of versions, neither the save nor a version written whole"
+    if final is not None and final != save.earlier:
+        return f"{save.path} holds a mix of versions, neither the save nor its earlier bytes"
     if conflict:
         return None
     return f"the completed save of {save.path} was lost with no conflict finding"
@@ -110,9 +114,14 @@ def edit_result(
         return OracleResult(
             OracleId.O4, Outcome.incomplete, "the editor's save or the call's end wasn't observed"
         )
-    written = [str(value) for value in (landed.get("written") or {}).values()]
+    if landed["at"] == AFTER_RETURN:
+        return OracleResult(
+            OracleId.O4,
+            Outcome.incomplete,
+            "the editor's save landed after the call returned: nothing interleaved",
+        )
     conflict = any(code in conflict_codes for code in _codes(envelope))
-    problem = save_problem(save, final, written, conflict)
+    problem = save_problem(save, final, conflict)
     if problem is None:
         return None
     return OracleResult(OracleId.O4, Outcome.failed, problem, severity="P0")
@@ -176,6 +185,7 @@ class EditCell:
         save = fresh_save(self.copies, self.seed.save_path)
         request: dict[str, Any] = {"path": save.path, "text": save.saved.decode(), "ordering": ordering.value}
         request["delay"] = float(value.get("delay", 0.0))
+        request["stage"] = bool(value.get("stage", False))
         before = tree_snapshot(self.copies.work)
         reply = self.caller.call_saving(
             self.copies.work, self.seed.tool, json.dumps(self.seed.arguments), request, self._seconds()
@@ -244,21 +254,27 @@ class TwoSessionCell:
                 session.call_envelope(self.copies.work, self.seed.tool, arguments, self.limit.seconds)
             )
 
-        threads = [threading.Thread(target=call, args=(session,)) for session in self.sessions]
+        threads = [threading.Thread(target=call, args=(session,), daemon=True) for session in self.sessions]
         editor = threading.Timer(
             float(value["delay"]), (self.copies.work / save.path).write_bytes, (save.saved,)
         )
+        editor.daemon = True
         for thread in [*threads, editor]:
             thread.start()
         for thread in [*threads, editor]:
-            thread.join()
+            thread.join(self.limit.seconds + JOIN_MARGIN_SECONDS)
+        if len(calls) != len(threads) or any(thread.is_alive() for thread in [*threads, editor]):
+            hung = OracleResult(
+                OracleId.O2, Outcome.failed, "a session didn't return within its call's bound"
+            )
+            return first_failure({OracleId.O2: hung}, CaseSite(self.case_id, "F8", self.seed.tool))
         after = tree_snapshot(self.copies.work)
         runs = [run for run, _ in calls]
         envelopes = [envelope for _, envelope in calls]
         conflict = any(
             code in self.seed.conflict_codes for envelope in envelopes for code in _codes(envelope)
         )
-        problem = save_problem(save, read_final(self.copies, save), (), conflict)
+        problem = save_problem(save, read_final(self.copies, save), conflict)
         tree = TreeChange(before, after, {save.path: _digest(save.saved)})
         results = {
             OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs)),

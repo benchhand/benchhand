@@ -9,8 +9,10 @@ load run starts four times the concurrency limit the limit registry declares for
 to back, and cancels every job that started: exactly the limit's count runs, the rest are refused as too many
 running, and no start is lost or run twice. At the ``round`` profile it repeats for 15 minutes; at ``ci`` and
 ``nightly`` it runs once. The race cell cancels a job a drawn delay after its start, while its fixture writes its
-result a drawn delay after it runs: the job ends in one final state, its kept result whole or absent. Every host
-runs with ``jobs-start`` on, and the round records it."""
+result a drawn delay after it runs; the two meet at a barrier inside the start, so the cancel is issued while the
+start is in flight. The job ends in one final state that the cancel's own answer, its status calls and a restarted
+service agree on, and the restarted service keeps its result whole. Every host runs with ``jobs-start`` on, and the
+round records it."""
 
 from __future__ import annotations
 
@@ -54,7 +56,7 @@ LOAD_SECONDS = {"round": 15 * 60}
 RACE_DELAYS = st.fixed_dictionaries(
     {
         "finish_after": st.floats(min_value=0.0, max_value=0.5, allow_nan=False),
-        "cancel_after": st.floats(min_value=0.0, max_value=0.5, allow_nan=False),
+        "cancel_after": st.one_of(st.just(0.0), st.floats(min_value=0.0, max_value=0.5, allow_nan=False)),
     }
 )
 FLAGS_SEEN: list[bool] = []
@@ -85,26 +87,42 @@ def test_a_burst_past_the_limit_runs_the_limit_and_refuses_the_rest(
     limit = concurrency_limit()
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
     end = time.monotonic() + LOAD_SECONDS.get(profile, 0)
+    judged = []
     bursts = []
     while not bursts or time.monotonic() < end:
-        bursts.append(run_load(job_place, project, markers_in(project), LoadResult(limit)))
+        sentinel = Sentinel.plant(tmp_path / f"sentinel-{len(bursts)}")
+        before = tree_snapshot(project)
+        burst = run_load(job_place, project, markers_in(project), LoadResult(limit))
+        bursts.append(burst)
+        results = host_results(burst.runs, burst.handles, sentinel)
+        results[OracleId.O4] = load_state(burst)
+        results[OracleId.O5] = outside_state_unchanged(before, tree_snapshot(project))
+        judged.append(results)
     record_flag(round_dir, "F10-load", all(burst.flags_on for burst in bursts))
 
-    for burst in bursts:
+    for burst, results in zip(bursts, judged, strict=True):
         assert burst.problems == []
-        assert burst.flags_on
+        assert burst.flags == [True]
         assert len(burst.started) == limit
         assert burst.refused == ["TooManyRunning"] * (3 * limit)
         assert burst.rows == sorted(burst.started)
         assert set(burst.final.values()) == {"cancelled"}
         assert burst.integrity == "ok"
-        assert load_state(burst).outcome is Outcome.passed
-        assert (
-            host_results(burst.runs, burst.handles, Sentinel.plant(tmp_path / "sentinel"))[
-                OracleId.O3
-            ].outcome
-            is Outcome.passed
-        )
+        assert sorted(results) == sorted(applicable_oracles(CaseKind.fuzz, "F10", 0))
+        assert {oracle: result.outcome for oracle, result in results.items()} == {
+            oracle: Outcome.passed for oracle in results
+        }
+
+
+def test_a_burst_that_writes_outside_the_state_folder_fails_o5(job_place: HostPlace, tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    before = tree_snapshot(project)
+    (project / "stray.txt").write_text("a job wrote this", encoding="utf-8")
+
+    judged = outside_state_unchanged(before, tree_snapshot(project))
+
+    assert (judged.outcome, judged.detail) == (Outcome.failed, "the cycle changed stray.txt")
 
 
 def test_a_cancel_that_races_the_start_ends_the_job_in_one_final_state(
@@ -116,18 +134,54 @@ def test_a_cancel_that_races_the_start_ends_the_job_in_one_final_state(
     early = run_race(job_place, project, markers_in(project), RaceResult(finish_after=5.0, cancel_after=0.0))
     late = run_race(job_place, project, markers_in(project), RaceResult(finish_after=0.0, cancel_after=2.0))
 
-    assert (early.states, early.result_text) == (["cancelled"] * 3, None)
-    assert (late.states, late.result_text) == (["succeeded"] * 3, '{"answer": 42}')
+    assert (early.states, early.kept, early.overlapped) == (["cancelled"] * 4, {}, True)
+    assert (late.states, late.kept, late.overlapped) == (["succeeded"] * 4, {"answer": 42}, False)
+    assert early.flags == late.flags == [True, True]
     assert race_state(early).outcome is Outcome.passed
     assert race_state(late).outcome is Outcome.passed
 
 
-def test_a_race_that_answers_two_states_fails() -> None:
-    result = RaceResult(0.0, 0.0, flags_on=True, states=["cancelled", "succeeded"], integrity="ok")
+def test_a_race_whose_cancel_answers_another_state_than_the_rest_fails() -> None:
+    result = RaceResult(
+        0.0,
+        0.0,
+        flags=[True, True],
+        overlapped=True,
+        states=["cancelled", "succeeded", "succeeded", "succeeded"],
+        kept={"answer": 42},
+        integrity="ok",
+    )
 
     judged = race_state(result)
 
-    assert (judged.outcome, judged.detail) == (Outcome.failed, "the job answered ['cancelled', 'succeeded']")
+    assert (judged.outcome, judged.detail) == (
+        Outcome.failed,
+        "the job answered ['cancelled', 'succeeded', 'succeeded', 'succeeded']",
+    )
+
+
+def test_a_race_whose_kept_result_is_refused_or_not_whole_fails() -> None:
+    refused = RaceResult(
+        0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept_error="ResultMissing"
+    )
+    cut = RaceResult(
+        0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept={"answer": 4}
+    )
+    empty = RaceResult(0.0, 0.0, flags=[True, True], overlapped=True, states=["succeeded"] * 4, kept={})
+    for result in (refused, cut, empty):
+        result.integrity = "ok"
+
+    assert race_state(refused).detail == "the restarted service refused the kept result: ResultMissing"
+    assert race_state(cut).detail == "the kept result is {'answer': 4}, not the whole {'answer': 42}"
+    assert race_state(empty).outcome is Outcome.failed
+
+
+def test_a_cancel_that_never_overlapped_the_start_leaves_the_race_unobserved() -> None:
+    result = RaceResult(0.0, 0.0, flags=[True, True], overlapped=False, states=["cancelled"] * 4)
+
+    judged = race_state(result)
+
+    assert (judged.outcome, judged.detail) == (Outcome.incomplete, "the cancel never overlapped the start")
 
 
 # The race cell

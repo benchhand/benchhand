@@ -14,13 +14,21 @@ candidate's interpreter, in a process group of its own. ``--flags`` names the ro
 Each request is one JSON object per line, and each reply one JSON line:
 
 - ``{"op": "open"}``: start the service; ``{"report": ..., "flags": [...], "pid": <pid>}``;
-- ``{"op": "start", "argv": [...], "arguments": {...}, "pause": <bool>}``: start one job of ``argv``. With
-  ``pause`` the reply is ``{"at": "spawn"}`` once its ``queued`` row is committed and before its command is
-  spawned, and the job's handle is the reply to the next line, ``{"op": "go"}``. The handle reply is
-  ``{"job": <handle>, "process": {"pid": ..., "identity": ...}}``;
+- ``{"op": "start", "argv": [...], "arguments": {...}, "pause": "commit" | "spawn"}``: start one job of ``argv``.
+  With ``pause`` the reply is ``{"at": "commit", "jobId": <id>}`` before the start's ``queued`` row is committed,
+  or ``{"at": "spawn"}`` once it is committed and before the command is spawned, and the job's handle is the
+  reply to the next line, ``{"op": "go"}``. The handle reply is
+  ``{"job": <handle>, "process": {"pid": ..., "identity": ...}}``, the identity of the job's supervisor;
 - ``{"op": "burst", "argv": [...], "count": <n>}``: ``count`` starts back to back, ``{"results": [...]}``, each a
   ``{"job": <handle>}`` or an ``{"error": <name>}``;
-- ``{"op": "status" | "cancel" | "result", "job_id": <id>}``: the job's handle, or its kept result's text;
+- ``{"op": "race", "argv": [...], "cancel_after": <seconds>}``: one start and, on a thread of its own, a cancel of
+  that job, both released together at a barrier inside the start, before its commit, so the cancel is issued
+  while the start is in flight; the cancel waits ``cancel_after`` seconds after the barrier. The reply holds the
+  start's ``{"job": ...}``, the cancel's ``{"job": ...}`` or ``{"error": ...}``, and ``"overlapped"``, whether
+  the cancel was issued before the start returned;
+- ``{"op": "status" | "cancel", "job_id": <id>}``: the job's handle and, for ``status``, the next action of an
+  interrupted job, ``"rerun"``;
+- ``{"op": "kept", "job_id": <id>}``: the finalised result the service kept, ``{"kept": <object>}``;
 - ``{"op": "list"}``: ``{"jobs": [<handle>, ...]}``.
 
 A refusal of the service is ``{"error": <exception type>, "message": <text>}``. Any other exception ends the host
@@ -32,10 +40,15 @@ import argparse
 import json
 import os
 import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from benchhand.flags import decide, file_provider
+from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_core.jobs import JobError, JobService, JobStart
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.process import CommandLauncher
@@ -43,11 +56,17 @@ from benchhand_core.jobs.service import WorkSpec
 from benchhand_core.jobs.work import JobWork, WorkLaunch
 
 KIND = "eval/fixture"
+BARRIER_SECONDS = 30.0
+"""The longest a race waits for its other thread: a broken barrier ends the host with its traceback."""
 
 
-class _EmptyResult:
+class _KeepOutput:
+    """The job's finaliser: a succeeded job's output as the worker wrote it, and ``{}`` for any other, whose output
+    a kill may have cut."""
+
     def finalise(self, finished: FinishedJob) -> bytes:
-        del finished
+        if finished.status is JobStatus.succeeded and finished.output is not None:
+            return finished.output
         return b"{}"
 
 
@@ -78,19 +97,77 @@ class _Launcher:
         return work
 
 
-def _start(service: JobService, request: dict[str, Any], pause: bool) -> dict[str, Any]:
-    launcher = _Launcher(list(request["argv"]), pause)
+@contextmanager
+def _before_commit(service: JobService, hook: Callable[[str], None]) -> Iterator[None]:
+    """``hook`` runs with the job's id after the service queued a start and before it commits the row, which is
+    the service's own private step (``_commit_queued``): no public seam stops a start there."""
+    commit = service._commit_queued  # noqa: SLF001
+
+    def hooked(job: Any, start: JobStart, cwd: Path) -> Any:
+        hook(job.entry.job_id)
+        return commit(job, start, cwd)
+
+    service._commit_queued = hooked  # type: ignore[method-assign]  # noqa: SLF001
+    try:
+        yield
+    finally:
+        service._commit_queued = commit  # type: ignore[method-assign]  # noqa: SLF001
+
+
+def _paused_commit(job_id: str) -> None:
+    _reply({"at": "commit", "jobId": job_id})
+    sys.stdin.readline()
+
+
+def _start(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
+    pause = request.get("pause")
+    launcher = _Launcher(list(request["argv"]), pause == "spawn")
     arguments = {"kind": KIND, "arguments": request.get("arguments", {})}
-    start = JobStart("jobs.start", arguments, WorkSpec(KIND, launcher), finaliser=_EmptyResult())
-    handle = service.start(start)
+    start = JobStart("jobs.start", arguments, WorkSpec(KIND, launcher), finaliser=_KeepOutput())
+    if pause == "commit":
+        with _before_commit(service, _paused_commit):
+            handle = service.start(start)
+    else:
+        handle = service.start(start)
     return {"job": _wire(handle), "process": launcher.process}
+
+
+def _race(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
+    """A start and a cancel of it, released together at a barrier inside the start."""
+    barrier = threading.Barrier(2, timeout=BARRIER_SECONDS)
+    issued = threading.Event()
+    seen: dict[str, Any] = {}
+    answer: dict[str, Any] = {}
+
+    def cancel() -> None:
+        barrier.wait()
+        time.sleep(float(request["cancel_after"]))
+        issued.set()
+        try:
+            answer["cancel"] = {"job": _wire(service.cancel(seen["job_id"]))}
+        except JobError as error:
+            answer["cancel"] = {"error": type(error).__name__}
+
+    def at_barrier(job_id: str) -> None:
+        seen["job_id"] = job_id
+        barrier.wait()
+
+    canceller = threading.Thread(target=cancel, daemon=True)
+    canceller.start()
+    with _before_commit(service, at_barrier):
+        started = _start(service, {"argv": request["argv"]})
+    overlapped = issued.is_set()
+    canceller.join(BARRIER_SECONDS)
+    if canceller.is_alive():
+        raise RuntimeError("the cancel never returned")
+    return {"start": started, "overlapped": overlapped, **answer}
 
 
 def _burst(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
     results = []
     for index in range(int(request["count"])):
         try:
-            results.append(_start(service, {"argv": request["argv"], "arguments": {"n": index}}, False))
+            results.append(_start(service, {"argv": request["argv"], "arguments": {"n": index}}))
         except JobError as error:
             results.append({"error": type(error).__name__})
     return {"results": results}
@@ -109,17 +186,20 @@ def _report(service: JobService) -> dict[str, Any]:
 def _serve(service: JobService, request: dict[str, Any]) -> dict[str, Any]:
     op = request["op"]
     if op == "start":
-        return _start(service, request, bool(request.get("pause")))
+        return _start(service, request)
     if op == "burst":
         return _burst(service, request)
+    if op == "race":
+        return _race(service, request)
     if op == "list":
         return {"jobs": [_wire(handle) for handle in service.list_jobs()]}
     if op == "status":
-        return {"job": _wire(service.status(request["job_id"]))}
+        handle, rerun = service.status_answer(request["job_id"])
+        return {"job": _wire(handle), "rerun": None if rerun is None else rerun.model_dump(mode="json")}
     if op == "cancel":
         return {"job": _wire(service.cancel(request["job_id"]))}
-    if op == "result":
-        return {"result": service.read_result(request["job_id"]).decode("utf-8")}
+    if op == "kept":
+        return {"kept": service.kept_result(request["job_id"]).result}
     raise ValueError(f"unknown op {op!r}")
 
 

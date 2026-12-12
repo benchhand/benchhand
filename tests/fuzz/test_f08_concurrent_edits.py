@@ -18,13 +18,19 @@ reaches its real ``write_atomic``. It stamps the staged tree, so the editor's un
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import subprocess
+import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 from hypothesis import strategies as st
+from release_eval import concurrent_edits
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
 from release_eval.concurrent_edits import (
@@ -37,8 +43,8 @@ from release_eval.concurrent_edits import (
     save_problem,
 )
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
-from release_eval.oracles import CaseKind, OracleId, applicable_oracles, declared_limit
-from release_eval.runner import Lane
+from release_eval.oracles import CallLimit, CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
+from release_eval.runner import ContainedRun, Lane
 from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, SPEC_014, STUB_BEADS, seed_arguments, stdio_caller
 
 pytestmark = pytest.mark.fuzz
@@ -174,20 +180,98 @@ def test_f8_fails_a_fixture_that_drops_a_completed_save_with_no_conflict_finding
     assert judged.detail == "the completed save of design/requirements.yaml was lost with no conflict finding"
 
 
+class MixesTheSave:
+    """A fixture write tool: the real call, after which the file holds the start of the editor's save over its
+    earlier bytes' end, a mix of the two versions, and the call's envelope carries a conflict finding."""
+
+    def __init__(self, worker: DebugWorker) -> None:
+        self._worker = worker
+
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        target = project / save["path"]
+        earlier = target.read_bytes()
+        reply = self._worker.call_saving(project, tool, arguments, save, deadline_seconds)
+        target.write_bytes(earlier + save["text"].encode()[len(earlier) : len(earlier) + 10])
+        message = dict(reply.message or {})
+        envelope = dict(message["envelope"])
+        envelope["findings"] = [
+            *envelope.get("findings", []),
+            {"code": SNAPSHOT_MOVED, "severity": "error", "message": "HEAD moved", "subject": "recheck"},
+        ]
+        return WorkerReply(reply.run, {**message, "envelope": envelope})
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+def test_f8_fails_a_mixed_file_even_with_a_conflict_finding(
+    ordering: Ordering, debug_worker: DebugWorker, stamp_copies: ProjectCopies
+) -> None:
+    seed = SEEDS["recheck.stamp"]
+    cell = edit_cell(f"F8/mixed/{ordering}", seed, MixesTheSave(debug_worker), stamp_copies)
+
+    example = cell.run_example({"ordering": ordering.value}, 1)
+
+    assert example.judged.failure is not None
+    assert (example.judged.failure.oracle, example.judged.failure.severity) == ("O4", "P0")
+    assert example.judged.detail == (
+        "design/requirements.yaml holds a mix of versions, neither the save nor its earlier bytes"
+    )
+
+
 def test_a_file_that_mixes_the_save_and_its_earlier_bytes_fails() -> None:
     save = EditorSave("design/a.yaml", b"one\ntwo\n", b"one\ntwo\nthree\n")
 
-    assert save_problem(save, b"one\nthr", (), conflict=True) == (
-        "design/a.yaml holds a mix of versions, neither the save nor a version written whole"
+    assert save_problem(save, b"one\ntwo\nthr", conflict=True) == (
+        "design/a.yaml holds a mix of versions, neither the save nor its earlier bytes"
     )
+    assert save_problem(save, b"one\ntwo\n", conflict=True) is None
+
+
+def test_a_random_save_that_lands_after_the_call_returned_leaves_the_example_unobserved(
+    debug_worker: DebugWorker, stamp_copies: ProjectCopies
+) -> None:
+    seed = SEEDS["recheck.stamp"]
+    cell = edit_cell("F8/recheck.stamp/interleaving", seed, debug_worker, stamp_copies)
+
+    example = cell.run_example({"ordering": "random", "delay": 3.0}, 1)
+
+    assert example.landed["at"] == "timer after return"
+    assert example.judged.failure is None
+    assert example.judged.results[OracleId.O4].outcome is Outcome.incomplete
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+def test_a_save_that_changes_the_stamp_s_input_is_stamped_or_left_alone(
+    ordering: Ordering, debug_worker: DebugWorker, f08_offered: list[str], stamp_copies: ProjectCopies
+) -> None:
+    seed = require_seed("recheck.stamp", f08_offered)
+    cell = edit_cell(f"F8/recheck.stamp/staged-{ordering}", seed, debug_worker, stamp_copies)
+    earlier = (stamp_copies.seed / seed.save_path).read_bytes()
+    saved = earlier + b"# saved by the editor during the release eval (F8)\n"
+
+    example = cell.run_example({"ordering": ordering.value, "stage": True}, 1)
+
+    stamp = json.loads((stamp_copies.work / ".benchhand" / "recheck.json").read_text(encoding="utf-8"))
+    stamped = stamp["manifest"][seed.save_path]["sha256"]
+    assert example.judged.failure is None, example.judged.detail
+    assert example.final == saved
+    assert stamped == hashlib.sha256(saved if ordering is Ordering.before else earlier).hexdigest()
+    assert git_staged(stamp_copies.work, seed.save_path) == saved
+
+
+def git_staged(project: Path, path: str) -> bytes:
+    return subprocess.run(
+        ["git", "show", f":{path}"], cwd=project, capture_output=True, check=True, timeout=30
+    ).stdout
 
 
 def test_a_lost_save_with_a_conflict_finding_and_a_kept_save_pass() -> None:
     save = EditorSave("design/a.yaml", b"one\n", b"one\ntwo\n")
 
-    assert save_problem(save, b"one\n", (), conflict=True) is None
-    assert save_problem(save, b"one\ntwo\n", (), conflict=False) is None
-    assert save_problem(save, b"one\n", (), conflict=False) == (
+    assert save_problem(save, b"one\n", conflict=True) is None
+    assert save_problem(save, b"one\ntwo\n", conflict=False) is None
+    assert save_problem(save, b"one\n", conflict=False) == (
         "the completed save of design/a.yaml was lost with no conflict finding"
     )
 
@@ -241,8 +325,10 @@ def f08_run(
 
 
 RANDOM_SAVES = st.fixed_dictionaries(
-    {"ordering": st.just("random"), "delay": st.floats(min_value=0.0, max_value=0.5, allow_nan=False)}
+    {"ordering": st.just("random"), "delay": st.floats(min_value=0.0, max_value=0.15, allow_nan=False)}
 )
+"""A delay within the call: the stamp's call takes well over this, so its timer lands while it runs; one that
+lands after it returned is an unobserved example, which fails the cell."""
 TWO_SESSION_DELAYS = st.fixed_dictionaries(
     {"delay": st.floats(min_value=0.0, max_value=0.5, allow_nan=False)}
 )
@@ -305,6 +391,38 @@ def test_f08_two_sessions_on_one_project(
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
     assert cell.budget.spent, cell.budget.report()
+
+
+def test_a_session_that_never_returns_fails_the_two_session_example_within_its_bound(
+    stamp_copies: ProjectCopies, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+
+    class Hangs:
+        def call_envelope(
+            self, project: Path, tool: str, arguments: str, deadline_seconds: float
+        ) -> tuple[ContainedRun, dict[str, Any] | None]:
+            release.wait(30.0)
+            return ContainedRun(None, 0.0, 0, b"", b"", 0, returncode=0), None
+
+    monkeypatch.setattr(concurrent_edits, "JOIN_MARGIN_SECONDS", 0.2)
+    cell = TwoSessionCell(
+        "F8/recheck.stamp/two_session",
+        SEEDS["recheck.stamp"],
+        (Hangs(), Hangs()),
+        stamp_copies,
+        CallLimit("call", 0.2, None),
+    )
+    started = time.monotonic()
+    try:
+        judged = cell.check({"delay": 0.0}, 1)
+    finally:
+        release.set()
+
+    assert time.monotonic() - started < 5.0
+    assert judged.detail == "a session didn't return within its call's bound"
+    assert judged.failure is not None
+    assert judged.failure.oracle == "O2"
 
 
 def test_f8_judges_o1_to_o5_and_o7_without_o6() -> None:

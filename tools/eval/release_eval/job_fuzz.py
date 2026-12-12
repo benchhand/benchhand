@@ -5,12 +5,14 @@
 """The cycles of F9 job kills and F10 job load (spec 017 FR-027, FR-033, FR-049, US7, research R11), over the
 job-service host ``job_host.py``.
 
-An F9 cycle starts the host on its project copy in a process group of its own, brings one fixture job to an
-observed checkpoint and sends SIGKILL to the service or to the job's child. It signals only the host it started
-and the job processes it recorded for the cycle, each checked by its kept process identity first, so a process
-outside the cycle is never signalled (FR-049). After the kill it waits for the job's group to exit, checks the
-process table by the kept identities before anything is killed for cleanup, starts the service again, reads the
-start report and the job's state, and runs ``PRAGMA integrity_check`` on ``.benchhand/state.sqlite``.
+An F9 cycle starts the host on its project copy in a process group of its own, brings one fixture job to a
+checkpoint that the journal's own row confirms, read apart from the service, and sends SIGKILL to the service or
+to the fixture command the job runs. It signals only the host it started and the job processes it recorded for the
+cycle, each checked by its kept process identity first, so a process outside the cycle is never signalled
+(FR-049), and never the process group of a host whose leader it already reaped. After the kill it waits for the
+job's group to exit and checks the kept processes with ``process_runs`` before any cleanup, then starts the
+service again, reads the start report and the job's state and re-run call, and runs ``PRAGMA integrity_check`` on
+``.benchhand/state.sqlite`` whatever else the cycle did.
 
 The expected state per checkpoint follows spec 004's edge cases (``EXPECTED_STATE``): killed before the start
 commit, no job; after it and before the spawn, ``interrupted``; while the child runs or after it wrote its result
@@ -164,13 +166,30 @@ def integrity(project: Path) -> str:
     return "; ".join(str(row[0]) for row in rows)
 
 
-def journal_ids(project: Path) -> list[str]:
-    """The job ids of the journal's rows, read only; none when the database isn't there."""
+def journal_statuses(project: Path) -> dict[str, str]:
+    """The status column of each journal row by job id, read only and apart from the service; none when the
+    database isn't there."""
     path = project / STATE_DATABASE
     if not path.is_file():
-        return []
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
-        return sorted(row[0] for row in connection.execute("SELECT job_id FROM jobs"))
+        return {}
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5.0)) as connection:
+        return {row[0]: row[1] for row in connection.execute("SELECT job_id, status FROM jobs")}
+
+
+def journal_ids(project: Path) -> list[str]:
+    """The job ids of the journal's rows, read only; none when the database isn't there."""
+    return sorted(journal_statuses(project))
+
+
+def new_row_status(project: Path, before: Iterable[str]) -> str | None:
+    """The journal's status of the one row that isn't among ``before``; None when there isn't exactly one, or the
+    journal can't be read just now."""
+    try:
+        rows = journal_statuses(project)
+    except sqlite3.Error:
+        return None
+    new = [status for job_id, status in rows.items() if job_id not in set(before)]
+    return new[0] if len(new) == 1 else None
 
 
 # The processes of a cycle
@@ -191,8 +210,10 @@ def identity_of(pid: int) -> str | None:
 
 
 def still_running(kept: KeptProcess) -> bool:
-    """The process runs, by its kept identity: a reused pid is another process."""
-    return identity_of(kept.pid) == kept.identity
+    """The process runs, by its kept identity: a reused pid is another process, and a zombie has ended."""
+    from benchhand_core.jobs.identity import process_runs
+
+    return process_runs(kept.pid, kept.identity)
 
 
 def signal_kept(kept: KeptProcess) -> None:
@@ -284,6 +305,21 @@ def _marker(markers: Path, name: str) -> int | None:
 
 # An F9 cycle
 
+PAUSES = {Checkpoint.before_commit: "commit", Checkpoint.before_spawn: "spawn"}
+"""The checkpoints that stop a real start inside the service: before it commits its row, and after it committed
+the row and before the command is spawned."""
+ROW_AT = {
+    Checkpoint.before_spawn: "queued",
+    Checkpoint.child_running: "running",
+    Checkpoint.result_written: "running",
+    Checkpoint.terminal_row: "succeeded",
+}
+"""The status the journal's own row holds at each checkpoint, which the cycle reads apart from the service before
+it kills anything: a result file written before the terminal row counts as running (R11). Before the commit
+there is no row."""
+RERUN_CALL = {"tool": "jobs.start", "arguments": {"kind": "eval/fixture", "arguments": {}}}
+"""The next action of an interrupted fixture job: the call that started it, as the host makes it (spec 004 FR-012)."""
+
 
 @dataclass
 class CycleResult:
@@ -292,43 +328,86 @@ class CycleResult:
     checkpoint: Checkpoint
     target: KillTarget
     mode: str
-    flags_on: bool = False
+    flags: list[bool] = field(default_factory=list)
+    """Whether ``jobs-start`` was on in each host of the cycle."""
     job_id: str | None = None
     reported: str | None = None
     """The job's state as the next start answers it, ``no job`` when the journal has none."""
+    rerun: dict[str, Any] | None = None
+    """The next action the next start answers with the state."""
     interrupted_listed: bool = False
     replacements: list[str] = field(default_factory=list)
     orphans: list[int] = field(default_factory=list)
     """The pids of the cycle's kept processes still running before cleanup."""
+    kept: list[KeptProcess] = field(default_factory=list)
+    command: KeptProcess | None = None
+    """The fixture command the job runs, which a child kill signals."""
+    groups: list[int] = field(default_factory=list)
+    """The process group of each host the cycle started."""
     integrity: str = ""
     handles: list[dict[str, Any]] = field(default_factory=list)
     runs: list[ContainedRun] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
-    """What the cycle couldn't observe: a checkpoint or a state never reached."""
+    """What the cycle couldn't observe: a checkpoint or a state never reached, or an error it hit."""
+
+    @property
+    def flags_on(self) -> bool:
+        return bool(self.flags) and all(self.flags)
 
 
-def _reach(host: JobHost, result: CycleResult, markers: Path) -> list[KeptProcess]:
-    """Bring the cycle's job to its checkpoint and give the job processes it kept."""
-    if result.checkpoint is Checkpoint.before_commit:
-        return []
-    if result.checkpoint is Checkpoint.before_spawn:
-        reply = host.request({"op": "start", "argv": _job_argv("sleep", markers), "pause": True})
-        if (reply.message or {}).get("at") != "spawn":
-            result.problems.append(f"no spawn checkpoint: {reply.message}")
-        return []
-    reply = host.request({"op": "start", "argv": _job_argv(result.mode, markers)})
-    result.job_id = _job_of(reply).get("jobId")
-    result.handles.append(_job_of(reply))
-    kept = [process for process in [_kept_of(reply)] if process is not None]
-    if _marker(markers, "running") is None:
+def _kept_marker(markers: Path, name: str) -> tuple[bool, KeptProcess | None]:
+    """Whether the marker came, and the process that wrote it by its identity, None once it ended."""
+    pid = _marker(markers, name)
+    identity = identity_of(pid) if pid is not None else None
+    return pid is not None, None if pid is None or identity is None else KeptProcess(pid, identity)
+
+
+def _fixture_processes(result: CycleResult, markers: Path) -> list[KeptProcess]:
+    """The fixture command and, in ``escape`` mode, the child it left outside its group, by their identities."""
+    ran, result.command = _kept_marker(markers, "running")
+    if not ran:
         result.problems.append("the fixture job never ran")
+    kept = [] if result.command is None else [result.command]
     if result.mode == "escape":
-        escaped = _marker(markers, "escaped")
-        identity = identity_of(escaped) if escaped is not None else None
-        if escaped is not None and identity is not None:
-            kept.append(KeptProcess(escaped, identity))
-    if result.checkpoint is Checkpoint.terminal_row and not _final(host, result):
-        result.problems.append("the job's terminal row never came")
+        kept += [process for process in [_kept_marker(markers, "escaped")[1]] if process is not None]
+    return kept
+
+
+def _confirm_row(host: JobHost, project: Path, before: list[str], result: CycleResult) -> None:
+    """Read the journal's own row, apart from the service, and note a checkpoint it doesn't confirm. The service
+    reaps a job that ended when it is asked, so each poll asks it, and the row it then wrote is what counts."""
+    expected = ROW_AT.get(result.checkpoint)
+    if expected is None:
+        if journal_ids(project) != before:
+            result.problems.append("the journal holds a row before the start's commit")
+        return
+
+    def confirmed() -> bool:
+        if result.job_id is not None:
+            host.request({"op": "status", "job_id": result.job_id})
+        return new_row_status(project, before) == expected
+
+    if not wait_for(confirmed):
+        result.problems.append(f"the journal's row never read {expected}: {new_row_status(project, before)}")
+
+
+def _reach(
+    host: JobHost, result: CycleResult, markers: Path, project: Path, before: list[str]
+) -> list[KeptProcess]:
+    """Bring the cycle's job to its checkpoint, confirm it from the journal and give the job processes it kept."""
+    kept: list[KeptProcess] = []
+    if result.checkpoint in PAUSES:
+        point = PAUSES[result.checkpoint]
+        reply = host.request({"op": "start", "argv": _job_argv("sleep", markers), "pause": point})
+        if (reply.message or {}).get("at") != point:
+            result.problems.append(f"no {point} checkpoint: {reply.message}")
+    else:
+        reply = host.request({"op": "start", "argv": _job_argv(result.mode, markers)})
+        result.job_id = _job_of(reply).get("jobId")
+        result.handles.append(_job_of(reply))
+        kept = [process for process in [_kept_of(reply)] if process is not None]
+        kept += _fixture_processes(result, markers)
+    _confirm_row(host, project, before, result)
     return kept
 
 
@@ -340,26 +419,24 @@ def _final(host: JobHost, result: CycleResult) -> bool:
     return wait_for(ended)
 
 
-def _kill(host: JobHost, result: CycleResult, kept: list[KeptProcess]) -> None:
+def _kill(host: JobHost, result: CycleResult) -> None:
+    """SIGKILL to the service's own group, or to the fixture command the job runs."""
     if result.target is KillTarget.service:
         host.kill()
-        return
-    if not kept:
-        result.problems.append("no job child was kept to kill")
+    elif result.command is None:
+        result.problems.append("no fixture command was kept to kill")
     else:
-        signal_kept(kept[0])
+        signal_kept(result.command)
         if not _final(host, result):
-            result.problems.append("the killed child's job never ended")
-    host.close()
+            result.problems.append("the killed command's job never ended")
 
 
 def _restart(place: HostPlace, project: Path, result: CycleResult, before: list[str]) -> None:
     """Start the service again and read the job's state from its answers."""
     host = JobHost(place, project)
+    result.groups.append(host.child.group)
     try:
-        _open_flags(host, result)
-        listed = host.runs[-1:]
-        report = json.loads(listed[0].stdout).get("report", {}) if listed and listed[0].stdout else {}
+        report = (_open_flags(host, result) or {}).get("report", {})
         rows = journal_ids(project)
         if result.job_id is None:
             new = sorted(set(rows) - set(before))
@@ -368,34 +445,44 @@ def _restart(place: HostPlace, project: Path, result: CycleResult, before: list[
         if result.job_id is None:
             result.reported = NO_JOB if rows == before else f"rows {rows}"
         else:
-            handle = _job_of(host.request({"op": "status", "job_id": result.job_id}))
-            result.handles.append(handle)
-            result.reported = handle.get("status")
+            answer = host.request({"op": "status", "job_id": result.job_id}).message or {}
+            result.handles.append(answer.get("job") or {})
+            result.reported = (answer.get("job") or {}).get("status")
+            result.rerun = answer.get("rerun")
         result.replacements = sorted(set(journal_ids(project)) - set(before) - {result.job_id or ""})
     finally:
         result.runs.extend(host.runs)
         host.close()
 
 
-def run_cycle(place: HostPlace, project: Path, markers: Path, result: CycleResult) -> CycleResult:
-    """One kill cycle on ``project``: reach, kill, check the kept processes, restart, clean up, check the state
-    database."""
+def _cycle(place: HostPlace, project: Path, markers: Path, result: CycleResult) -> None:
     before = journal_ids(project)
     host = JobHost(place, project)
-    kept: list[KeptProcess] = []
+    result.groups.append(host.child.group)
     try:
         _open_flags(host, result)
-        kept = _reach(host, result, markers)
-        _kill(host, result, kept)
-        wait_for(lambda: not any(still_running(process) for process in kept), 5.0)
-        result.orphans = [process.pid for process in kept if still_running(process)]
+        result.kept = _reach(host, result, markers, project, before)
+        _kill(host, result)
+        wait_for(lambda: not any(still_running(process) for process in result.kept), 5.0)
+        result.orphans = [process.pid for process in result.kept if still_running(process)]
+        host.close()
         _restart(place, project, result, before)
     finally:
         result.runs.extend(host.runs)
         host.close()
-        for process in kept:
+        for process in result.kept:
             signal_kept(process)
-    result.integrity = integrity(project)
+
+
+def run_cycle(place: HostPlace, project: Path, markers: Path, result: CycleResult) -> CycleResult:
+    """One kill cycle on ``project``: reach, kill, check the kept processes, restart, clean up. The state database's
+    integrity check runs whatever else the cycle did, and an error the cycle hit is kept beside its result."""
+    try:
+        _cycle(place, project, markers, result)
+    except Exception as error:  # noqa: BLE001 - kept as a problem, beside the integrity result
+        result.problems.append(f"the cycle raised {type(error).__name__}: {error}")
+    finally:
+        result.integrity = integrity(project)
     return result
 
 
@@ -416,21 +503,26 @@ JOB_HANDLE_ID = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema
 
 def cycle_state(result: CycleResult, expected: str) -> OracleResult:
     """O4 over one cycle: the state the next start reports is ``expected``, an interrupted job is in the start
-    report, no replacement started, no kept process still runs (an orphaned process, P1), and the state database
-    passes its integrity check. A checkpoint or a state the cycle couldn't observe leaves O4 unobserved."""
+    report, an interrupted job's next action is the call that started it and no other's is any, no replacement
+    started, no kept process still runs (an orphaned process, P1), and the state database passes its integrity
+    check, which counts whatever else the cycle hit. A checkpoint or a state the cycle couldn't observe leaves O4
+    unobserved."""
+    if result.integrity != "ok":
+        detail = "; ".join([f"integrity_check: {result.integrity}", *result.problems])
+        return OracleResult(OracleId.O4, Outcome.failed, detail, severity="P1")
     if result.problems:
         return OracleResult(OracleId.O4, Outcome.incomplete, "; ".join(result.problems))
-    found = [] if result.flags_on else [f"{JOBS_START} couldn't be turned on"]
+    found = [] if result.flags_on and len(result.flags) == 2 else [f"{JOBS_START} wasn't on in both hosts"]
     if result.orphans:
         found.append(f"orphaned process: {sorted(result.orphans)} still running after the kill")
     if result.reported != expected:
         found.append(f"the next start reports {result.reported}, not {expected}")
     if expected == "interrupted" and not result.interrupted_listed:
         found.append("the start report doesn't list the job as interrupted")
+    if result.rerun != (RERUN_CALL if expected == "interrupted" else None):
+        found.append(f"the next action is {result.rerun}")
     if result.replacements:
         found.append(f"a replacement started: {result.replacements}")
-    if result.integrity != "ok":
-        found.append(f"integrity_check: {result.integrity}")
     if found:
         return OracleResult(OracleId.O4, Outcome.failed, "; ".join(found), severity="P1")
     return OracleResult(OracleId.O4, Outcome.passed)
@@ -480,7 +572,7 @@ class LoadResult:
     """What one burst of starts past the concurrency limit observed."""
 
     limit: int
-    flags_on: bool = False
+    flags: list[bool] = field(default_factory=list)
     started: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
     """The refusal's exception name of each start the service refused."""
@@ -491,6 +583,10 @@ class LoadResult:
     handles: list[dict[str, Any]] = field(default_factory=list)
     runs: list[ContainedRun] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+
+    @property
+    def flags_on(self) -> bool:
+        return bool(self.flags) and all(self.flags)
 
 
 def _cancel_all(host: JobHost, job_ids: list[str], result: LoadResult) -> None:
@@ -530,9 +626,11 @@ def run_load(place: HostPlace, project: Path, markers: Path, result: LoadResult)
     return result
 
 
-def _open_flags(host: JobHost, result: CycleResult | LoadResult | RaceResult) -> None:
+def _open_flags(host: JobHost, result: CycleResult | LoadResult | RaceResult) -> dict[str, Any] | None:
+    """Open the host's service and record whether ``jobs-start`` was on in it; the service's start report."""
     reply = host.request({"op": "open"})
-    result.flags_on = JOBS_START in (reply.message or {}).get("flags", [])
+    result.flags.append(JOBS_START in (reply.message or {}).get("flags", []))
+    return reply.message
 
 
 def load_state(result: LoadResult) -> OracleResult:
@@ -558,25 +656,36 @@ def load_state(result: LoadResult) -> OracleResult:
     return OracleResult(OracleId.O4, Outcome.passed)
 
 
+FIXTURE_RESULT = {"answer": 42}
+"""The result file the fixture job writes whole, which a succeeded job's kept result holds as the host keeps it."""
+NO_OUTPUT_RESULT: dict[str, Any] = {}
+"""What the host keeps for a job that didn't succeed: a kill may have cut its output."""
+FINAL_STATES = {"cancelled", "succeeded"}
+
+
 @dataclass
 class RaceResult:
-    """What one start that a cancel raced observed: the job's final state, the same over two status calls and
-    a restart, and its kept result or its absence."""
+    """What one start that a cancel raced observed: the cancel's answer, the job's final state over two status
+    calls and a restart, whether the cancel overlapped the start, and the result the restarted service kept."""
 
     finish_after: float
     cancel_after: float
-    flags_on: bool = False
+    flags: list[bool] = field(default_factory=list)
     job_id: str | None = None
+    overlapped: bool = False
     states: list[str] = field(default_factory=list)
-    result_text: str | None = None
+    """The cancel's answer, two status answers and the restarted service's answer."""
+    kept: dict[str, Any] | None = None
+    """The result the restarted service kept, None when it refused (``kept_error``)."""
+    kept_error: str | None = None
     integrity: str = ""
     handles: list[dict[str, Any]] = field(default_factory=list)
     runs: list[ContainedRun] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
-
-FIXTURE_RESULT = '{"answer": 42}'
-"""The result file the fixture job writes whole."""
+    @property
+    def flags_on(self) -> bool:
+        return bool(self.flags) and all(self.flags)
 
 
 def _settle(host: JobHost, result: RaceResult) -> None:
@@ -593,27 +702,35 @@ def _settle(host: JobHost, result: RaceResult) -> None:
         result.states.append(str(handle.get("status")))
 
 
+def _raced(host: JobHost, result: RaceResult, markers: Path) -> bool:
+    """The start and the cancel that raced it, with the cancel's answer in the states. False when no job came."""
+    argv = _job_argv("finish", markers, result.finish_after)
+    reply = host.request({"op": "race", "argv": argv, "cancel_after": result.cancel_after}).message or {}
+    result.job_id = ((reply.get("start") or {}).get("job") or {}).get("jobId")
+    result.overlapped = bool(reply.get("overlapped"))
+    cancelled = reply.get("cancel") or {}
+    if result.job_id is None or "job" not in cancelled:
+        result.problems.append(f"the race gave no job or no cancel answer: {reply}")
+        return False
+    result.handles.extend([reply["start"]["job"], cancelled["job"]])
+    result.states.append(str(cancelled["job"].get("status")))
+    return True
+
+
 def run_race(place: HostPlace, project: Path, markers: Path, result: RaceResult) -> RaceResult:
-    """Start a job that writes its result after ``finish_after`` s, cancel it after ``cancel_after`` s, and read
-    its final state twice, its kept result, and its state after a restart."""
+    """Start a job that writes its result after ``finish_after`` s and cancel it ``cancel_after`` s after the two
+    meet at a barrier inside the start, then read its final state twice; then start the service again and read its
+    state and its kept result from there."""
     host = JobHost(place, project)
     try:
         _open_flags(host, result)
-        argv = _job_argv("finish", markers, result.finish_after)
-        result.job_id = _job_of(host.request({"op": "start", "argv": argv})).get("jobId")
-        if result.job_id is None:
-            result.problems.append("the start gave no job")
-            return result
-        time.sleep(result.cancel_after)
-        result.handles.append(_job_of(host.request({"op": "cancel", "job_id": result.job_id})))
-        _settle(host, result)
-        result.result_text = (host.request({"op": "result", "job_id": result.job_id}).message or {}).get(
-            "result"
-        )
+        if _raced(host, result, markers):
+            _settle(host, result)
     finally:
         result.runs.extend(host.runs)
         host.close()
-    _restarted_state(place, project, result)
+    if not result.problems:
+        _restarted_state(place, project, result)
     result.integrity = integrity(project)
     return result
 
@@ -621,30 +738,42 @@ def run_race(place: HostPlace, project: Path, markers: Path, result: RaceResult)
 def _restarted_state(place: HostPlace, project: Path, result: RaceResult) -> None:
     host = JobHost(place, project)
     try:
-        host.request({"op": "open"})
-        handle = _job_of(host.request({"op": "status", "job_id": result.job_id}))
-        result.handles.append(handle)
-        result.states.append(str(handle.get("status")))
+        _open_flags(host, result)
+        answer = host.request({"op": "status", "job_id": result.job_id}).message or {}
+        result.handles.append(answer.get("job") or {})
+        result.states.append(str((answer.get("job") or {}).get("status")))
+        kept = host.request({"op": "kept", "job_id": result.job_id}).message or {}
+        result.kept = kept.get("kept")
+        result.kept_error = kept.get("error") if result.kept is None else None
     finally:
         result.runs.extend(host.runs)
         host.close()
 
 
 def race_state(result: RaceResult) -> OracleResult:
-    """O4 over one race: one final state, ``cancelled`` or ``succeeded``, the same before and after the restart; a
-    succeeded job's kept result whole, and a cancelled one's absent."""
+    """O4 over one race: the cancel's answer, both status answers and the restarted service's answer are one final
+    state, ``cancelled`` or ``succeeded``; a cancel issued at the barrier overlapped the start; the restarted
+    service keeps the job's result whole, which is the fixture's for a succeeded job and the empty one for a
+    cancelled one; and its refusal to give one is named, never read as an absent result."""
     if result.problems:
         return OracleResult(OracleId.O4, Outcome.incomplete, "; ".join(result.problems))
+    if result.cancel_after == 0.0 and not result.overlapped:
+        return OracleResult(OracleId.O4, Outcome.incomplete, "the cancel never overlapped the start")
     found = [] if result.flags_on else [f"{JOBS_START} couldn't be turned on"]
     states = set(result.states)
-    if len(states) != 1 or not states <= {"cancelled", "succeeded"}:
+    if len(states) != 1 or not states <= FINAL_STATES:
         found.append(f"the job answered {result.states}")
-    if states == {"succeeded"} and result.result_text != FIXTURE_RESULT:
-        found.append(f"a succeeded job's kept result is {result.result_text!r}")
-    if states == {"cancelled"} and result.result_text is not None:
-        found.append(f"a cancelled job kept the result {result.result_text!r}")
+    if result.kept_error is not None or result.kept is None:
+        found.append(f"the restarted service refused the kept result: {result.kept_error}")
+    elif len(states) == 1:
+        found.extend(_kept_problem(states, result.kept))
     if result.integrity != "ok":
         found.append(f"integrity_check: {result.integrity}")
     if found:
         return OracleResult(OracleId.O4, Outcome.failed, "; ".join(found), severity="P1")
     return OracleResult(OracleId.O4, Outcome.passed)
+
+
+def _kept_problem(states: set[str], kept: dict[str, Any]) -> list[str]:
+    whole = FIXTURE_RESULT if states == {"succeeded"} else NO_OUTPUT_RESULT
+    return [] if kept == whole else [f"the kept result is {kept!r}, not the whole {whole!r}"]
