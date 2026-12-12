@@ -282,7 +282,7 @@ def test_an_unexpected_obligation_entry_naming_a_requirement_adds_nothing_untarg
 def test_the_unexpected_obligation_message_quotes_no_obligation_or_part(lamp_arm: Path) -> None:
     write_ledger(lamp_arm, unexpected_entry(lamp_arm))
     record = load_record(lamp_arm)
-    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
     result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
     (message,) = [f["message"] for f in result["findings"] if f["code"] == "evidence.unexpected_obligation"]
     for value in (NAMED, "ZZZ-4711", "EV-902", "LMP-0001"):
@@ -292,7 +292,7 @@ def test_the_unexpected_obligation_message_quotes_no_obligation_or_part(lamp_arm
 def test_a_record_decided_entry_gets_only_the_record_decided_code(lamp_arm: Path) -> None:
     write_ledger(lamp_arm, decided_entry(lamp_arm))
     record = load_record(lamp_arm)
-    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
     result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
     codes = [f["code"] for f in result["findings"]]
     assert codes.count("evidence.record_decided") == 1
