@@ -3,7 +3,7 @@
   "name": "flow.gate",
   "descriptor_set": {
     "file": "flow.gate.binpb",
-    "sha256": "8af3871529f29a6c4d1f4f40db63d905503a59abc5c389790758a07cec203366"
+    "sha256": "8cdf46cf4f76f822dea3b726e25c85a7961168e34e6347825a96e640bcc96c65"
   },
   "variables": [
     {
