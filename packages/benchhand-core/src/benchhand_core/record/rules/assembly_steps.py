@@ -2599,6 +2599,74 @@ def declared_interference(
     return tuple(pair for pair in pairs if pair is not None)
 
 
+# --------------------------------------------------------------------------- place steps' retention (FR-020)
+
+EXEMPT_ROLES = frozenset((Role.context, Role.tooling, Role.kit))
+
+
+@dataclass(frozen=True)
+class Placement:
+    """What FR-020 reads of one `place` step. `retained_by` is the step's own statement: its ids, an open fact or
+    None. `retainers` are the ids among them that FR-018 accepts. `held` is the occurrence the step holds in place: its
+    part, or a unit's base. `role` is that occurrence's resolved role, None for a unit or when roles weren't given."""
+
+    retained_by: tuple[str, ...] | Mapping[str, Any] | None
+    retainers: tuple[str, ...]
+    held: str | None
+    role: Role | None
+
+    @property
+    def exempt(self) -> bool:
+        """Whether the step is an exempt placement: no retainer stated, and a context, tooling or kit part."""
+        return self.retained_by is None and self.role in EXEMPT_ROLES
+
+
+def _placement(step: StepState, context: _Context, state: AssemblyState) -> Placement:
+    op = step.operation
+    ids = op.retained_by if isinstance(op.retained_by, tuple) else ()
+    accepted = tuple(
+        ident
+        for ident in ids
+        if (retainer := context.steps_by_id.get(ident)) is not None and _retains(step, retainer, context)
+    )
+    held = _unit_base(state, step.part) if op.names_unit else step.part
+    facts = context.facts
+    role = None if facts is None or op.names_unit else facts.roles.get(step.part)
+    return Placement(op.retained_by, accepted, held, role)
+
+
+def placements(
+    assembly: Mapping[str, Any], inventory: Inventory, facts: BuildFacts | None = None
+) -> Mapping[str, Placement]:
+    """Each `place` step id -> its Placement (spec 006 FR-020), as the build state resolves it. `facts` gives the
+    roles and the existing occurrences, as validate gives them to `sequence`.
+
+    Fails closed: a refused or over-budget inventory, steps that can't be normalized, and a place step whose
+    references don't resolve give no entry, so no retainer is accepted and no part is held."""
+    if inventory.refused:
+        return {}
+    try:
+        operations = normalize(assembly)
+        state = sequence(operations, inventory, facts.existing if facts is not None else frozenset())
+    except OperationsError:
+        return {}
+    context = _context(operations, state, facts)
+    return {
+        step.operation.id: _placement(step, context, state)
+        for step in state.steps
+        if step.operation.kind == "place" and _holds_something(step, state, inventory)
+    }
+
+
+def _holds_something(step: StepState, state: AssemblyState, inventory: Inventory) -> bool:
+    """Whether a place step resolves and, when it places a unit, the unit's base is an inventoried occurrence: a
+    place naming a sub-build that doesn't exist holds nothing, so it gets no entry (FR-021)."""
+    op = step.operation
+    if op.id in state.unresolved:
+        return False
+    return not op.names_unit or _unit_base(state, step.part) in inventory.occurrences
+
+
 # --------------------------------------------------------------------------- direction frame (FR-028)
 
 DIRECTION_FRAME = "assembly.direction_frame"
