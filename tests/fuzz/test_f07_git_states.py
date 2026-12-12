@@ -26,7 +26,7 @@ from release_eval import tree_states
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, ROUND_BUDGETS, Deadline
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
-from release_eval.oracles import tree_snapshot
+from release_eval.oracles import OracleId, Outcome, tree_snapshot
 from release_eval.runner import ContainedRun
 from release_eval.tree_states import (
     EnclosingRepositoryError,
@@ -314,3 +314,74 @@ def test_the_seed_fixture_and_the_f07_helper_run_git_only_through_the_bounded_he
 
     assert "subprocess" not in conftest
     assert "subprocess" not in inspect.getsource(make_repository)
+
+
+# A shallow clone's HEAD has no parent, which only a verify on HEAD reaches
+
+
+@dataclass
+class RecordedWorker:
+    """The debug-entry worker, recording each call's arguments, and answering a verify on HEAD as a whole clone
+    would when ``whole``."""
+
+    worker: DebugWorker
+    whole: bool = False
+    seen: list[tuple[str, str, list[str]]] = field(default_factory=list)
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
+        assert envelope is not None
+        self.seen.append((tool, arguments, [item["code"] for item in envelope["findings"]]))
+        if self.whole and '"committed": true' in arguments:
+            finding = {"code": "recheck.stamp_missing", "severity": "error", "message": "m"}
+            envelope = {**envelope, "status": "ok", "verdict": "fail", "findings": [finding]}
+        return run, envelope
+
+
+def shallow_cell(
+    caller: RecordedWorker, tmp_path: Path, seed_project: Path, context: TreeContext
+) -> TreeStateCell:
+    copies = ProjectCopies.plant(tmp_path, seed_project)
+    return TreeStateCell(
+        "F7/shallow_clone/recheck",
+        "F7",
+        {"recheck": ("recheck.verify",)},
+        ARGUMENTS,
+        LIMITS,
+        caller,
+        copies,
+        GitStates(seed_project, tmp_path, MATRIX_FILE).prepare,
+        f07_expected,
+        context.volatile,
+        more_arguments=VERIFY_ON_HEAD,
+    )
+
+
+def test_the_shallow_cell_verifies_the_index_and_then_head_and_head_has_no_baseline(
+    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f07_context: TreeContext
+) -> None:
+    caller = RecordedWorker(debug_worker)
+
+    judged = shallow_cell(caller, tmp_path, seed_project, f07_context).check(matrix_input("shallow_clone"), 1)
+
+    assert judged.failure is None
+    assert caller.seen == [
+        ("recheck.verify", ARGUMENTS["recheck.verify"], ["recheck.stamp_missing"]),
+        ("recheck.verify", COMMITTED, ["recheck.snapshot_unavailable"]),
+    ]
+
+
+def test_a_tool_that_reads_a_shallow_clone_s_head_as_a_whole_one_fails_o4(
+    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f07_context: TreeContext
+) -> None:
+    caller = RecordedWorker(debug_worker, whole=True)
+
+    judged = shallow_cell(caller, tmp_path, seed_project, f07_context).check(matrix_input("shallow_clone"), 1)
+
+    result = judged.results[OracleId.O4]
+    assert result.outcome is Outcome.failed
+    assert result.detail.startswith(
+        "expected ExpectedOutcome(status='error', codes=('recheck.snapshot_unavailable',)"
+    )
