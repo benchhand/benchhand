@@ -77,6 +77,8 @@ class Failure:
     finding_code: str | None = None
     frames: tuple[tuple[str, str], ...] = ()
     tool: str | None = None
+    twin: bool = False
+    """The example ran the O6 twin call too, so its replay and shrink steps run it as well."""
 
     @property
     def crash_class(self) -> CrashClass:
@@ -140,6 +142,7 @@ class CrashClasses:
                     "case_id": failure.case_id,
                     "input": failure.input,
                     "seed": failure.seed,
+                    "twin": failure.twin,
                     "reruns": None if reruns is None else asdict(reruns),
                 }
                 for failure, reruns in entries

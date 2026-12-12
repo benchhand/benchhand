@@ -109,4 +109,4 @@ def test_a_failing_cell_counts_its_failure_and_leaves_the_other_cells_alone() ->
 
     assert (failing.counted, failing.failed) == (2, 1)
     assert (other.counted, other.failed) == (1, 0)
-    assert counter.clean()
+    assert (counter.complete(), counter.clean()) == (True, False)

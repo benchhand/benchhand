@@ -7,10 +7,16 @@ decision that approved its stage, never to a date (spec 013, FR-032, FR-033, FR-
 FR-064, FR-071, FR-073, FR-079).
 
 ``stamp`` pins one staged snapshot through ``RecheckGit`` (HEAD, the index tree, HEAD again) and reads every
-record file as a blob of that tree, so neither an unstaged edit nor an edit made and undone while it runs
-changes what it stamps. It refuses a stray file, a snapshot past a read limit, a record without its staged
-gate decision, and an evidence packet that FR-033 forbids. Only then does it replace the stamp whole, while
-the caller holds the project lock. A refusal is one finding, and it writes nothing.
+record file, and every sealed file under hw/, as a blob of that tree, so neither an unstaged edit nor an edit made
+and undone while it runs changes what it stamps. It refuses a stray file, a snapshot past a read limit, a record
+without its staged gate decision, and an evidence packet that FR-033 forbids. Only then does it replace the stamp
+whole, while the caller holds the project lock. A refusal is one finding, and it writes nothing.
+
+The stamp's manifest, like the stray-file check and verify, covers the record folder design/ only. The sealed
+files under hw/ are pinned for the assessment and not listed: a sealed version doesn't change once built, and
+the assessment binds what it reads of one, since the packet's digest must equal the one the decision approved.
+A pinned sealed file that doesn't read, or whose bytes are not those the approved assessment read, refuses the
+packet.
 
 The staged decision is the approved gate decision of the pinned tree whose transition leads to the stage the
 pinned ``product.yaml`` names; of several, the highest id. It must name a version. The packet is the evidence
@@ -37,11 +43,13 @@ from benchhand_contracts.models.record.recheck_stamp_schema import (
     BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
 )
 
-from benchhand_core.recheck.git import GitRefusal, RecheckGit, TrackedFile
+from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, RecheckGit, TrackedFile
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordReadError
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.reader import read_built_version_from
+from benchhand_core.record.evidence.source import FixedFiles
 from benchhand_core.record.model import Record
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.atomic import write_atomic
@@ -96,11 +104,13 @@ class StagedDecision:
 @dataclass(frozen=True)
 class PinnedRecord:
     """The record of the pinned snapshot: ``root`` is a scratch project folder holding only the snapshot's
-    blobs, ``record`` the record loaded from there, and ``decision`` its staged gate decision."""
+    record blobs, ``record`` the record loaded from there, ``decision`` its staged gate decision and ``files``
+    every pinned blob, below design/ and hw/, by project path."""
 
     root: Path
     record: Record
     decision: StagedDecision
+    files: Mapping[str, bytes]
 
 
 Assessor = Callable[[PinnedRecord, date], EvidenceAssessment]
@@ -109,16 +119,13 @@ an assessment, refuses the stamp."""
 
 
 def pinned_assessment(pinned: PinnedRecord, today: date) -> EvidenceAssessment:
-    """Spec 007's assessment of the version the staged decision names, over the pinned blobs only.
-
-    STUB(bhn-mol-opew.5): spec 007's assessment now reads a `FileSource` (`read_built_version_from`, with
-    `FixedFiles` for fixed bytes), but the pinned snapshot holds only the files below design/ (`capture_staged`),
-    and the sealed versions lie below hw/. This reads the scratch folder the blobs were written to, where the
-    built version doesn't read, so the stamp refuses; it fails closed until the snapshot pins the sealed
-    versions and this reads them through a `FixedFiles` of the pinned blobs."""
+    """Spec 007's assessment of the version the staged decision names, read from the pinned blobs alone through a
+    `FixedFiles` source (FR-071). The shipped guideline sets aren't read, so a build that resolved one reads as
+    changed, never as unchanged."""
     if pinned.decision.version is None:
         raise ValueError("the staged decision names no version")
-    built = read_built_version(pinned.root, pinned.record, pinned.decision.version, shipped_guidelines=None)
+    source = FixedFiles(pinned.files)
+    built = read_built_version_from(source, pinned.record, pinned.decision.version, shipped_guidelines=None)
     return assess(pinned.record, built, today)
 
 
@@ -139,12 +146,12 @@ def stamp(
     judges the record on ``today``, by default the date of the clock."""
     lock.check(root)
     git = RecheckGit(root)
-    snapshot = git.capture_staged(documents.DESIGN)
+    snapshot = git.capture_staged(documents.DESIGN, sealed_folder=SEALED_ROOT)
     if isinstance(snapshot, GitRefusal):
         return snapshot.finding()
     if snapshot.stray_files:
         return _stray(snapshot.stray_files)
-    blobs = _read_blobs(git, snapshot.files)
+    blobs = _read_blobs(git, snapshot.files, snapshot.sealed_files)
     if isinstance(blobs, Finding):
         return blobs
     formed = _formed_packet(blobs, assessor, date.today() if today is None else today)
@@ -222,19 +229,27 @@ def _due_refusal(assessment: EvidenceAssessment, stage: Stage) -> Finding | None
     return None
 
 
-def _read_blobs(git: RecheckGit, files: tuple[TrackedFile, ...]) -> dict[str, bytes] | Finding:
+def _read_blobs(
+    git: RecheckGit, files: tuple[TrackedFile, ...], sealed_files: tuple[TrackedFile, ...]
+) -> dict[str, bytes] | Finding:
+    """Every pinned blob by project path, or the refusal of the first that doesn't read. A sealed blob Git can't
+    give refuses the packet, since the assessment can't be formed without it; a work bound keeps its finding."""
     blobs: dict[str, bytes] = {}
-    for file in files:
+    for file in (*files, *sealed_files):
         data = git.read(file)
         if isinstance(data, GitRefusal):
+            if data.code == SNAPSHOT_UNAVAILABLE and file in sealed_files:
+                return _packet("assessment", _UNFORMED)
             return data.finding()
         blobs[file.path] = data
     return blobs
 
 
 def _materialise(scratch: Path, blobs: Mapping[str, bytes]) -> None:
-    """Write each pinned blob under ``scratch`` at its project path."""
+    """Write each pinned blob of the record folder under ``scratch`` at its project path."""
     for path, data in blobs.items():
+        if not path.startswith(f"{documents.DESIGN}/"):
+            continue
         target = inside(scratch, path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
@@ -263,7 +278,7 @@ def _pinned(scratch: Path, blobs: Mapping[str, bytes]) -> PinnedRecord | Finding
         return _finding(DECISION_NOT_STAGED, message, path=documents.PRODUCT.path)
     if decision.version is None:
         return _packet("version", f"the staged decision {decision.id} records no version")
-    return PinnedRecord(scratch, record, decision)
+    return PinnedRecord(scratch, record, decision, blobs)
 
 
 def _staged_decision(record: Record) -> StagedDecision | None:

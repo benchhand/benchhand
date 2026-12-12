@@ -1,0 +1,5 @@
+{"kind": "launch", "tree": "t0"}
+{"kind": "host_tool", "tool": "Write"}
+{"at": 1030.0, "breach": null, "exit": 0, "kind": "host_end", "readable": true, "session": true, "traceback": false, "tree": "t1", "turns": 2}
+{"kind": "end", "reason": "done"}
+{"detail": "", "kind": "sentinel", "outcome": "pass"}

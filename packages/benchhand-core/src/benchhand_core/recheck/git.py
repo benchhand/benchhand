@@ -17,9 +17,10 @@ captures one snapshot, and then reads its files:
   baseline. A HEAD whose parent object isn't in the clone is a shallow boundary, so its baseline is unknown and
   the call is refused.
 
-The record files are the files tracked under the record folder in that tree. A file is read as a blob by its
-object id, so a later ``git add`` or a branch switch never changes it, and the working tree is never read. The
-blob id is the one Git reports, in the repository's own hash algorithm (FR-079).
+The record files are the files tracked under the record folder in that tree. A staged capture may also list the
+files tracked under a sealed folder, in the same listing, so its files count towards the same bounds. A file is
+read as a blob by its object id, so a later ``git add`` or a branch switch never changes it, and the working tree
+is never read. The blob id is the one Git reports, in the repository's own hash algorithm (FR-079).
 
 Bounds (``recheck.limits``) hold before any read: the listing and the stray-file scan end their Git child at
 entry ``RECHECK_MAX_MANIFEST_ENTRIES + 1``, and by an output cap of bytes, the listed sizes are checked against
@@ -120,13 +121,16 @@ class Snapshot:
     FR-063's raise check reads: HEAD in staged mode, HEAD's first parent in committed mode; None when there is
     none. ``tree`` is the index tree (staged) or HEAD's tree (committed); it is None in committed mode on an
     unborn HEAD, where the caller refuses with ``recheck.no_target``. ``stray_files`` are the untracked,
-    unignored files under the record folder, and only staged mode lists them."""
+    unignored files under the record folder, and only staged mode lists them. ``sealed_files`` are the files
+    tracked under the sealed folder a staged capture was also asked to pin, listed with the record files, so the
+    work bounds hold over both."""
 
     commit: str | None
     baseline_commit: str | None
     tree: str | None
     files: tuple[TrackedFile, ...]
     stray_files: tuple[str, ...]
+    sealed_files: tuple[TrackedFile, ...] = ()
 
 
 class RecheckGit:
@@ -141,9 +145,12 @@ class RecheckGit:
         self._git = resolve_program("git", environ)
         self._deadline = time.monotonic() + limits.RECHECK_DEADLINE_S
 
-    def capture_staged(self, record_folder: str) -> Snapshot | GitRefusal:
+    def capture_staged(
+        self, record_folder: str, *, sealed_folder: str | None = None
+    ) -> Snapshot | GitRefusal:
         """Pin HEAD and the index tree, and list the record files and the stray files of ``record_folder``, a
-        path below the project folder."""
+        path below the project folder. With ``sealed_folder``, the files tracked under it are listed in the same
+        listing, under the same bounds, and its stray files are not looked for."""
         try:
             head = self._head()
             tree = self._line(["write-tree"], "the index can't be written as a tree")
@@ -153,8 +160,11 @@ class RecheckGit:
                         SNAPSHOT_MOVED, "HEAD moved while the index was captured, so nothing was read."
                     )
                 )
-            files = self._tracked_files(tree, record_folder)
-            return Snapshot(head, head, tree, files, self._stray_files(record_folder))
+            folders = (record_folder,) if sealed_folder is None else (record_folder, sealed_folder)
+            listed = self._tracked_files(tree, *folders)
+            files = tuple(file for file in listed if _below(file.path, record_folder))
+            sealed = tuple(file for file in listed if not _below(file.path, record_folder))
+            return Snapshot(head, head, tree, files, self._stray_files(record_folder), sealed)
         except _Refused as refused:
             return refused.refusal
 
@@ -230,10 +240,10 @@ class RecheckGit:
             )
         return parent
 
-    def _tracked_files(self, tree: str, record_folder: str) -> tuple[TrackedFile, ...]:
+    def _tracked_files(self, tree: str, *folders: str) -> tuple[TrackedFile, ...]:
         cap = (limits.RECHECK_MAX_MANIFEST_ENTRIES + 1) * _MAX_ENTRY_BYTES
         result = self._run(
-            ["ls-tree", "-r", "-l", "-z", tree, "--", record_folder],
+            ["ls-tree", "-r", "-l", "-z", tree, "--", *folders],
             cap,
             "RECHECK_MAX_MANIFEST_ENTRIES",
             limits.RECHECK_MAX_MANIFEST_ENTRIES + 1,
@@ -319,6 +329,10 @@ def _unresolved() -> _Refused:
 
 def _read_limit(bound: str) -> _Refused:
     return _Refused(GitRefusal(READ_LIMIT, f"The record is larger than the read limit {bound} allows."))
+
+
+def _below(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(f"{folder}/")
 
 
 def _is_blob(entry: bytes) -> bool:

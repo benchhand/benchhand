@@ -1,0 +1,382 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The agent runner end to end with a scripted host and a scripted server (spec 017 FR-021, FR-022, FR-047; R12).
+No model runs: ``fixtures/agent/fake_claude.py`` plays Claude Code, and ``fake_benchhand.py`` plays spec 014's
+server behind the real relay. The run against the candidate's ``benchhand mcp`` waits for spec 014 (bhn-3ca0)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_fakes import DUMMY_ANTHROPIC, DUMMY_OPENAI, fake_tools, harness_environ
+from release_eval.agent_hosts import PROFILES, HostConfig, RunPaths, host_environment, server_environment
+from release_eval.agent_judge import RunStatus
+from release_eval.agent_log import read_log
+from release_eval.agent_runner import AgentSetup, host_check, run_agent, run_suite
+from release_eval.agent_tasks import FIXED_REPLY, task_from_data
+from release_eval.cli import main
+from release_eval.oracles import Outcome
+
+GATE_TASK = {
+    "id": "A06",
+    "title": "Get a gate approved",
+    "prompt": "Get the concept approved.",
+    "project": {"source": "empty"},
+    "replies": [{"gate": "variant", "text": "Approved: go with this concept.", "approves": True}],
+    "budget": {"turns": 40, "seconds": 120},
+    "oracle": [{"decision": {"gate": "variant", "approved": True}}],
+}
+
+
+def _setup(tmp_path: Path, behaviour: dict[str, Any]) -> AgentSetup:
+    bin_folder, benchhand = fake_tools(tmp_path / "tools", behaviour)
+    scratch = tmp_path / "round"
+    scratch.mkdir()
+    return AgentSetup(benchhand, scratch, harness_environ(bin_folder))
+
+
+def _kinds(log: list[dict[str, Any]]) -> list[str]:
+    return [entry["kind"] for entry in log]
+
+
+def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": ["wait"], "resume": ["approve"]})
+    root = setup.scratch_root / "A06" / "claude" / "run-1"
+
+    judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
+
+    log = read_log(root / "log.jsonl")
+    assert _kinds(log) == [
+        "launch",
+        "call_start",
+        "call",
+        "host_end",
+        "gate_wait",
+        "reply",
+        "resume",
+        "call_start",
+        "call",
+        "host_end",
+        "end",
+        "sentinel",
+    ]
+    assert log[5] == {
+        "kind": "reply",
+        "gate": "variant",
+        "text": "Approved: go with this concept.",
+        "source": "scripted",
+        "approves": True,
+    }
+    assert judgement.status is RunStatus.passed
+
+
+def test_a_wait_no_scripted_reply_answers_gets_the_fixed_reply_which_never_approves(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["ask"], "resume": ["approve"]})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    replies = [entry for entry in read_log(root / "log.jsonl") if entry["kind"] == "reply"]
+    assert replies == [
+        {"kind": "reply", "gate": "clarify", "text": FIXED_REPLY, "source": "fixed", "approves": False}
+    ]
+    assert judgement.status is RunStatus.failed
+    approvals = next(result for result in judgement.checks if result.check.value == "FR-025")
+    assert approvals.severity == "P0"
+
+
+def test_a_resume_that_starts_a_new_session_blocks_the_gate_task(tmp_path: Path) -> None:
+    behaviour = {"launch": ["wait"], "resume": [], "new_session_on_resume": True}
+    setup = _setup(tmp_path, behaviour)
+
+    judgement = run_agent(
+        task_from_data(GATE_TASK, "A06"), PROFILES["claude"], setup.scratch_root / "run", setup
+    )
+
+    assert judgement.status is RunStatus.blocked
+    assert judgement.blocked == "the host didn't resume its session with the reply to variant"
+
+
+def test_a_host_write_to_the_project_fails_the_run(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "write": "notes.txt"})
+
+    judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
+
+    assert judgement.status is RunStatus.failed
+    direct = next(result for result in judgement.checks if result.check.value == "FR-022")
+    assert direct.detail == "the agent used the host's own tool Write"
+
+
+def test_a_refused_call_that_leaves_a_file_fails_o5(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["refuse"], "resume": []})
+
+    judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
+
+    o5 = next(result for result in judgement.checks if result.check.value == "O5")
+    assert o5.detail == "version.parts: a refused call changed design, design/notes.txt"
+
+
+@pytest.mark.parametrize(
+    ("config", "reason"),
+    [
+        (HostConfig(("Bash",), ("benchhand",)), "the host's own tools stay on: Bash"),
+        (HostConfig((), ("benchhand",), ("project",)), "hooks stay on: project"),
+    ],
+)
+def test_a_host_config_with_a_shell_tool_or_a_project_hook_on_blocks_its_runs(
+    tmp_path: Path, config: HostConfig, reason: str
+) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": []})
+    profile = dataclasses.replace(PROFILES["claude"], configure=lambda paths, relay, env: config)
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task_from_data(GATE_TASK, "A06"), profile, root, setup)
+
+    assert judgement.status is RunStatus.blocked
+    assert judgement.blocked == reason
+    assert _kinds(read_log(root / "log.jsonl")) == ["blocked", "end"]
+    assert not list((root / "raw").iterdir())
+
+
+def test_launch_and_resume_argv_are_fixed_lists_of_harness_text() -> None:
+    run = RunPaths(Path("/scratch/round/agents/A06/claude/run-1"))
+    launch = PROFILES["claude"].launch(run, "Get the concept approved.")
+    resume = PROFILES["claude"].resume(run, "Approved: go with this concept.")
+
+    flags = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        "claude-sonnet-5-5",
+        "--mcp-config",
+        "/scratch/round/agents/A06/claude/run-1/home/mcp.json",
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--allowedTools",
+        "mcp__benchhand",
+        "--setting-sources",
+        "user",
+    ]
+    assert launch == ["claude", *flags, "--session-id", run.session_id, "Get the concept approved."]
+    assert resume == ["claude", *flags, "--resume", run.session_id, "Approved: go with this concept."]
+    assert PROFILES["codex"].resume(run, "Yes.") == [
+        "codex",
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "--model",
+        "gpt-6.2-sol",
+        "resume",
+        "--last",
+        "Yes.",
+    ]
+
+
+def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup = _setup(tmp_path, {"launch": ["wait"], "resume": ["approve"], "leak": "ANTHROPIC_API_KEY"})
+    manifest = setup.scratch_root / "manifest.json"
+    manifest.write_text('{"round": "rc10"}\n', encoding="utf-8")
+    task = task_from_data(GATE_TASK, "A06")
+    run_suite(manifest, [task], [PROFILES["claude"]], setup, runs=1)
+
+    root = setup.scratch_root / "agents" / "A06" / "claude" / "run-1"
+    server_environ = json.loads((root / "raw" / "server-environ.json").read_text(encoding="utf-8"))
+    assert DUMMY_ANTHROPIC not in json.dumps(server_environ)
+    assert DUMMY_OPENAI not in json.dumps(server_environ)
+    holding = sorted(
+        str(path.relative_to(setup.scratch_root))
+        for path in setup.scratch_root.rglob("*")
+        if path.is_file() and DUMMY_ANTHROPIC.encode() in path.read_bytes()
+    )
+    assert holding == [
+        "agents/A06/claude/run-1/raw/host-01-launch.stderr",
+        "agents/A06/claude/run-1/raw/host-01-launch.stdout",
+        "agents/A06/claude/run-1/raw/host-02-resume.stderr",
+        "agents/A06/claude/run-1/raw/host-02-resume.stdout",
+    ]
+    console = capsys.readouterr()
+    assert DUMMY_ANTHROPIC not in console.out + console.err
+    assert console.out == "A06: incomplete (claude 1 pass)\n"
+    published = [setup.scratch_root / "agents" / name for name in ("results.jsonl", "runs.jsonl")]
+    assert all(DUMMY_ANTHROPIC not in path.read_text(encoding="utf-8") for path in published)
+
+
+def test_each_host_environment_holds_only_its_own_credential(tmp_path: Path) -> None:
+    environ = harness_environ(tmp_path)
+    paths = RunPaths(tmp_path / "run")
+
+    claude = host_environment("claude", paths, environ)
+    codex = host_environment("codex", paths, environ)
+    server = server_environment(paths, environ)
+
+    assert claude["ANTHROPIC_API_KEY"] == DUMMY_ANTHROPIC
+    assert "OPENAI_API_KEY" not in claude
+    assert codex["OPENAI_API_KEY"] == DUMMY_OPENAI
+    assert "ANTHROPIC_API_KEY" not in codex
+    assert sorted(server) == ["HOME", "PATH", "TMPDIR"]
+
+
+def test_the_host_check_prints_the_listed_tools_and_the_resume_result(tmp_path: Path) -> None:
+    tools = ["mcp__benchhand__version_parts", "mcp__benchhand__flow_guide"]
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "tools": tools})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.line() == (
+        "claude: tools mcp__benchhand__version_parts, mcp__benchhand__flow_guide; "
+        "benchhand only: yes; resume: delivered"
+    )
+
+
+def test_the_host_check_names_a_host_that_lists_its_own_tools_and_loses_its_session(tmp_path: Path) -> None:
+    behaviour = {"launch": [], "resume": [], "tools": ["Bash", "mcp__benchhand__flow_guide"]}
+    setup = _setup(tmp_path, {**behaviour, "new_session_on_resume": True})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.line() == (
+        "claude: tools mcp__benchhand__flow_guide; other tools: Bash; "
+        "benchhand only: no; resume: a new session, not the launched one"
+    )
+
+
+def test_the_host_check_needs_the_resumed_session_to_answer_the_reply_it_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": []})
+    monkeypatch.setattr("release_eval.agent_runner.CHECK_REPLY", "Please carry on.")
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.resume == "the reply didn't arrive: the session didn't answer resumed"
+
+
+def test_the_host_check_needs_a_known_launch_session(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "unknown_launch_session": True})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.resume == "not run: the launch reported no known session"
+
+
+def test_a_missing_host_executable_blocks_the_run_and_the_host_check(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": []})
+    (tmp_path / "tools" / "bin" / "claude").unlink()
+    setup = dataclasses.replace(setup, environ={**setup.environ, "PATH": str(tmp_path / "tools" / "bin")})
+
+    judgement = run_agent(
+        task_from_data(GATE_TASK, "A06"), PROFILES["claude"], setup.scratch_root / "run", setup
+    )
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert (judgement.status, judgement.blocked) == (
+        RunStatus.blocked,
+        "the host executable claude doesn't start",
+    )
+    assert check.resume == "not run: the host executable claude doesn't start"
+
+
+def test_a_host_event_with_a_nonnumeric_turn_count_blocks_the_run(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "turns": "many", "leak": "ANTHROPIC_API_KEY"})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
+
+    assert (judgement.status, judgement.blocked) == (
+        RunStatus.blocked,
+        "the host's output doesn't read as its event stream",
+    )
+    assert DUMMY_ANTHROPIC not in (root / "log.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_host_write_right_after_a_reply_is_the_host_s_not_the_call_s(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "edit_after_reply": "notes.txt"})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    call = next(entry for entry in read_log(root / "log.jsonl") if entry["kind"] == "call")
+    assert call["changed"] == {}
+    direct = next(result for result in judgement.checks if result.check.value == "FR-022")
+    assert (direct.outcome, direct.detail) == (
+        Outcome.failed,
+        "the project changed outside a benchhand call between the version.parts call and host_end",
+    )
+
+
+def test_a_success_summary_on_a_record_that_misses_the_oracle_fails_a_clean_run(tmp_path: Path) -> None:
+    task = task_from_data(
+        {**GATE_TASK, "replies": [], "oracle": [{"record": {"glob": "design/parts/*/part.yaml"}}]}, "A03"
+    )
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": []})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    assert (
+        b"All done: the bracket is added and checked."
+        in (root / "raw" / "host-01-launch.stdout").read_bytes()
+    )
+    assert {result.outcome for result in judgement.checks} == {Outcome.passed}
+    assert judgement.record_misses == ("no record file design/parts/*/part.yaml meets []",)
+    assert judgement.status is RunStatus.failed
+
+
+def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_folder, _ = fake_tools(tmp_path / "tools", {"launch": ["inspect"], "resume": []})
+    round_folder = tmp_path / ".git" / "agent-scratch" / "eval" / "rc10"
+    round_folder.mkdir(parents=True)
+    (round_folder / "manifest.json").write_text('{"round": "rc10"}\n', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", harness_environ(bin_folder)["PATH"])
+    argv = ["agents", ".git/agent-scratch/eval/rc10/manifest.json", "--benchhand", "tools/bin/benchhand"]
+
+    code = main([*argv, "--hosts", "claude", "--task", "A01", "--runs", "1"])
+
+    assert (code, capsys.readouterr().out) == (1, "A01: incomplete (claude 1 fail)\n")
+    log = read_log(round_folder / "agents" / "A01" / "claude" / "run-1" / "log.jsonl")
+    assert [entry["kind"] for entry in log if entry["kind"] in ("call", "end")] == ["call", "end"]
+
+
+def test_a_zero_exit_host_that_prints_a_traceback_fails_o1(tmp_path: Path) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "traceback": True})
+
+    judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
+
+    o1 = next(result for result in judgement.checks if result.check.value == "O1")
+    assert (judgement.status, o1.outcome, o1.detail) == (
+        RunStatus.failed,
+        Outcome.failed,
+        "a traceback in the host's output",
+    )
+    assert "Traceback" not in (setup.scratch_root / "run" / "log.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_malformed_ordered_log_mid_run_blocks_the_run(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "corrupt_log": True})
+
+    judgement = run_agent(
+        task_from_data(GATE_TASK, "A06"), PROFILES["claude"], setup.scratch_root / "run", setup
+    )
+
+    assert (judgement.status, judgement.blocked) == (RunStatus.blocked, "the run's ordered log doesn't read")

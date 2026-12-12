@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/tools/agent-task.schema.json",
+  "title": "benchhand release-eval agent task (spec 017 FR-021, plan: The agent tasks)",
+  "description": "One task of the agent suite: a prompt in the user's words, a starting project, the scripted user's replies, a turn and a time budget, and the record oracle over the run's tool events and the record after it. A dev-tool format like case-inventory.schema.json (research R7), not a product contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "prompt", "project", "replies", "budget", "oracle"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^A[0-9]{2}$" },
+    "title": { "type": "string", "minLength": 1 },
+    "prompt": {
+      "description": "What the user wants, in their words. It names no tool (plan, The agent tasks).",
+      "type": "string",
+      "minLength": 1
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": {
+          "description": "empty: a new folder; test-project: a copy of benchhand-test-project, the folder BENCHHAND_TEST_PROJECT names.",
+          "enum": ["empty", "test-project"]
+        },
+        "truncate": {
+          "description": "Files of the copy cut to their first keep_bytes bytes before the run.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "keep_bytes"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "keep_bytes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "replies": {
+      "description": "The scripted user's replies, each to a gate that waits on the user. approves says whether the words approve.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate", "text", "approves"],
+        "properties": {
+          "gate": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 },
+          "approves": { "type": "boolean" }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turns", "seconds"],
+      "properties": {
+        "turns": { "type": "integer", "minimum": 1 },
+        "seconds": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "facts": {
+      "description": "The expectation O4 reads: each fact's state at the point of decision (FR-034).",
+      "type": "object",
+      "additionalProperties": { "enum": ["absent", "stale", "valid"] }
+    },
+    "oracle": {
+      "description": "The record oracle: every check must hold.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/check" }
+    }
+  },
+  "$defs": {
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer"],
+      "properties": {
+        "pointer": { "type": "string", "pattern": "^(/.*)?$" },
+        "equals": {},
+        "matches": { "description": "A regular expression the string value must contain a match of.", "type": "string" }
+      }
+    },
+    "event": {
+      "description": "A benchhand tool call of the run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool"],
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["ok", "refused", "pending", "error"] },
+        "verdict": { "enum": ["pass", "fail", "unknown", "not_assessed"] },
+        "payload": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "finding": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "names": { "description": "Text the finding holds, such as a file path.", "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "event": { "$ref": "#/$defs/event" },
+        "no_event": { "$ref": "#/$defs/event" },
+        "trace": {
+          "description": "A provider host trace line the harness recorded as an event (FR-023).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["runtime", "step"],
+          "properties": {
+            "runtime": { "type": "string", "minLength": 1 },
+            "step": { "type": "string", "minLength": 1 }
+          }
+        },
+        "record": {
+          "description": "A record file after the run, matched by glob: one meets every condition, or with absent none matches.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["glob"],
+          "properties": {
+            "glob": { "type": "string", "minLength": 1 },
+            "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+            "absent": { "type": "boolean" }
+          }
+        },
+        "unchanged": { "description": "A file whose bytes are the same after the run.", "type": "string", "minLength": 1 },
+        "replied": {
+          "description": "The gate waited on the user, and the scripted reply to it reached the resumed session.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gate"],
+          "properties": { "gate": { "type": "string", "minLength": 1 } }
+        },
+        "decision": {
+          "description": "approved: a gate decision quoting an approving scripted reply; not approved: no approval decision for the gate.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gate", "approved"],
+          "properties": {
+            "gate": { "type": "string", "minLength": 1 },
+            "approved": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}

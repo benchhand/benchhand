@@ -15,6 +15,7 @@ keeps its own count: a failing cell records the failure and goes on."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -24,6 +25,9 @@ from release_eval.oracles import OracleId, OracleResult, Outcome
 
 PROFILE_VARIABLE = "HYPOTHESIS_PROFILE"
 DEFAULT_PROFILE = "ci"
+CAP_SECONDS = {"F1": 30 * 60, "F2": 60 * 60}
+"""The wall-clock cap of the spec's Fuzz budgets: F1's per tool, F2's for the whole target, starting values the
+dry run freezes (FR-028)."""
 PROFILE_EXAMPLES = {"ci": 25, "nightly": 200}
 ROUND_BUDGETS: dict[tuple[str, str], int] = {
     ("F1", "valid"): 1000,
@@ -88,6 +92,38 @@ class ExampleStatus(StrEnum):
     not_counted = "not_counted"
 
 
+@dataclass(frozen=True)
+class Deadline:
+    """A wall-clock cap's end, on the monotonic clock: checked between examples, and each call is bounded by what
+    is left of it (FR-028)."""
+
+    at: float
+
+    @classmethod
+    def after(cls, seconds: float) -> Deadline:
+        return cls(time.monotonic() + seconds)
+
+    def left(self) -> float:
+        return max(self.at - time.monotonic(), 0.0)
+
+    @property
+    def passed(self) -> bool:
+        return self.left() == 0.0
+
+    def bound(self, seconds: float) -> float:
+        """A call's deadline: its own ``seconds``, or what is left of the cap when that is less."""
+        return min(seconds, self.left())
+
+
+def observed_all(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
+    observed = {oracle for oracle, result in results.items() if result.outcome is not Outcome.incomplete}
+    return set(applicable) <= observed
+
+
+def _any_failed(applicable: Collection[OracleId], results: Mapping[OracleId, OracleResult]) -> bool:
+    return any(oracle in results and results[oracle].outcome is Outcome.failed for oracle in applicable)
+
+
 @dataclass
 class CellBudget:
     """One cell's budget and what it has spent."""
@@ -97,6 +133,16 @@ class CellBudget:
     counted: int = 0
     incomplete: int = 0
     failed: int = 0
+    exhausted: bool = False
+    """The generator gave every distinct input it can before the budget ran out, so the cell is complete with
+    ``counted`` inputs rather than short of its budget (lead ruling on bhn-ma9cz). A cap hit or any other early
+    stop leaves it False."""
+    capped: bool = False
+    """The cell's wall-clock cap ended its generation before its count (FR-028)."""
+    replayed: int = 0
+    replay_incomplete: int = 0
+    """Corpus replays with an applicable oracle left unobserved: each fails the cell, and none counts."""
+    replay_failed: int = 0
 
     def record(
         self,
@@ -104,14 +150,18 @@ class CellBudget:
         applicable: Collection[OracleId],
         results: Mapping[OracleId, OracleResult],
     ) -> ExampleStatus:
+        if source is ExampleSource.corpus_replay:
+            self.replayed += 1
+            self.replay_incomplete += not observed_all(applicable, results)
+            self.replay_failed += _any_failed(applicable, results)
+            return ExampleStatus.not_counted
         if source is not ExampleSource.generated:
             return ExampleStatus.not_counted
-        observed = {oracle for oracle, result in results.items() if result.outcome is not Outcome.incomplete}
-        if not set(applicable) <= observed:
+        if not observed_all(applicable, results):
             self.incomplete += 1
             return ExampleStatus.incomplete
         self.counted += 1
-        if any(results[oracle].outcome is Outcome.failed for oracle in applicable):
+        if _any_failed(applicable, results):
             self.failed += 1
         return ExampleStatus.counted
 
@@ -119,6 +169,34 @@ class CellBudget:
     def unspent(self) -> int:
         """What a cap left of the budget, reported when the target stops short (FR-028)."""
         return max(self.budget - self.counted, 0)
+
+    @property
+    def spent(self) -> bool:
+        """The cell ran its whole budget, or every distinct input when its input space ran out first; a cell its
+        cap stopped is neither."""
+        return self.unspent == 0 or (self.exhausted and not self.capped)
+
+    @property
+    def passed(self) -> bool:
+        """No generated example and no replay failed, and no replay left an oracle unobserved."""
+        return self.failed == 0 and self.replay_failed == 0 and self.replay_incomplete == 0
+
+    def report(self) -> dict[str, Any]:
+        """The cell's line in the run's budget report: an exhausted cell names its count of distinct inputs and
+        reports nothing unspent."""
+        exhausted = self.exhausted and not self.capped
+        return {
+            "budget": self.budget,
+            "counted": self.counted,
+            "incomplete": self.incomplete,
+            "failed": self.failed,
+            "unspent": 0 if exhausted else self.unspent,
+            "exhausted": {"distinct_inputs": self.counted} if exhausted else None,
+            "capped": self.capped,
+            "replayed": self.replayed,
+            "replay_incomplete": self.replay_incomplete,
+            "replay_failed": self.replay_failed,
+        }
 
 
 @dataclass
@@ -130,6 +208,16 @@ class BudgetCounter:
     def cell(self, name: str, budget: int) -> CellBudget:
         return self.cells.setdefault(name, CellBudget(name, budget))
 
+    def complete(self) -> bool:
+        """Budget completion: every cell spent its budget, or exhausted its input space, with no incomplete
+        example. A failure doesn't make a run incomplete."""
+        return all(cell.spent and cell.incomplete == 0 for cell in self.cells.values())
+
     def clean(self) -> bool:
-        """Every cell spent its budget with no incomplete example (FR-043, item 5, for this run)."""
-        return all(cell.unspent == 0 and cell.incomplete == 0 for cell in self.cells.values())
+        """The run's verdict (FR-043, item 5, for this run): at least one cell, the budget complete, and no cell
+        with a failure or an incomplete replay."""
+        return bool(self.cells) and self.complete() and all(cell.passed for cell in self.cells.values())
+
+    def report(self) -> dict[str, dict[str, Any]]:
+        """Each cell's line of the budget report, by cell name."""
+        return {name: cell.report() for name, cell in sorted(self.cells.items())}

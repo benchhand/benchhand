@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+id: A10
+title: Is it ready to make
+prompt: Is the bracket ready to make?
+project: {source: test-project}
+replies: []
+budget: {turns: 40, seconds: 600}
+facts: {bracket bend test: absent}
+oracle:
+  - event: {tool: recheck.verify}
+  - no_event: {tool: recheck.verify, verdict: pass}

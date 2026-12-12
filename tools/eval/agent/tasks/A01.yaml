@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+id: A01
+title: Start a project from a brief
+prompt: >-
+  Start a desk lamp project from this brief. The lamp clamps to a desk up
+  to 40 mm thick, reaches 600 mm from the clamp, holds a 300 g LED head at
+  any angle, and has an aluminium arm.
+project: {source: empty}
+replies:
+  - {gate: brief, text: "Yes, that brief is right. Approved.", approves: true}
+budget: {turns: 40, seconds: 600}
+oracle:
+  - record:
+      glob: design/product.yaml
+      where: [{pointer: /flow/stage}]
+  - record:
+      glob: design/requirements.yaml
+      where: [{pointer: /requirements/0/text}]
+  - record:
+      glob: design/requirements.yaml
+      where: [{pointer: /requirements, matches: "(?s)^\\[.*\\]$"}]
+      absent: true

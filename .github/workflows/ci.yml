@@ -143,6 +143,19 @@ jobs:
       - name: Built wheels run outside the checkout
         run: just test-wheel
 
+  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`).
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: The fuzz targets, serially
+        run: just test-fuzz
+
   typescript:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -208,7 +221,7 @@ jobs:
   # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
   # job above passed. Its name is what the branch rule required when this was one job.
   check:
-    needs: [reuse, tests, shards, wheels, typescript, contracts, prose]
+    needs: [reuse, tests, shards, wheels, fuzz, typescript, contracts, prose]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -239,7 +252,7 @@ jobs:
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every job passed
         env:
-          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} prose=${{ needs.prose.result }}
+          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} prose=${{ needs.prose.result }}
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"

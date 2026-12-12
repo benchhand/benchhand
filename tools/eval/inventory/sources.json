@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "summary": {
-    "total": 2522,
+    "total": 2523,
     "by_kind": {
       "acceptance-scenario": 512,
       "design-plan": 32,
       "edge-case": 257,
-      "fr": 1049,
+      "fr": 1050,
       "register": 247,
       "sc": 185,
       "skill": 116,
@@ -52,7 +52,7 @@
         "stories": 8,
         "scenarios": 34,
         "edge_cases": 18,
-        "frs": 58,
+        "frs": 59,
         "scs": 9
       },
       "007": {
@@ -11257,11 +11257,24 @@
       "report_only": false
     },
     {
+      "id": "S006-FR-059",
+      "source": {
+        "kind": "fr",
+        "file": "specs/006-assembly-structure/spec.md",
+        "line": 642,
+        "ref": "FR-059",
+        "text_sha256": "6d3636fd9c78992db18b5ceabddaae8ed028095d8e26194f9ed02e2faeac230d",
+        "text": "**FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`, `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-iabc.)",
+        "spec": "006"
+      },
+      "report_only": false
+    },
+    {
       "id": "S006-SC-001",
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 676,
+        "line": 682,
         "ref": "SC-001",
         "text_sha256": "2ae0ff5e5261c4b6ae3e72acb050d3fa5aa18a242a1e73fd08adf7aa6e4a9160",
         "text": "**SC-001**: Every case of the pin's `test_assembly_operations.py` passes in its port, which lands unchanged before the new kinds, except `JointTests`, whose cases pass in the existing `evidence/joints.py` tests that the case inventory names as their equivalents. Every case of #333, #334 and #337 that the inventory lists passes (FR-057).",
@@ -11274,7 +11287,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 680,
+        "line": 686,
         "ref": "SC-002",
         "text_sha256": "c00bb8bb165c548f065794fd54dd49c5e7f049dfe093e02ab73432119cb69635",
         "text": "**SC-002**: On the synthetic assembly of User Story 3, the product file holds 0 context or tooling occurrences and every product and kit occurrence. The scene file holds 100% of the occurrences.",
@@ -11287,7 +11300,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 682,
+        "line": 688,
         "ref": "SC-003",
         "text_sha256": "a9ff42fdd790c41047405d54522223c2d1413e6200d7e9da4f356b84ec1a7d00",
         "text": "**SC-003**: Every group node in the product file has no part number, and the BOM has no line for any group node.",
@@ -11300,7 +11313,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 684,
+        "line": 690,
         "ref": "SC-004",
         "text_sha256": "78af05b2d791f6318d2319ad2a8a956db149ed753e4a42f26161fe3210e2d01f",
         "text": "**SC-004**: FreeCAD import of each file shows each hidden-by-default item that the file holds hidden, each visible item that it holds visible, and no item that FR-035 leaves out of it.",
@@ -11313,7 +11326,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 686,
+        "line": 692,
         "ref": "SC-005",
         "text_sha256": "b1c591a599180d5a194b8d6152b88333a10650e2d258973d003728c69990ed94",
         "text": "**SC-005**: A single-part export and an assembly export use the same group names, and each group of the single part is one that FR-047 lists.",
@@ -11326,7 +11339,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 688,
+        "line": 694,
         "ref": "SC-006",
         "text_sha256": "d335c4a6a330fbb418d08bf4538b0bb317064df853c1b81902747c700602b45b",
         "text": "**SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with 0 assembly errors after the documented hand edits, which include the three conversions FR-031 records. The original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still reads.",
@@ -11339,7 +11352,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 692,
+        "line": 698,
         "ref": "SC-007",
         "text_sha256": "0ad508734da320d5518f1c86398995a2e8dbf030860eeeb9ef3967a486cfbd90",
         "text": "**SC-007**: The contracts check records only minor bumps for this spec's contract changes, and no major bump.",
@@ -11352,7 +11365,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 693,
+        "line": 699,
         "ref": "SC-008",
         "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
         "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
@@ -11365,7 +11378,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 694,
+        "line": 700,
         "ref": "SC-009",
         "text_sha256": "ad83abe9510041e72a97eb089fd60fa5f860f97f8ff6d650e19c4599a9509423",
         "text": "**SC-009**: On the synthetic assembly of User Story 3, each occurrence maps to exactly one filter category, and two builds of the unchanged record give the same identity to 100% of the definitions, occurrences and scene items.",

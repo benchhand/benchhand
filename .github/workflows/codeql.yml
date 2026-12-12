@@ -6,26 +6,16 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: codeql
-# CodeQL's default query suite over the languages GitHub's default setup found: on pull requests, nightly on `main`
-# and on demand, never on a push to `main`. A landing is a squash merge of a pull request that this workflow already
-# analysed, and default setup can't be told to skip push events, so this advanced setup replaces it: switch default
-# setup off once this workflow is on `main`, or the two analyses would both run and collide. The nightly run keeps
-# the `main` analysis that pull request alerts are compared with current. Go and Rust live only under `research/`, so a
-# pull request analyses actions, JavaScript/TypeScript and Python, and the nightly and on-demand runs add Go and Rust.
-# Rust is the slowest analysis by far.
+# CodeQL's default query suite over the languages GitHub's default setup found, run weekly and on demand only; never
+# on pull requests or pushes. Rust is the slowest analysis by far.
 on:
-  pull_request:
-    paths-ignore:
-      - "reference/**"
-      - "docs/**"
-      - "**/*.md"
   schedule:
-    - cron: "53 3 * * *"
+    - cron: "17 4 * * 3"
   workflow_dispatch:
 
 concurrency:
   group: codeql-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -41,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ${{ fromJSON(github.event_name == 'pull_request' && '["actions","javascript-typescript","python"]' || '["actions","go","javascript-typescript","python","rust"]') }}
+        language: [actions, go, javascript-typescript, python, rust]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
