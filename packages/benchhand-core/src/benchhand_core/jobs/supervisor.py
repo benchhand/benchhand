@@ -236,10 +236,10 @@ class Watch(NamedTuple):
     group: int
     stopping: list[float]
     owner_gets_grace: bool
+    termed: list[bool]  # whether the group got its TERM: a second one would cut a helper's cleanup short
 
 
 def _wait_for(child: subprocess.Popen[bytes], watch: Watch) -> int:
-    asked_to_stop = False
     while True:
         try:
             return child.wait(POLL_SECONDS)
@@ -248,8 +248,8 @@ def _wait_for(child: subprocess.Popen[bytes], watch: Watch) -> int:
         owner_gone = os.getppid() != watch.owner
         if owner_gone and watch.owner_gets_grace and not watch.stopping:
             watch.stopping.append(time.monotonic())
-        if watch.stopping and not asked_to_stop:
-            asked_to_stop = True
+        if watch.stopping and not watch.termed:
+            watch.termed.append(True)
             with suppress(OSError):
                 os.killpg(watch.group, signal.SIGTERM)
         grace_over = bool(watch.stopping) and time.monotonic() - watch.stopping[0] > watch.grace_seconds
@@ -282,8 +282,10 @@ def _wind_down(watch: Watch) -> None:
     """Provider mode: the provider is over, but its helpers in the group get TERM and the rest of the grace, counted
     from the stop request when there was one, until the group is empty. The caller then kills what is left."""
     started = watch.stopping[0] if watch.stopping else time.monotonic()
-    with suppress(OSError):
-        os.killpg(watch.group, signal.SIGTERM)
+    if not watch.termed:
+        watch.termed.append(True)
+        with suppress(OSError):
+            os.killpg(watch.group, signal.SIGTERM)
     while time.monotonic() - started <= watch.grace_seconds and _helpers_in_group(watch.group):
         time.sleep(POLL_SECONDS)
 
@@ -317,7 +319,7 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, start: Start) ->
     _report(status_fd, "started")
     os.close(status_fd)
     reader = None if piped else _start_copy(child, log_max_bytes)
-    watch = Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider)
+    watch = Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider, termed=[])
     code = _wait_for(child, watch)
     if start.provider:
         _wind_down(watch)

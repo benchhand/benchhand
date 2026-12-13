@@ -202,6 +202,21 @@ SLOW_CLEANER = (
     "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
     "time.sleep(600)"
 )
+# A helper that cleans up on its first TERM and gives up on a second one, as many programs do.
+ABORTS_ON_SECOND_TERM = (
+    "import os, signal, sys, time\n"
+    "terms = []\n"
+    "def term(*_):\n"
+    "    terms.append(1)\n"
+    "    if len(terms) > 1:\n"
+    "        os._exit(1)\n"
+    "    time.sleep(0.5)\n"
+    "    open(sys.argv[1], 'w').write('cleaned')\n"
+    "    os._exit(0)\n"
+    "signal.signal(signal.SIGTERM, term)\n"
+    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    "time.sleep(600)"
+)
 # A helper that ignores TERM.
 DEAF_HELPER = (
     "import os, signal, sys, time\n"
@@ -211,10 +226,14 @@ DEAF_HELPER = (
 )
 
 
-def test_owner_death_gives_a_helper_the_grace_when_the_provider_exits_first(tmp_path: Path) -> None:
-    """FR-024: TERM, the grace, then KILL for the whole group, whichever process of it ends first."""
+@pytest.mark.parametrize("helper_code", [SLOW_CLEANER, ABORTS_ON_SECOND_TERM], ids=["slow", "one-term-only"])
+def test_owner_death_gives_a_helper_the_grace_when_the_provider_exits_first(
+    tmp_path: Path, helper_code: str
+) -> None:
+    """FR-024: TERM, the grace, then KILL for the whole group, whichever process of it ends first. The group gets
+    one TERM: a helper that gives up on a second one still finishes its cleanup."""
     cleaned, helper_ready, ready = tmp_path / "cleaned", tmp_path / "helper-ready", tmp_path / "ready"
-    command = python(PROVIDER_WITH_HELPER, SLOW_CLEANER, str(cleaned), str(helper_ready), "serve", str(ready))
+    command = python(PROVIDER_WITH_HELPER, helper_code, str(cleaned), str(helper_ready), "serve", str(ready))
     env = {**os.environ, ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
     owner = subprocess.Popen(
         python(OWNER, str(SUPERVISOR_SCRIPT), json.dumps(["--provider"]), *command),
