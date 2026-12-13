@@ -155,11 +155,16 @@ def _class_key(name: str) -> str:
 
 
 def _models_of(module: Any) -> list[type[BaseModel]]:
-    """The pydantic models ``module`` defines, by the test of ``contracts_gen.tools._root_model``."""
+    """The pydantic models ``module`` defines, by the test of ``contracts_gen.tools._root_model``. A parametrised
+    generic, such as the ``RootModel[A | B]`` that pydantic adds to the module of a ``oneOf`` definition's
+    ``RootModel``, is a base of a generated model, not one of them."""
     return [
         value
         for value in vars(module).values()
-        if isinstance(value, type) and issubclass(value, BaseModel) and value.__module__ == module.__name__
+        if isinstance(value, type)
+        and issubclass(value, BaseModel)
+        and value.__module__ == module.__name__
+        and value.__pydantic_generic_metadata__["origin"] is None
     ]
 
 

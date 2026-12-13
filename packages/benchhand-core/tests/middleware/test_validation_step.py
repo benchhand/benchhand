@@ -1031,6 +1031,13 @@ def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
             )
 
 
+def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:
+    # flow/guide's GuidePayload is a RootModel of a union; pydantic adds RootModel[...] to the module too.
+    guide = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
+    assert input_model(guide).__name__ == "BenchhandGuideRequestProvisional"
+    assert input_model(f"{guide}#/$defs/GuidePayload").__name__ == "GuidePayload"
+
+
 class AddsAFinding(PassThroughStep):
     """A provenance stand-in that adds a copy of ``finding`` on the way out."""
 
