@@ -15,12 +15,13 @@ from pathlib import Path
 from .sources import GENERATED_NOTICE, Contract
 
 # Fixed options keep the output identical on every machine; datamodel-code-generator is pinned in
-# pyproject.toml, and the preset name pins its defaults.
+# pyproject.toml, and the preset name pins its defaults. The preset and the ruff target are Python 3.11, the
+# floor of benchhand-contracts: a provider imports the models under its own interpreter, such as FreeCAD 1.1.4's.
 DATAMODEL_CODEGEN_OPTIONS = (
     "--input-file-type",
     "jsonschema",
     "--preset",
-    "standard-py312-20261123",
+    "standard-py311-20261123",
     "--formatters",
     "ruff-format",
     "--disable-timestamp",
@@ -32,7 +33,7 @@ DATAMODEL_CODEGEN_OPTIONS = (
     "benchhand_contracts.base.ContractModel",
 )
 SOURCE_MARKER = "@@contracts-gen-source@@"
-RUFF_CONFIG = 'line-length = 110\ntarget-version = "py312"\n'
+RUFF_CONFIG = 'line-length = 110\ntarget-version = "py311"\n'
 
 
 class PythonGenerationError(Exception):

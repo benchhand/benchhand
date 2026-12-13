@@ -1,0 +1,23 @@
+...@../../classes
+direction: right
+
+"validation_tools": {
+  class: document
+  label: "tools  «document»"
+  shape: sql_table
+  "evidence_sha256": "sha256" { constraint: "req" }
+  "inventory": "sha256 by key" { constraint: "req" }
+}
+"validation_tools__EvidenceAssessInput": {
+  class: owned
+  label: "EvidenceAssessInput  «type»"
+  shape: sql_table
+  "version": "version"
+}
+"validation_tools__EvidenceDigestInput": {
+  class: owned
+  label: "EvidenceDigestInput  «type»"
+  shape: sql_table
+  "version": "version"
+}
+
