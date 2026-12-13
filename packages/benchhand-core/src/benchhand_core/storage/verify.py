@@ -33,8 +33,10 @@ A file or folder that can't be read or listed raises `OSError`; nothing is skipp
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -85,6 +87,15 @@ def _raise(error: OSError) -> None:
     raise error
 
 
+@dataclass(frozen=True)
+class Verified:
+    """What `verify_bundle_hashing` found, and each file it hashed, by project-relative path, with its sha256:
+    `manifest.json` and every listed file it could read as a regular file, whether or not the hash matched."""
+
+    findings: tuple[Finding, ...]
+    hashed: dict[str, str]
+
+
 class _Verification:
     """One run over one bundle folder: the findings so far, the links seen, and the lazily asked naming."""
 
@@ -97,10 +108,13 @@ class _Verification:
         self._choice = choice
         self._links: set[str] = set()
         self._findings: list[Finding] = []
+        self._hashed: dict[str, str] = {}
 
-    def run(self) -> tuple[Finding, ...]:
+    def run(self) -> Verified:
         manifest = self._manifest()
         if manifest is not None:
+            with contextlib.suppress(OSError):
+                self._hashed[f"{self._bundle}/{MANIFEST}"] = sha256_regular(self._folder / MANIFEST)
             binaries = {key for key in manifest.binaries or () if not key.startswith(_RECORD)}
             for key, sha256 in sorted(manifest.files.items()):
                 self._listed(key, sha256, binary=key in binaries)
@@ -113,7 +127,7 @@ class _Verification:
                 f"{escaped(key)} is a link, which is never followed.",
                 "Remove the link.",
             )
-        return tuple(self._findings)
+        return Verified(tuple(self._findings), self._hashed)
 
     def _add(self, code: str, severity: Severity, key: str, message: str, action: str | None = None) -> None:
         where = f"{self._bundle}/{key}" if key else self._bundle
@@ -196,6 +210,7 @@ class _Verification:
         except NotRegularFileError:
             self._changed(key, sha256, binary=binary, why="isn't a regular file")
         else:
+            self._hashed[f"{self._bundle}/{key}"] = actual
             if actual != sha256:
                 self._differs(key, path, sha256, binary=binary)
 
@@ -263,24 +278,34 @@ class _Verification:
             )
 
 
+def verify_bundle_hashing(
+    layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
+) -> Verified:
+    """`verify_bundle`, with each file it hashed (FR-051)."""
+    try:
+        folder = inside(layout.root, bundle)
+    except PathOutsideRootError:
+        return Verified(
+            (
+                Finding.model_validate(
+                    {
+                        "code": PATH_REFUSED,
+                        "severity": Severity.error,
+                        "subject": escaped(bundle),
+                        "message": f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
+                        "action": "Name a bundle below the project folder.",
+                    }
+                ),
+            ),
+            {},
+        )
+    return _Verification(layout, bundle, folder, sealed_binaries).run()
+
+
 def verify_bundle(
     layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
 ) -> tuple[Finding, ...]:
     """Verify the bundle at the project-relative path `bundle` against its `manifest.json`, under the storage
     choice `sealed_binaries` (`None` is the default, `ignored`). The findings are in the module docstring; no
     finding is a pass."""
-    try:
-        folder = inside(layout.root, bundle)
-    except PathOutsideRootError:
-        return (
-            Finding.model_validate(
-                {
-                    "code": PATH_REFUSED,
-                    "severity": Severity.error,
-                    "subject": escaped(bundle),
-                    "message": f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
-                    "action": "Name a bundle below the project folder.",
-                }
-            ),
-        )
-    return _Verification(layout, bundle, folder, sealed_binaries).run()
+    return verify_bundle_hashing(layout, bundle, sealed_binaries).findings
