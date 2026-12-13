@@ -260,6 +260,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.seal_busy` | superseded | not raised: the project lock replaces the build fence, and a waiter gets `storage.busy` (ADR-0026) | FR-060, FR-069 |
 | `version.check_conflict` | error | recovery that found other bytes at a listed check's target, naming the path, or a published manifest whose digest differs from the intent's, naming the version; changes nothing | FR-060 |
 | `version.seal_incomplete` | error | a seal that failed after its commit point, naming the version, which stands, and the steps left; or recovery of an uncommitted intent whose build is gone, with a new build as next action | FR-060 |
+| `version.hand_back_failed` | error | a seal refused or failed before its commit point whose rename of `results.taken/` back to `results/` failed too; follows the original failure; names the folder the results stay in | FR-061 |
 | `version.carry_lost` | warning | recovery of a check the intent lists whose staged manifest is gone or changed; not assessed | FR-060 |
 | `version.file_changed`, `version.file_missing`, `version.file_unlisted`, `version.symlink` | error | verification; `file_changed` also for a malformed or mismatched LFS pointer | FR-010, FR-011 |
 | `version.bytes_absent` | info | verification of a binary that the storage choice keeps out; the entry is not assessed | FR-011 |
@@ -271,6 +272,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
 | `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation before its commit point; nothing published | FR-064 |
 | `storage.publish_unsupported` | superseded | not raised: the publish checks that the target is absent and calls `os.rename` under the project lock (FR-008, ADR-0026) | FR-008 |
+| `storage.write_failed` | error | a seal whose read or write failed before its commit point for another reason than a full disk; names only the errno; nothing published, results handed back | FR-060, FR-064 |
 | `storage.busy` | error | a step that couldn't take the project lock within 10 s; nothing done | FR-069 |
 | `storage.fence_busy`, `storage.fence_unsupported`, `storage.collect_deferred` | superseded | not raised: the project lock replaces the folder and object-store fences (ADR-0026); a failure to take the lock that isn't contention refuses and changes nothing | FR-069 |
 | `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure | FR-060 |
@@ -287,6 +289,8 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
 | `lease.held`, `lease.taken_over`, `lease.lost`, `lease.unavailable` | superseded | not raised: the run leases are removed and the project lock replaces them (FR-046 to FR-048, ADR-0026) | FR-069 |
 | `ignores.restored` | info | a managed file restored to its managed content | FR-030 |
+| `ignores.shadowed` | error | a seal whose planned file `git check-ignore` reports ignored despite the managed exceptions; nothing written | FR-071 |
+| `ignores.converted` | error | a seal whose planned file `git check-attr` reports a checkout conversion on (`text`, `eol`, `filter`, `working-tree-encoding` or `ident`), as `$GIT_DIR/info/attributes` can set; nothing written | FR-071 |
 | `migrate.deprecated` | refused reason | migrate's apply, `--resume` or `--undo`; writes nothing | FR-002 |
 | `evidence.scratch_path` | unchanged | a cited path under `.benchhand/` outside `sealed/`; the existing code of `record/evidence/paths.py` | FR-012 |
 
