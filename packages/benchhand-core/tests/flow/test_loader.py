@@ -1419,6 +1419,7 @@ _STAGED_REQUIRES = (
     "      full:\n"
     '        - full_check.status == "pass"\n'
     "      human:\n"
+    "        - full_check.sweep.unproved_intervals.size() == 0\n"
 )
 
 
