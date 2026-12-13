@@ -24,9 +24,10 @@ from unittest import mock
 import pytest
 import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
+from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.storage import bundles, seal, staging
 from benchhand_core.storage.hashing import snapshot
-from benchhand_core.storage.ignores import restore_managed_files
+from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
@@ -579,12 +580,95 @@ def test_an_edited_fallback_copy_of_a_staged_binary_refuses_with_build_changed(l
     assert _versions(layout) == []
 
 
-def _git_project(layout: ProjectLayout) -> None:
-    """The project as a repository on its main line `trunk`, with the managed files restored."""
-    (layout.design / "product.yaml").write_bytes(_product({"main_line": "trunk"}))
+def _git_project(layout: ProjectLayout, choice: SealedBinaries | None = None) -> None:
+    """The project as a repository on its main line `trunk`, with the managed files restored for `choice`."""
+    storage = {"main_line": "trunk"} | ({} if choice is None else {"sealed_binaries": choice.value})
+    (layout.design / "product.yaml").write_bytes(_product(storage))
     _git(layout.root, "init", "-q", "-b", "trunk")
     _git(layout.root, "commit", "-q", "--allow-empty", "-m", "first")
-    restore_managed_files(layout)
+    restore_managed_files(layout, choice)
+
+
+def _choose(layout: ProjectLayout, choice: SealedBinaries) -> None:
+    """Record a new storage choice in the product record, leaving the managed files as they were."""
+    (layout.design / "product.yaml").write_bytes(
+        _product({"main_line": "trunk", "sealed_binaries": choice.value})
+    )
+
+
+def test_a_seal_after_the_choice_changes_from_ignored_to_lfs_judges_the_new_managed_files(
+    layout: ProjectLayout,
+) -> None:
+    """spec.md, the storage choice: the next seal applies a changed choice. The old `.gitignore` hides the STL."""
+    _git_project(layout, SealedBinaries.ignored)
+    _choose(layout, SealedBinaries.lfs)
+    _build(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.managed_files_restored == (".benchhand/.gitignore", ".benchhand/.gitattributes")
+    assert (layout.machine / ".gitignore").read_bytes() == render_gitignore(SealedBinaries.lfs)
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1", SealedBinaries.lfs) == ()
+
+
+def test_a_seal_after_the_choice_changes_from_lfs_to_git_judges_the_new_managed_files(
+    layout: ProjectLayout,
+) -> None:
+    """The old `.gitattributes` puts the STL through `filter=lfs`, which plain git doesn't."""
+    _git_project(layout, SealedBinaries.lfs)
+    _choose(layout, SealedBinaries.git)
+    _build(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.managed_files_restored == (".benchhand/.gitattributes",)  # both choices track the binaries
+    assert (layout.machine / ".gitattributes").read_bytes() == render_gitattributes(SealedBinaries.git)
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1", SealedBinaries.git) == ()
+
+
+def test_a_user_rule_in_info_attributes_still_refuses_after_the_choice_changes(layout: ProjectLayout) -> None:
+    _git_project(layout, SealedBinaries.ignored)
+    _choose(layout, SealedBinaries.lfs)
+    (layout.root / ".git/info/attributes").write_text("*.stl text\n")
+    _build(layout)
+    before = _tree(layout.machine)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.converted",
+            "Git would convert files the version would track at checkout: "
+            ".benchhand/sealed/versions/v1/build/parts/LMP-0001.stl (text=set). Nothing was written.",
+        )
+    ]
+    assert _tree(layout.machine) == before
+
+
+def test_a_user_rule_in_info_exclude_still_refuses_after_the_choice_changes(layout: ProjectLayout) -> None:
+    _git_project(layout, SealedBinaries.lfs)
+    _choose(layout, SealedBinaries.git)
+    (layout.root / ".git/info/exclude").write_text(".benchhand/\n")
+    _build(layout)
+    before = _tree(layout.machine)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.shadowed"]
+    assert _tree(layout.machine) == before
+
+
+def test_a_user_gitattributes_below_benchhand_still_refuses_the_seal(layout: ProjectLayout) -> None:
+    """A rule file the seal doesn't manage, deeper than the managed one, outranks it and is judged as it stands."""
+    _git_project(layout)
+    (layout.sealed_root / "versions").mkdir(parents=True)
+    (layout.sealed_root / "versions/.gitattributes").write_text("*.json eol=crlf\n")
+    _build(layout)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.converted"]
+    assert "manifest.json (eol=crlf)" in refused.findings[0].message
 
 
 def test_a_checkout_conversion_from_info_attributes_refuses_the_seal_before_any_write(

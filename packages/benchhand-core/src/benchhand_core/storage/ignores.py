@@ -35,8 +35,9 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
 - The rules are matched by the user's git, not here. A user rule in a parent `.gitignore` is overridden below
   `.benchhand/` by design (R10); nothing here reads a `.gitignore` outside `.benchhand/`. A parent rule that
   ignores `.benchhand/` itself hides every managed exception, and `$GIT_DIR/info/attributes` outranks the
-  managed `.gitattributes`. `check_tracking` asks git about the files a seal plans to write, and reports
-  `ignores.shadowed` for one git ignores and `ignores.converted` for one git would convert at checkout (FR-071).
+  managed `.gitattributes`. `check_tracking` asks git about the files a seal plans to write, under the managed
+  files the seal will restore, and reports `ignores.shadowed` for one git ignores and `ignores.converted` for one
+  git would convert at checkout (FR-071).
   A `.gitignore` or `.gitattributes` inside a snapshot outranks the managed rules too; the seal's check sees
   only the ones that stand before it writes.
 - The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
@@ -49,12 +50,14 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.env.probe import ProbeLimits, ProbeOutcome, run_probe
@@ -246,6 +249,7 @@ _TRACKING_OUTPUT_BYTES = 8 << 20  # check-attr names each path once per attribut
 _IGNORED = 0  # `git check-ignore`: some path is ignored
 _NONE_IGNORED = 1
 _TRACKING_SUBJECT = "git tracking"
+_RULE_FILE_CAP = 16 << 20  # bytes; a .gitignore or .gitattributes copied into the scratch tree
 
 
 def _git_answer(
@@ -266,30 +270,91 @@ def _git_answer(
     return result.output
 
 
+@dataclass(frozen=True)
+class _ScratchGit:
+    """Git run on the project's repository with a scratch work tree: `cwd` is the project's folder there, and
+    `options` name the repository and the scratch tree."""
+
+    cwd: Path
+    options: tuple[str, ...]
+
+
+def _repository(root: Path, environ: Mapping[str, str]) -> tuple[Path, Path]:
+    """The top folder of the work tree that holds `root`, and its git folder, as git names them."""
+    answer = _git_answer(
+        root, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], environ, frozenset({0})
+    )
+    lines = os.fsdecode(answer).split("\n")
+    if len(lines) < 2 or not lines[0] or not lines[1]:
+        raise GitUnavailable("git didn't name the repository's folders")
+    top = Path(lines[0])
+    if not root.is_relative_to(top):
+        raise GitUnavailable("the project folder isn't inside its repository's work tree")
+    return top, Path(lines[1])
+
+
+def _rule_file(path: Path) -> bytes | None:
+    """The bytes of a `.gitignore` or `.gitattributes`, None where there is none."""
+    try:
+        return read_regular(path, _RULE_FILE_CAP)
+    except (FileNotFoundError, NotADirectoryError, NotRegularFileError):
+        return None
+    except OSError:
+        raise GitUnavailable(f"{path.name} in a folder above the version can't be read") from None
+
+
+def _rule_folders(layout: ProjectLayout, root: Path, top: Path) -> tuple[Path, list[Path]]:
+    """The folder of the managed files, and each folder whose rule files judge a planned file: from the repository's
+    top down to the project's folder, then `.benchhand/`, `sealed/` and `sealed/versions/`."""
+    parts = root.relative_to(top).parts
+    machine = root / layout.machine.relative_to(layout.root)
+    versions = root / layout.sealed(BundleKind.versions).relative_to(layout.root)
+    folders = [top.joinpath(*parts[:depth]) for depth in range(len(parts) + 1)]
+    return machine, [*folders, machine, versions.parent, versions]
+
+
+def _would_be_tree(
+    layout: ProjectLayout, root: Path, top: Path, scratch: Path, choice: SealedBinaries | None
+) -> Path:
+    """Mirror into `scratch` the rule files that will judge the planned files once the seal restores the managed
+    files: the managed ones as rendered for `choice`, the others copied as they stand. Returns the project's
+    folder in the mirror."""
+    managed = {GITIGNORE: render_gitignore(choice), GITATTRIBUTES: render_gitattributes(choice)}
+    machine, folders = _rule_folders(layout, root, top)
+    for folder in folders:
+        mirror = scratch / folder.relative_to(top)
+        mirror.mkdir(parents=True, exist_ok=True)
+        for name, rendered in managed.items():
+            data = rendered if folder == machine else _rule_file(folder / name)
+            if data is not None:
+                (mirror / name).write_bytes(data)
+    return scratch / root.relative_to(top)
+
+
 def _batches(paths: Sequence[str]) -> Iterator[Sequence[str]]:
     for start in range(0, len(paths), _BATCH):
         yield paths[start : start + _BATCH]
 
 
-def _shadowed(root: Path, paths: Sequence[str], environ: Mapping[str, str]) -> list[str]:
+def _shadowed(git: _ScratchGit, paths: Sequence[str], environ: Mapping[str, str]) -> list[str]:
     """The paths, as git prints them, that `git check-ignore --no-index` reports ignored."""
     ignored: list[str] = []
     for batch in _batches(paths):
-        output = _git_answer(
-            root, ["check-ignore", "--no-index", "--", *batch], environ, frozenset({_IGNORED, _NONE_IGNORED})
-        )
+        arguments = [*git.options, "check-ignore", "--no-index", "--", *batch]
+        output = _git_answer(git.cwd, arguments, environ, frozenset({_IGNORED, _NONE_IGNORED}))
         ignored += output.decode("utf-8", "replace").splitlines()
     return ignored
 
 
 def _converted(
-    root: Path, paths: Sequence[str], environ: Mapping[str, str], allowed: Mapping[str, frozenset[str]]
+    git: _ScratchGit, paths: Sequence[str], environ: Mapping[str, str], allowed: Mapping[str, frozenset[str]]
 ) -> list[str]:
     """Each `path (attribute=value)` for a conversion that `git check-attr` reports on `paths`. `allowed` maps a
     path to the `attribute=value` pairs its storage choice sets on purpose, such as `filter=lfs`."""
     found: list[str] = []
     for batch in _batches(paths):
-        fields = _git_answer(root, ["check-attr", "-z", *_CONVERSIONS, "--", *batch], environ, frozenset({0}))
+        arguments = [*git.options, "check-attr", "-z", *_CONVERSIONS, "--", *batch]
+        fields = _git_answer(git.cwd, arguments, environ, frozenset({0}))
         parts = fields.decode("utf-8", "replace").split("\0")
         for path, name, value in zip(parts[0::3], parts[1::3], parts[2::3], strict=False):
             setting = f"{name}={value}"
@@ -337,16 +402,24 @@ def check_tracking(
     `git check-ignore` reports ignored despite the managed exceptions is `ignores.shadowed`; a checkout conversion
     `git check-attr` reports on one, as `$GIT_DIR/info/attributes` can set, is `ignores.converted` (under `lfs` a
     binary's `filter=lfs` is the choice's own). A git that can't answer is `version.git_unavailable`. Outside git
-    there is nothing to check. Git judges the managed files as they stand on disk, so one that is missing or edited
-    can refuse a seal the restored files would allow, never the reverse. Nothing is written."""
+    there is nothing to check. Git judges the rules that will stand once the seal restores the managed files: it
+    runs on the project's repository with a scratch work tree outside the project, which holds the managed files as
+    rendered for `choice` and a copy of every other `.gitignore` and `.gitattributes` from the repository's top down
+    to `sealed/versions/`. The repository's `info/exclude`, `info/attributes` and the user's git settings apply as
+    they are. Nothing is written to the project."""
     try:
         if current_branch(layout.root, environ=environ) is NOT_A_REPOSITORY:
             return ()
         root = layout.root.resolve(strict=True)
+        top, git_dir = _repository(root, environ)
         tracked = [*paths, *binaries] if _tracked(choice) else list(paths)
         allowed = dict.fromkeys(binaries, frozenset({"filter=lfs"})) if choice is SealedBinaries.lfs else {}
-        shadowed = _shadowed(root, tracked, environ)
-        converted = _converted(root, tracked, environ, allowed)
+        with tempfile.TemporaryDirectory(prefix="benchhand-tracking-") as folder:
+            scratch = Path(folder).resolve()
+            cwd = _would_be_tree(layout, root, top, scratch, choice)
+            git = _ScratchGit(cwd, ("--git-dir", str(git_dir), "--work-tree", str(scratch)))
+            shadowed = _shadowed(git, tracked, environ)
+            converted = _converted(git, tracked, environ, allowed)
     except GitUnavailable as unavailable:
         return (_git_unavailable_finding(unavailable.reason),)
     findings: list[Finding] = []
