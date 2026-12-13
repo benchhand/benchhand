@@ -22,11 +22,11 @@ The owner chose this provider over `openfeature-provider-flagd` on 2026-11-27. T
 
 ## Why it needs grpcio and protobuf
 
-The provider has one package for all three modes. `provider.py` and `config.py` import `grpc` at the top, and the resolvers package imports the gRPC resolver, which imports `google.protobuf` and the generated flagd proto stubs. Python runs those imports when the provider loads. A file-mode install still needs `grpcio` and `protobuf`,, because importing `FlagdProvider` loads both. The package declares both as plain requirements (`grpcio>=1.82.1`, `protobuf>=7.35.1`), with no extra to leave them out.
+The provider has one package for all three modes. `provider.py` and `config.py` import `grpc` at the top, and the resolvers package imports the gRPC resolver, which imports `google.protobuf` and the generated flagd proto stubs. Python runs those imports when the provider loads. A file-mode install still needs `grpcio` and `protobuf`, because importing `FlagdProvider` loads both. The package declares both as plain requirements (`grpcio>=1.82.1`, `protobuf>=7.35.1`), with no extra to leave them out.
 
 ## Measured install cost
 
-Measured on 2026-11-27 with `uv` in a fresh Python 3.12 venv on aarch64 Linux, with the repository's pin `openfeature-sdk==0.10.0` and `pyyaml>=6.0`. The measurement used the lock's pins, not a branch with the provider installed, because no such branch exists on the remote.
+Measured on 2026-12-13 with `uv` in a fresh Python 3.12 venv on aarch64 Linux, with the repository's pin `openfeature-sdk==0.10.0` and `pyyaml>=6.0`. The measurement used the lock's pins, not a branch with the provider installed, because no such branch exists on the remote.
 
 | | In-repo provider | With `openfeature-provider-flagd==0.6.1` |
 |---|---|---|
