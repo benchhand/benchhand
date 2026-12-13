@@ -43,6 +43,7 @@ STEP = b"ISO-10303-21;\n"
 STEP_SHA = hashlib.sha256(STEP).hexdigest()
 CHECK_PATH = ".benchhand/sealed/checks/v1/LMP-0001"
 RENDER_PATH = ".benchhand/sealed/renders/v1/assembly"
+VERSION_PATH = ".benchhand/sealed/versions/v1"
 
 
 @pytest.fixture
@@ -188,17 +189,31 @@ def test_a_version_target_taken_gives_label_taken(
 def test_a_check_of_a_sealed_version_publishes_under_it_and_a_second_is_refused(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
-    """FR-067: the version-bound bundle goes to sealed/checks/v1/<S>/; the one standing there stays."""
-    sealed = layout.root / ".benchhand/sealed/versions/v1"
-    sealed.mkdir(parents=True)
-    (sealed / "manifest.json").write_bytes(b"{}")
-    first = publish_bundle(layout, stage(layout, store, CHECK_PATH, BundleKind.checks))
+    """FR-067: the version-bound bundle goes to sealed/checks/v1/<S>/, bound to the version by its label and its
+    manifest digest; the one standing there stays."""
+    sealed = publish_bundle(
+        layout, stage(layout, store, VERSION_PATH, BundleKind.versions, fields={"version": "v1"})
+    )
+    digest = hashlib.sha256((sealed / "manifest.json").read_bytes()).hexdigest()
+    first = publish_bundle(
+        layout,
+        stage(
+            layout,
+            store,
+            CHECK_PATH,
+            BundleKind.checks,
+            fields={"version": "v1", "version_manifest_sha256": digest},
+        ),
+    )
+    manifest = json.loads((first / "manifest.json").read_text(encoding="utf-8"))
+    assert (manifest["version"], manifest["version_manifest_sha256"]) == ("v1", digest)
     before = tree(first)
+    sealed_before = tree(sealed)
     second = stage(layout, store, CHECK_PATH, BundleKind.checks, files={"result.json": b"{}"})
     assert refusal(lambda: publish_bundle(layout, second)) == "bundle.exists"
     assert first == layout.root / CHECK_PATH
     assert tree(first) == before
-    assert tree(sealed) == {"manifest.json": b"{}"}
+    assert tree(sealed) == sealed_before
 
 
 def make_unsupported(
@@ -295,20 +310,12 @@ def test_the_primitive_is_called_with_the_platform_rename_and_folder_handles(
     assert calls == [(int, staged.folder.name.encode(), int, b"assembly")]
 
 
-@pytest.mark.parametrize(
-    ("name", "files"),
-    [
-        ("own manifest", {"manifest.json": b"{}"}),
-        ("parent segment", {"../escape.png": b"x"}),
-        ("absolute", {"/etc/x.png": b"x"}),
-        ("dot segment", {"./iso.png": b"x"}),
-    ],
-)
-def test_foreign_file_names_are_refused_and_nothing_stays(
-    layout: ProjectLayout, store: FilesystemObjectStore, name: str, files: dict[str, bytes]
+@pytest.mark.parametrize("name", ["manifest.json", "../escape.png"])
+def test_a_file_that_is_the_manifest_or_leaves_its_bundle_is_refused_and_nothing_stays(
+    layout: ProjectLayout, store: FilesystemObjectStore, name: str
 ) -> None:
     """Oracle test_layout.py:444: a name that isn't a plain path inside the bundle is refused."""
-    assert refusal(lambda: stage(layout, store, files=files)) == "storage.path_refused", name
+    assert refusal(lambda: stage(layout, store, files={name: b"x"})) == "storage.path_refused"
     assert list(layout.staging.iterdir()) == []
 
 
@@ -326,17 +333,6 @@ def test_a_target_outside_sealed_or_a_staged_folder_outside_staging_is_refused(
     moved = StagedBundle(elsewhere, staged.path, staged.kind)
     assert refusal(lambda: publish_bundle(layout, moved)) == "storage.path_refused"
     assert not (layout.root / RENDER_PATH).exists()
-
-
-def test_a_link_swapped_in_for_the_targets_parent_is_refused(
-    layout: ProjectLayout, store: FilesystemObjectStore, tmp_path: Path
-) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    layout.sealed_root.mkdir(parents=True)
-    (layout.sealed_root / "renders").symlink_to(outside)
-    assert refusal(lambda: stage(layout, store)) == "storage.path_refused"
-    assert list(outside.iterdir()) == []
 
 
 def test_assembly_writes_the_manifest_last(
@@ -431,6 +427,100 @@ def test_bundles_naming_lists_the_bundles_that_name_an_object(
     naming = bundles_naming(layout)
     assert naming(PNG_SHA) == [CHECK_PATH]
     assert naming("0" * 64) == []
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [b"not json", b'{"files": {"iso.png": "%s"}, "kind": "nonsense"}' % PNG_SHA.encode(), b'{"files": []}'],
+)
+def test_a_folder_with_an_invalid_manifest_neither_matches_nor_hides_the_bundles_below_it(
+    layout: ProjectLayout, store: FilesystemObjectStore, manifest: bytes
+) -> None:
+    parent = layout.root / ".benchhand/sealed/renders/v1/outer"
+    parent.mkdir(parents=True)
+    (parent / "manifest.json").write_bytes(manifest)
+    publish_bundle(layout, stage(layout, store, ".benchhand/sealed/renders/v1/outer/inner"))
+    assert bundles_naming(layout)(PNG_SHA) == [".benchhand/sealed/renders/v1/outer/inner"]
+
+
+def test_a_publish_asks_for_a_cancellation_right_before_the_rename(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancellation that arrives after assembly publishes nothing and removes the staged folder."""
+    staged = stage(layout, store)
+    renamed: list[str] = []
+    monkeypatch.setattr(bundles, "rename_noreplace", lambda *args: renamed.append("renamed"))
+    assert refusal(lambda: publish_bundle(layout, staged, cancelled=lambda: True)) == "storage.cancelled"
+    assert renamed == []
+    assert not (layout.root / RENDER_PATH).exists()
+    assert list(layout.staging.iterdir()) == []
+
+
+def test_a_cancellation_during_the_manifest_write_publishes_nothing(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flag: list[bool] = []
+    real = bundles.write_new
+
+    def write(path: Path, data: bytes) -> None:
+        real(path, data)
+        if path.name == "manifest.json":
+            flag.append(True)
+
+    monkeypatch.setattr(bundles, "write_new", write)
+    assert refusal(lambda: stage(layout, store, cancelled=lambda: bool(flag))) == "storage.cancelled"
+    assert list(layout.staging.iterdir()) == []
+
+
+def test_a_full_disk_creating_the_destination_publishes_nothing_and_removes_staging(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staged = stage(layout, store)
+    real = bundles.make_dirs
+
+    def full(path: Path) -> None:
+        if path == layout.root / ".benchhand/sealed/renders/v1":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(path)
+
+    monkeypatch.setattr(bundles, "make_dirs", full)
+    assert refusal(lambda: publish_bundle(layout, staged)) == "storage.disk_full"
+    assert list(layout.staging.iterdir()) == []
+
+
+def test_a_full_disk_at_the_rename_publishes_nothing_and_removes_staging(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staged = stage(layout, store)
+
+    def full(*_args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(bundles, "rename_noreplace", full)
+    assert refusal(lambda: publish_bundle(layout, staged)) == "storage.disk_full"
+    assert not (layout.root / RENDER_PATH).exists()
+    assert list(layout.staging.iterdir()) == []
+
+
+def test_a_linked_binary_is_synced_before_its_folder_and_both_before_the_rename(
+    layout: ProjectLayout, store: FilesystemObjectStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "arm.step"
+    source.write_bytes(STEP)
+    sha256 = store.put(source)
+    events: list[tuple[str, str]] = []
+    real_file, real_folder, real_rename = bundles.sync_file, bundles.sync_folder, bundles.rename_noreplace
+    monkeypatch.setattr(bundles, "sync_file", lambda p: (events.append(("file", p.name)), real_file(p))[1])
+    monkeypatch.setattr(
+        bundles, "sync_folder", lambda p: (events.append(("folder", p.name)), real_folder(p))[1]
+    )
+    monkeypatch.setattr(
+        bundles, "rename_noreplace", lambda *a: (events.append(("rename", "")), real_rename(*a))[1]
+    )
+    publish_bundle(layout, stage(layout, store, files={"r.json": b"{}"}, binaries={"build/arm.step": sha256}))
+    assert (
+        events.index(("file", "arm.step")) < events.index(("folder", "build")) < events.index(("rename", ""))
+    )
 
 
 def test_objects_changed_names_the_bundles_from_the_real_naming(

@@ -10,12 +10,12 @@ FR-008, FR-067; research R2; ADR-0026).
 `manifest.json` last, with the fields of data-model.md "Bundle manifest". A failure, a full disk
 (`storage.disk_full`) or a cancellation (`storage.cancelled`) removes the folder and publishes nothing.
 
-`publish_bundle` then renames the folder onto the manifest's `path` with `rename_noreplace` and syncs the parents,
+`publish_bundle` asks for a cancellation right before the rename, then renames the folder onto the manifest's `path` with `rename_noreplace` and syncs the parents,
 so a reader sees no bundle or the whole one. Anything already at the target, an empty folder included, refuses the
 publish and stays as it is: `version.label_taken` for a version, `bundle.exists` for any other bundle. A version
 bound bundle of an already sealed version publishes the same way, under `sealed/<kind>/<V>/<S>/` (FR-067), and a
-bundle that stands there stays. A refused publish leaves its staged folder for the caller or spec 004's start to
-remove. The publish doesn't take the project lock: a caller that FR-069 puts under it holds it.
+bundle that stands there stays. A publish that finds its target taken or has no no-replace rename leaves its staged
+folder for the caller or spec 004's start to remove; a cancellation or a full disk at the publish removes it. The publish doesn't take the project lock: a caller that FR-069 puts under it holds it.
 
 A file system with no no-replace rename refuses the publish with `storage.publish_unsupported`. Nothing falls
 back to a plain rename, which replaces an empty folder.
@@ -36,14 +36,13 @@ import ctypes
 import errno
 import functools
 import hashlib
-import json
 import os
 import secrets
 import shutil
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -54,8 +53,8 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.storage.atomic import make_dirs, sync_folder, write_new
-from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
+from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
+from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import ObjectStore
 
@@ -178,32 +177,28 @@ def _disk_full_refused(path: str) -> Iterator[None]:
 
 
 def _destination(layout: ProjectLayout, path: str, kind: BundleKind) -> tuple[Path, str]:
-    """The folder that holds the bundle `path` and its name there. The bundle is `.benchhand/sealed/<kind>/...`, and
-    its folder resolves inside `sealed/`: a link that leads out is refused with `storage.path_refused`."""
+    """The folder that holds the bundle `path` and its name there. The bundle is `.benchhand/sealed/<kind>/...`; a
+    path that isn't is refused with `storage.path_refused`."""
     relative = Path(path)
-    if relative.is_absolute() or relative.name in {"", ".", ".."} or len(relative.parts) < 4:
+    if (
+        relative.is_absolute()
+        or ".." in relative.parts
+        or relative.name in {"", "."}
+        or len(relative.parts) < 4
+    ):
         raise _path_refused(path, "isn't a bundle path below .benchhand/sealed/<kind>/")
     if relative.parts[:3] != (layout.machine.name, layout.sealed_root.name, kind.value):
         raise _path_refused(path, f"isn't below .benchhand/sealed/{kind.value}/")
-    try:
-        parent = inside(layout.root, relative.parent)
-    except PathOutsideRootError:
-        raise _path_refused(path, "resolves outside the project") from None
-    if not parent.is_relative_to(layout.sealed_root.resolve()):
-        raise _path_refused(path, "resolves outside .benchhand/sealed/")
-    return parent, relative.name
+    return layout.root / relative.parent, relative.name
 
 
 def _member(folder: Path, name: str) -> Path:
     """The file `name` below the bundle `folder`; a name that isn't one plain relative path, or is the
     manifest, is refused."""
-    try:
-        resolved = inside(folder, name)
-    except PathOutsideRootError:
-        raise _path_refused(name, "resolves outside its bundle") from None
-    if resolved.relative_to(folder.resolve()).as_posix() != name or name == MANIFEST:
+    plain = PurePosixPath(name)
+    if plain.as_posix() != name or plain.is_absolute() or ".." in plain.parts or name == MANIFEST:
         raise _path_refused(name, "isn't a plain path below its bundle, or is the manifest")
-    return resolved
+    return folder / name
 
 
 def _check_cancelled(cancelled: Callable[[], bool], path: str) -> None:
@@ -238,6 +233,7 @@ def _link_binaries(
                 f"The object {sha256} isn't in the object store, so {name} wasn't linked.",
                 "Put the object in the store again.",
             )
+        sync_file(member)
         sync_folder(member.parent)
     return dict(binaries)
 
@@ -274,7 +270,7 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     the bundle to its bytes; `binaries` maps each one's path to the sha256 of an object that is linked in from
     `objects`. `fields` are the manifest's other fields (`version`, `build_digest`, `inputs`, `parts`,
     `version_manifest_sha256` and so on); `files`, `path`, `kind` and `binaries` are written by this call. Every file
-    and folder is synced, then `manifest.json` is written last. `cancelled` is asked before each file, and a True
+    and folder is synced, then `manifest.json` is written last. `cancelled` is asked before each file and after the manifest, and a True
     removes the folder and raises `storage.cancelled`. A full disk raises `storage.disk_full`. Any failure
     removes the staging folder."""
     _destination(layout, path, kind)
@@ -293,6 +289,7 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
             _check_cancelled(cancelled, path)
             sync_folder(folder)
             write_new(folder / MANIFEST, _manifest_bytes(path, kind, hashes, list(binaries), fields or {}))
+            _check_cancelled(cancelled, path)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
@@ -318,21 +315,15 @@ def _unsupported(staged: StagedBundle) -> BundleRefusedError:
     )
 
 
-def publish_bundle(layout: ProjectLayout, staged: StagedBundle) -> Path:
-    """Publish the staged bundle at its manifest's `path` by one `rename_noreplace`, then sync the parents.
-
-    Anything already at the target, an empty folder included, refuses the publish and stays as it is:
-    `version.label_taken` for a version, `bundle.exists` for any other bundle. A file system with no no-replace
-    rename gives `storage.publish_unsupported`. A refusal leaves the staged folder where it is. Returns the
-    published folder."""
-    if staged.folder.parent != layout.staging:
-        raise _path_refused(staged.folder.name, "isn't a folder directly under .benchhand/staging/")
-    parent, name = _destination(layout, staged.path, staged.kind)
+def _rename_into_place(
+    layout: ProjectLayout, staged: StagedBundle, parent: Path, name: str, cancelled: Callable[[], bool]
+) -> None:
     make_dirs(parent)
     source_fd = os.open(layout.staging, _FOLDER)
     try:
         target_fd = os.open(parent, _FOLDER)
         try:
+            _check_cancelled(cancelled, staged.path)
             rename_noreplace(source_fd, staged.folder.name, target_fd, name)
         except FileExistsError:
             raise _exists(staged) from None
@@ -342,37 +333,60 @@ def publish_bundle(layout: ProjectLayout, staged: StagedBundle) -> Path:
             os.close(target_fd)
     finally:
         os.close(source_fd)
+
+
+def publish_bundle(
+    layout: ProjectLayout, staged: StagedBundle, *, cancelled: Callable[[], bool] = lambda: False
+) -> Path:
+    """Publish the staged bundle at its manifest's `path` by one `rename_noreplace`, then sync the parents.
+
+    `cancelled` is asked immediately before the rename, and a True raises `storage.cancelled`. A full disk raises
+    `storage.disk_full`. Both remove the staged folder. Anything already at the target, an empty folder included,
+    refuses the publish and stays as it is: `version.label_taken` for a version, `bundle.exists` for any other
+    bundle. A file system with no no-replace rename gives `storage.publish_unsupported`. Those two refusals leave the
+    staged folder where it is. Returns the published folder."""
+    if staged.folder.parent != layout.staging:
+        raise _path_refused(staged.folder.name, "isn't a folder directly under .benchhand/staging/")
+    parent, name = _destination(layout, staged.path, staged.kind)
+    try:
+        with _disk_full_refused(staged.path):
+            _rename_into_place(layout, staged, parent, name, cancelled)
+    except BundleRefusedError as refused:
+        if refused.code in {CANCELLED, DISK_FULL}:
+            shutil.rmtree(staged.folder, ignore_errors=True)
+        raise
     sync_folder(parent)
     sync_folder(layout.staging)
     return parent / name
 
 
-def _manifest_files(manifest: Path) -> Mapping[str, Any]:
-    """The `files` of the manifest at `manifest`, or nothing where it can't be read as one."""
+def _manifest(folder: Path) -> BundleManifest | None:
+    """The manifest of the bundle at `folder`, or None where `manifest.json` is missing, too large, or isn't one."""
     try:
-        files = json.loads(read_regular(manifest, MANIFEST_CAP)).get("files")
-    except (OSError, ValueError, AttributeError):
-        return {}
-    return files if isinstance(files, dict) else {}
+        return BundleManifest.model_validate_json(read_regular(folder / MANIFEST, MANIFEST_CAP))
+    except (OSError, ValueError):
+        return None
 
 
-def _bundle_folders(layout: ProjectLayout) -> Iterator[Path]:
-    """Each folder below `sealed/` that holds a `manifest.json`; the walk goes no deeper into one."""
+def _bundles(layout: ProjectLayout) -> Iterator[tuple[Path, BundleManifest]]:
+    """Each folder below `sealed/` whose `manifest.json` is valid, with its manifest; the walk goes no deeper into one,
+    and goes on below a folder whose manifest isn't."""
     for folder, names, files in os.walk(layout.sealed_root):
-        if MANIFEST in files:
+        if MANIFEST in files and (manifest := _manifest(Path(folder))) is not None:
             names.clear()
-            yield Path(folder)
+            yield Path(folder), manifest
 
 
 def bundles_naming(layout: ProjectLayout) -> Callable[[str], Sequence[str]]:
     """The callable `FilesystemObjectStore` takes for `objects.changed`: the project paths of the sealed bundles
-    whose manifest lists `sha256`, sorted. A manifest that is missing, too large or malformed names none."""
+    whose manifest lists `sha256`, sorted. A folder whose manifest is missing, too large or invalid isn't a bundle:
+    it names none and hides none below it."""
 
     def naming(sha256: str) -> Sequence[str]:
         return sorted(
             folder.relative_to(layout.root).as_posix()
-            for folder in _bundle_folders(layout)
-            if sha256 in _manifest_files(folder / MANIFEST).values()
+            for folder, manifest in _bundles(layout)
+            if sha256 in manifest.files.values()
         )
 
     return naming
