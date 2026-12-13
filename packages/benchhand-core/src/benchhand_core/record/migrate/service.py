@@ -40,6 +40,7 @@ from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yam
 from benchhand_core.record.migrate import inventory as scanning
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
+from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.stage_documents import (
     FlowUnreadableError,
     StageOutputs,
@@ -371,9 +372,17 @@ def _linked(relative: str, what: str) -> Finding:
     )
 
 
-def migrate(root: Path, *, apply: bool = False, resume: bool = False) -> Migration:
+def migrate(
+    root: Path,
+    *,
+    apply: bool = False,
+    resume: bool = False,
+    max_depth: int | None = None,
+    quote_max_chars: int | None = None,
+) -> Migration:
     """The dry run of migrating the prototype record under hw/ of the project at `root` to record version 3.
-    `apply` and `resume` refuse with migrate.deprecated and read nothing."""
+    `apply` and `resume` refuse with migrate.deprecated and read nothing. `max_depth` and `quote_max_chars` are the
+    run's resolved `assembly.max_depth` and `record.quote_max_chars`, in force for the validation of the copy."""
     if apply or resume:
         return _refused(None, _deprecated("--resume" if resume else "--apply"))
     root = root.absolute()
@@ -391,8 +400,10 @@ def migrate(root: Path, *, apply: bool = False, resume: bool = False) -> Migrati
     except FlowUnreadableError as failure:
         return _refused(found, failure.finding())
     if found == RECORD_VERSION:
-        return _current(root, profile)
-    return _checked(root, found, product, profile).migration
+        with run_limits.in_force(depth=max_depth, quote=quote_max_chars):
+            return _current(root, profile)
+    with run_limits.in_force(depth=max_depth, quote=quote_max_chars):
+        return _checked(root, found, product, profile).migration
 
 
 def undo(_backup: Path) -> Migration:  # the --undo BACKUP argument, refused whatever it names
