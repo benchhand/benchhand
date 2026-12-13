@@ -6,7 +6,7 @@ The evidence of one built record version: the status of every obligation the rec
 
 ## Diagrams
 
-8 types in 1 diagrams.
+9 types in 1 diagrams.
 
 ### 1. `evidence-assessment`
 
@@ -26,6 +26,7 @@ Relationships in diagram 1:
 | evidence-assessment.acceptance | inheritance (the source is the parent) | acceptance_formed | — |
 | evidence-assessment.acceptance | inheritance (the source is the parent) | acceptance_refused | — |
 | evidence-assessment | composition via `acceptance` | evidence-assessment.acceptance | 1 |
+| evidence-assessment | composition via `accepted_not_verified` | accepted_row | 0..* |
 
 Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`record/common`](common.md).
 
@@ -45,6 +46,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 | `critical` | `critical_finding[]` | yes | producer findings of severity critical whose outcome is fail or unknown and that no disposition settles |
 | `complete` | `boolean` | yes | false when a producer packet was partial or refused |
 | `acceptance` | `acceptance_formed or acceptance_refused` | yes |  |
+| `accepted_not_verified` | `accepted_row[]` | no | The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through |
 
 ### `obligation_status`
 
@@ -106,6 +108,15 @@ The acceptance inventory (project-relative path to sha256) and its digest: sha25
 |---|---|---|---|
 | `status` | `const refused` | yes |  |
 | `reason` | `text` | yes | why the inventory cannot be formed: a missing, linked, escaping or refused path |
+
+### `accepted_row`
+
+One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `bundle` | `sealed_bundle_path or project_path` | yes |  |
+| `obligation` | `obligation_id` | yes |  |
 
 ## Enums
 

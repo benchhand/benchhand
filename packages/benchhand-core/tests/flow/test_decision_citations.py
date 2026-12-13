@@ -34,6 +34,7 @@ from .test_decision_request import (
     APPROVAL,
     DAY,
     DIGEST,
+    NO_ITEMS,
     POLICY,
     _flow,
     _front,
@@ -62,7 +63,9 @@ def _intervals(*acceptances: tuple[str, str], left: bool = True) -> IntervalFact
 def _detail(root: Path, flow: Flow, **fields: Any) -> RequestContext:
     """The context of the agent-owned `detail` step, which needs no approval."""
     _write_policy(root, {"policy_version": 1})
-    return RequestContext(flow, _policy(root, flow), Stage.detail, [], DIGEST, DAY, **fields)
+    return RequestContext(
+        flow, _policy(root, flow), Stage.detail, [], DIGEST, DAY, **{"scope": NO_ITEMS, **fields}
+    )
 
 
 def _detail_request() -> Any:
@@ -141,6 +144,7 @@ def test_an_approved_human_step_cites_the_acceptance_too(lamp_arm: Path, hybrid:
         [],
         DIGEST,
         DAY,
+        scope=NO_ITEMS,
         intervals=_intervals(("DR-003", "v3")),
     )
 
@@ -155,7 +159,7 @@ def test_an_approved_human_step_cites_the_acceptance_too(lamp_arm: Path, hybrid:
 
 def _gated(root: Path, flow: Flow, policy: dict[str, Any], stage: Stage, **fields: Any) -> RequestContext:
     _write_policy(root, {"policy_version": 1} | policy)
-    return RequestContext(flow, _policy(root, flow), stage, [], DIGEST, DAY, **fields)
+    return RequestContext(flow, _policy(root, flow), stage, [], DIGEST, DAY, **{"scope": NO_ITEMS, **fields})
 
 
 @pytest.mark.parametrize("mode", ["chat", "auto"])
@@ -178,7 +182,7 @@ def test_a_default_that_relaxes_the_mode_cites_the_decision_that_set_it(lamp_arm
     _write_policy(lamp_arm, {"policy_version": 1} | policy)
     loaded = _policy(lamp_arm, hybrid)
     assert loaded.mode("brief").mode is Mode.chat and loaded.mode("brief").decision == "DR-012"
-    context = RequestContext(hybrid, loaded, Stage.specify, [], DIGEST, DAY)
+    context = RequestContext(hybrid, loaded, Stage.specify, [], DIGEST, DAY, scope=NO_ITEMS)
 
     front = _front(decision_for_request(context, _request(to="concept", version="v3", approval=APPROVAL)))
 
@@ -199,7 +203,7 @@ def test_a_gate_set_to_ask_cites_no_relaxation(lamp_arm: Path, hybrid: Flow) -> 
 def test_no_policy_file_cites_no_relaxation(lamp_arm: Path, hybrid: Flow) -> None:
     assert not (lamp_arm / POLICY).exists()
     load = _load(lamp_arm, hybrid)
-    context = RequestContext(hybrid, load.policy, Stage.specify, [], DIGEST, DAY)
+    context = RequestContext(hybrid, load.policy, Stage.specify, [], DIGEST, DAY, scope=NO_ITEMS)
 
     front = _front(decision_for_request(context, _request(to="concept", version="v3", approval=APPROVAL)))
 
@@ -232,7 +236,7 @@ def test_a_release_approved_under_a_chat_mode_cites_the_decision_that_set_it(
     _write_policy(lamp_arm, {"policy_version": 1} | policy)
     loaded = _policy(lamp_arm, hybrid)
     assert loaded.mode("release").mode is Mode.chat
-    context = RequestContext(hybrid, loaded, Stage.release, [], DIGEST, DAY)
+    context = RequestContext(hybrid, loaded, Stage.release, [], DIGEST, DAY, scope=NO_ITEMS)
 
     written = _front(
         _write(
@@ -249,7 +253,9 @@ def test_a_release_approved_under_a_chat_mode_cites_the_decision_that_set_it(
 def test_a_release_still_needs_the_approval_under_a_chat_mode(lamp_arm: Path, hybrid: Flow) -> None:
     policy = {"gates": {"release": {"mode": "chat", "decision": "DR-013"}}}
     _write_policy(lamp_arm, {"policy_version": 1} | policy)
-    context = RequestContext(hybrid, _policy(lamp_arm, hybrid), Stage.release, [], DIGEST, DAY)
+    context = RequestContext(
+        hybrid, _policy(lamp_arm, hybrid), Stage.release, [], DIGEST, DAY, scope=NO_ITEMS
+    )
 
     refusal = _refused(lamp_arm, context, _request(to="release", version="v3"))
 
@@ -319,7 +325,7 @@ def test_a_decision_with_no_evidence_in_the_context_carries_none(lamp_arm: Path,
 def test_the_release_decision_keeps_the_packet_in_evidence(lamp_arm: Path, hybrid: Flow) -> None:
     _write_policy(lamp_arm, yaml.safe_load("policy_version: 1"))
     context = RequestContext(
-        hybrid, _policy(lamp_arm, hybrid), Stage.release, [], DIGEST, DAY, evidence=(PACKET,)
+        hybrid, _policy(lamp_arm, hybrid), Stage.release, [], DIGEST, DAY, scope=NO_ITEMS, evidence=(PACKET,)
     )
 
     front = _front(decision_for_request(context, _request(to="release", version="v3", approval=APPROVAL)))

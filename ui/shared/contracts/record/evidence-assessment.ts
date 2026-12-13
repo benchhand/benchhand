@@ -206,6 +206,10 @@ export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
    */
   complete: boolean;
   acceptance: AcceptanceFormed | AcceptanceRefused;
+  /**
+   * The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through
+   */
+  accepted_not_verified?: AcceptedRow[];
 }
 export interface ObligationStatus {
   obligation: Obligation;
@@ -378,4 +382,14 @@ export interface AcceptanceRefused {
    * why the inventory cannot be formed: a missing, linked, escaping or refused path
    */
   reason: string;
+}
+/**
+ * One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it
+ */
+export interface AcceptedRow {
+  bundle: string;
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation: string;
 }

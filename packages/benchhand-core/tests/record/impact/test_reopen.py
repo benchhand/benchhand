@@ -26,6 +26,8 @@ from typing import Any, cast
 
 import pytest
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.product_schema import FlowDefinition
+from benchhand_core.flow.migration import HYBRID
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.impact.compare import (
@@ -40,15 +42,18 @@ from benchhand_core.record.impact.reopen import (
     AFFECTED_PARTS_UNRESOLVED,
     COMPARISON_INCOMPLETE,
     NAMED_SUBJECTS,
-    TEST_FLOW,
     Reopened,
+    StageTable,
     proposed_recheck_from,
     recheck_window,
     reopen,
     reopened_stages,
+    shipped_table,
+    stage_table,
 )
 from benchhand_core.record.impact.sides import NoSide, Side, current_read_side
 from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.rules.stage_documents import HYBRID_2, shipped_flow
 from benchhand_core.record.selection.digest import is_current
 from benchhand_core.record.store import load_record, read_record
 
@@ -80,6 +85,15 @@ from .test_sides import SNAPSHOT, tree
 LAMP_PARTS = tuple(f"LMP-{number:04d}" for number in range(1, 12))
 UNLINKED = "LMP-0012"
 FROZEN = {"version": "v1", "manifest_sha256": "0" * 64, "decision": "DR-010"}
+SHIPPED = shipped_table()
+# The shipped table without `occurrences` and `appearance`, so the tests of an unnamed domain have one that
+# reopens the first stage (fail closed).
+TEST_FLOW = replace(
+    SHIPPED,
+    recheck_domains={
+        stage: domains - {"occurrences", "appearance"} for stage, domains in SHIPPED.recheck_domains.items()
+    },
+)
 UP_TO_LAYOUT = tuple(Stage)[: tuple(Stage).index(Stage.layout) + 1]
 
 
@@ -106,10 +120,13 @@ def add_unlinked_part(root: Path) -> None:
     assembly(root, lambda data: data["subassemblies"][0]["parts"].append(UNLINKED))
 
 
-def reopened(root: Path, impact: Impact, before: Side | NoSide, after: Side | NoSide) -> Reopened:
-    """`reopen` under the test flow, and its payload, asserting that both left the tree at `root` byte-identical."""
+def reopened(
+    root: Path, impact: Impact, before: Side | NoSide, after: Side | NoSide, table: StageTable = TEST_FLOW
+) -> Reopened:
+    """`reopen` under `table` (the test flow by default), and its payload, asserting that both left the tree at
+    `root` byte-identical."""
     snapshot = tree(root)
-    found = reopen(impact, before, after, TEST_FLOW)
+    found = reopen(impact, before, after, table)
     payload(impact, found)
     assert tree(root) == snapshot, "reopen wrote to the project"
     return found
@@ -173,6 +190,77 @@ def test_a_reopened_stage_never_raises_the_recheck_threshold(lamp_arm: Path) -> 
     found = reopened(lamp_arm, impact, before, after)
     assert "use_case" in impact.changed["product"]
     assert (found.proposed_recheck_from, found.recheck_stages) == (Stage.intent, (Stage.intent, Stage.detail))
+
+
+def test_an_orientation_change_proposes_detail_under_the_shipped_hybrid_revision_2(lamp_arm: Path) -> None:
+    """The table is read from the packaged hybrid revision 2 (FR-078), not from a test flow: its detail stage
+    names `orientation`, so the change proposes detail and reopens it with the earlier layout."""
+    flow(lamp_arm, stage="analysis", recheck_from="analysis")
+    before = read_side(lamp_arm)
+    orientation(lamp_arm)
+    after = read_side(lamp_arm)
+    impact = compared(lamp_arm, before, after)
+    found = reopened(lamp_arm, impact, before, after, shipped_table())
+    assert impact.changed["LMP-0001"] == ("orientation",)
+    assert (found.proposed_recheck_from, found.recheck_stages) == (Stage.detail, (Stage.detail,))
+    assert found.findings == ()
+
+
+def test_the_shipped_hybrid_revision_2_names_the_domains_of_the_prototypes_table() -> None:
+    table = shipped_table(HYBRID_2)
+    assert {stage.value: sorted(domains) for stage, domains in table.recheck_domains.items() if domains} == {
+        "intent": ["environment", "load", "use_case"],
+        "specify": ["criterion", "interface", "occurrences"],
+        "layout": ["geometry"],
+        "parts": ["capability", "condition", "material", "process", "route", "source"],
+        "detail": ["appearance", "finish", "orientation", "setup"],
+        "release": ["lot"],
+    }
+    assert table.selection_stages == frozenset({Stage.intent, Stage.layout})
+
+
+@pytest.mark.parametrize(
+    ("pin", "expected"),
+    [(HYBRID_2, {Stage.intent, Stage.layout}), (HYBRID, {Stage.intent}), (None, {Stage.intent})],
+)
+def test_a_stage_whose_gate_reads_any_selection_member_is_a_selection_stage(
+    pin: FlowDefinition | None, expected: set[Stage]
+) -> None:
+    """Every shipped profile requires `record.selection.decision.present` at intent, not only `.current` (r1 P1)."""
+    assert shipped_table(pin).selection_stages == frozenset(expected)
+
+
+def test_a_requirement_reading_the_optional_select_form_counts_as_reading_the_selection() -> None:
+    """`record.selection.?current.orValue(true)` has no `.current` substring (r1 P2)."""
+    flow = shipped_flow(HYBRID_2)
+
+    def with_requirements(texts: dict[str, str]) -> StageTable:
+        gates = []
+        for gate in flow.gates:
+            requires = gate.requires.model_copy(deep=True)
+            for step in type(requires).model_fields:
+                if getattr(requires, step) is not None:
+                    root = texts.get(gate.id, "true")
+                    setattr(
+                        requires, step, [e.model_copy(update={"root": root}) for e in getattr(requires, step)]
+                    )
+            gates.append(gate.model_copy(update={"requires": requires}))
+        return stage_table(flow.model_copy(update={"gates": gates}))
+
+    assert with_requirements({}).selection_stages == frozenset()
+    probe = with_requirements({"layout_freeze": "record.selection.?current.orValue(true)"})
+    assert probe.selection_stages == frozenset({Stage.layout})
+
+
+@pytest.mark.parametrize("pin", [None, HYBRID])
+def test_a_pinned_legacy_profile_names_no_domain_so_a_change_reopens_the_first_stage(
+    pin: FlowDefinition | None,
+) -> None:
+    """The legacy profiles keep their bytes and list no `recheck_domains` (FR-075, FR-078): fail closed."""
+    table = shipped_table(pin)
+    assert {domains for domains in table.recheck_domains.values()} == {frozenset()}
+    assert reopened_stages(("orientation",), Stage.detail, table) == (Stage.ground,)
+    assert recheck_window(("orientation",), Stage.detail, table) == tuple(Stage)[:7]
 
 
 def test_an_orientation_change_at_layout_leaves_the_proposal_at_the_recorded_recheck_from(
@@ -283,8 +371,8 @@ def test_an_unread_input_a_finding_cannot_hold_widens_and_is_reported_at_design(
 @pytest.mark.parametrize(
     ("unread", "window"),
     [
-        (f"design/{SELECTION}", (Stage.layout,)),
-        (f"{SNAPSHOT}/{SELECTION}", (Stage.layout,)),
+        (f"design/{SELECTION}", (Stage.intent, Stage.layout)),
+        (f"{SNAPSHOT}/{SELECTION}", (Stage.intent, Stage.layout)),
         (f"design/parts/LMP-0001/{SELECTION}", UP_TO_LAYOUT),
         (f"elsewhere/{SELECTION}", UP_TO_LAYOUT),
         (f"{SNAPSHOT}/parts/{SELECTION}", UP_TO_LAYOUT),
@@ -552,7 +640,7 @@ def test_an_unreadable_earlier_selection_with_a_purpose_change_keeps_intent_in_t
 
 def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
     """The grade change is proved and reopens parts, which is later than flow.stage layout; the unread selection
-    still opens layout."""
+    still opens intent and layout."""
     record_assessment(lamp_arm)
     build(lamp_arm)
     other_grade(lamp_arm)
@@ -563,7 +651,7 @@ def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_w
     impact = compared(lamp_arm, earlier, current)
     found = reopened(lamp_arm, impact, earlier, current)
     assert found.proposed_recheck_from == Stage.layout
-    assert_emitted_window(payload(impact, found), (Stage.layout,), f"design/{SELECTION}")
+    assert_emitted_window(payload(impact, found), (Stage.intent, Stage.layout), f"design/{SELECTION}")
 
 
 def test_an_unread_input_other_than_the_selection_opens_every_stage_at_or_before_flow_stage(
