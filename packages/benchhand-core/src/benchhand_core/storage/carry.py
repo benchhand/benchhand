@@ -51,6 +51,8 @@ from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
     assemble_bundle,
+    check_manifest_size,
+    manifest_bytes,
     publish_bundle,
     read_manifest,
 )
@@ -68,6 +70,7 @@ RESULT_FILE_CAP = (
 
 _SUBJECT = re.compile(r"[^/\\\x00]+")
 _CHECK_KINDS = sorted((kind for kind in BundleKind if kind is not BundleKind.versions), key=lambda k: k.value)
+_PLACEHOLDER_DIGEST = "0" * 64  # as long as a version digest, for the size of a manifest that awaits it
 # The manifest fields this module writes itself; every other field of the staged manifest is kept.
 _WRITTEN = frozenset({"files", "path", "kind", "binaries", "version", "version_manifest_sha256"})
 
@@ -78,10 +81,13 @@ class CarriedResultChangedError(OSError):
 
 @dataclass(frozen=True)
 class Carried:
-    """A staged result the seal chose to carry: its entry for the seal's answer and its folder in `results.taken/`."""
+    """A staged result the seal chose to carry: its entry for the seal's answer, its folder in `results.taken/` and
+    the keys of its files."""
 
     entry: CarriedEntry
     folder: Path
+    texts: tuple[str, ...]  # the keys of its files that are not binaries
+    binaries: tuple[str, ...]  # the keys of its files that are object-store binaries
 
 
 @dataclass(frozen=True)
@@ -167,14 +173,18 @@ def _verified_manifest(layout: ProjectLayout, staged: _Staged) -> BundleManifest
     return read_manifest(staged.folder)
 
 
+_Verdict = tuple[NotCarriedReason, list[str] | None] | BundleManifest
+
+
 def _verdict(
     layout: ProjectLayout,
     build: CompletedBuild,
     staged: _Staged,
     record: Mapping[str, str],
     trust: _Trust,
-) -> tuple[NotCarriedReason, list[str] | None] | None:
-    """Why `staged` isn't carried, with the inputs that changed for `changed_input`; None when it is carried."""
+) -> _Verdict:
+    """Why `staged` isn't carried, with the inputs that changed for `changed_input`; its manifest when it is
+    carried."""
     manifest = _verified_manifest(layout, staged)
     if manifest is None:
         return NotCarriedReason.manifest_unverified, None
@@ -183,7 +193,7 @@ def _verdict(
     if trust.manifest_sha256(staged.kind, staged.subject) != staged.manifest_sha256:
         return NotCarriedReason.writer_unverified, None
     changed = sorted(path for path, sha256 in (manifest.inputs or {}).items() if record.get(path) != sha256)
-    return (NotCarriedReason.changed_input, changed) if changed else None
+    return (NotCarriedReason.changed_input, changed) if changed else manifest
 
 
 def _not_carried(
@@ -198,7 +208,20 @@ def _not_carried(
     )
 
 
-def _carried(layout: ProjectLayout, label: str, staged: _Staged) -> Carried:
+def _sealed_fields(document: Mapping[str, Any], label: str, version_sha256: str) -> dict[str, Any]:
+    """The manifest fields of a carried result besides the ones the bundle writer sets: every field of the staged
+    manifest but the ones this module writes, then the version and its digest."""
+    return {
+        **{key: value for key, value in document.items() if key not in _WRITTEN},
+        "version": label,
+        "version_manifest_sha256": version_sha256,
+    }
+
+
+def _carried(layout: ProjectLayout, label: str, staged: _Staged, manifest: BundleManifest) -> Carried:
+    """The result as carried. Its sealed manifest, with the version digest still to come, must fit the readers'
+    cap: a result whose manifest would be over it refuses the seal (`storage.budget_exceeded`) here, before the
+    commit point, never after it."""
     sealed = (layout.sealed(staged.kind) / label / staged.subject).relative_to(layout.root).as_posix()
     entry = CarriedEntry(
         kind=staged.kind,
@@ -206,7 +229,20 @@ def _carried(layout: ProjectLayout, label: str, staged: _Staged) -> Carried:
         staged_manifest_sha256=staged.manifest_sha256,
         sealed_path=sealed,
     )
-    return Carried(entry, staged.folder)
+    document = manifest.model_dump(mode="json", exclude_none=True)
+    binaries = tuple(manifest.binaries or ())
+    check_manifest_size(
+        manifest_bytes(
+            sealed,
+            staged.kind,
+            manifest.files,
+            binaries,
+            _sealed_fields(document, label, _PLACEHOLDER_DIGEST),
+        ),
+        sealed,
+    )
+    texts = tuple(key for key in manifest.files if key not in binaries)
+    return Carried(entry, staged.folder, texts, binaries)
 
 
 def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argument
@@ -224,7 +260,9 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
     for staged in _staged_results(layout.taken_results(build.job_id)):
         verdict = _verdict(layout, build, staged, record, trust)
         listed[staged.kind.value, staged.subject] = (
-            _carried(layout, label, staged) if verdict is None else _not_carried(staged, *verdict)
+            _carried(layout, label, staged, verdict)
+            if isinstance(verdict, BundleManifest)
+            else _not_carried(staged, *verdict)
         )
     for other in reversed(staged_builds_in_order(layout)):
         if other.job_id != build.job_id:
@@ -274,11 +312,7 @@ def _publish(
         kind=item.entry.kind,
         files=files,
         binaries=binaries,
-        fields={
-            **{key: value for key, value in document.items() if key not in _WRITTEN},
-            "version": label,
-            "version_manifest_sha256": version_sha256,
-        },
+        fields=_sealed_fields(document, label, version_sha256),
     )
     try:
         publish_bundle(layout, staged)
@@ -295,3 +329,15 @@ def publish_carried(
     objects = FilesystemObjectStore(layout)
     for item in carried:
         _publish(layout, objects, label, version_sha256, item)
+
+
+def planned_paths(carried: Sequence[Carried]) -> tuple[list[str], list[str]]:
+    """The project-relative paths the carried results will hold: their text files with each `manifest.json`, and
+    their binaries, for the tracking check before the commit point (FR-071)."""
+    texts: list[str] = []
+    binaries: list[str] = []
+    for item in carried:
+        base = item.entry.sealed_path
+        texts += [f"{base}/{MANIFEST}", *(f"{base}/{key}" for key in item.texts)]
+        binaries += [f"{base}/{key}" for key in item.binaries]
+    return texts, binaries

@@ -27,6 +27,8 @@ between (FR-060, FR-061). The steps follow research R6:
    sha256 must still be the build digest.
 6. `carry.judge_results` judges each staged result the take set aside: carried, or listed with its reason
    (FR-056, FR-057, FR-062), and nothing is rerun. The carried set it returns is the one step 11 publishes.
+   Still before any write, git is asked about every file the carried results will hold (as step 2 does for the
+   version), and a carried manifest over the readers' cap, once it holds its version, refuses the seal.
 7. `assemble_bundle` writes the version under `.benchhand/staging/` with every file's sha256 as written, and the
    manifest last; a manifest over the reader's 16 MiB cap is `storage.budget_exceeded`. The record is then hashed again; any change since step 4 refuses the seal.
 8. The seal intent: bead bhn-mol-9jv.3.
@@ -382,10 +384,21 @@ class _Held:
     layout: ProjectLayout
     lock: ProjectLock
     cancelled: Callable[[], bool]
+    environ: Mapping[str, str]
+
+
+def _check_carried_tracking(held: _Held, carried: tuple[Carried, ...], choice: Any) -> None:
+    """Step 6, still before any write: git tracks every file the carried results plan to hold as written, which
+    `_check_tracking` couldn't judge before the results were (FR-071)."""
+    if not carried:
+        return
+    texts, binaries = carry.planned_paths(carried)
+    if findings := check_tracking(held.layout, texts, binaries, choice, environ=held.environ):
+        raise _Refused(*findings)
 
 
 def _assemble(
-    held: _Held, build: CompletedBuild, label: str, attempt: _Attempt
+    held: _Held, build: CompletedBuild, label: str, choice: Any, attempt: _Attempt
 ) -> tuple[StagedBundle, tuple[str, ...], CarryJudgement]:
     """Steps 3 to 8: the version assembled in staging, the record files it read and the carry-forward judgement.
     `_rolled_back` undoes them on any failure."""
@@ -394,6 +407,7 @@ def _assemble(
     record, record_hashes = _read_record(layout, build)
     texts, binaries = _read_outputs(build)
     judgement = carry.judge_results(layout, build, label, record_hashes, held.lock)  # step 6
+    _check_carried_tracking(held, judgement.carried, choice)
     staged = attempt.staged = assemble_bundle(
         layout,
         FilesystemObjectStore(layout),
@@ -479,7 +493,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
         _check_tracking(layout, build, label, choice, environ)
     attempt = _Attempt()
     with _rolled_back(layout, build, attempt):
-        staged, inputs, judgement = _assemble(held, build, label, attempt)
+        staged, inputs, judgement = _assemble(held, build, label, choice, attempt)
         warnings = _commit(layout, staged, attempt, held.cancelled)
     manifest_sha256, restored, findings = _complete(layout, label, choice, judgement.carried)
     return SealOutcome(
@@ -510,7 +524,7 @@ def seal(
         with contextlib.ExitStack() as stack:
             held = lock if lock is not None else stack.enter_context(ProjectLock.hold(layout.root))
             held.check(layout.root)
-            return _seal(_Held(layout, held, cancelled), environ)
+            return _seal(_Held(layout, held, cancelled, environ), environ)
     except StorageBusyError as busy:
         return SealRefused((busy.finding(),))
     except _Refused as refused:

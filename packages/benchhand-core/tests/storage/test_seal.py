@@ -1099,3 +1099,65 @@ def test_carry_that_fails_after_the_claim_answers_seal_incomplete_naming_the_car
         "v1",
         f"v1.{hashlib.sha256((layout.sealed_version('v1') / 'manifest.json').read_bytes()).hexdigest()[:12]}.claim.json",
     ]
+
+
+def test_carry_refuses_a_result_git_would_ignore_before_anything_is_published(layout: ProjectLayout) -> None:
+    _git_project(layout)
+    (layout.sealed_root).mkdir(parents=True, exist_ok=True)
+    (layout.sealed_root / ".gitignore").write_text("/checks/\n")
+    digest = _build(layout, result=False)
+    product = hashlib.sha256((layout.design / "product.yaml").read_bytes()).hexdigest()
+    _check(layout, digest, "LMP-0001", inputs={"design/product.yaml": product})
+    before = (_tree(layout.sealed_root), _tree(layout.staging))
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.shadowed"]
+    assert refused.findings[0].message.startswith(
+        "Git ignores files the version would track, despite the managed exceptions: "
+        ".benchhand/sealed/checks/v1/LMP-0001/manifest.json, .benchhand/sealed/checks/v1/LMP-0001/result.json"
+    )
+    assert (_tree(layout.sealed_root), _tree(layout.staging)) == before
+    assert _versions(layout) == []
+
+
+def test_carry_refuses_a_result_whose_sealed_manifest_would_pass_the_reader_cap_before_the_commit_point(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    sizes = []
+    for subject, note in (("LMP-0001", ""), ("LMP-0002", "x" * 1000)):
+        written = write_staged_result(
+            layout,
+            FilesystemObjectStore(layout),
+            job_id="job-1",
+            build_digest=digest,
+            kind=BundleKind.checks,
+            subject=subject,
+            files={"result.json": RESULT},
+            inputs={"design/product.yaml": PRODUCT_SHA},
+            fields={"note": note},
+        )
+        sizes.append(len((written.folder / "manifest.json").read_bytes()))
+    shutil.rmtree(layout.staged_results("job-1") / "checks")
+    padding = bundles.MANIFEST_CAP - 20 - (sizes[0] - len('"note":""'))  # room left in the staged manifest
+    write_staged_result(
+        layout,
+        FilesystemObjectStore(layout),
+        job_id="job-1",
+        build_digest=digest,
+        kind=BundleKind.checks,
+        subject="LMP-0001",
+        files={"result.json": RESULT},
+        inputs={"design/product.yaml": PRODUCT_SHA},
+        fields={"note": "x" * (padding)},
+    )
+    staged = len((layout.staged_results("job-1") / "checks/LMP-0001/manifest.json").read_bytes())
+    assert bundles.MANIFEST_CAP - 128 < staged <= bundles.MANIFEST_CAP
+    before = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["storage.budget_exceeded"]
+    assert _tree(layout.staging) == before
+    assert _versions(layout) == []
