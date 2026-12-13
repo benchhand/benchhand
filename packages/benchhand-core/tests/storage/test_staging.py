@@ -48,6 +48,7 @@ FIXED_DIGEST = (
 
 @pytest.fixture
 def layout(tmp_path: Path) -> ProjectLayout:
+    (tmp_path / "design").mkdir()
     return ProjectLayout(tmp_path.resolve())
 
 
@@ -668,7 +669,7 @@ def test_a_build_json_at_the_size_limit_is_published_and_read_back(
 def complete_size_probe(layout: ProjectLayout) -> bytes:
     """The bytes `complete` writes for `finished(layout, 'probe')`, in a project of its own."""
     probe = ProjectLayout((layout.root / "probe-project").resolve())
-    probe.root.mkdir()
+    (probe.root / "design").mkdir(parents=True)
     complete(finished(probe))
     return probe.staged_build_manifest("job-1").read_bytes()
 

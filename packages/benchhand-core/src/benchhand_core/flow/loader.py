@@ -76,7 +76,6 @@ from benchhand_core.flow.findings import (
     LIMIT_EXCEEDED,
     LOAD_FIDELITY_NONE,
     NOT_BOOLEAN,
-    NOT_YAML,
     OPTIONAL_PHASE_STAGES,
     PHASE_MISSING_STAGE,
     PHASE_REPEATED_STAGE,
@@ -90,8 +89,9 @@ from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, bounded_excer
 from benchhand_core.flow.literals import scan
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
+from benchhand_core.record.errors import RecordReadError
 from benchhand_core.record.finding import pointer as json_pointer
-from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
+from benchhand_core.record.formats import FormatError, TooLarge, line_column, parse_yaml
 
 FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -178,7 +178,6 @@ _GATE_STEPS = _gate_steps()
 
 
 # The strict loader states the line of the key it refuses as "line N: …" (record/formats.py).
-_STRICT_LINE = re.compile(r"line (\d+):")
 
 
 def _caret(location: Location | None) -> str:
@@ -232,16 +231,6 @@ def _issue(code: str, file: str, location: Location | None, message: str) -> Loa
     return LoadIssue(code, file, "", line, column, None, _caret(location), message)
 
 
-def _structural_location(error: FormatError) -> Location:
-    cause = error.__cause__
-    if isinstance(cause, yaml.MarkedYAMLError):
-        mark = cause.problem_mark or cause.context_mark
-        if mark is not None:
-            return Location(mark.line + 1, mark.column + 1)
-    found = _STRICT_LINE.match(str(error))
-    return Location(int(found.group(1)), 1) if found else Location(1, 1)
-
-
 def _duplicate_issue(file: str, found: DuplicateKey) -> LoadIssue:
     return LoadIssue(
         DUPLICATE_KEY,
@@ -255,15 +244,18 @@ def _duplicate_issue(file: str, found: DuplicateKey) -> LoadIssue:
     )
 
 
-def _not_yaml(file: str, error: FormatError | None) -> list[LoadIssue]:
-    location = Location(1, 1) if error is None else _structural_location(error)
-    return [
-        _issue(NOT_YAML, file, location, "this file can't be read as YAML, so nothing else in it is checked")
-    ]
+def _unreadable(file: str, error: RecordReadError, message: str) -> LoadIssue:
+    """The issue of spec 008's read-error finding (FR-042): its code and where it says the file breaks, under the
+    loader's fixed `message`, which says nothing of the file."""
+    location = None if error.line is None else Location(error.line, error.column or 1)
+    return _issue(error.code, file, location, message)
 
 
-# STUB(bhn-8y9r): a YAML error becomes spec 008's read-error finding (FR-042); until then the strict loader's
-# FormatError gives its line, and the finding carries no parser text (FR-064).
+def _not_yaml(file: str, error: FormatError) -> list[LoadIssue]:
+    message = "this file can't be read as YAML, so nothing else in it is checked"
+    return [_unreadable(file, RecordReadError.from_format(file, error), message)]
+
+
 def _with_duplicates(
     file: str, schema_id: str, text: str, error: FormatError
 ) -> tuple[_Document | None, list[LoadIssue]]:
@@ -287,10 +279,10 @@ def _parse(file: str, schema_id: str, raw: bytes) -> tuple[_Document | None, lis
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
-        location = Location(raw[: error.start].count(b"\n") + 1, 1)
-        return None, [
-            _issue(NOT_YAML, file, location, "this file isn't UTF-8 text, so nothing else in it is checked")
-        ]
+        message = "this file isn't UTF-8 text, so nothing else in it is checked"
+        valid_prefix = raw[: error.start].decode("utf-8")
+        line, column = line_column(valid_prefix, len(valid_prefix))
+        return None, [_unreadable(file, RecordReadError(file, message, line=line, column=column), message)]
     try:
         data = parse_yaml(text)
     except TooLarge:
