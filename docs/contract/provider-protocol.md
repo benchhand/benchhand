@@ -49,9 +49,15 @@ host                                   provider
 6. **End of input.** A provider whose stdin closes behaves as if it got `exit`, and exits at once.
 7. **Kill.** If the provider hasn't exited 2 s after `exit`, the host kills its whole process group, so the provider's children (FreeCAD, Chromium, solvers) die too.
 
-**Residency.** A provider declared `resident = true` (section 7) stays up for the host's whole session, for example a viewer or renderer that keeps a warm Chromium or loaded OCP modules. Any other provider may be started for one job and shut down afterwards. No provider ever outlives the host: the host runs shutdown on a clean exit, and its signal handler kills every provider process group.
+**Residency.** A provider declared `resident = true` (section 7) stays up for the host's whole session, for example a viewer or renderer that keeps a warm Chromium, or a kernel that keeps OCP imported. Any other provider may be started for one job and shut down afterwards. No provider ever outlives the host: the host runs shutdown on a clean exit, and its signal handler kills every provider process group.
 
 A provider that crashes fails its pending requests with `provider-exited`. The host may restart a resident provider once per session; a second crash marks it unavailable, and its hooks then report UNKNOWN coverage.
+
+**Kernel workers** ([ADR-0028](../adr/0028-resident-kernels-fork-a-worker-per-job.md)). A `kernel` provider is resident. It imports OCP once and forks a worker for each request, before any boolean runs. The worker runs that one job and ends with it. Workers stay in the provider's process group, so the kill in step 7 reaches them.
+
+- **A worker crash is not a provider crash.** A worker that exits without a result, dies on a signal, or is killed for a cancel or a deadline fails its own request with `internal-error` (or `request-cancelled` after a cancel, section 8). The provider stays up, and the crash doesn't count against the restart above. The provider never retries the job. Only the death of the resident provider process is a provider crash.
+- **Warm or cold.** Every kernel result says whether it ran warm: `warm: {warm, reason?}`, with `reason` required when `warm` is false. A kernel that can't fork runs the job cold and reports `warm: false` with the reason, for example `no fork on the platform`, `fork failed: <error>` or `forced cold run`. It never falls back without a report. The field is added to the schema by the contract change of bead `bhn-6t0`, as a minor change (section 9).
+- **Windows.** Windows has no `fork`, so a resident kernel there takes the cold path and reports `warm: false` with the reason `no fork on the platform`. Spawn-based worker pools stay a spike (ADR-0028, owner decision Q1).
 
 ## 3. Capability negotiation
 
@@ -115,7 +121,7 @@ version = "1.0.0"
 protocol = { min = 1, max = 1 }
 kinds = ["kernel"]
 hooks = [{ kind = "kernel", id = "build" }, { kind = "kernel", id = "export" }, { kind = "kernel", id = "inspect" }]
-resident = false
+resident = true                   # the kernel stays up and forks a worker per job (section 2)
 command = ["python", "-m", "benchhand_kernel_build123d"]
 
 [environment]
@@ -143,7 +149,7 @@ summary = "Check the build123d environment."
 ## 8. Requests in flight, cancellation and timeouts
 
 - **Ids.** Request ids are integers counting up from 1, never reused on a connection. A response to an unknown id is ignored and logged. A request whose id is not above the connection's highest id so far is refused with an error response whose `id` is null; this is the one exception to JSON-RPC 2.0's rule of echoing a detectable id. The host logs that response and ignores it, so the original request's own reply still settles that request.
-- **Concurrency.** The provider states `maxInFlight` in its reply. The host keeps at most that many requests pending, capped at 16.
+- **Concurrency.** The provider states `maxInFlight` in its reply. The host keeps at most that many requests pending, capped at 16. For a `kernel` provider the limit counts workers: each request in flight is one forked worker, and the provider sets the limit by what memory allows for that many workers (section 2).
 - **Cancellation.** The host sends `$/cancelRequest {id}`. The provider should stop and answer, with the result or with `request-cancelled`. A provider sends `request-cancelled` only once its work has stopped, and sends nothing more about that request. A provider that can't stop leaves the request pending. Cancellation is advisory: if there is no answer within the 5 s grace period, the host kills the process group. A reply that arrives during the grace period, a result or an error, ends the request with that reply.
 - **Timeouts.** The host owns every timeout. A hook's deadline comes from its manifest `timeouts` table, or else from the defaults below. Per-project overrides go in `benchhand.toml`. A hook's deadline starts once the provider's environment is ready, and before the request waits for a `maxInFlight` slot, so the slot wait counts against it and the environment wait doesn't. A deadline that passes before the host sends the request fails the request with `provider-timeout`, and the host doesn't send it.
 - **Kill.** When the host kills the process group because of one request's timeout or cancel, that request ends with its own outcome, and every other request in flight on the provider fails with `provider-exited`.

@@ -3128,6 +3128,7 @@ capabilities:
       - provider-host
     adrs:
       - 13
+      - 28
     no_tool_reason: Providers are reached through the host, not through
       tools.
   - id: edit-loop

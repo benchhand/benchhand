@@ -2626,7 +2626,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime), [provider-host](#provider-host)
-- ADRs: ADR-0013
+- ADRs: ADR-0013, ADR-0028
 - Note: The owner decided on 2026-11-27 that on Windows the resident kernel takes a cold path and reports warm false, recorded in the new resident-kernel ADR, and that spawn-based worker pools stay a spike (Q1, docs/design/edit-loop-performance.md:277). The envelope carries warm at its top level on every tool result (Q5, docs/design/edit-loop-performance.md:285).
 - Source: design: `docs/design/edit-loop-performance.md:106`
 - Contracts not yet published: warm, with its reason, in the provider protocol's HookResultBase and in the envelope (design note, gain 2)
