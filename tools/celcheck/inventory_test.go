@@ -22,7 +22,7 @@ import (
 // The extension versions of research R5, in cel-go's numbering: what the first profile enables.
 var r5Extensions = []contracts.Extension{
 	{Name: contracts.ExtensionNameMath, Version: 2},
-	{Name: contracts.ExtensionNameOptional, Version: 2},
+	{Name: contracts.ExtensionNameOptional, Version: 1},
 	{Name: contracts.ExtensionNameLists, Version: 2},
 	{Name: contracts.ExtensionNameSets, Version: 0},
 }
@@ -39,7 +39,7 @@ var r5Functions = map[contracts.ExtensionName][]string{
 		"optional.of(1).value() == 1",
 		"{'a': 1}.?a.orValue(0) == 1",
 		"{'a': 1}.?b.orValue(0) == 0",
-		"[1, 2, 3].last() == optional.of(3)",
+		"optional.of(1).optFlatMap(x, optional.of(x + 1)).value() == 2",
 	},
 	contracts.ExtensionNameLists: {
 		"[3, 1, 2].sort() == [1, 2, 3]",
@@ -121,7 +121,7 @@ func TestTheVersionBelowEachR5PinLacksAFunctionThePinAdds(t *testing.T) {
 		expression string
 	}{
 		{contracts.Extension{Name: contracts.ExtensionNameMath, Version: 1}, "math.sqrt(16.0) == 4.0"},
-		{contracts.Extension{Name: contracts.ExtensionNameOptional, Version: 1}, "[1, 2, 3].last() == optional.of(3)"},
+		{contracts.Extension{Name: contracts.ExtensionNameOptional, Version: 0}, "optional.of(1).optFlatMap(x, optional.of(x + 1)).value() == 2"},
 		{contracts.Extension{Name: contracts.ExtensionNameLists, Version: 1}, "[3, 1, 2].sort() == [1, 2, 3]"},
 		{contracts.Extension{Name: contracts.ExtensionNameLists, Version: 1}, "lists.range(3) == [0, 1, 2]"},
 	}
