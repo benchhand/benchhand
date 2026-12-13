@@ -97,11 +97,16 @@ func assertFinding(t *testing.T, finding contracts.Finding, path, scope, code st
 	if finding.HostPath == nil || *finding.HostPath != path {
 		t.Errorf("host_path %v, want %s", finding.HostPath, path)
 	}
-	if finding.Line == nil || finding.Column == nil || int(*finding.Line) != at.Line || int(*finding.Column) != at.Column {
-		t.Errorf("%s: position %v:%v, want %d:%d", code, finding.Line, finding.Column, at.Line, at.Column)
-	}
+	assertPosition(t, finding, at)
 	if finding.Subject == nil || *finding.Subject != scope {
 		t.Errorf("subject %v, want %s", finding.Subject, scope)
+	}
+}
+
+func assertPosition(t *testing.T, finding contracts.Finding, at position) {
+	t.Helper()
+	if finding.Line == nil || finding.Column == nil || int(*finding.Line) != at.Line || int(*finding.Column) != at.Column {
+		t.Errorf("%s: position %v:%v, want %d:%d", finding.Code, finding.Line, finding.Column, at.Line, at.Column)
 	}
 }
 
@@ -279,7 +284,7 @@ func TestAListThatIsNotYAMLIsRefused(t *testing.T) {
 		if compiled != nil {
 			t.Errorf("%q compiled", source)
 		}
-		refusalOf(t, err)
+		_ = refusalOf(t, err)
 	}
 }
 

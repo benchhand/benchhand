@@ -204,12 +204,19 @@ func TestCompileExitsOneForEachRefusalFixtureWithItsCodeFileLineAndColumn(t *tes
 				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
 			}
 			findings := findingLines(t, stdout)
-			if len(findings) != 1 || string(findings[0].Code) != c.Code || findings[0].HostPath == nil || *findings[0].HostPath != list ||
-				findings[0].Line == nil || int(*findings[0].Line) != c.Line || findings[0].Column == nil || int(*findings[0].Column) != c.Column {
+			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || !atPosition(findings[0], c.Line, c.Column) {
 				t.Fatalf("findings %s; want one %s at %s:%d:%d", stdout, c.Code, list, c.Line, c.Column)
 			}
 		})
 	}
+}
+
+func namesFile(finding contracts.Finding, code, path string) bool {
+	return string(finding.Code) == code && finding.HostPath != nil && *finding.HostPath == path
+}
+
+func atPosition(finding contracts.Finding, line, column int) bool {
+	return finding.Line != nil && int(*finding.Line) == line && finding.Column != nil && int(*finding.Column) == column
 }
 
 // A list with some explanations is refused with its code and one finding per unexplained choice.
