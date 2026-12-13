@@ -49,10 +49,11 @@ from benchhand_core.record.impact.reopen import (
     reopen,
     reopened_stages,
     shipped_table,
+    stage_table,
 )
 from benchhand_core.record.impact.sides import NoSide, Side, current_read_side
 from benchhand_core.record.model import Record, as_json
-from benchhand_core.record.rules.stage_documents import HYBRID_2
+from benchhand_core.record.rules.stage_documents import HYBRID_2, shipped_flow
 from benchhand_core.record.selection.digest import is_current
 from benchhand_core.record.store import load_record, read_record
 
@@ -215,7 +216,38 @@ def test_the_shipped_hybrid_revision_2_names_the_domains_of_the_prototypes_table
         "detail": ["appearance", "finish", "orientation", "setup"],
         "release": ["lot"],
     }
-    assert table.selection_stages == frozenset({Stage.layout})
+    assert table.selection_stages == frozenset({Stage.intent, Stage.layout})
+
+
+@pytest.mark.parametrize(
+    ("pin", "expected"),
+    [(HYBRID_2, {Stage.intent, Stage.layout}), (HYBRID, {Stage.intent}), (None, {Stage.intent})],
+)
+def test_a_stage_whose_gate_reads_any_selection_member_is_a_selection_stage(
+    pin: FlowDefinition | None, expected: set[Stage]
+) -> None:
+    """Every shipped profile requires `record.selection.decision.present` at intent, not only `.current` (r1 P1)."""
+    assert shipped_table(pin).selection_stages == frozenset(expected)
+
+
+def test_a_requirement_reading_the_optional_select_form_counts_as_reading_the_selection() -> None:
+    """`record.selection.?current.orValue(true)` has no `.current` substring (r1 P2)."""
+    flow = shipped_flow(HYBRID_2)
+
+    def with_requirements(texts: dict[str, str]) -> StageTable:
+        gates = []
+        for gate in flow.gates:
+            requires = gate.requires.model_copy(deep=True)
+            for step in type(requires).model_fields:
+                if getattr(requires, step) is not None:
+                    root = texts.get(gate.id, "true")
+                    setattr(requires, step, [e.model_copy(update={"root": root}) for e in getattr(requires, step)])
+            gates.append(gate.model_copy(update={"requires": requires}))
+        return stage_table(flow.model_copy(update={"gates": gates}))
+
+    assert with_requirements({}).selection_stages == frozenset()
+    probe = with_requirements({"layout_freeze": "record.selection.?current.orValue(true)"})
+    assert probe.selection_stages == frozenset({Stage.layout})
 
 
 @pytest.mark.parametrize("pin", [None, HYBRID])
