@@ -366,7 +366,7 @@ def publish_bundle(
     return parent / name
 
 
-def _manifest(folder: Path) -> BundleManifest | None:
+def read_manifest(folder: Path) -> BundleManifest | None:
     """The manifest of the bundle at `folder`, or None where `manifest.json` is missing, too large, or isn't one."""
     try:
         return BundleManifest.model_validate_json(read_regular(folder / MANIFEST, MANIFEST_CAP))
@@ -378,7 +378,7 @@ def _bundles(layout: ProjectLayout) -> Iterator[tuple[Path, BundleManifest]]:
     """Each folder below `sealed/` whose `manifest.json` is valid, with its manifest; the walk goes no deeper into one,
     and goes on below a folder whose manifest isn't."""
     for folder, names, files in os.walk(layout.sealed_root):
-        if MANIFEST in files and (manifest := _manifest(Path(folder))) is not None:
+        if MANIFEST in files and (manifest := read_manifest(Path(folder))) is not None:
             names.clear()
             yield Path(folder), manifest
 
