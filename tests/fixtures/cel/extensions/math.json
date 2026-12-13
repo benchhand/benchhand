@@ -1,0 +1,30 @@
+{
+  "extension": "math",
+  "functions": [
+    "math.greatest", "math.least", "math.ceil", "math.floor", "math.round", "math.trunc", "math.abs",
+    "math.sign", "math.isInf", "math.isNaN", "math.isFinite", "math.bitAnd", "math.bitOr", "math.bitXor",
+    "math.bitNot", "math.bitShiftLeft", "math.bitShiftRight", "math.sqrt"
+  ],
+  "cases": [
+    {"function": "math.greatest", "expression": "math.greatest(1, 3, 2) == 3"},
+    {"function": "math.greatest", "expression": "math.greatest([1, 3, 2]) == 3"},
+    {"function": "math.least", "expression": "math.least(2, 1, 3) == 1"},
+    {"function": "math.least", "expression": "math.least([2, 1]) == 1"},
+    {"function": "math.ceil", "expression": "math.ceil(1.2) == 2.0"},
+    {"function": "math.floor", "expression": "math.floor(1.8) == 1.0"},
+    {"function": "math.round", "expression": "math.round(1.5) == 2.0"},
+    {"function": "math.trunc", "expression": "math.trunc(-1.8) == -1.0"},
+    {"function": "math.abs", "expression": "math.abs(-3) == 3"},
+    {"function": "math.sign", "expression": "math.sign(-2.5) == -1.0"},
+    {"function": "math.isInf", "expression": "math.isInf(1.0 / 0.0)"},
+    {"function": "math.isNaN", "expression": "math.isNaN(double('NaN'))"},
+    {"function": "math.isFinite", "expression": "math.isFinite(1.0)"},
+    {"function": "math.bitAnd", "expression": "math.bitAnd(6, 3) == 2"},
+    {"function": "math.bitOr", "expression": "math.bitOr(4, 1) == 5"},
+    {"function": "math.bitXor", "expression": "math.bitXor(6, 3) == 5"},
+    {"function": "math.bitNot", "expression": "math.bitNot(0) == -1"},
+    {"function": "math.bitShiftLeft", "expression": "math.bitShiftLeft(1, 3) == 8"},
+    {"function": "math.bitShiftRight", "expression": "math.bitShiftRight(8, 3) == 1"},
+    {"function": "math.sqrt", "expression": "math.sqrt(16.0) == 4.0"}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "extension": "sets",
+  "functions": ["sets.contains", "sets.equivalent", "sets.intersects"],
+  "cases": [
+    {"function": "sets.contains", "expression": "sets.contains([1, 2, 3], [2])"},
+    {"function": "sets.contains", "expression": "!sets.contains([1, 2], [3])"},
+    {"function": "sets.equivalent", "expression": "sets.equivalent([1, 2], [2, 1, 1])"},
+    {"function": "sets.intersects", "expression": "sets.intersects([1, 2], [2, 3])"},
+    {"function": "sets.intersects", "expression": "!sets.intersects([1], [2])"}
+  ]
+}

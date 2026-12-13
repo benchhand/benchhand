@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
 
-MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
+MCP tools: 112 (51 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -523,8 +523,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `drawing.merge` | [drawings](#drawings) | write | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `drawing_merge.py, under the plan's drawing.*` | `drawing_merge.py` |
 | `drawing.part` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `drawing.py, under the plan's drawing.*` | `drawing.py` |
 | `env.doctor` | [env-doctor](#env-doctor) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:258` | `preflight.py` |
-| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | not yet defined | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | proposed | catalogue: `evidence.py` | `evidence.py check` |
-| `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `evidence.py` | `evidence.py digest` |
+| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceAssessInput` | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | planned | contract: `contracts/validation/tools.tsp:39` | `evidence.py check` |
+| `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceDigestInput` | `validation/tools.schema.json` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:55` | `evidence.py digest` |
 | `fea.case_from_requirement` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md:379` | – |
 | `fea.static` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `fea_static.py` | `fea_static.py` |
 | `fea.stop_reaction` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `stop_reaction.py` | `stop_reaction.py` |
@@ -592,7 +592,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.read` | [record-store](#record-store) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `ADR-0018 readable content` | – |
 | `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
-| `record.validate` | [record-validate](#record-validate) | read | not yet defined | `common/finding.schema.json` | sync | none | P3 | proposed | catalogue: `validate.py` | `validate.py` |
+| `record.validate` | [record-validate](#record-validate) | read | `validation/tools.schema.json#/$defs/RecordValidateInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:23` | `validate.py` |
 | `record.write_decision` | [record-ops](#record-ops) | write | `record/write-decision.schema.json` | `record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload` | sync | none | P3 | planned | contract: `contracts/record/write-decision.tsp:19` | – |
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (116)
+### Missing interfaces (113)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (94)
+#### Tools with no contract (91)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -805,8 +805,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `drawing.merge`: input and output
 - `drawing.part`: input and output
 - `env.doctor`: input and output
-- `evidence.assess`: input
-- `evidence.digest`: input and output
 - `fea.case_from_requirement`: input and output
 - `fea.static`: input and output
 - `fea.stop_reaction`: input and output
@@ -858,7 +856,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `record.read`: input and output
 - `record.set_machine_profile`: input and output
 - `record.set_route`: input and output
-- `record.validate`: input
 - `release.package`: input
 - `render.compare`: input and output
 - `render.product`: input and output
@@ -946,7 +943,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (89)
+### Proposals awaiting approval (86)
 
 #### Proposed capabilities (12)
 
@@ -963,7 +960,7 @@ None.
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (58)
+#### Proposed tools (55)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -979,8 +976,6 @@ None.
 - `drawing.draft` ([drawings](#drawings), catalogue): A reviewable draft, never the record.
 - `drawing.merge` ([drawings](#drawings), catalogue)
 - `drawing.part` ([drawings](#drawings), catalogue)
-- `evidence.assess` ([evidence-assessment](#evidence-assessment), catalogue)
-- `evidence.digest` ([evidence-assessment](#evidence-assessment), catalogue)
 - `fea.static` ([fea-analysis](#fea-analysis), catalogue)
 - `fea.stop_reaction` ([fea-analysis](#fea-analysis), catalogue)
 - `flow.gate_packet` ([gate-packet](#gate-packet), catalogue)
@@ -1007,7 +1002,6 @@ None.
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
 - `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014 clarify Q5), typed record operations spec (bhn-32ac).
 - `record.set_machine_profile` ([machine-profile](#machine-profile), catalogue)
-- `record.validate` ([record-validate](#record-validate), catalogue)
 - `release.package` ([release-packaging](#release-packaging), catalogue)
 - `render.compare` ([render-output](#render-output), catalogue)
 - `render.product` ([render-output](#render-output), catalogue)

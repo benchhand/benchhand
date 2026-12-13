@@ -4,14 +4,14 @@
   "x-version": "0.1.1",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
-    "version": "0.4.1"
+    "version": "0.5.0"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult",
     "version": "0.1.1"
   },
   "title": "benchhand MCP tool result envelope, provisional",
-  "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again",
+  "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
@@ -27,12 +27,7 @@
     },
     "verdict": {
       "description": "A check's outcome, no stronger than its weakest assessed part in the order fail, unknown, not_assessed, pass: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. Never on a refused, pending or error result",
-      "enum": [
-        "pass",
-        "fail",
-        "unknown",
-        "not_assessed"
-      ]
+      "$ref": "#/$defs/envelope.envelope.Verdict"
     },
     "warm": {
       "description": "Whether the work ran on a warm path. true when no provider ran; false when any provider the call used started cold",
@@ -85,6 +80,10 @@
     "provenance": {
       "description": "What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead",
       "$ref": "#/$defs/tool.provenance"
+    },
+    "truncated": {
+      "description": "Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039)",
+      "$ref": "#/$defs/envelope.envelope.EnvelopeTruncation"
     }
   },
   "allOf": [
@@ -733,6 +732,49 @@
         "N_m"
       ]
     },
+    "envelope.envelope.EnvelopeLeftOut": {
+      "description": "An estimate of what the part shown leaves out",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "payload_bytes"
+      ],
+      "properties": {
+        "findings": {
+          "$ref": "#/$defs/envelope.envelope.EnvelopeLeftOutFindings"
+        },
+        "payload_bytes": {
+          "description": "The size of the payload left out, in the bound's measure, RFC 8785 bytes",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "envelope.envelope.EnvelopeLeftOutFindings": {
+      "description": "How many findings of each severity the part shown leaves out",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "properties": {
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warning": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "envelope.envelope.EnvelopeNextAction": {
       "description": "A tool call the agent can make next. arguments holds the arguments the server already knows; the agent supplies the rest. needs_user is true when the call must wait for the user, such as recording a human-gate decision",
       "type": "object",
@@ -765,6 +807,41 @@
         "refused",
         "pending",
         "error"
+      ]
+    },
+    "envelope.envelope.EnvelopeTruncation": {
+      "description": "What a cut result leaves out, and the handle of its next part",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "left_out",
+        "handle"
+      ],
+      "properties": {
+        "left_out": {
+          "$ref": "#/$defs/envelope.envelope.EnvelopeLeftOut"
+        },
+        "handle": {
+          "description": "The handle that result.retrieve takes to return the next part",
+          "$ref": "#/$defs/envelope.envelope.RetrieveHandle"
+        }
+      }
+    },
+    "envelope.envelope.RetrieveHandle": {
+      "description": "The handle of a saved result's next part: 32 lowercase hexadecimal digits, 128 random bits from the operating system's random source. It is opaque and holds no project path, session id or count; the server's store maps it to the project, the session, the result and the part. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "envelope.envelope.Verdict": {
+      "description": "A check's outcome: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. An envelope's verdict and a retrieved part's whole_verdict take it",
+      "enum": [
+        "pass",
+        "fail",
+        "unknown",
+        "not_assessed"
       ]
     },
     "flow.activation.CommitmentFacts": {

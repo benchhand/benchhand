@@ -30,7 +30,7 @@ from benchhand_core.cel.findings import PRESENCE_UNGUARDED
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.limits import file_bound
-from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
+from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, EXPRESSION, FLOW_SCHEMA, load_flow
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 
 from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, verified_bundles
@@ -512,6 +512,7 @@ _FLOW_HOST_SCOPES = {
     ScopeSlot.edge_guard: "flow.edge",
     ScopeSlot.void_scope: "flow.void_scope",
     ScopeSlot.stage_check: "flow.stage_check",
+    ScopeSlot.approval_scope_selector: "flow.reapproval_scope",
 }
 
 
@@ -537,6 +538,22 @@ def test_hybrid_revision_2_loads_on_the_cel_host_through_the_presence_lint() -> 
     assert [(issue.code, issue.pointer) for issue in refused.issues] == [
         (PRESENCE_UNGUARDED, "/gates/5/requires/human/5")
     ]
+
+
+def _with_selector(text: str) -> FlowLoad:
+    source = _source(HYBRID_2).replace(b"\nrules:\n", f"\nreapproval_scope: '{text}'\n\nrules:\n".encode(), 1)
+    return _host_load(source)
+
+
+def test_a_reapproval_scope_is_checked_at_load_against_the_selectors_scope() -> None:
+    clean = _with_selector("change.items.exists(c, c.kind == item.kind && c.id == item.id)")
+    unknown = _with_selector('item.nope == "x"')
+    not_bool = _with_selector("change.items.size()")
+
+    assert clean.issues == () and clean.flow is not None
+    assert clean.flow.program("/reapproval_scope") is not None
+    assert [(issue.code, issue.pointer) for issue in unknown.issues] == [(EXPRESSION, "/reapproval_scope")]
+    assert [(issue.code, issue.pointer) for issue in not_bool.issues] == [(EXPRESSION, "/reapproval_scope")]
 
 
 def test_each_gate_sits_on_at_most_one_edge(shipped: Shipped) -> None:

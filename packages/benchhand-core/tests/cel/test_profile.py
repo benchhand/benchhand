@@ -123,7 +123,7 @@ def test_extension_version_outside_the_inventory_is_refused_before_an_environmen
 
 
 def test_the_inventory_holds_the_first_profiles_extensions_at_their_research_r5_versions() -> None:
-    for name, version in [("math", 2), ("optional", 2), ("lists", 2), ("sets", 0)]:
+    for name, version in [("math", 2), ("optional", 1), ("lists", 2), ("sets", 0)]:
         assert version in EXTENSION_INVENTORY[name]
 
 

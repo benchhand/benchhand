@@ -2,7 +2,7 @@
 // Source: contracts/envelope/envelope.tsp
 
 /**
- * Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again
+ * Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes
  */
 export type BenchhandMCPToolResultEnvelopeProvisional = BenchhandMCPToolResultEnvelopeProvisional1;
 export type EnvelopeStatus = "ok" | "refused" | "pending" | "error";
@@ -150,6 +150,14 @@ export type BenchhandProvenanceStampProvisional = {
 } & {
   [k: string]: unknown;
 };
+/**
+ * A check's outcome: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. An envelope's verdict and a retrieved part's whole_verdict take it
+ */
+export type Verdict = "pass" | "fail" | "unknown" | "not_assessed";
+/**
+ * The handle of a saved result's next part: 32 lowercase hexadecimal digits, 128 random bits from the operating system's random source. It is opaque and holds no project path, session id or count; the server's store maps it to the project, the session, the result and the part. The not refuses a final newline, which a pattern's $ admits in some engines
+ */
+export type RetrieveHandle = string;
 
 export interface BenchhandMCPToolResultEnvelopeProvisional1 {
   status: EnvelopeStatus;
@@ -190,6 +198,7 @@ export interface BenchhandMCPToolResultEnvelopeProvisional1 {
   guidance?: string;
   job?: JobHandle;
   provenance?: BenchhandProvenanceStampProvisional;
+  truncated?: EnvelopeTruncation;
 }
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
@@ -392,4 +401,42 @@ export interface ProvenanceProvider {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   code_sha256?: string;
+}
+/**
+ * Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039)
+ */
+export interface EnvelopeTruncation {
+  left_out: EnvelopeLeftOut;
+  /**
+   * The handle that result.retrieve takes to return the next part
+   */
+  handle: string;
+}
+/**
+ * An estimate of what the part shown leaves out
+ */
+export interface EnvelopeLeftOut {
+  findings: EnvelopeLeftOutFindings;
+  /**
+   * The size of the payload left out, in the bound's measure, RFC 8785 bytes
+   */
+  payload_bytes: number;
+}
+/**
+ * How many findings of each severity the part shown leaves out
+ */
+export interface EnvelopeLeftOutFindings {
+  error: number;
+  warning: number;
+  info: number;
+}
+/**
+ * What a cut result leaves out, and the handle of its next part
+ */
+export interface EnvelopeTruncation1 {
+  left_out: EnvelopeLeftOut;
+  /**
+   * The handle that result.retrieve takes to return the next part
+   */
+  handle: string;
 }
