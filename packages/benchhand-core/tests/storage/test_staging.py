@@ -32,7 +32,11 @@ from benchhand_core.storage.staging import (
     StagingError,
     build_digest,
     completed_builds,
+    hand_back,
     is_complete,
+    latest_staged_build,
+    staged_builds_in_order,
+    take_results,
 )
 
 FIXED = datetime(2026, 11, 28, 9, 45, tzinfo=UTC)
@@ -748,3 +752,57 @@ def test_a_dangling_link_and_a_fifo_in_build_are_refused(layout: ProjectLayout) 
     with pytest.raises(StagingError) as caught:
         complete(writer)
     assert caught.value.code == "storage.path_refused"
+
+
+def complete_at(layout: ProjectLayout, job_id: str, completed_at: datetime) -> None:
+    BuildWriter.start(layout, job_id).complete({}, completed_at=completed_at)
+
+
+def test_order_builds_with_equal_completed_at_sort_by_job_id(layout: ProjectLayout) -> None:
+    for job_id in ("job-b", "job-a", "job-c"):
+        complete_at(layout, job_id, FIXED)
+
+    ordered = staged_builds_in_order(layout)
+
+    assert [build.job_id for build in ordered] == ["job-a", "job-b", "job-c"]
+
+
+def test_order_latest_staged_build_is_the_last_by_completed_at_then_job_id(layout: ProjectLayout) -> None:
+    assert latest_staged_build(layout) is None
+    complete_at(layout, "job-z", datetime(2026, 11, 28, 9, 0, tzinfo=UTC))
+    complete_at(layout, "job-a", FIXED)
+    complete_at(layout, "job-b", FIXED)
+
+    latest = latest_staged_build(layout)
+
+    assert latest is not None
+    assert latest.job_id == "job-b"
+
+
+def test_order_a_result_writer_is_refused_after_take_results(layout: ProjectLayout) -> None:
+    complete(finished(layout, "job-1"))
+    build = completed_builds(layout)[0]
+    pending = layout.staged_results("job-1") / ".check.tmp"
+    pending.write_bytes(b"late")
+
+    take_results(build)
+
+    assert not layout.staged_results("job-1").exists()
+    with pytest.raises(FileNotFoundError):
+        os.rename(pending, layout.staged_results("job-1") / "check.json")
+
+
+def test_order_hand_back_restores_results_byte_for_byte(layout: ProjectLayout) -> None:
+    complete(finished(layout, "job-1"))
+    build = completed_builds(layout)[0]
+    (layout.staged_results("job-1") / "lint").mkdir()
+    (layout.staged_results("job-1") / "lint" / "r.json").write_bytes(b'{"ok": true}')
+    (layout.staged_results("job-1") / "top.bin").write_bytes(b"\x00\x01")
+
+    take_results(build)
+    assert layout.taken_results("job-1").is_dir()
+    hand_back(build)
+
+    assert not layout.taken_results("job-1").exists()
+    assert (layout.staged_results("job-1") / "lint" / "r.json").read_bytes() == b'{"ok": true}'
+    assert (layout.staged_results("job-1") / "top.bin").read_bytes() == b"\x00\x01"

@@ -445,3 +445,28 @@ def completed_builds(layout: ProjectLayout) -> list[CompletedBuild]:
 def is_complete(layout: ProjectLayout, job_id: str) -> bool:
     """Whether the folder `job_id` holds a readable `build.json` of its own job."""
     return _completed(layout, job_id) is not None
+
+
+def staged_builds_in_order(layout: ProjectLayout) -> list[CompletedBuild]:
+    """The completed builds in the order `(completed_at, job_id)`, the one order the seal's choice and its
+    cleanup use."""
+    return sorted(completed_builds(layout), key=lambda build: (build.manifest.completed_at, build.job_id))
+
+
+def latest_staged_build(layout: ProjectLayout) -> CompletedBuild | None:
+    """The last completed build in that order, or None when no build is complete."""
+    ordered = staged_builds_in_order(layout)
+    return ordered[-1] if ordered else None
+
+
+def take_results(build: CompletedBuild) -> None:
+    """Rename `results/` to `results.taken/`: the cutoff for late check writers, whose rename into `results/`
+    fails from here on."""
+    os.rename(build.folder / "results", build.folder / "results.taken")
+    sync_folder(build.folder)
+
+
+def hand_back(build: CompletedBuild) -> None:
+    """Rename `results.taken/` back to `results/`, for a refused seal."""
+    os.rename(build.folder / "results.taken", build.folder / "results")
+    sync_folder(build.folder)

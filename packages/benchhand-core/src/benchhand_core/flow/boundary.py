@@ -249,6 +249,17 @@ class WriteSession:
             return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
         return self._guarded(lambda: self._write(decision, effects))
 
+    def commit_effects(self, effects: Mapping[str, str]) -> WriteOutcome:
+        """Write each effect's new text, by its project path, in one record transaction and no decision: a plain
+        edge moves the stage and records nothing (spec 001, FR-009). The re-check and the effect documents are
+        `commit`'s. The outcome has no `decision_id`, as it wrote no decision, so its findings are empty exactly
+        when the effects are written."""
+        if not self._open:
+            raise RuntimeError("a write session commits once, while its lock is held")
+        self._open = False
+        _check_effects(self.state, effects)
+        return dataclasses.replace(self._guarded(lambda: self._write_effects(effects)), decision_id=None)
+
     def commit_update(self, old_path: str, decision: Decision, rewrites: Mapping[str, str]) -> WriteOutcome:
         """Replace the decision file the call read at `old_path` with `decision` under its own id, and write
         each text of `rewrites`, by project path, in one record transaction, with the decision index regenerated
@@ -369,6 +380,15 @@ class WriteSession:
             self._refuse_unplain_index()
             self._refuse_changed()
         return decision.id
+
+    def _write_effects(self, effects: Mapping[str, str]) -> str:
+        root = self._boundary.root
+        at = root.path if isinstance(root, ProjectAnchor) else root
+        with RecordTransaction(at, lock=self.lock) as transaction:
+            for target, new_text in effects.items():
+                transaction.write(target, new_text)
+            self._refuse_changed()  # last, just before the transaction takes its snapshot, as `_write` does
+        return ""
 
     def _write(self, decision: Decision, effects: Mapping[str, str]) -> str:
         root = self._boundary.root
