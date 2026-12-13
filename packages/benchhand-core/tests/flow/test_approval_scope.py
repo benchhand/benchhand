@@ -41,6 +41,7 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.store import decision_from_text
 from record.evidence.conftest import build
+from record.impact.test_guideline_staleness import guideline, nozzle, put
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW
@@ -289,8 +290,9 @@ def test_a_model_source_that_does_not_read_leaves_every_subject_item_incomplete(
         "joint": 12,
         "part": 11,
     }
-    assert [entry.path for entry in scope.incomplete if entry.path is not None] == [
-        "design/parts/LMP-0001/model.py"
+    assert {entry.path for entry in scope.incomplete} == {"design/parts/LMP-0001/model.py"}
+    assert [(found.code, found.path) for found in scope.causes] == [
+        ("record.unreadable", "design/parts/LMP-0001/model.py")
     ]
     assert Counter(item.kind.value for item in scope.items) == {
         "requirement": 7,
@@ -315,10 +317,26 @@ def _without_requirements(record: Record) -> Record:
     )
 
 
+def _place(design: Path, subassembly: dict[str, Any]) -> None:
+    """The template's assembly.yaml with `subassembly` as its one subassembly."""
+    path = design / "assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["subassemblies"] = [subassembly]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _subassembly(*parts: str, translation: list[float] | None = None) -> dict[str, Any]:
+    found: dict[str, Any] = {"id": "main", "title": "Main assembly", "parts": list(parts)}
+    return found if translation is None else {**found, "placement": {"translation_mm": translation}}
+
+
 def _synthetic(root: Path, scratch: Path) -> Record:
     """The project template with one bought part, PRT-0001, and two interfaces on it, and no concept selection,
-    read and then with its requirements dropped in process."""
+    read and then with its requirements dropped in process. The part has no model source, no STEP and no recorded
+    geometry, and the assembly's one subassembly places only PRT-0002, which has no part record, so the record
+    holds no envelope."""
     design = _template(root)
+    _place(design, _subassembly("PRT-0002"))
     ring = convert(LAMP_ARM_HW, scratch) / "parts" / "LMP-0011" / "part.yaml"
     text = ring.read_text(encoding="utf-8").replace("LMP-0011", "PRT-0001").replace("[DR-004]", "[]")
     (design / "parts" / "PRT-0001").mkdir(parents=True)
@@ -425,3 +443,122 @@ def test_an_approval_with_no_scope_computed_is_refused(lamp_arm: Path, hybrid: F
     refusal = _refused(lamp_arm, context, _request(to="concept", version="v3", approval=APPROVAL))
 
     assert (refusal.finding.code, refusal.finding.pointer) == ("approval.scope_incomplete", "/approval")
+
+
+def test_a_model_less_bought_part_placed_in_a_subassembly_holds_an_envelope_that_moves_with_it(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "placed"
+    _synthetic(root, tmp_path / "lamp-arm")
+    design = root / "design"
+    part = design / "parts" / "PRT-0001" / "part.yaml"
+    data = yaml.safe_load(part.read_text(encoding="utf-8"))
+    data["intent"]["route"] = {"status": "unknown", "reason": "not chosen yet", "question": "Q-001"}
+    part.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    assert not (part.parent / "model.py").exists() and "bought_geometry" not in data
+    _place(design, _subassembly("PRT-0001", translation=[0.0, 0.0, 0.0]))
+
+    placed = item_scope(root, _without_requirements(_record(root)))
+
+    assert placed.incomplete == ()
+    before = _fingerprints(placed)
+    assert sorted(before) == [
+        ("envelope", "envelope"),
+        ("interface", "IF-001"),
+        ("interface", "IF-002"),
+        ("part", "PRT-0001"),
+    ]
+    _place(design, _subassembly("PRT-0001", translation=[10.0, 0.0, 0.0]))
+
+    after = _fingerprints(item_scope(root, _without_requirements(_record(root))))
+
+    assert sorted(key for key in before if after[key] != before[key]) == [("envelope", "envelope")]
+
+
+GUIDELINE = "design/manufacturing/guidelines/broken.yaml"
+
+
+def test_a_refused_guideline_file_names_itself_on_each_incomplete_item_and_keeps_its_finding(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _ready(lamp_arm)
+    # A set that meets its contract but whose nozzle interval is reversed: discovery refuses it, the read doesn't.
+    reversed_set = guideline("fdm.nozzle.reversed", nozzle_diameter=nozzle(0.6, 0.4))
+    put(lamp_arm / GUIDELINE.rsplit("/", 1)[0], "broken", reversed_set)
+    before = _project(lamp_arm)
+
+    scope = item_scope(lamp_arm, _record(lamp_arm))
+
+    assert len(scope.incomplete) == 30
+    assert {entry.path for entry in scope.incomplete} == {GUIDELINE}
+    assert [(found.code, found.path) for found in scope.causes] == [("intent.guideline", GUIDELINE)]
+    refused = _approve_intent(lamp_arm, intent_flow)
+
+    assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
+    found = [(f.code, f.path) for f in refused.findings]
+    assert found[0] == ("approval.scope_incomplete", DECISIONS)
+    assert set(found[1:-1]) == {("approval.item_unreadable", GUIDELINE)}
+    assert found[-1] == ("intent.guideline", GUIDELINE)
+    assert _project(lamp_arm) == before
+
+
+def test_a_refused_assembly_inventory_names_its_file_on_each_incomplete_item_and_keeps_its_finding(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _ready(lamp_arm)
+    path = lamp_arm / "design" / "assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["subassemblies"][0]["parent"] = "nowhere"
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    before = _project(lamp_arm)
+
+    scope = item_scope(lamp_arm, _record(lamp_arm))
+
+    assert len(scope.incomplete) == 30
+    assert {entry.path for entry in scope.incomplete} == {"design/assembly.yaml"}
+    assert scope.causes and all(found.path == "design/assembly.yaml" for found in scope.causes)
+    refused = _approve_intent(lamp_arm, intent_flow)
+
+    assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
+    causes = [(f.code, f.path) for f in scope.causes]
+    assert [(f.code, f.path) for f in refused.findings][-len(causes) :] == causes
+    assert _project(lamp_arm) == before
+
+
+SCORES_PRINTED = "fa79ac5ad278223e633e533fea8df6bfaccacbfb1bb7aac78fdb3a8c5704037e"
+SCORES = [
+    {"preference": "PRF-001", "score": 90.0, "note": "Quiet."},
+    {"preference": "PRF-002", "score": 10.5},
+]
+
+
+def test_a_candidate_with_scores_is_a_scores_item_fingerprinted_by_its_preference_scores(
+    lamp_arm: Path,
+) -> None:
+    record = _record(lamp_arm)
+    selection = record.manufacturing["selection"]
+    data = as_json(selection)
+    candidate = {
+        "id": "printed",
+        "title": "Printed arm",
+        "architecture": "one printed arm",
+        "parts": [
+            {"PN": "LMP-0001", "material_profile": "petg", "route": [{"kind": "fdm", "capability": "h2d"}]}
+        ],
+        "evaluations": [{"requirement": "REQ-001", "outcome": "unknown", "method": "no data"}],
+        "pros": ["cheap"],
+        "cons": ["slow"],
+        "tradeoffs": ["cost against time"],
+        "preference_scores": SCORES,
+    }
+    data.update(
+        status="assessed",
+        assessment={"input_sha256": "a" * 64, "method": "selection 1", "date": "2026-01-01"},
+        candidates=[candidate],
+    )
+    manufacturing = {**record.manufacturing, "selection": type(selection).model_validate(data)}
+
+    found = _fingerprints(item_scope(lamp_arm, dataclasses.replace(record, manufacturing=manufacturing)))
+
+    # The sha256 of the scores' canonical JSON, sorted keys and no spaces, as the shared digest forms it.
+    assert found[("scores", "printed")] == SCORES_PRINTED

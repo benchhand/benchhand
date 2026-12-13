@@ -117,10 +117,13 @@ _BLANK_ACTION = "Ask the user, then repeat the call with who decided and their w
 _HUMAN_CHANNELS = frozenset({"app", "chat"})
 _SCOPE_UNKNOWN = "the approval scope was not computed, so the approval can't record the items it covers"
 _SCOPE_INCOMPLETE = "the approval can't fingerprint every item it covers; each item that can't be fingerprinted has its own finding"
-_ITEM_UNREADABLE = "the item's fingerprint can't be computed, because a file it relies on doesn't read"
+_ITEM_UNREADABLE = (
+    "the item's fingerprint can't be computed, because a file it relies on doesn't read or is refused; a finding "
+    "on that file says why when it is refused"
+)
 _SCOPE_ACTION = (
-    "Make each named file read again, then repeat the call; nothing was written. Don't leave the item out or "
-    "edit the decision by hand; ask the user when the file can't be restored."
+    "Make each named file read again, or fix what its finding names, then repeat the call; nothing was written. "
+    "Don't leave the item out or edit the decision by hand; ask the user when the file can't be restored."
 )
 _REMOVED_ACTION = "Change the flow back to declare the edge, or record a new step on an edge it declares."
 _NO_GATE = "the edge passes through no gate, so no decision records it"
@@ -473,7 +476,8 @@ def _scope(context: RequestContext) -> dict[str, Any]:
             pointer="/approval",
             action=_SCOPE_ACTION,
         )
-        raise GateDecisionError(finding, related=[_unreadable(entry) for entry in found.incomplete])
+        related = [*(_unreadable(entry) for entry in found.incomplete), *found.causes]
+        raise GateDecisionError(finding, related=related)
     return found.scope().model_dump(mode="json", by_alias=True, exclude_none=True)
 
 

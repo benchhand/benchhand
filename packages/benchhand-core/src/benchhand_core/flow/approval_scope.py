@@ -16,9 +16,10 @@ The items the record holds, and their fingerprints:
   fingerprints of that subject (`subject_fingerprints`), taken unchanged: the record's values per domain, each
   relied-on file's sha256 under its path, and no modification time (FR-025, REQ-9). Changed bytes change it, and
   so does a moved file, whose path the record then names;
-- `concept`, while the record holds a concept selection (`manufacturing/selection.yaml`); `envelope`, while a part
-  has geometry, a model source or a bought STEP; and `joint`, one per `assembly.yaml` joint: `digest` over spec
-  007's per-domain fingerprints of those subjects (`item_subject_fingerprints`, FR-048);
+- `concept`, while the record holds a concept selection (`manufacturing/selection.yaml`); `envelope`, while the
+  assembly places a part the record holds or a part has recorded geometry, a model source or a bought STEP, by
+  spec 007's own rule (`envelope_held`); and `joint`, one per `assembly.yaml` joint: `digest` over spec 007's
+  per-domain fingerprints of those subjects (`item_subject_fingerprints`, FR-048);
 - `requirement` and `verification`, one of each per requirement, and, while the record holds a concept selection,
   `variant` (`chosen`) and `scores`, one per candidate: `digest` over the item's value as spec 001's basis gives it
   (`flow.basis.scope_items`, FR-058).
@@ -30,8 +31,9 @@ An item is incomplete when a file its fingerprint relies on doesn't read (FR-069
 its state changes the item's fingerprint: the scope forms the fingerprints once more for each cited file that
 doesn't read, with that file's state changed, and each item whose fingerprint moves names that file. When the
 fingerprints can't be formed at all, because a part's model source doesn't read, the assembly inventory is
-refused, or a guideline file is refused, every item of the five subject kinds is incomplete; the value kinds
-read no file and stay complete. An incomplete item is never fingerprinted from another input.
+refused, or a guideline file is refused, every item of the five subject kinds is incomplete, naming the file of
+the finding that says why, and the scope keeps those findings (`causes`); the value kinds read no file and stay
+complete. An incomplete item is never fingerprinted from another input.
 
 The module writes nothing. `item_scope` reads the model sources and the cited files of the project at its root.
 """
@@ -54,6 +56,7 @@ from benchhand_core.flow.basis import scope_items
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.view import RecordView, mapping
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.impact.sides import NoSide, Side, current_side
 from benchhand_core.record.model import Record, as_json
 
@@ -83,6 +86,8 @@ class ItemScope:
 
     items: tuple[ApprovedItem, ...]
     incomplete: tuple[GateViewIncompleteItem, ...] = ()
+    # The findings that left no fingerprint formed, such as a refused assembly inventory or guideline file.
+    causes: tuple[Finding, ...] = ()
 
     def scope(self) -> ApprovalScope:
         """The approval scope a decision records; an empty one covers no items (FR-057)."""
@@ -116,12 +121,9 @@ def _ids(entries: object) -> list[str]:
 
 
 def _has_envelope(side: Side) -> bool:
-    """Whether a part claims space: it has a model source or a bought STEP."""
-    parts = side.record_view().parts
-    return any(side.geometry.get(pn) for pn in parts) or any(
-        isinstance(mapping(mapping(part).get("bought_geometry")).get("step"), Mapping)
-        for part in parts.values()
-    )
+    """Whether the record holds an envelope, by spec 007's own rule (`fingerprints.envelope_held`): the assembly
+    places a part it holds, or a part has recorded geometry, a model source or a bought STEP."""
+    return fp.envelope_held(side.record_view(), side.inventory, side.geometry)
 
 
 def _subject_keys(record: Record, side: Side) -> dict[Key, str]:
@@ -173,12 +175,20 @@ def _incomplete(keys: Iterable[Key], paths: Mapping[Key, str | None]) -> tuple[G
     )
 
 
-def _unformed(record: Record, side: NoSide | Side) -> tuple[GateViewIncompleteItem, ...]:
+def _causes(side: NoSide | Side) -> tuple[Finding, ...]:
+    """The findings that leave no fingerprint formed: an unreadable model source or a refused inventory
+    (`NoSide`), or a refused guideline file (`Side.unread`)."""
+    return side.findings if isinstance(side, NoSide) else side.unread
+
+
+def _unformed(record: Record, side: NoSide | Side) -> ItemScope:
     """Every subject item the record holds, when no fingerprint can be formed: each part, interface and joint, the
     concept while it holds a selection, and the envelope while it holds a part. A part whose model source doesn't
-    read names it."""
-    named = {found.path for found in side.findings} if isinstance(side, NoSide) else set()
-    named |= {found.path for found in side.unread} if isinstance(side, Side) else set()
+    read names it; every other item names the file of the first finding that says why, such as the refused
+    assembly or guideline file, and the scope keeps those findings."""
+    causes = _causes(side)
+    named = {found.path for found in causes}
+    first = next((found.path for found in causes if found.path is not None), None)
     keys: list[Key] = [(ApprovedItemKind.part, pn) for pn in record.parts]
     keys += [
         (ApprovedItemKind.interface, ident) for ident in _ids(as_json(record.interfaces).get("interfaces"))
@@ -187,17 +197,16 @@ def _unformed(record: Record, side: NoSide | Side) -> tuple[GateViewIncompleteIt
     keys += [(ApprovedItemKind.concept, fp.CONCEPT)] if _has_selection(record) else []
     keys += [(ApprovedItemKind.envelope, fp.ENVELOPE)] if record.parts else []
     models = {(ApprovedItemKind.part, pn): f"{documents.DESIGN}/parts/{pn}/model.py" for pn in record.parts}
-    return _incomplete(keys, {key: path for key, path in models.items() if path in named})
+    paths = {key: models[key] if models.get(key) in named else first for key in keys}
+    return ItemScope((), _incomplete(keys, paths), causes)
 
 
-def _scope(
-    values: Fingerprints, subjects: Fingerprints, incomplete: tuple[GateViewIncompleteItem, ...]
-) -> ItemScope:
+def _scope(values: Fingerprints, subjects: Fingerprints, unformed: ItemScope) -> ItemScope:
     found = {**values, **subjects}
     items = tuple(
         ApprovedItem(kind=kind, id=ident, fingerprint=found[(kind, ident)]) for kind, ident in _sorted(found)
     )
-    return ItemScope(items, incomplete)
+    return replace(unformed, items=items)
 
 
 def side_scope(record: Record, side: Side | NoSide) -> ItemScope:
@@ -206,14 +215,14 @@ def side_scope(record: Record, side: Side | NoSide) -> ItemScope:
     values = _value_items(record)
     if isinstance(side, NoSide) or side.unread:
         return _scope(values, {}, _unformed(record, side))
-    held = _subject_keys(record, side)
     try:
+        held = _subject_keys(record, side)
         found = _fingerprints(side, side.record_view(), held)
         relying = _relying(side, held, found)
     except (ValueError, RecursionError):  # a value no digest can hold forms no fingerprint
         return _scope(values, {}, _unformed(record, side))
     kept = {key: value for key, value in found.items() if key not in relying}
-    return _scope(values, kept, _incomplete(relying, relying))
+    return _scope(values, kept, ItemScope((), _incomplete(relying, relying)))
 
 
 def item_scope(root: Path, record: Record) -> ItemScope:
