@@ -17,7 +17,6 @@ import zipfile
 from pathlib import Path
 
 import pytest
-
 from benchhand_provider.digest import CodeDigestError, code_digest
 
 
@@ -90,8 +89,12 @@ def test_a_file_moved_from_one_root_to_another_changes_the_digest(tmp_path: Path
     held = _tree(tmp_path / "held", {"helper.py": b"H"})
     empty = _tree(tmp_path / "empty", {})
     empty.mkdir(exist_ok=True)
-    assert code_digest([held, empty], "k") == "7757908302827ef781fb447d23219cb3be235d78ff7334274d556d6717cfa695"
-    assert code_digest([empty, held], "k") == "309de46995237bc9d162c2723cfe3710f4102a7d51c126aea5d7803b1d9a25e6"
+    assert (
+        code_digest([held, empty], "k") == "7757908302827ef781fb447d23219cb3be235d78ff7334274d556d6717cfa695"
+    )
+    assert (
+        code_digest([empty, held], "k") == "309de46995237bc9d162c2723cfe3710f4102a7d51c126aea5d7803b1d9a25e6"
+    )
 
 
 def test_pycache_folders_and_the_files_in_them_are_left_out(tmp_path: Path) -> None:
