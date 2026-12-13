@@ -20844,8 +20844,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 339,
         "ref": "FR-003",
-        "text_sha256": "b47ed3b88ff3bfb482cf021706ac477017c795a563d00228db30212a4913e11b",
-        "text": "**FR-003**: The envelope contract's example that names `flow.record_provisional` MUST name `flow.transition`, and the catalogue's `flow.transition` entry MUST name FR-001's request as its input. `flow.record_decision` and `flow.record_provisional` MUST stay dropped. Source: `docs/specs/approvals.md` Interfaces, owner 2026-11-27.",
+        "text_sha256": "04c61d4c69dc869a7816693524db52ada4a2a44a33ec34eefcead3ddd382a7b5",
+        "text": "**FR-003**: The envelope contract's example that names `flow.record_provisional` MUST name `flow.transition`, and the catalogue's `flow.transition` entry MUST name FR-001's request as its input. `flow.record_decision` and `flow.record_provisional` MUST stay dropped. Source: `docs/specs/decisions-approvals.md` Interfaces, owner 2026-11-27.",
         "spec": "012"
       },
       "report_only": false
@@ -21286,8 +21286,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 511,
         "ref": "FR-037",
-        "text_sha256": "6037cd1b1694c5647355bcd3a022f1ae83fd936824aa5ad7eaf2f459346ca1da",
-        "text": "**FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4. Source: REQ-15, `docs/specs/approvals.md` Non-goals.",
+        "text_sha256": "cc76a7a333342e5b2b3144d7a592e6b25061d8c1e22fae9dc741b00301799ea8",
+        "text": "**FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4. Source: REQ-15, `docs/specs/decisions-approvals.md` Non-goals.",
         "spec": "012"
       },
       "report_only": false
@@ -21858,8 +21858,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 925,
         "ref": "SC-008",
-        "text_sha256": "e32a01201e89a8b9bad54168d51fb93501eb549c5062b4f22dcfb90b1ce0bb66",
-        "text": "**SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/approvals.md` pass.",
+        "text_sha256": "57b266a53dd95f939f9d1fd3ba8dc321e36ebcb95fc5d66f87358cb80b27f538",
+        "text": "**SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/decisions-approvals.md` pass.",
         "spec": "012"
       },
       "report_only": false
