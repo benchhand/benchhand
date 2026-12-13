@@ -95,8 +95,10 @@ model facets {
 model critical_finding {
   finding: Common.semantic_id;
   code?: Common.finding_code;
+
   /** the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path */
   bundle: BundleManifest.sealed_bundle_path | Common.project_path;
+
   obligation?: Common.obligation_id;
   consequence?: Common.text;
 }

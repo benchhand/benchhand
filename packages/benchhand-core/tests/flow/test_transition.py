@@ -12,7 +12,6 @@ from __future__ import annotations
 import inspect
 import json
 import re
-import shutil
 from dataclasses import replace
 from datetime import date
 from importlib.resources import files
@@ -147,8 +146,8 @@ def _packet(record: Record, result: str) -> dict[str, Any]:
 
 
 def _bundle(root: Path, version: str, name: str, data: dict[str, Any], version_sha: str | None) -> None:
-    """Write hw/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged, unsealed."""
-    bundle = root / "hw" / "checks" / version / name
+    """Write .benchhand/sealed/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged, unsealed."""
+    bundle = root / ".benchhand" / "sealed" / "checks" / version / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     if version_sha is not None:
@@ -540,12 +539,12 @@ def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow
     _decide(lamp_arm, 11, "intent", "approved", version=None)
     _decide(lamp_arm, 12, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
-    state = lamp_arm / ".benchhand"
-    state.mkdir(exist_ok=True)
-    (state / "state.sqlite").write_bytes(b"")
+    state = lamp_arm / ".benchhand" / "state.sqlite"  # the sealed bundles beside it are the record, not state
+    state.parent.mkdir(exist_ok=True)
+    state.write_bytes(b"")
     before = _gates(lamp_arm, flow, None, "v1")
 
-    shutil.rmtree(state)
+    state.unlink()
     after = _gates(lamp_arm, flow, None, "v1")
 
     assert after == before

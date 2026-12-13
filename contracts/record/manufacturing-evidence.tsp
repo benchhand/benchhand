@@ -103,6 +103,7 @@ model entry {
   bundle?: {
     /** the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path */
     path: BundleManifest.sealed_bundle_path | Common.project_path;
+
     manifest_sha256: Common.sha256;
   };
   tool?: Common.text;
