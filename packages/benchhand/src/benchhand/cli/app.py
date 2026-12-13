@@ -5,7 +5,7 @@
 """The benchhand CLI. Most subcommands arrive with Phase 3 (ADR-0001)."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 
@@ -81,7 +81,7 @@ def record_migrate(  # noqa: PLR0913  (each command takes --limit, FR-072)
     _print_migration(result, diffs=not (apply or resume))
 
 
-def _refuse_disabled() -> None:
+def _refuse_disabled() -> NoReturn:
     """Print the feature.disabled finding for record migrate and exit 1, as for any refusal."""
     typer.echo(
         f"error feature.disabled {RECORD_MIGRATION.key}: benchhand record migrate is not offered in this "

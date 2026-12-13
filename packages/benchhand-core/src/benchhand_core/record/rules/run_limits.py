@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
 """The record limits a run resolved (``assembly.max_depth``, ``record.quote_max_chars``), in force for the
 validation inside ``in_force``. With none set, each rule reads its registry default."""
 
