@@ -10,7 +10,8 @@ an assessment of the current inputs, or says why it records none.
 - `unchanged`: the recorded digest is the current one; no write and no assessment.
 - `assessed`: `status: assessed` and a new `assessment` (digest, method, date) are to be written.
 - `reopened`: the choice is `confirmed` and its inputs changed. It is never restamped: no write, and
-  `selection.assessment_stale` is the finding.
+  `selection.assessment_stale` is the finding, with `selection.choice_eliminated` (FR-054) when the recorded
+  final choice is now eliminated. An `assessed` plan carries that finding too.
 - `absent`: there is no `selection.yaml`, or it holds no candidate to assess (the contract allows `assessed` only
   with one). No write and no placeholder.
 - `refused`: the record can't be read or the write was refused; the findings say why and nothing was written. The
@@ -18,7 +19,9 @@ an assessment of the current inputs, or says why it records none.
   its schema and the current digest can't be computed (FR-069).
 
 `apply` writes only `assessment` and `status`, through `record.store`, while it holds the project lock, and it
-writes only the plan it was given: when `selection.yaml` or the inputs changed since the plan, it refuses. `refresh`
+writes only the plan it was given: for every outcome, when the text of `selection.yaml`, its parsed data or the
+inputs changed since the plan, it refuses and writes nothing. A `record.commit_unconfirmed` raised after the bytes
+are installed is not a refusal: the plan comes back `assessed` with that finding attached. `refresh`
 holds the lock from its read of the record through the write, so a second writer is serialised by it (FR-055). The
 date comes from an injected clock. The refresh runs after the advance is committed, so a refusal never undoes the
 advance.
@@ -26,6 +29,7 @@ advance.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -35,14 +39,21 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordError
+from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import ordered_like, parse_yaml, render_yaml
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.selection.assess import assess_record
 from benchhand_core.record.selection.digest import assessment_stale, input_digest
 from benchhand_core.record.selection.reader import read_typed
-from benchhand_core.record.store import RecordTransaction, check_document, read_text, record_lock
+from benchhand_core.record.selection.rules.eligibility import CHOICE_ELIMINATED
+from benchhand_core.record.store import (
+    COMMIT_UNCONFIRMED,
+    RecordTransaction,
+    check_document,
+    read_text,
+    record_lock,
+)
 from benchhand_core.storage.lock import ProjectLock
 
 SELECTION = documents.manufacturing("selection")
@@ -66,7 +77,7 @@ class RefreshKind(StrEnum):
 class RefreshPlan:
     """What a refresh does and the findings it carries. `status` and `assessment` are what `apply` writes, and
     are set for `assessed` only. `before` is the `selection.yaml` the plan was made from, and `input_sha256` the
-    digest of the inputs it read."""
+    digest of the inputs it read; `raw` is the text of `selection.yaml` it read (None when there is none)."""
 
     kind: RefreshKind
     findings: tuple[Finding, ...] = ()
@@ -74,6 +85,7 @@ class RefreshPlan:
     assessment: dict[str, str] | None = None
     before: dict[str, Any] | None = None
     input_sha256: str | None = None
+    raw: str | None = None
 
 
 def _refused(findings: tuple[Finding, ...] | list[Finding]) -> RefreshPlan:
@@ -93,36 +105,49 @@ class SelectionRefresh:
         self._clock = clock
 
     def plan(self, record: Record) -> RefreshPlan:
-        """What the refresh does on `record`. It reads and writes no file, and runs the assessment only when the
-        recorded digest differs from the current one."""
+        """What the refresh does on `record`. It writes no file, and runs the assessment only when the recorded
+        digest differs from the current one. It reads the text of `selection.yaml` for `apply` to compare."""
+        try:
+            return self._plan(record, _raw(self.root))
+        except RecordError as refusal:
+            return _refused(refusal.findings())
+
+    def _plan(self, record: Record, raw: str | None) -> RefreshPlan:
         data = _selection_data(record)
-        if data is None or not data["candidates"]:
-            return RefreshPlan(RefreshKind.ABSENT)
         current = input_digest(record)
-        recorded = (data.get("assessment") or {}).get("input_sha256")
-        if recorded == current:
-            return RefreshPlan(RefreshKind.UNCHANGED)
+        if data is None or not data["candidates"]:
+            return RefreshPlan(RefreshKind.ABSENT, before=data, input_sha256=current, raw=raw)
+        base = RefreshPlan(RefreshKind.UNCHANGED, before=data, input_sha256=current, raw=raw)
+        if (data.get("assessment") or {}).get("input_sha256") == current:
+            return base
+        report = assess_record(record)
+        blocking = tuple(f for f in report.findings if f.code == CHOICE_ELIMINATED)
         if data["status"] == CONFIRMED:
             stale = assessment_stale(record)
-            return RefreshPlan(RefreshKind.REOPENED, (stale,) if stale is not None else ())
-        report = assess_record(record)
+            findings = ((stale,) if stale is not None else ()) + blocking
+            return dataclasses.replace(base, kind=RefreshKind.REOPENED, findings=findings)
         assessment = {
             "input_sha256": report.input_sha256,
             "method": METHOD,
             "date": self._clock().isoformat(),
         }
-        return RefreshPlan(RefreshKind.ASSESSED, (), ASSESSED, assessment, data, report.input_sha256)
+        return dataclasses.replace(
+            base, kind=RefreshKind.ASSESSED, findings=blocking, status=ASSESSED, assessment=assessment
+        )
 
     def apply(self, plan: RefreshPlan, lock: ProjectLock | None = None) -> RefreshPlan:
         """Write `plan` and give it back, or give the refused plan that says why nothing was written. Only an
-        `assessed` plan writes, and only `assessment` and `status`. The write happens while the project lock is
-        held: `lock` when the caller holds it, else taken here."""
-        if plan.kind is not RefreshKind.ASSESSED:
+        `assessed` plan writes, and only `assessment` and `status`. Every other plan is checked the same way
+        and given back. This happens while the project lock is held: `lock` when the caller holds it, else taken
+        here."""
+        if plan.kind is RefreshKind.REFUSED:
             return plan
         try:
             with self._held(lock) as held:
                 found = self._found_unchanged(plan)
-                return self._write(plan, held) if found is None else found
+                if found is not None:
+                    return found
+                return self._write(plan, held) if plan.kind is RefreshKind.ASSESSED else plan
         except RecordError as refusal:
             return _refused(refusal.findings())
 
@@ -131,10 +156,11 @@ class SelectionRefresh:
         the write (FR-055), and give the plan, or the refused plan with its findings."""
         try:
             with self._held(lock) as held:
+                raw = _raw(self.root)
                 read = read_typed(self.root)
                 if read.record is None:
                     return _refused(read.findings[:1])
-                plan = self.plan(read.record)
+                plan = self._plan(read.record, raw)
                 return self._write(plan, held) if plan.kind is RefreshKind.ASSESSED else plan
         except RecordError as refusal:
             return _refused(refusal.findings())
@@ -150,22 +176,42 @@ class SelectionRefresh:
 
     def _found_unchanged(self, plan: RefreshPlan) -> RefreshPlan | None:
         """None when the record, read under the lock, is as `plan` read it, else the refused plan."""
+        raw = _raw(self.root)
         read = read_typed(self.root)
         if read.record is None:
             return _refused(read.findings[:1])
-        if _selection_data(read.record) != plan.before or input_digest(read.record) != plan.input_sha256:
-            return _refused([_conflict()])
-        return None
+        same = (
+            raw == plan.raw
+            and _selection_data(read.record) == plan.before
+            and input_digest(read.record) == plan.input_sha256
+        )
+        return None if same else _refused([_conflict()])
 
     def _write(self, plan: RefreshPlan, lock: ProjectLock) -> RefreshPlan:
         """Write `plan`, which was made from the record as read while `lock` is held."""
         text = read_text(self.root, SELECTION.path)
+        if text != plan.raw:
+            return _refused([_conflict()])
         data = parse_yaml(text)
         written = {**data, "status": plan.status, "assessment": plan.assessment}
         check_document(SELECTION, written)
-        with RecordTransaction(self.root, lock=lock) as transaction:
-            transaction.write(SELECTION.path, render_yaml(ordered_like(written, data)))
+        try:
+            with RecordTransaction(self.root, lock=lock) as transaction:
+                transaction.write(SELECTION.path, render_yaml(ordered_like(written, data)))
+        except RecordError as refusal:
+            if refusal.code != COMMIT_UNCONFIRMED:
+                raise
+            # The bytes are installed; only their durability is unknown.
+            return dataclasses.replace(plan, findings=(*plan.findings, *refusal.findings()))
         return plan
+
+
+def _raw(root: Path) -> str | None:
+    """The text of `selection.yaml`, or None when there is none."""
+    try:
+        return read_text(root, SELECTION.path)
+    except RecordMissingError:
+        return None
 
 
 def _conflict() -> Finding:

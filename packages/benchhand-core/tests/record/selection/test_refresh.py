@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.record import store as store_module
 from benchhand_core.record.model import Record
 from benchhand_core.record.selection import refresh as refresh_module
 from benchhand_core.record.selection.digest import input_digest, is_current
@@ -32,7 +33,10 @@ from benchhand_core.record.store import RecordTransaction, load_record
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
 
+from .support import confirmed as confirmed_selection
+from .support import write_record
 from .test_digest import current_digest, document, edit_yaml, part, record_assessment, selection_yaml
+from .test_eligibility import lever
 
 TODAY = datetime.date(2031, 2, 3)
 SELECTION = "design/manufacturing/selection.yaml"
@@ -317,6 +321,104 @@ def test_apply_refuses_a_plan_whose_selection_changed_since_it_was_planned(asses
     assert result.kind is RefreshKind.REFUSED
     assert [finding.code for finding in result.findings] == ["selection.refresh_conflict"]
     assert tree(assessed) == before
+
+
+def test_apply_refuses_an_unchanged_plan_when_only_a_material_input_changed_since(assessed: Path) -> None:
+    refresher = make(assessed)
+    plan = refresher.plan(load_record(assessed))
+    assert plan.kind is RefreshKind.UNCHANGED
+    change_input(assessed)
+    before = tree(assessed)
+
+    result = refresher.apply(plan)
+
+    assert result.kind is RefreshKind.REFUSED
+    assert [finding.code for finding in result.findings] == ["selection.refresh_conflict"]
+    assert tree(assessed) == before
+
+
+def test_apply_refuses_an_assessed_plan_when_only_a_material_input_changed_since(assessed: Path) -> None:
+    change_input(assessed)
+    refresher = make(assessed)
+    plan = refresher.plan(load_record(assessed))
+    document(assessed, PROFILE_REVISION, lambda data: data["profiles"][0].update(revision=3))
+    before = tree(assessed)
+
+    result = refresher.apply(plan)
+
+    assert result.kind is RefreshKind.REFUSED
+    assert tree(assessed) == before
+
+
+def test_apply_refuses_when_an_editor_saved_selection_yaml_after_the_plan_read_it(assessed: Path) -> None:
+    """A save that changes no parsed value (a comment) still changes the bytes the plan read."""
+    change_input(assessed)
+    refresher = make(assessed)
+    plan = refresher.plan(load_record(assessed))
+    path = assessed / SELECTION
+    path.write_text("# saved by an editor\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+    before = tree(assessed)
+
+    result = refresher.apply(plan)
+
+    assert result.kind is RefreshKind.REFUSED
+    assert [finding.code for finding in result.findings] == ["selection.refresh_conflict"]
+    assert tree(assessed) == before
+
+
+def test_a_commit_that_is_installed_but_unconfirmed_is_assessed_with_the_durability_finding(
+    assessed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = store_module._commit
+
+    def unconfirmed(folder: Path, discard: str) -> None:
+        real(folder, discard)
+        raise store_module.RecordTransactionError(
+            store_module.TXN_JOURNAL, "not known to be on disk", code=store_module.COMMIT_UNCONFIRMED
+        )
+
+    monkeypatch.setattr(store_module, "_commit", unconfirmed)
+    change_input(assessed)
+
+    result = make(assessed).refresh()
+
+    assert result.kind is RefreshKind.ASSESSED
+    assert [finding.code for finding in result.findings] == ["record.commit_unconfirmed"]
+    assert selection_data(assessed)["assessment"]["input_sha256"] == current_digest(assessed)
+
+
+# --- an eliminated final choice (FR-054) ---------------------------------------------------------------------
+
+
+def test_a_confirmed_choice_that_became_eliminated_reopens_with_the_blocking_finding(lamp_arm: Path) -> None:
+    fixture = lever()
+    fixture.selection = confirmed_selection("cheap_unsafe")
+    write_record(lamp_arm, fixture)
+    before = tree(lamp_arm)
+
+    result = make(lamp_arm).refresh()
+
+    assert result.kind is RefreshKind.REOPENED
+    assert [finding.code for finding in result.findings] == [
+        "selection.assessment_stale",
+        "selection.choice_eliminated",
+    ]
+    assert tree(lamp_arm) == before
+    assert selection_data(lamp_arm)["status"] == "confirmed"
+
+
+def test_an_assessed_selection_with_an_eliminated_final_choice_carries_the_blocking_finding(
+    lamp_arm: Path,
+) -> None:
+    fixture = lever()
+    fixture.selection = confirmed_selection("cheap_unsafe") | {"status": "assessed"}
+    write_record(lamp_arm, fixture)
+
+    result = make(lamp_arm).refresh()
+
+    assert result.kind is RefreshKind.ASSESSED
+    assert [finding.code for finding in result.findings] == ["selection.choice_eliminated"]
+    assert selection_data(lamp_arm)["assessment"]["input_sha256"] == current_digest(lamp_arm)
 
 
 def test_a_refresh_racing_a_second_writer_is_serialised_by_the_lock(assessed: Path) -> None:
