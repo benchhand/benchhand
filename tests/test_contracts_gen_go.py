@@ -342,7 +342,6 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "flow_rules_schema.go",
         "provider_protocol_schema.go",
         "schemas.go",
-        "scope_slots.go",
         "schemas/cel/bundle.schema.json",
         "schemas/cel/profile.schema.json",
         "schemas/cel/scope.schema.json",
@@ -350,6 +349,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "schemas/common/quantity.schema.json",
         "schemas/flow/rules.schema.json",
         "schemas/provider/protocol.schema.json",
+        "scope_slots.go",
     ]
     for rel_path in (name for name in files if name.startswith("schemas/")):
         published = (REPO_ROOT / SCHEMAS_OUT / rel_path.removeprefix("schemas/")).read_text(encoding="utf-8")
