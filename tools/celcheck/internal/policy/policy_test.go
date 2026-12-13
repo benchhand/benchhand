@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -304,7 +305,7 @@ func TestAListThatIsNotYAMLIsRefusedAtTheParsersLineOnly(t *testing.T) {
 				t.Errorf("finding %s at %v, want %s at %s", finding.Code, finding.HostPath, c.Code, path)
 			}
 			if !atLine(finding, c.Line) || finding.Column != nil {
-				t.Errorf("position %v:%v, want line %d (0 for none) and no column", finding.Line, finding.Column, c.Line)
+				t.Errorf("position %s:%s, want line %d (0 for none) and no column", shown(finding.Line), shown(finding.Column), c.Line)
 			}
 		})
 	}
@@ -316,6 +317,14 @@ func atLine(finding contracts.Finding, line int) bool {
 		return finding.Line == nil
 	}
 	return finding.Line != nil && int(*finding.Line) == line
+}
+
+// shown is a finding's optional line or column as text.
+func shown(value *int64) string {
+	if value == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*value, 10)
 }
 
 func TestAKindTheToolDoesNotKnowIsAnErrorNotARefusal(t *testing.T) {
