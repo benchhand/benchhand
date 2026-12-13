@@ -940,6 +940,24 @@ def test_carry_lists_a_tampered_result_as_manifest_unverified(layout: ProjectLay
     assert not (layout.sealed(BundleKind.checks) / "v1").exists()
 
 
+def test_carry_lists_a_result_with_an_edited_manifest_as_manifest_unverified(layout: ProjectLayout) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+    manifest = layout.staged_results("job-1") / "checks/LMP-0001/manifest.json"
+    document = json.loads(manifest.read_bytes())
+    document["files"]["result.json"] = "0" * 64
+    manifest.write_bytes(json.dumps(document).encode())
+    edited = hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.carried == ()
+    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
+        (edited, "manifest_unverified")
+    ]
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
 def test_carry_lists_a_result_dropped_into_results_by_hand_as_writer_unverified(
     layout: ProjectLayout,
 ) -> None:
