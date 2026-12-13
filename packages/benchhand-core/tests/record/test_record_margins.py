@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
@@ -25,9 +26,15 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.product_schema import Design
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Interfaces
-from benchhand_core.record.rules.margins import DEFAULT_CLEARANCE_MARGIN_MM, MALFORMED, clearance_margins
+from benchhand_core.record.rules.margins import (
+    DEFAULT_CLEARANCE_MARGIN_MM,
+    MALFORMED,
+    clearance_margins,
+    load_clearance_margins,
+)
 from benchhand_core.record.store import RecordRead, read_record
 from benchhand_core.record.validate import validate
+from benchhand_core.storage.layout import ProjectLayout
 
 MALFORMED_VALUES = (-0.1, True, "0.2", math.nan, math.inf)  # the oracle's values at :289
 # On a model the contract didn't check, also an int beyond the float range, where math.isfinite overflows.
@@ -225,3 +232,67 @@ def test_the_clearance_margin_default_is_the_one_the_rules_apply() -> None:
     field = schema["properties"]["design"]["properties"]["clearance_margin_mm"]
     applied = clearance_margins(None, None)[0].default_mm
     assert (field["default"], field["default"]) == (applied, DEFAULT_CLEARANCE_MARGIN_MM)
+
+
+# --- a sealed version's record snapshot (FR-024, oracle :297) ------------------------------------------------------
+
+
+def seal_snapshot(root: Path, label: str = "v3") -> ProjectLayout:
+    """A synthetic sealed version `label` whose record/ is a copy of the project's design/."""
+    version = root / ".benchhand" / "sealed" / "versions" / label
+    shutil.copytree(root / "design", version / "record")
+    return ProjectLayout(root)
+
+
+def snapshot_file(root: Path, name: str, label: str = "v3") -> Path:
+    return root / ".benchhand" / "sealed" / "versions" / label / "record" / name
+
+
+def test_the_loader_reads_a_version_record_snapshot(lamp_arm: Path) -> None:
+    """The oracle's test_the_loader_reads_a_version_record_snapshot (:297), over a sealed version."""
+    layout = seal_snapshot(lamp_arm)
+    margins, findings = load_clearance_margins(layout, "v3")
+    assert (findings, margins.default_mm if margins else None) == ([], 0.1)  # no margin stated: the default
+
+    product = snapshot_file(lamp_arm, "product.yaml")
+    document = yaml.safe_load(product.read_text(encoding="utf-8"))
+    document["design"] = {"clearance_margin_mm": 0.15}
+    product.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    interfaces = snapshot_file(lamp_arm, "interfaces.yaml")
+    document = yaml.safe_load(interfaces.read_text(encoding="utf-8"))
+    document["interfaces"].append(clearance("IF-007", margin_mm=0.3))
+    interfaces.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    margins, findings = load_clearance_margins(layout, "v3")
+    assert findings == []
+    assert margins is not None
+    assert (margins.for_interface(None), margins.for_interface("IF-007")) == (0.15, 0.3)
+
+
+def test_a_snapshot_that_does_not_read_is_a_named_finding_and_no_margins(lamp_arm: Path) -> None:
+    layout = seal_snapshot(lamp_arm)
+    snapshot_file(lamp_arm, "product.yaml").write_text("design: [\n", encoding="utf-8")
+    margins, findings = load_clearance_margins(layout, "v3")
+    assert margins is None
+    assert [(item.code, item.path) for item in findings] == [
+        ("record.unreadable", ".benchhand/sealed/versions/v3/record/product.yaml")
+    ]
+
+
+def test_a_snapshot_margin_the_contract_rejects_is_a_named_finding_and_no_margins(lamp_arm: Path) -> None:
+    layout = seal_snapshot(lamp_arm)
+    product = snapshot_file(lamp_arm, "product.yaml")
+    document = yaml.safe_load(product.read_text(encoding="utf-8"))
+    document["design"] = {"clearance_margin_mm": -1}
+    product.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    margins, findings = load_clearance_margins(layout, "v3")
+    assert margins is None
+    assert [(item.code, item.path, item.pointer) for item in findings] == [
+        ("record.schema", ".benchhand/sealed/versions/v3/record/product.yaml", "/design/clearance_margin_mm")
+    ]
+
+
+@pytest.mark.parametrize("label", ["v9", "not a label"])
+def test_a_version_that_is_not_sealed_is_a_named_finding_and_no_margins(lamp_arm: Path, label: str) -> None:
+    margins, findings = load_clearance_margins(seal_snapshot(lamp_arm), label)
+    assert margins is None
+    assert [(item.code, item.path) for item in findings] == [("version.not_sealed", label)]
