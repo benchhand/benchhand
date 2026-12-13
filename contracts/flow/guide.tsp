@@ -5,7 +5,9 @@
 // The input and the payload of flow.guide (spec 008, FR-014 to FR-018, FR-020, FR-032; data-model.md, "Guide
 // request and guide payload"; lead decisions 001-Q2 / 008-Q1 and bhn-c1dt). Spec 008 owns the request, the
 // payload and the descriptor. open_gates references spec 001's GateState and fragment Flow.Flow's
-// FlowGuideFragment; neither is redefined here. The flowGuideTool descriptor joins in a later version.
+// FlowGuideFragment; neither is redefined here. GuideRequest carries the flowGuideTool descriptor (data-model.md,
+// "The two tool descriptors"): spec 001 FR-052's values, with a description that states no record precondition,
+// because the guide answers without an open project (FR-020; lead 001-Q2 / 008-Q1).
 
 import "@typespec/json-schema";
 import "../record/common.tsp";
@@ -19,11 +21,29 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/flow/guide/")
 namespace Flow.Guide;
 
+const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
+  name: "flow.guide",
+  title: "Guide for the current stage",
+  description: "Returns the current stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project, returns the steps to open or start one.",
+  access: "read",
+  stage_gate_class: "none",
+  execution_mode: "sync",
+  phase: 3,
+  annotations: #{
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+  },
+};
+
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
+@extension("x-tool", flowGuideTool)
+@extension("x-tool-payload", GuidePayload)
 model GuideRequest {
   /** An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name */
   @minLength(1)

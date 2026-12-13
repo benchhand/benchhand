@@ -259,9 +259,25 @@ def test_result_retrieve_is_a_placeholder_listed_on_no_surface_and_refused_as_an
     result = chain.call(
         "result.retrieve", b'{"handle": "5d41402abc4b2a76b9719d911017c592"}', _context(tmp_path, surface)
     )
-    assert result.status == EnvelopeStatus.error
+    assert result.status.value == "error"
     assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert result.findings[0].code == "chain.dispatch.unknown_tool"
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_flow_guide_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its descriptor ships before its body binding (bhn-itwi), so the shipped registry neither lists nor runs it."""
+    assert isinstance(wiring.BODIES["flow.guide"](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas("flow.guide").input.id
+    assert "flow.guide" not in registry.view(surface)
+    result = chain.call("flow.guide", b'{"role": "lead"}', _context(tmp_path, surface))
+    assert result.status.value == "error"
+    assert result.payload is None
+    assert result.findings[0].code == "chain.dispatch.unknown_tool"
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
 
 
 def test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both(tmp_path: Path) -> None:

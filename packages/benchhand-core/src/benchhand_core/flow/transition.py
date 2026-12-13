@@ -20,7 +20,8 @@ returns None to go on, or the result that ends the call:
    valid call (FR-010);
 5. `_check_approval`: a single human gate needs the user's approval unless the policy says none is needed, when the
    engine records the decision with channel `auto` (FR-009, FR-011). An empty, blank or declined answer records
-   nothing and leaves the gate open (FR-012);
+   nothing and leaves the gate open (FR-012). The decision records the approval scope, every item the record holds
+   with its fingerprint, and an item that can't be fingerprinted refuses it (spec 012, FR-024, FR-069);
 6. `_check_requirements`: the edge's guard and the human step's requirements hold, or the call is refused;
 7. `_write`: the decision and the stage, through the write boundary, in one record transaction that orders the
    decision with its effect (FR-018). A plain edge needs no approval and writes no decision (FR-009).
@@ -64,6 +65,7 @@ from benchhand_core.flow.activation import (
     gate_context,
     read_sealed_version,
 )
+from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_request import TRANSITION_TOOL, RequestContext, decision_for_request
@@ -341,10 +343,14 @@ def _check_order(call: TransitionState) -> FlowResult | None:
 
 
 def _request_context(call: TransitionState, digest: str) -> RequestContext:
+    """What the request rules read: the record's gate decisions, the evidence digest and the approval scope, the
+    items of the record as read under the lock with their model sources and cited files as they read now."""
     assert call.record is not None
     decisions = [d.front for d in call.record.decisions.values() if isinstance(d.front, GateDecision)]
+    scope = item_scope(root_path(call.boundary.root), call.record)
+    stage = call.record.product.flow.stage
     return RequestContext(
-        call.flow.flow, call.policy, call.record.product.flow.stage, decisions, digest, call.today.isoformat()
+        call.flow.flow, call.policy, stage, decisions, digest, call.today.isoformat(), scope=scope
     )
 
 
@@ -362,7 +368,7 @@ def _digest(call: TransitionState) -> str | None:
 
 def _approval_refusal(call: TransitionState, refusal: GateDecisionError) -> FlowResult:
     reason = f"gate {call.edge.gate if call.edge else ''}: {refusal.finding.message}"
-    return _refused(call, reason, refusal.next_actions, [refusal.finding])
+    return _refused(call, reason, refusal.next_actions, refusal.findings())
 
 
 def _decision_refusal(call: TransitionState, edge: FlowEdge) -> FlowResult:

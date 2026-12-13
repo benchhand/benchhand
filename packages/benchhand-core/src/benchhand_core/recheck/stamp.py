@@ -132,9 +132,12 @@ def pinned_assessment(pinned: PinnedRecord, today: date) -> EvidenceAssessment:
 def assessment_sha256(assessment: EvidenceAssessment) -> str:
     """The assessment's canonical digest, as a gate decision's ``evidence_sha256`` holds it (spec 012, FR-032):
     the sha256 of its JSON dump with sorted keys, no whitespace and unescaped text. A status whose optional
-    ``causes`` nobody set (None) leaves the key out, so an approval of an assessment that has no causes
-    stays valid as it was before the field existed; every other null, such as ``waiver: null``, stays."""
+    ``causes`` nobody set (None) leaves the key out, and so does an ``accepted_not_verified`` nobody set, so an
+    approval of an assessment that has neither stays valid as it was before the fields existed; every other null,
+    such as ``waiver: null``, stays."""
     wire = assessment.model_dump(mode="json")
+    if wire.get("accepted_not_verified", 0) is None:
+        del wire["accepted_not_verified"]
     for status in wire["statuses"]:
         if status.get("causes", 0) is None:
             del status["causes"]
