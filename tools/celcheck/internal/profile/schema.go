@@ -18,9 +18,8 @@ import (
 
 const (
 	schemaBase = "https://benchhand.github.io/benchhand/contracts/"
-	// profileSchema and declarationSchema are the published schemas of a manifest and of a scope's declaration.
-	profileSchema     = schemaBase + "cel/profile.schema.json"
-	declarationSchema = schemaBase + "cel/scope.schema.json#/$defs/ScopeDeclaration"
+	// profileSchema is the published schema of a manifest.
+	profileSchema = schemaBase + "cel/profile.schema.json"
 )
 
 var unicodeEscape = regexp.MustCompile(`\\u([0-9A-Fa-f]{4})`)

@@ -38,14 +38,7 @@ func scopeCopy(t *testing.T, edit func(string) string, descriptorEdit func([]byt
 	if err != nil {
 		t.Fatal(err)
 	}
-	declaration, err := os.ReadFile(filepath.Join(celPackageData, gateScope+".declaration.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, gateScope+".declaration.json"), declaration, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(dir, gateScope+".profile.json")
 	if err := os.WriteFile(path, []byte(edit(string(manifest))), 0o600); err != nil {
 		t.Fatal(err)
@@ -342,5 +335,23 @@ func TestAFailedWriteOfOutputIsAnInfrastructureError(t *testing.T) {
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
 	if code := run([]string{"check", "--scope", path, "nothing_here"}, failingWriter{}, &stderr); code != 2 {
 		t.Errorf("a refusal: exit %d, want 2", code)
+	}
+}
+
+// check needs a scope's manifest and descriptor set and nothing else beside them: the shipped gate scope, copied
+// alone into a folder, still gets its slot's type.
+func TestCheckNeedsOnlyTheManifestAndTheDescriptorSet(t *testing.T) {
+	path := scopeCopy(t, unchanged, unchangedBytes)
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("the folder holds %d files, want the manifest and the descriptor set: %v", len(entries), err)
+	}
+	if code, stdout, stderr := runTool("check", "--scope", path, "true"); code != 0 || stdout != "" || stderr != "" {
+		t.Errorf("true: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	code, stdout, _ := runTool("check", "--scope", path, "1")
+	findings := findingLines(t, stdout)
+	if code != 1 || len(findings) != 1 || findings[0].Code != "cel.check.output_type" {
+		t.Errorf("1: exit %d, stdout %q; want exit 1 and cel.check.output_type", code, stdout)
 	}
 }

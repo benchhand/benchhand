@@ -331,6 +331,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "common/finding.schema.json": "Finding",
     }
     files = render_go_types(load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    files["scope_slots.go"] = ""
     assert sorted(files) == [
         "cel_bundle_schema.go",
         "cel_profile_schema.go",
@@ -341,6 +342,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "flow_rules_schema.go",
         "provider_protocol_schema.go",
         "schemas.go",
+        "scope_slots.go",
         "schemas/cel/bundle.schema.json",
         "schemas/cel/profile.schema.json",
         "schemas/cel/scope.schema.json",

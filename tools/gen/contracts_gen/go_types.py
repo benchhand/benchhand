@@ -130,6 +130,29 @@ def write_go_types(contracts: Sequence[Contract], out_dir: Path) -> None:
         target.write_text(text, encoding="utf-8")
 
 
+def render_go_scope_slots(declarations: Sequence[Mapping[str, Any]]) -> str:
+    """``scope_slots.go``, before ``gofmt``: the slot each of ``declarations``, the scope file's ``scopes``
+    entries, types, by scope name, so that the compile tool needs no file beyond a scope's manifest and descriptor
+    set to know a scope's slot."""
+    entries = "".join(
+        f"\t{_go_string(declaration['name'])}: ScopeSlot({_go_string(declaration['slot'])}),\n"
+        for declaration in sorted(declarations, key=lambda declaration: declaration["name"])
+    )
+    return (
+        f"{GO_NOTICE}\n// Source: contracts/cel/scopes.yaml\n\npackage {GO_PACKAGE}\n\n"
+        "// ScopeSlots is the slot each rule scope types, by the scope's name.\n"
+        f"var ScopeSlots = map[string]ScopeSlot{{\n{entries}}}\n"
+    )
+
+
+def write_go_scope_slots(declarations: Sequence[Mapping[str, Any]], out_dir: Path) -> None:
+    """Write ``scope_slots.go`` into ``out_dir``, formatted by the pinned Go's ``gofmt``."""
+    name = "scope_slots.go"
+    text = format_go(pinned_gofmt(), name, render_go_scope_slots(declarations))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / name).write_text(text, encoding="utf-8")
+
+
 # --- the pinned Go -----------------------------------------------------------------------------------------
 
 
