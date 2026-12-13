@@ -389,11 +389,8 @@ def test_just_cel_tool_builds_the_compile_tool(tmp_path: Path) -> None:
     )
     assert built.returncode == 0, built.stderr
     ran = subprocess.run([binary, "version"], capture_output=True, text=True, check=False, timeout=60)
-    assert (ran.returncode, ran.stdout) == (2, "")
-    assert (
-        ran.stderr
-        == "benchhand-celcheck: no command is built yet (spec 002 B4); 1 arguments refused, nothing checked\n"
-    )
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert json.loads(ran.stdout) == {"engine": "benchhand-celcheck", "version": "0.1.0", "cel_go": "v0.33.4"}
 
 
 PROBE = """\

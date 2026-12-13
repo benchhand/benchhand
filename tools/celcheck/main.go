@@ -3,24 +3,125 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Command benchhand-celcheck is the CEL compile tool (ADR-0020; spec 002, research R11), built with the pinned
-// cel-go. Its commands, compile, verify, check and version, come with spec 002's B4 tasks. Until then it
-// refuses every call with exit 2, an infrastructure error, so no caller can take a run of it for a pass.
+// cel-go. Its commands are compile, verify, check and version. Exit 0 is success, 1 is a refusal, whose findings
+// are JSON lines of Common.Finding on standard output, and 2 is an infrastructure error, described on standard
+// error, so no caller can take a failed run for a pass.
+//
+// compile and verify load and check the scope's profile, then stop with exit 2: the restricted-profile compiler
+// (CP-7) and the bundle writer (CP-8) aren't built yet.
 package main
 
 import (
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
+
+	"cel.dev/cel-go/cel"
+
+	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
 )
 
-// exitInfrastructure is the exit code of an infrastructure error (research R11).
-const exitInfrastructure = 2
+const (
+	exitRefused        = 1
+	exitInfrastructure = 2
+)
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stderr io.Writer) int {
-	_, _ = fmt.Fprintf(stderr, "benchhand-celcheck: no command is built yet (spec 002 B4); %d arguments refused, nothing checked\n", len(args))
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		return infrastructure(stderr, errors.New("no command: compile, verify, check or version"))
+	}
+	switch args[0] {
+	case "version":
+		return runVersion(stdout, stderr)
+	case "compile", "verify", "check":
+		return runScoped(args[0], args[1:], stdout, stderr)
+	}
+	return infrastructure(stderr, fmt.Errorf("unknown command %q", args[0]))
+}
+
+func infrastructure(stderr io.Writer, err error) int {
+	_, _ = fmt.Fprintf(stderr, "benchhand-celcheck: %v\n", err)
 	return exitInfrastructure
+}
+
+func runVersion(stdout, stderr io.Writer) int {
+	built, err := checker()
+	if err != nil {
+		return infrastructure(stderr, err)
+	}
+	return writeJSONLine(stdout, stderr, built)
+}
+
+func writeJSONLine(stdout, stderr io.Writer, value any) int {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return infrastructure(stderr, err)
+	}
+	_, _ = fmt.Fprintf(stdout, "%s\n", encoded)
+	return 0
+}
+
+// refuse writes the findings of a refusal to stdout, one JSON line each, and returns exit 1.
+func refuse(stdout, stderr io.Writer, findings []contracts.Finding) int {
+	for _, finding := range findings {
+		if code := writeJSONLine(stdout, stderr, finding); code != 0 {
+			return code
+		}
+	}
+	return exitRefused
+}
+
+// runScoped runs a command that names a scope's manifest with --scope and one more argument: a list (compile and
+// verify) or an expression (check). The environment is built only from a profile that passed every check.
+func runScoped(command string, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	scope := flags.String("scope", "", "the scope's profile manifest, <scope>.profile.json")
+	if command == "compile" {
+		flags.String("kind", "", "the list's kind")
+	}
+	if err := flags.Parse(args); err != nil {
+		return exitInfrastructure
+	}
+	if *scope == "" || flags.NArg() != 1 {
+		return infrastructure(stderr, fmt.Errorf("usage: %s --scope <manifest> <argument>", command))
+	}
+	built, code := loadEnv(*scope, stdout, stderr)
+	if built == nil {
+		return code
+	}
+	if command == "check" {
+		return checkExpression(built, flags.Arg(0), stdout, stderr)
+	}
+	return infrastructure(stderr, fmt.Errorf("%s isn't built yet (spec 002, CP-7 and CP-8)", command))
+}
+
+// loadEnv loads the manifest and builds its environment. It returns a nil environment and the exit code when the
+// manifest is refused or can't be read.
+func loadEnv(manifest string, stdout, stderr io.Writer) (*cel.Env, int) {
+	verified, err := profile.Load(manifest)
+	if err != nil {
+		return nil, loadFailure(err, stdout, stderr)
+	}
+	built, err := profile.NewEnv(verified)
+	if err != nil {
+		return nil, loadFailure(err, stdout, stderr)
+	}
+	return built, 0
+}
+
+func loadFailure(err error, stdout, stderr io.Writer) int {
+	var refusal *profile.Refusal
+	if errors.As(err, &refusal) {
+		return refuse(stdout, stderr, refusal.Findings)
+	}
+	return infrastructure(stderr, err)
 }

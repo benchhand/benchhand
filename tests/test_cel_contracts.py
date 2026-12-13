@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import benchhand_contracts
 import pytest
+import yaml
 from benchhand_contracts import violations
 from benchhand_contracts.models.cel.bundle_schema import (
     BenchhandCelRulesBundleProvisional,
@@ -422,3 +425,32 @@ def test_the_ajv_validators_agree_with_the_schema(tmp_path: Path) -> None:
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [case.valid for case in cases]
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_the_scope_files_checkers_of_record_equal_the_tool_and_engine_pins() -> None:
+    """Research R3: the scope file's checkers of record are the compile tool's version constant, the cel-go
+    version in its go.mod, and the cel-expr-python pin of benchhand-core, so a version bump that forgets the scope
+    file fails here."""
+    scopes = yaml.safe_load((REPO_ROOT / "contracts/cel/scopes.yaml").read_text(encoding="utf-8"))
+    tool_version = re.search(
+        r'^const toolVersion = "([^"]+)"$', (REPO_ROOT / "tools/celcheck/version.go").read_text(encoding="utf-8"), re.M
+    )
+    cel_go = re.search(
+        r"^\s*cel\.dev/cel-go (v\S+)$", (REPO_ROOT / "tools/celcheck/go.mod").read_text(encoding="utf-8"), re.M
+    )
+    pyproject = tomllib.loads((REPO_ROOT / "packages/benchhand-core/pyproject.toml").read_text(encoding="utf-8"))
+    python_pins = [
+        dependency.removeprefix("cel-expr-python==")
+        for dependency in pyproject["project"]["dependencies"]
+        if dependency.startswith("cel-expr-python==")
+    ]
+    assert tool_version is not None
+    assert cel_go is not None
+    assert len(python_pins) == 1
+    assert scopes["profile"]["checkers_of_record"] == [
+        {"engine": "benchhand-celcheck", "version": tool_version[1], "cel_go": cel_go[1]},
+        {"engine": "cel-expr-python", "version": python_pins[0]},
+    ]
