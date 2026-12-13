@@ -815,9 +815,13 @@ def test_order_hand_back_restores_results_byte_for_byte(layout: ProjectLayout) -
 
 # Staged check results (B6, FR-055, FR-061, FR-062).
 
-CHECK_INPUT = hashlib.sha256(b"design/product.yaml").hexdigest()
+CHECK_INPUT = (
+    "f6291db893abd8e8317f2813e207ed935f7ba4cf59b836649618762e886f38fd"  # sha256 of b"design/product.yaml"
+)
 CHECK_REPORT = b'{"pass": true}'
-CHECK_REPORT_SHA = hashlib.sha256(CHECK_REPORT).hexdigest()
+CHECK_REPORT_SHA = "3566611fb74fefd9c4bf235acf0c7993e9c056ea186be538ba0ee84b63151321"
+OTHER_REPORT = b'{"pass": false}'
+CHECK_MANIFEST_SHA = "792738c5036529796b882a7c30818047a5fbef0c9c43540ef67649be4b77189f"
 
 
 def built(layout: ProjectLayout, job_id: str = "job-1") -> str:
@@ -850,6 +854,7 @@ def rows(layout: ProjectLayout) -> list[tuple]:
 
 def test_result_lands_beside_its_build_with_its_staged_results_row(layout: ProjectLayout) -> None:
     digest = built(layout)
+    assert digest == FIXED_DIGEST
 
     result = write_result(layout, digest)
 
@@ -862,12 +867,12 @@ def test_result_lands_beside_its_build_with_its_staged_results_row(layout: Proje
     assert json.loads(manifest_bytes) == {
         "files": {"report.json": CHECK_REPORT_SHA},
         "kind": "checks",
-        "build_digest": digest,
+        "build_digest": FIXED_DIGEST,
         "inputs": {"design/product.yaml": CHECK_INPUT},
     }
-    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
-    assert result.manifest_sha256 == manifest_sha256
-    assert rows(layout) == [(digest, "checks", "LMP-0001", manifest_sha256, "job-1")]
+    assert hashlib.sha256(manifest_bytes).hexdigest() == CHECK_MANIFEST_SHA
+    assert result.manifest_sha256 == CHECK_MANIFEST_SHA
+    assert rows(layout) == [(FIXED_DIGEST, "checks", "LMP-0001", CHECK_MANIFEST_SHA, "job-1")]
     assert listing(layout.staging) == ["job-1"]  # the assembly folder is gone
 
 
@@ -1065,3 +1070,130 @@ def test_result_is_published_and_not_carried_when_the_database_is_unavailable(la
         ("staging.result_not_carried", "warning"),
     ]
     assert [row[2] for row in rows(layout)] == ["LMP-0001"]
+
+
+def test_result_a_label_claim_names_the_digest_of_an_intact_build_is_build_taken(
+    layout: ProjectLayout,
+) -> None:
+    digest = built(layout)
+    claims = layout.sealed(BundleKind.versions)
+    claims.mkdir(parents=True)
+    claim = {"version": "v1", "manifest_sha256": "a" * 64, "build_digest": digest}
+    (claims / f"v1.{'a' * 12}.claim.json").write_text(json.dumps(claim))
+
+    with pytest.raises(StagingError) as error:
+        write_result(layout, digest)
+
+    assert error.value.code == "staging.build_taken"
+    assert listing(layout.staged_results("job-1")) == []  # results/ is intact, and no result entered it
+    assert not layout.state_database.exists()
+
+
+def test_result_a_failed_rename_removes_its_row_and_leaves_no_result(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = built(layout)
+    write_result(layout, digest, subject="LMP-0001")  # creates the database
+
+    def refused(*arguments):
+        raise OSError(errno.EIO, "rename failed")
+
+    monkeypatch.setattr(staged_results, "rename_noreplace", refused)
+    with pytest.raises(OSError, match="rename failed"):
+        write_result(layout, digest, subject="LMP-0002")
+
+    assert [row[2] for row in rows(layout)] == ["LMP-0001"]
+    assert listing(layout.staged_results("job-1") / "checks") == ["LMP-0001"]
+
+
+def test_result_a_failed_sync_after_the_rename_keeps_its_row_and_reports_it(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = built(layout)
+
+    def failing(folder: Path) -> None:
+        raise OSError(errno.EIO, "sync failed")
+
+    monkeypatch.setattr(staged_results, "sync_folder", failing)
+    result = write_result(layout, digest)
+
+    assert result.carried is True
+    assert (result.folder / "manifest.json").is_file()
+    assert [(finding.code, finding.severity.value) for finding in result.findings] == [
+        ("storage.durability_unconfirmed", "warning")
+    ]
+    assert rows(layout) == [(FIXED_DIGEST, "checks", "LMP-0001", CHECK_MANIFEST_SHA, "job-1")]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        ".benchhand/staging/job-1/build/part.step",
+        ".benchhand/staging",
+        "/etc/passwd",
+        "../outside.yaml",
+        "design/../../outside.yaml",
+        "design//product.yaml",
+        "design/./product.yaml",
+        "design\\product.yaml",
+        "",
+    ],
+)
+def test_result_an_input_that_is_not_a_project_relative_path_or_names_staging_is_refused(
+    layout: ProjectLayout, key: str
+) -> None:
+    digest = built(layout)
+
+    with pytest.raises(ValueError, match="project-relative"):
+        write_staged_result(
+            layout,
+            FilesystemObjectStore(layout),
+            job_id="job-1",
+            build_digest=digest,
+            kind=BundleKind.checks,
+            subject="LMP-0001",
+            files={"report.json": CHECK_REPORT},
+            inputs={key: CHECK_INPUT},
+        )
+
+    assert listing(layout.staging) == ["job-1"]  # nothing was assembled
+    assert listing(layout.staged_results("job-1")) == []
+
+
+def test_result_for_a_build_digest_the_folder_does_not_hold_is_build_gone_and_writes_nothing(
+    layout: ProjectLayout,
+) -> None:
+    built(layout)
+
+    with pytest.raises(StagingError) as error:
+        write_result(layout, "b" * 64)
+
+    assert error.value.code == "staging.build_gone"
+    assert error.value.path == ".benchhand/staging/job-1"
+    assert listing(layout.staged_results("job-1")) == []
+    assert listing(layout.staging) == ["job-1"]
+    assert not layout.state_database.exists()
+
+
+def test_result_a_second_payload_for_the_same_subject_is_refused_and_the_first_stays(
+    layout: ProjectLayout,
+) -> None:
+    digest = built(layout)
+    first = write_result(layout, digest)
+
+    with pytest.raises(StagingError) as error:
+        write_staged_result(
+            layout,
+            FilesystemObjectStore(layout),
+            job_id="job-1",
+            build_digest=digest,
+            kind=BundleKind.checks,
+            subject="LMP-0001",
+            files={"report.json": OTHER_REPORT},
+            inputs={"design/product.yaml": CHECK_INPUT},
+        )
+
+    assert error.value.code == "bundle.exists"
+    assert (first.folder / "report.json").read_bytes() == CHECK_REPORT
+    assert rows(layout) == [(FIXED_DIGEST, "checks", "LMP-0001", CHECK_MANIFEST_SHA, "job-1")]
+    assert listing(layout.staging) == ["job-1"]

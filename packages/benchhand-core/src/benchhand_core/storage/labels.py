@@ -13,6 +13,8 @@ from the generated `LabelClaim` model: the label, the version digest (FR-059, th
 `<V>/manifest.json`, whose first 12 hex digits are in the file name) and the build digest of the staged build the
 seal sealed, which the version's manifest carries.
 
+`claimed_build_digests` gives the build digests those seals name, so the seal never seals a staged build twice.
+
 `check_label_collisions` reports `version.label_collision` for each label with two different seals, naming each
 seal's version digest, build digest and claim path. A version folder without a claim still holds a seal, with the
 claim computed from its manifest (FR-060), named by the path where its claim would stand. The user resolves a
@@ -263,6 +265,12 @@ def _unverified(layout: ProjectLayout, label: str, seal: _Seal) -> Finding | Non
             ),
         }
     )
+
+
+def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:
+    """The build digests that a seal of some label names: each valid claim file's, and each version folder's own when no
+    claim file names it (FR-060). A staged build with one of these digests is sealed already. Nothing is written."""
+    return frozenset(seal.claim.build_digest for held in _seals(layout).values() for seal in held)
 
 
 def check_label_collisions(layout: ProjectLayout) -> list[Finding]:

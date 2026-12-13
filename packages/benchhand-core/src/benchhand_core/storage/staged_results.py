@@ -33,27 +33,23 @@ import sqlite3
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_contracts.models.record.label_claim_schema import (
-    BenchhandLabelClaimVSha12ClaimJsonProvisional as LabelClaim,
-)
 
 from benchhand_core.storage import staging
 from benchhand_core.storage.atomic import sync_folder
 from benchhand_core.storage.bundles import (
     BUNDLE_EXISTS,
     MANIFEST,
-    MANIFEST_CAP,
-    StagedBundle,
-    assemble_bundle,
+    assemble_unsealed_bundle,
     rename_noreplace,
 )
-from benchhand_core.storage.inside import read_regular, sha256_regular
+from benchhand_core.storage.inside import sha256_regular
+from benchhand_core.storage.labels import claimed_build_digests
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.objects import ObjectStore
@@ -62,9 +58,10 @@ from benchhand_core.storage.state import StateDatabase, storage_registry
 
 BUILD_TAKEN = "staging.build_taken"
 RESULT_NOT_CARRIED = "staging.result_not_carried"
+DURABILITY_UNCONFIRMED = "storage.durability_unconfirmed"
 
 _SUBJECT = re.compile(r"[^/\\\x00]+")
-_CLAIM_SUFFIX = ".claim.json"
+_STAGING = PurePosixPath(".benchhand/staging")
 _INSERT_ROW = (
     "INSERT OR REPLACE INTO staged_results"
     " (build_digest, kind, subject, manifest_sha256, job_id, published_at) VALUES (?, ?, ?, ?, ?, ?)"
@@ -111,27 +108,13 @@ def _gone(layout: ProjectLayout, job_id: str) -> StagingError:
     )
 
 
-def _claimed(layout: ProjectLayout, build_digest: str) -> bool:
-    """Whether a label claim names `build_digest`: a seal published a version of that build."""
-    folder = layout.sealed(BundleKind.versions)
-    try:
-        names = sorted(entry.name for entry in folder.iterdir() if entry.name.endswith(_CLAIM_SUFFIX))
-    except OSError:
-        return False
-    for name in names:
-        try:
-            claim = LabelClaim.model_validate_json(read_regular(folder / name, MANIFEST_CAP))
-        except (OSError, ValueError):
-            continue
-        if claim.build_digest == build_digest:
-            return True
-    return False
-
-
 def _check_build(layout: ProjectLayout, job_id: str, build_digest: str) -> None:
-    """Refuse unless the build `job_id` is in staging with the digest `build_digest`, and no seal has it."""
+    """Refuse unless the build `job_id` is in staging with the digest `build_digest`, and no seal has it: a label
+    claim naming the digest takes the build, whether or not its folder is still there."""
+    if build_digest in claimed_build_digests(layout):
+        raise _taken(layout, job_id)
     if not layout.staged_build(job_id).is_dir():
-        raise _taken(layout, job_id) if _claimed(layout, build_digest) else _gone(layout, job_id)
+        raise _gone(layout, job_id)
     if os.path.lexists(layout.seal_intent(job_id)):
         raise _taken(layout, job_id)
     if staging.build_digest(layout, job_id) != build_digest:
@@ -169,19 +152,28 @@ def _delete_row(connection: sqlite3.Connection, row: tuple[Any, ...]) -> None:
         connection.execute(_DELETE_ROW, row[:3])
 
 
-def _rename_in(layout: ProjectLayout, staged: StagedBundle, folder: Path, subject: str) -> Path:
+def _rename_in(layout: ProjectLayout, assembled: Path, folder: Path, subject: str) -> Path:
+    """Rename the assembled result into `folder` as `subject`, never over anything."""
     source_fd = os.open(layout.staging, _FOLDER)
     try:
         target_fd = os.open(folder, _FOLDER)
         try:
-            rename_noreplace(source_fd, staged.folder.name, target_fd, subject)
+            rename_noreplace(source_fd, assembled.name, target_fd, subject)
         finally:
             os.close(target_fd)
     finally:
         os.close(source_fd)
-    sync_folder(folder)
-    sync_folder(folder.parent)
     return folder / subject
+
+
+def _synced(folder: Path) -> bool:
+    """Whether the folders of a renamed-in result reached the disk."""
+    try:
+        sync_folder(folder)
+        sync_folder(folder.parent)
+    except OSError:
+        return False
+    return True
 
 
 def _not_carried(layout: ProjectLayout, published: Path) -> Finding:
@@ -194,10 +186,50 @@ def _not_carried(layout: ProjectLayout, published: Path) -> Finding:
     )
 
 
+def _unconfirmed(layout: ProjectLayout, published: Path) -> Finding:
+    return Finding(
+        code=DURABILITY_UNCONFIRMED,
+        severity=Severity.warning,
+        path=published.relative_to(layout.root).as_posix(),
+        message="the result was published, but syncing its folders failed, so it may not survive a crash",
+        action="check that the result is still there after the next restart, or run the check again",
+    )
+
+
+def _publish_with_row(  # noqa: PLR0913 - one publication, each argument its own input
+    connection: sqlite3.Connection | None,
+    layout: ProjectLayout,
+    assembled: Path,
+    folder: Path,
+    subject: str,
+    row: tuple[Any, ...],
+) -> tuple[Path, bool]:
+    """Insert the row, then rename the result in. A failed rename removes the row and raises; once the rename has
+    committed the row stays, whatever the sync after it does. Returns the result's folder and whether the row is in."""
+    carried = connection is not None and _insert_row(connection, row)
+    try:
+        published = _rename_in(layout, assembled, folder, subject)
+    except OSError:
+        if carried and connection is not None:
+            _delete_row(connection, row)
+        raise
+    return published, carried
+
+
+def _check_free(layout: ProjectLayout, folder: Path, subject: str, job_id: str) -> None:
+    if os.path.lexists(folder / subject):
+        raise StagingError(
+            BUNDLE_EXISTS,
+            (folder / subject).relative_to(layout.root).as_posix(),
+            f"a {folder.name} result for {subject} is already staged for job {job_id}",
+            "leave it as it is",
+        )
+
+
 def _admit_and_publish(  # noqa: PLR0913 - one admission, each argument its own input
     layout: ProjectLayout,
     lock: ProjectLock,
-    staged: StagedBundle,
+    assembled: Path,
     job_id: str,
     build_digest: str,
     kind: BundleKind,
@@ -205,31 +237,46 @@ def _admit_and_publish(  # noqa: PLR0913 - one admission, each argument its own 
 ) -> StagedResult:
     _check_build(layout, job_id, build_digest)
     folder = _results_folder(layout, job_id, kind)
-    if os.path.lexists(folder / subject):
-        raise StagingError(
-            BUNDLE_EXISTS,
-            (folder / subject).relative_to(layout.root).as_posix(),
-            f"a {kind.value} result for {subject} is already staged for job {job_id}",
-            "leave it as it is",
-        )
-    manifest_sha256 = sha256_regular(staged.folder / MANIFEST)
+    _check_free(layout, folder, subject, job_id)
+    manifest_sha256 = sha256_regular(assembled / MANIFEST)
     row = (build_digest, kind.value, subject, manifest_sha256, job_id, time.time())
     opening = storage_registry().open(layout, project_lock=lock)
     state = opening.state
-    connection = state.connection if isinstance(state, StateDatabase) else None
     try:
-        carried = connection is not None and _insert_row(connection, row)
-        try:
-            published = _rename_in(layout, staged, folder, subject)
-        except OSError:
-            if carried and connection is not None:
-                _delete_row(connection, row)
-            raise
+        published, carried = _publish_with_row(
+            state.connection if isinstance(state, StateDatabase) else None,
+            layout,
+            assembled,
+            folder,
+            subject,
+            row,
+        )
     finally:
         if isinstance(state, StateDatabase):
             state.close()
-    findings = (*opening.findings, *(() if carried else (_not_carried(layout, published),)))
-    return StagedResult(published, manifest_sha256, carried, findings)
+    notices = (
+        *(() if carried else (_not_carried(layout, published),)),
+        *(() if _synced(folder) else (_unconfirmed(layout, published),)),
+    )
+    return StagedResult(published, manifest_sha256, carried, (*opening.findings, *notices))
+
+
+def _check_inputs(inputs: Mapping[str, str]) -> None:
+    """Refuse an input key that isn't a plain project-relative path, or that names a staging path (FR-055)."""
+    for key in inputs:
+        path = PurePosixPath(key)
+        plain = (
+            key
+            and "\\" not in key
+            and "\x00" not in key
+            and not path.is_absolute()
+            and path.as_posix() == key
+            and not {"..", "."} & set(path.parts)
+        )
+        if not plain or path.parts[: len(_STAGING.parts)] == _STAGING.parts:
+            raise ValueError(
+                f"an input must be a project-relative path outside .benchhand/staging/, got {key!r}"
+            )
 
 
 def write_staged_result(  # noqa: PLR0913 - the result's own fields, each its own argument
@@ -260,10 +307,10 @@ def write_staged_result(  # noqa: PLR0913 - the result's own fields, each its ow
         raise ValueError("a version is never a staged check result")
     if not _SUBJECT.fullmatch(subject) or subject in {".", ".."}:
         raise ValueError(f"a result's subject must be one plain name, got {subject!r}")
-    staged = assemble_bundle(
+    _check_inputs(inputs)
+    assembled = assemble_unsealed_bundle(
         layout,
         objects,
-        path=None,
         kind=kind,
         files=files,
         binaries=binaries,
@@ -271,8 +318,6 @@ def write_staged_result(  # noqa: PLR0913 - the result's own fields, each its ow
     )
     try:
         with staging.locked(layout, lock) as held:
-            return _admit_and_publish(layout, held, staged, job_id, build_digest, kind, subject)
+            return _admit_and_publish(layout, held, assembled, job_id, build_digest, kind, subject)
     finally:
-        shutil.rmtree(
-            staged.folder, ignore_errors=True
-        )  # gone after a publish; a refusal leaves nothing behind
+        shutil.rmtree(assembled, ignore_errors=True)  # gone after a publish; a refusal leaves nothing behind
