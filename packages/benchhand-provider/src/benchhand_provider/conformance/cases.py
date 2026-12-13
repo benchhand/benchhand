@@ -195,8 +195,9 @@ def _onto_scratch(kit: Kit, session: Session, method: str, params: Any) -> Any:
     """``params`` with its string ``projectRoot`` and ``outDir`` moved onto the session's project root."""
     if not isinstance(params, dict):
         return params
-    moved = copy.deepcopy(params)
     fresh = kit.hook_params(session, method)
+    moved = messages.Message(copy.deepcopy(params))  # the example's own params, moved
+    moved.source = params.source if isinstance(params, messages.Message) else fresh.source
     for key in ("projectRoot", "outDir"):
         if isinstance(moved.get(key), str):
             moved[key] = fresh[key]
@@ -248,10 +249,13 @@ def refusals() -> list[tuple[Invalid, str]]:
     found = []
     for invalid in messages.invalid_examples():
         definition = "" if invalid.definition == ROOT else invalid.definition
-        violations = contract.check(definition, invalid.instance)
+        if not contract.check(definition, invalid.instance):
+            raise CaseFailure(f"{invalid.describe()} isn't refused")
+        variant = _variant(invalid)
+        violations = contract.check(variant, invalid.instance)
         if not violations or not violations[0].schema_path:
             raise CaseFailure(f"{invalid.describe()} isn't refused with a schema path")
-        _, left = contract.receive(_variant(invalid), invalid.instance)
+        _, left = contract.receive(variant, invalid.instance)
         if invalid.tolerated == bool(left):
             what = "accepted once its unknown field is dropped" if invalid.tolerated else "still invalid"
             raise CaseFailure(f"{invalid.describe()} must be {what}")
@@ -362,7 +366,7 @@ def _accepted_code(kit: Kit, params: Any) -> str:
     "InitializeParams examples and unknown fields are accepted; other mutations invalid-params",
 )
 def initialize_examples(kit: Kit) -> str:
-    valid = messages.examples("InitializeParams")[0]
+    valid = messages.valid_examples("InitializeParams")
     invalid = _live("InitializeParams")
     for example in valid:
         code, expected = _initialize_code(kit, example), _accepted_code(kit, example)

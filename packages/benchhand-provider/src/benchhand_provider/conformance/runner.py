@@ -149,6 +149,8 @@ def _run_case(kit: Kit, name: str, summary: str, run: Any) -> CaseResult:
         return CaseResult(name, summary, "incomplete", str(exc))
     except CaseFailure as exc:
         return CaseResult(name, summary, "fail", str(exc))
+    except SuiteError:
+        raise
     except Exception as exc:  # a kit bug must not end the run, or pass: the case has no verdict
         return CaseResult(name, summary, "incomplete", f"the kit failed: {type(exc).__name__}: {exc}")
     return CaseResult(name, summary, "pass", note or "")

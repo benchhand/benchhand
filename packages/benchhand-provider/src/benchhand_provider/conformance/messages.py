@@ -67,6 +67,11 @@ def _valid(definition: str, index: int = 0) -> Message:
     return _tag(copy.deepcopy(examples(definition)[0][index]), (definition, "valid", index))
 
 
+def valid_examples(definition: str) -> list[Message]:
+    """Copies of every valid example of ``$defs/<definition>``, each with its source."""
+    return [_valid(definition, index) for index in range(len(examples(definition)[0]))]
+
+
 def example_at(source: tuple[str, str, int]) -> Any:
     """The ``examples`` entry a message's ``source`` names: a valid example, or an invalid one's instance."""
     definition, kind, index = source

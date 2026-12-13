@@ -471,9 +471,9 @@ class Session:
 
     def cancel_and_wait(self, request_id: int, what: str, *, extra: dict[str, Any] | None = None) -> Reply:
         """``$/cancelRequest``, then the cancel grace. ``extra`` adds fields the provider must ignore."""
-        self.notify(
-            "$/cancelRequest", {**messages.cancel_params(request_id), **(extra or {})}, check=extra is None
-        )
+        params = messages.cancel_params(request_id)
+        params.update(extra or {})
+        self.notify("$/cancelRequest", params, check=extra is None)
         reply = self.response(request_id, time.monotonic() + self.timers.cancel_grace)
         if reply is None:
             self.kill()
