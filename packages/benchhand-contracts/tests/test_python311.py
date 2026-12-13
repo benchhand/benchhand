@@ -28,6 +28,7 @@ IMPORT_SCRIPT = """
 import importlib
 import json
 import pkgutil
+import sys
 from importlib.resources import files
 
 assert sys.version_info[:2] == (3, 11), sys.version
