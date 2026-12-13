@@ -165,7 +165,8 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     "flow/merge.py:_list_name": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_wrong_type": {"_list_name(kind, origin)": _LIST},
     "flow/obligations.py:_out_of_scope": {
-        "known": "a service class of the record's table or `unknown`, a closed set"
+        "obligation.family": "the check family of an obligation, a dotted rule name of the contract's grammar",
+        "known": "a service class of the record's table or `unknown`, a closed set",
     },
     "flow/policy.py:_read_refusal": {
         "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
