@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.cel import host
-from cel_spec import gate
+from cel_spec import engines, gate
 from cel_spec.cli import main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -149,6 +149,15 @@ def test_the_cli_exits_one_when_an_engine_is_missing(
     captured = capsys.readouterr()
     assert captured.out == f"{PYTHON_SUMMARY}\n"
     assert captured.err.startswith("FAIL cel-go: no results: ")
+
+
+def test_the_zone_files_come_from_the_tzdata_package_not_the_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A host whose zone directory lacks the legacy names (recent Debian and Ubuntu) failed the two US/Central tests.
+    monkeypatch.setenv("TZDIR", str(tmp_path))
+    engines.pin_zones()
+    assert (Path(os.environ["TZDIR"]) / "US" / "Central").is_file()
 
 
 def test_the_cli_needs_the_path_of_the_tool(capsys: pytest.CaptureFixture[str]) -> None:

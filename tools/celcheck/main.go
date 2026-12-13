@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	_ "time/tzdata" // the zone database inside the binary, so a timestamp's zone name doesn't depend on the host
 
 	"cel.dev/cel-go/cel"
 

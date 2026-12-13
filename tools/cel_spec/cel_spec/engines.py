@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,25 @@ TOOL_TIMEOUT_SECONDS = 300
 
 class EngineMissing(Exception):
     """An engine that didn't run, so it has no results."""
+
+
+def pin_zones() -> None:
+    """Points cel-expr-python's zone lookups at the zone files of the `tzdata` package.
+
+    The engine is C++ and reads zones from `$TZDIR`, else the system's `/usr/share/zoneinfo`. Systems differ there:
+    a recent Debian or Ubuntu `tzdata` leaves out legacy names such as `US/Central` (they moved to
+    `tzdata-legacy`), so tests that name one passed on one host and failed on another. The package's copy is
+    pinned in `uv.lock`, so the same zones load everywhere. It must run before the engine's first zone lookup."""
+    try:
+        import tzdata
+    except ImportError as failed:
+        raise EngineMissing(
+            f"the tzdata package is missing, so the zone files aren't pinned: {failed}"
+        ) from failed
+    zones = Path(tzdata.__file__).parent / "zoneinfo"
+    if not (zones / "US" / "Central").is_file():
+        raise EngineMissing(f"{zones} has no zone files")
+    os.environ["TZDIR"] = str(zones)
 
 
 def go_rows(tool: Path, suite: Path) -> list[Row]:
@@ -49,6 +69,7 @@ def go_rows(tool: Path, suite: Path) -> list[Row]:
 
 def host_rows(suite: list[dict[str, Any]]) -> list[Row]:
     """cel-expr-python's rows: each test on the environment the host loads for `SCOPE`."""
+    pin_zones()
     try:
         from benchhand_core.cel import CelHost
 
