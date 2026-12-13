@@ -26,7 +26,6 @@ DUPLICATE_KEY = "flow.load.duplicate_key"
 CONTRACT = "flow.load.contract"
 DUPLICATE_GATE = "flow.load.duplicate_gate"
 UNDECLARED_GATE = "flow.load.undeclared_gate"
-REAPPROVAL_SCOPE = "flow.load.reapproval_scope_unsupported"
 UNKNOWN_SLOT = "flow.load.unknown_slot"
 RESERVED_ROOT = "flow.load.reserved_root"
 EXPRESSION = "flow.load.expression_invalid"
@@ -137,7 +136,6 @@ SUMMARIES: Mapping[str, str] = {
     CONTRACT: "a value of the file breaks its contract",
     DUPLICATE_GATE: "two gates have the same id",
     UNDECLARED_GATE: "an edge names a gate the flow doesn't declare",
-    REAPPROVAL_SCOPE: "reapproval_scope isn't supported yet",
     UNKNOWN_SLOT: "no slot of the flow takes an expression here",
     RESERVED_ROOT: "a rule list of the flow is in the folder reserved for policy providers",
     EXPRESSION: "an expression doesn't check",
