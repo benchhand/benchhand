@@ -7,8 +7,8 @@
 // are JSON lines of Common.Finding on standard output, and 2 is an infrastructure error, described on standard
 // error, so no caller can take a failed run for a pass.
 //
-// compile and verify load and check the scope's profile, then stop with exit 2: the restricted-profile compiler
-// (CP-7) and the bundle writer (CP-8) aren't built yet.
+// compile and verify load and check the scope's profile. compile then compiles the list in the restricted profile
+// (internal/policy); an accepted list and verify stop with exit 2, because the bundle writer (CP-8) isn't built yet.
 //
 // spec runs a cel-spec simple test file in the scope's environment and writes one JSON line per test (FR-037).
 package main
@@ -25,6 +25,7 @@ import (
 	"cel.dev/cel-go/cel"
 
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand-next/tools/celcheck/internal/policy"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
 )
 
@@ -90,9 +91,7 @@ func runScoped(command string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	scope := flags.String("scope", "", "the scope's profile manifest, <scope>.profile.json")
-	if command == "compile" {
-		flags.String("kind", "", "the list's kind")
-	}
+	kind := flags.String("kind", "", "the list's kind (compile only)")
 	if err := flags.Parse(args); err != nil {
 		return exitInfrastructure
 	}
@@ -106,6 +105,8 @@ func runScoped(command string, args []string, stdout, stderr io.Writer) int {
 	switch command {
 	case "check":
 		return runCheck(verified, built, flags.Arg(0), stdout, stderr)
+	case "compile":
+		return runCompile(verified, built, contracts.RuleListKind(*kind), flags.Arg(0), stdout, stderr)
 	case "spec":
 		return runSpecSuite(built, flags.Arg(0), stdout, stderr)
 	}
@@ -132,6 +133,24 @@ func runCheck(verified *profile.Verified, built *cel.Env, expression string, std
 		return loadFailure(err, stdout, stderr)
 	}
 	return checkExpression(built, string(verified.Manifest.Name), want, expression, stdout, stderr)
+}
+
+// runCompile compiles the list at path in the restricted profile. The kind must be the kind of the scope's slot.
+// An accepted list isn't written yet: the bundle writer is CP-8, so the tool stops with exit 2 and no bundle,
+// never with a pass.
+func runCompile(verified *profile.Verified, built *cel.Env, kind contracts.RuleListKind, path string, stdout, stderr io.Writer) int {
+	scope := string(verified.Manifest.Name)
+	if contracts.ScopeSlots[scope] != contracts.ScopeSlot(kind) {
+		return infrastructure(stderr, fmt.Errorf("the scope %s doesn't hold lists of kind %q: give --kind with the scope's own kind", scope, kind))
+	}
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return infrastructure(stderr, err)
+	}
+	if _, err := policy.Compile(built, scope, path, source, kind); err != nil {
+		return loadFailure(err, stdout, stderr)
+	}
+	return infrastructure(stderr, errors.New("compile isn't finished: the bundle writer isn't built yet (spec 002, CP-8)"))
 }
 
 func loadFailure(err error, stdout, stderr io.Writer) int {

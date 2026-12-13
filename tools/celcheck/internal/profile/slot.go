@@ -44,3 +44,14 @@ func SlotOutputType(v *Verified) (*cel.Type, error) {
 	}
 	return output, nil
 }
+
+// KindOutputType is the type every output of a rule list of the kind computes: its kind's slot type
+// (FR-018). ok is false for a kind the tool doesn't know.
+func KindOutputType(kind contracts.RuleListKind) (output *cel.Type, ok bool) {
+	switch kind {
+	case contracts.RuleListKindChecksByIteration, contracts.RuleListKindDispatch,
+		contracts.RuleListKindFidelity, contracts.RuleListKindRigor:
+		return slotOutputTypes[contracts.ScopeSlot(kind)], true
+	}
+	return nil, false
+}
