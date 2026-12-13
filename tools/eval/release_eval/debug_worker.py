@@ -19,6 +19,14 @@ Each request is one JSON object per line, and each reply one JSON line:
   ``{"envelope": {...}}``; the argument text goes to the chain byte for byte;
 - ``{"op": "validate", "project": <folder>}``: record validation's findings, as ``{"findings": [...]}``.
 
+A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "ordering": <ordering>, "stage":
+<bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
+``before`` the call; ``during`` it, just before the call's first ``write_atomic``, after its reads, or at its return
+when it writes nothing; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
+``stage`` the save is also staged in Git, so it changes what a tool that reads the index sees. The reply then holds
+``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote. A
+random save that the timer lands after the call returned is ``"timer after return"``: it interleaved with nothing.
+
 An uncaught exception ends the worker with its traceback on stderr, which O1 reads, and the harness starts a fresh
 one."""
 
@@ -26,15 +34,27 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
+import os
+import subprocess
 import sys
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import benchhand
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_core.middleware import Surface
 from benchhand_core.record.validate import validate
+from benchhand_core.storage import atomic
+
+_WRITE_ATOMIC = atomic.write_atomic
+_WRITE_ATOMIC_NAME = _WRITE_ATOMIC.__name__
+"""Each importing module binds the function by this name, so the worker swaps the name in each module."""
 
 
 def _host(project: Path, user_config: Path) -> Host:
@@ -59,8 +79,94 @@ def _reply(request: dict, edges: dict[Path, Edge], user_config: Path) -> dict:
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}
     context = dataclasses.replace(edge.context(), surface=Surface.debug)
-    envelope = edge.chain.call(request["tool"], request["arguments"].encode("utf-8"), context)
-    return {"envelope": envelope.to_wire()}
+
+    def call() -> dict:
+        envelope = edge.chain.call(request["tool"], request["arguments"].encode("utf-8"), context)
+        return envelope.to_wire()
+
+    if "save" in request:
+        return _call_saving(project, request["save"], call)
+    return {"envelope": call()}
+
+
+@contextmanager
+def _watched_writes(
+    project: Path, written: dict[str, str], before_write: Callable[[], None]
+) -> Iterator[None]:
+    """Every benchhand module's ``write_atomic`` runs ``before_write`` first and records what it wrote."""
+
+    def watched(path: Path, data: bytes) -> None:
+        before_write()
+        _WRITE_ATOMIC(path, data)
+        try:
+            name = Path(path).resolve().relative_to(project.resolve()).as_posix()
+        except ValueError:
+            name = str(path)
+        written[name] = hashlib.sha256(data).hexdigest()
+
+    modules = [
+        module
+        for name, module in list(sys.modules.items())
+        if name.startswith("benchhand") and getattr(module, _WRITE_ATOMIC_NAME, None) is _WRITE_ATOMIC
+    ]
+    for module in modules:
+        setattr(module, _WRITE_ATOMIC_NAME, watched)
+    try:
+        yield
+    finally:
+        for module in modules:
+            setattr(module, _WRITE_ATOMIC_NAME, _WRITE_ATOMIC)
+
+
+AFTER_RETURN = "timer after return"
+GIT_SECONDS = 30.0
+
+
+def _stage(project: Path, path: str) -> None:
+    """``git add`` of the editor's saved file, so the index holds the save."""
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    subprocess.run(
+        ["git", "add", "--", path],
+        cwd=project,
+        env=environment,
+        check=True,
+        capture_output=True,
+        timeout=GIT_SECONDS,
+    )
+
+
+def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) -> dict:
+    """The call, with the editor's save written at its ordering's point."""
+    landed: dict[str, Any] = {"at": None, "written": {}}
+    lock = threading.Lock()
+    returned = threading.Event()
+    ordering = save["ordering"]
+
+    def editor_save(at: str) -> None:
+        with lock:
+            if landed["at"] is None:
+                (project / save["path"]).write_text(save["text"], encoding="utf-8")
+                if save.get("stage"):
+                    _stage(project, save["path"])
+                landed["at"] = AFTER_RETURN if at == "timer" and returned.is_set() else at
+
+    timer = threading.Timer(float(save.get("delay", 0.0)), editor_save, args=("timer",))
+    if ordering == "before":
+        editor_save("before")
+    if ordering == "random":
+        timer.start()
+    hook = (lambda: editor_save("write")) if ordering == "during" else (lambda: None)
+    with _watched_writes(project, landed["written"], hook):
+        envelope = call()
+    with lock:
+        returned.set()
+    if ordering == "during":
+        editor_save("return")
+    if ordering == "random":
+        timer.join()
+    if ordering == "after":
+        editor_save("after")
+    return {"envelope": envelope, "save": landed}
 
 
 def main() -> None:

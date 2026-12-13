@@ -29,7 +29,7 @@ from release_eval.fuzz import (
     replay_roots,
     replay_targets,
 )
-from release_eval.oracles import CaseKind, OracleResult, Outcome, applicable_oracles
+from release_eval.oracles import CaseKind, OracleId, OracleResult, Outcome, applicable_oracles
 
 CELL = "F1/fake.tool/valid"
 
@@ -324,3 +324,58 @@ def test_the_cap_passing_during_triage_keeps_the_input_as_found_with_no_rerun(tm
     assert len(probes) == 2
     reproducer = json.loads(written[0].read_text())["reproducers"][0]
     assert (reproducer["input"], reproducer["reruns"]) == ([1, 2, 3, 4], None)
+
+
+# A cell that skips unobserved examples
+
+
+def skipping_cell(
+    unobserved: Callable[[int], bool], budget: int, deadline: Deadline | None = None
+) -> FuzzCell:
+    calls = [0]
+
+    def check(value: Any, index: int) -> Judged:
+        calls[0] += 1
+        outcome = Outcome.incomplete if unobserved(calls[0]) else Outcome.passed
+        return Judged({OracleId.O4: OracleResult(OracleId.O4, outcome, "")})
+
+    return FuzzCell(
+        "F8",
+        "F8/fake.tool/interleaving",
+        BudgetCounter().cell("F8/fake.tool/interleaving", budget),
+        check,
+        lambda index: frozenset({OracleId.O4}),
+        seed=0,
+        deadline=deadline,
+        skip_unobserved=True,
+    )
+
+
+def test_a_cell_that_skips_unobserved_examples_generates_on_until_its_count_reaches_its_budget() -> None:
+    cell = skipping_cell(lambda call: call % 5 == 0, budget=10)
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.incomplete) == (10, 0)
+    assert cell.budget.skipped == 2
+    assert cell.budget.spent
+    assert cell.sources.count(ExampleSource.skipped) == 2
+
+
+def test_a_cell_whose_every_example_is_unobserved_counts_none_and_is_unspent() -> None:
+    cell = skipping_cell(lambda call: True, budget=10)
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.incomplete, cell.budget.skipped) == (0, 0, 20)
+    assert not cell.budget.spent
+    assert cell.budget.unspent == 10
+
+
+def test_a_cap_that_stops_a_skipping_cell_leaves_what_it_couldn_t_count_unspent() -> None:
+    cell = skipping_cell(lambda call: call % 2 == 0, budget=10, deadline=Deadline.after(0.0))
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.capped) == (0, True)
+    assert not cell.budget.spent

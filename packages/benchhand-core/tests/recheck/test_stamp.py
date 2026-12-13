@@ -30,7 +30,6 @@ import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.models.record.bundle_manifest_schema import BenchhandSealedBundleManifestManifestJson
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -69,6 +68,7 @@ from benchhand_core.tools import recheck_stamp as recheck_stamp_tool
 from benchhand_core.tools.recheck_stamp import TOOL, recheck_stamp_body
 from recheck_support import (
     APPROVED,
+    SEALED_ASSESSMENT_SHA256,
     Assessor,
 )
 from recheck_support import (
@@ -100,6 +100,9 @@ from recheck_support import (
 )
 from recheck_support import (
     make_project as _project,
+)
+from recheck_support import (
+    make_sealed_project as _make_sealed_project,
 )
 from recheck_support import (
     returning as _returning,
@@ -153,43 +156,8 @@ def _staged_paths(root: Path) -> list[str]:
     return sorted(_git(root, "ls-files", "--", documents.DESIGN).splitlines())
 
 
-# The sealed project: the template record advanced to intent with its use case confirmed, and v1 built under hw/.
-# The default assessment of v1 there, on _DAY, computed on this branch: the decision approves it by this digest.
-_SEALED_ASSESSMENT_SHA256 = "474d0732c0ce167a17a6269d6e265370be844678d956eb0a6e4d084f9739ec4e"
 _SEALED_MANIFEST = "hw/versions/v1/manifest.json"
 _SEALED_PRODUCT = "hw/versions/v1/record/product.yaml"
-_SEALED_DOCUMENTS = (
-    "product.yaml",
-    "requirements.yaml",
-    "interfaces.yaml",
-    "assembly.yaml",
-    "manufacturing/capabilities.yaml",
-    "manufacturing/materials.yaml",
-    "manufacturing/selection.yaml",
-)
-_UNCONFIRMED = "use_case:\n  status: unknown\n  service_class: {status: unknown, reason: not recorded yet, question: Q-001}\n"
-_CONFIRMED = (
-    "use_case:\n  status: confirmed\n  decision: DR-001\n  service_class: {status: known, value: functional_demo, "
-    "sources: [{kind: user, reference: the owner, origin: lead}], basis: user_declared}\n"
-)
-
-
-def _seal_v1(root: Path) -> None:
-    """Build v1 as a build does: a snapshot of the record documents under hw/versions/v1/record and the
-    manifest.json that lists each file of the version with its sha256."""
-    version = root / "hw" / "versions" / "v1"
-    for rel in _SEALED_DOCUMENTS:
-        target = version / "record" / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / documents.DESIGN / rel, target)
-    sealed = {
-        path.relative_to(version).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(version.rglob("*"))
-        if path.is_file()
-    }
-    manifest = BenchhandSealedBundleManifestManifestJson(files=sealed, version="v1", parts={})
-    wire = manifest.model_dump(mode="json", by_alias=True, exclude_none=True)
-    (version / "manifest.json").write_text(json.dumps(wire, indent=1, sort_keys=True))
 
 
 @pytest.fixture
@@ -197,27 +165,7 @@ def sealed_project(tmp_path: Path, template_design: Path) -> Path:
     """The template record committed at ground, then staged: the advance to intent with the use case confirmed
     and no open question material, v1 built under hw/, and the approved ground gate decision of v1's default
     assessment."""
-    root = tmp_path / "sealed"
-    assert _init(root)
-    shutil.copytree(template_design, root / documents.DESIGN)
-    _git(root, "add", documents.DESIGN)
-    _git(root, "commit", "-q", "-m", "the record at ground")
-    _set_stage(root, "intent")
-    product = root / documents.PRODUCT.path
-    product.write_text(product.read_text().replace(_UNCONFIRMED, _CONFIRMED, 1))
-    requirements = root / documents.DESIGN / "requirements.yaml"
-    text = requirements.read_text().replace("material_to_choice: true", "material_to_choice: false")
-    requirements.write_text(text.replace("safety_relevant: true", "safety_relevant: false"))
-    approved = _decision(
-        gate="ground",
-        stage="ground",
-        transition={"from": "ground", "to": "intent"},
-        evidence_sha256=_SEALED_ASSESSMENT_SHA256,
-    )
-    save_decision(root, replace(approved, slug="ground-gate"))
-    _seal_v1(root)
-    _git(root, "add", documents.DESIGN, "hw")
-    return root
+    return _make_sealed_project(tmp_path, template_design)
 
 
 def _default_stamp(root: Path) -> RecheckStamp | Finding:
@@ -611,7 +559,7 @@ def test_the_default_assessment_stamps_the_sealed_version_the_staged_decision_na
         "DR-001",
         "v1",
     )
-    assert wire["assessment_sha256"] == _SEALED_ASSESSMENT_SHA256
+    assert wire["assessment_sha256"] == SEALED_ASSESSMENT_SHA256
     assert wire["manifest_sha256"] == "45884857af757773996a7f659b0a162c7b14b327b487a737e6bca9820770081f"
     assert wire["expected_sha256"] == "e3efb56e2891c75acca3c8eda10b01b97a72a13028e041f6bb2228717448fa93"
     assert sorted(wire["manifest"]) == _staged_paths(sealed_project)
@@ -1030,4 +978,4 @@ def test_the_shipped_tool_stamps_the_sealed_version_with_its_default_assessment(
 
     assert shown.status is EnvelopeStatus.ok, shown.findings
     assert shown.findings == []
-    assert _written(sealed_project)["assessment_sha256"] == _SEALED_ASSESSMENT_SHA256
+    assert _written(sealed_project)["assessment_sha256"] == SEALED_ASSESSMENT_SHA256

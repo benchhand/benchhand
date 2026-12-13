@@ -289,3 +289,22 @@ def test_a_damage_path_through_a_link_back_to_its_source_is_refused_before_the_s
     assert source.read_text() == "name: lamp\n"
     inside = copy / "kept.yaml"
     assert resolve_in_scratch(placement.scratch_root, inside) == inside.resolve()
+
+
+def test_a_reaped_leader_s_group_number_is_never_signalled_again(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = Lane().start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+    group = child.group
+    sent: list[tuple[str, int]] = []
+    kill, killpg = os.kill, os.killpg
+    monkeypatch.setattr(os, "kill", lambda pid, number: (sent.append(("kill", pid)), kill(pid, number))[1])
+    monkeypatch.setattr(
+        os, "killpg", lambda pid, number: (sent.append(("killpg", pid)), killpg(pid, number))[1]
+    )
+    killpg(group, 9)
+    child.process.wait(10)
+
+    child.reap()
+
+    assert ("killpg", group) not in sent
