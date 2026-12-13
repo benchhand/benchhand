@@ -12,7 +12,9 @@ never signals a process group: the supervisor, which holds the group's id, does.
 
 from __future__ import annotations
 
+import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -25,11 +27,29 @@ from typing import IO
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
-from benchhand_core.jobs.supervisor import LOG_PREFIX, PIPES, SUPERVISOR_SCRIPT
+from benchhand_core.jobs.supervisor import (
+    ENVIRONMENT_VARIABLE,
+    KILL_SIGNAL,
+    LOG_PREFIX,
+    PIPES,
+    PROVIDER_MODE,
+    SUPERVISOR_SCRIPT,
+)
 from benchhand_core.jobs.work import BoundedLog, WorkLaunch
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
-_STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end before it is killed
+STOP_MARGIN_SECONDS = (
+    5.0  # beyond the grace, for a stuck supervisor to end before it is killed, and again to reap it
+)
+START_SECONDS = 30.0  # for the supervisor to report that the command started; past it the start fails
+
+
+@dataclass(frozen=True)
+class ExactEnvironment:
+    """A command's whole environment, which may be empty: the supervisor execs the command with exactly these
+    variables and adds none of its own (provider mode, FR-002). Pass it as `env` of a `SupervisedProcess`."""
+
+    variables: Mapping[str, str]
 
 
 class SupervisedProcess:
@@ -43,18 +63,25 @@ class SupervisedProcess:
         command: Sequence[str],
         *,
         cwd: Path,
-        env: Mapping[str, str],
+        env: Mapping[str, str] | ExactEnvironment,
         output: BoundedLog | None,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
     ) -> None:
-        """The command's stdout and stderr go to `output` through the supervisor, or to pipes when it is None. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
-        for example FileNotFoundError or PermissionError."""
+        """The command's stdout and stderr go to `output` through the supervisor, or to pipes when it is None.
+        Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`, for example
+        FileNotFoundError or PermissionError, and TimeoutError when the supervisor reports nothing within
+        START_SECONDS."""
         require_posix()
         if not command:
             raise ValueError("a supervised process needs a command")
         self.command = tuple(command)
         self.grace_seconds = grace_seconds
         piped = subprocess.PIPE if output is None else None
+        exact = isinstance(env, ExactEnvironment)
+        if isinstance(env, ExactEnvironment):
+            variables = {**env.variables, ENVIRONMENT_VARIABLE: json.dumps(env.variables)}
+        else:
+            variables = dict(env)
         read_fd, write_fd = os.pipe()
         try:
             self._popen = subprocess.Popen(
@@ -64,6 +91,7 @@ class SupervisedProcess:
                     "-S",
                     "-B",
                     str(SUPERVISOR_SCRIPT),
+                    *([PROVIDER_MODE] if exact else []),
                     str(os.getpid()),
                     str(grace_seconds),
                     str(write_fd),
@@ -71,10 +99,11 @@ class SupervisedProcess:
                     *command,
                 ],
                 cwd=cwd,
-                env=dict(env),
+                env=variables,
                 stdin=subprocess.DEVNULL if output else piped,
                 stdout=output.file if output else piped,
                 stderr=subprocess.STDOUT if output else piped,
+                bufsize=0,
                 pass_fds=(write_fd,),
                 start_new_session=True,
             )
@@ -120,10 +149,12 @@ class SupervisedProcess:
 
     def _await_start(self, read_fd: int) -> None:
         with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:
+            if not select.select([status], [], [], START_SECONDS)[0]:
+                raise TimeoutError(f"the supervisor reported nothing within {START_SECONDS:g} s")
             line = status.readline().strip()
         if line == "started":
             return
-        code = self._popen.wait()
+        code = self._popen.wait(START_SECONDS)  # the report ended: the supervisor is ending too
         kind, _, rest = line.partition(" ")
         number, _, message = rest.partition(" ")
         if kind == "error" and number.isdecimal() and int(number) > 0:
@@ -138,19 +169,38 @@ class SupervisedProcess:
         """Whether the command is over and its group gone: the supervisor ended. Reaps it."""
         return self._popen.poll() is not None
 
+    def wait(self, timeout: float) -> int:
+        """Wait up to `timeout` seconds for the supervisor to end, and reap it. Returns the command's exit status.
+        Raises subprocess.TimeoutExpired when it has not ended by then."""
+        return self._popen.wait(timeout)
+
+    def kill(self) -> int:
+        """Have the supervisor kill the group now, with no TERM and no grace: it is sent SIGUSR1.
+        Returns the command's exit status. Bounded:
+        a supervisor that has not ended within STOP_MARGIN_SECONDS is killed itself, and its anchor kills the group.
+        Raises subprocess.TimeoutExpired when it outlives that. Idempotent."""
+        if self._popen.returncode is None:
+            try:
+                self._popen.send_signal(KILL_SIGNAL)  # a no-op once the supervisor is reaped
+                return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
+            except subprocess.TimeoutExpired:
+                self._popen.kill()
+        return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
+
     def terminate(self, grace_seconds: float | None = None) -> int:
         """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the
         grace period it was started with, so pass that one; `grace_seconds` (default: that one) only sets how long
         this waits for it. Returns the command's exit status (a negative status is the signal that ended it).
-        Idempotent."""
+        Every wait is bounded: raises subprocess.TimeoutExpired when the supervisor outlives its own KILL by
+        STOP_MARGIN_SECONDS. Idempotent."""
         grace = self.grace_seconds if grace_seconds is None else grace_seconds
         if self._popen.returncode is None:
             try:
                 self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
-                return self._popen.wait(timeout=grace + _STOP_MARGIN_SECONDS)
+                return self._popen.wait(timeout=grace + STOP_MARGIN_SECONDS)
             except subprocess.TimeoutExpired:
                 self._popen.kill()  # the supervisor's anchor then kills the group
-        return self._popen.wait()
+        return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
 
 
 @dataclass(frozen=True)

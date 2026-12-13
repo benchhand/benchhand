@@ -4,7 +4,7 @@
 
 """The job supervisor: runs one command in a process group of its own and ends that group with it.
 
-Stdlib only, and run by path (`python -I -S -B supervisor.py <owner> <grace> <status fd> <output> <command...>`),
+Stdlib only, and run by path (`python -I -S -B supervisor.py [--provider] <owner> <grace> <status fd> <output> <command...>`),
 so a job starts without importing benchhand.
 
 The supervisor leads its own session. It forks an anchor that leads a second process group and does
@@ -16,7 +16,9 @@ The supervisor reports on the status fd whether the command started: `started`, 
 `error <errno> <message>` when it could not be executed. It then waits for the command and kills
 the whole group when the command ends, when its owner ends, however abruptly, and `grace` seconds
 after it was asked to stop; at the first request it sends TERM to the group. It exits with the
-command's status, or dies of the same signal.
+command's status, or dies of the same signal. Should the supervisor itself be killed outright, the
+anchor sees it go and kills the group; the anchor ignores TERM, INT and HUP so that a stop request
+to the group cannot take the anchor away before then.
 
 With `PIPES` as the output mode the supervisor keeps no log: the command inherits the supervisor's stdin, stdout and
 stderr, which are the owner's pipes, and nothing is copied or bounded. The anchor closes its copies of those pipes
@@ -28,13 +30,24 @@ come to the supervisor through one pipe, and a thread copies them to the
 supervisor's own stdout, the job's log. It writes the first `log max bytes` bytes. When more follows it
 writes `LOG_TRUNCATED_LINE` once, after a newline if the cut fell inside a line, and then reads and discards
 to the end, so the command runs on and never blocks on a full pipe. The log never grows past the bound and
-the line. Should the supervisor itself be killed outright, the
-anchor sees it go and kills the group; the anchor ignores TERM, INT and HUP so that a stop request
-to the group cannot take the anchor away before then.
+the line.
+
+When it is started with `--provider` before its owner, the supervisor is in provider mode (FR-002, FR-024).
+The variable `BENCHHAND_SUPERVISED_ENVIRONMENT` holds the command's whole environment as a JSON object of
+strings to strings, and the supervisor execs the command with exactly that mapping, which may be empty, and
+never merges it with its own environment: nothing its own interpreter added (a coerced `LC_CTYPE`, the macOS
+`__CF_USER_TEXT_ENCODING`) reaches the command. The owner chooses the names, so the supervisor checks none.
+Losing the owner is a stop request in provider mode: TERM to the group, `grace` seconds, then KILL, so a
+provider can clean up. The group gets that grace even when the provider is the first to end: its helpers
+are sent TERM and have the rest of the grace, or until the group is empty, before the KILL. SIGUSR1 from the
+owner skips the grace: the group is killed now. A job's group is killed at once, as before. Without `--provider` (a job) the supervisor
+never reads the variable, and the command inherits the supervisor's environment as it is.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import resource
 import signal
@@ -44,7 +57,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import IO
+from typing import IO, NamedTuple
 
 SUPERVISOR_SCRIPT = Path(__file__).resolve()
 POLL_SECONDS = 0.1  # how often the supervisor checks its owner and the stop request
@@ -58,6 +71,10 @@ LOG_PREFIX = (
 COPY_CHUNK_BYTES = 65536
 READER_JOIN_SECONDS = 2.0  # a grandchild outside the group may keep the pipe open; wait this long for it
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+KILL_SIGNAL = signal.SIGUSR1  # from the owner: kill the group now, with no grace (provider mode)
+PS_SECONDS = 5.0  # bound on one look at the process table
+ENVIRONMENT_VARIABLE = "BENCHHAND_SUPERVISED_ENVIRONMENT"
+PROVIDER_MODE = "--provider"
 
 
 def _install_stop_handler() -> list[float]:
@@ -68,8 +85,12 @@ def _install_stop_handler() -> list[float]:
         if not stopping:
             stopping.append(time.monotonic())
 
+    def kill_now(_signum: int, _frame: object) -> None:
+        stopping[:] = [-math.inf]  # the grace ran out before it began
+
     for sig in STOP_SIGNALS:
         signal.signal(sig, stop)
+    signal.signal(KILL_SIGNAL, kill_now)
     return stopping
 
 
@@ -186,10 +207,15 @@ def _copy_then_close(source: IO[bytes], log_fd: int, max_bytes: int) -> None:
         source.close()
 
 
-def _start_command(command: list[str], anchor: int, *, logged: bool) -> subprocess.Popen[bytes]:
+def _start_command(
+    command: list[str], anchor: int, *, logged: bool, environment: dict[str, str] | None
+) -> subprocess.Popen[bytes]:
+    """`environment` is the command's whole environment, or None for the supervisor's own (a job)."""
     if not logged:
-        return subprocess.Popen(command, process_group=anchor)
-    return subprocess.Popen(command, process_group=anchor, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return subprocess.Popen(command, process_group=anchor, env=environment)
+    return subprocess.Popen(
+        command, process_group=anchor, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
 
 
 def _start_copy(child: subprocess.Popen[bytes], max_bytes: int) -> threading.Thread:
@@ -201,34 +227,89 @@ def _start_copy(child: subprocess.Popen[bytes], max_bytes: int) -> threading.Thr
     return reader
 
 
-def _wait_for(
-    child: subprocess.Popen[bytes], owner: int, grace_seconds: float, group: int, stopping: list[float]
-) -> int:
-    asked_to_stop = False
+class Watch(NamedTuple):
+    """What `_wait_for` watches: the owner, the group and the stop request, and how a stop goes. `owner_gets_grace`:
+    losing the owner is a stop request (TERM, then KILL after the grace), as in provider mode, not an immediate KILL."""
+
+    owner: int
+    grace_seconds: float
+    group: int
+    stopping: list[float]
+    owner_gets_grace: bool
+    termed: list[bool]  # whether the group got its TERM: a second one would cut a helper's cleanup short
+
+
+def _wait_for(child: subprocess.Popen[bytes], watch: Watch) -> int:
     while True:
         try:
             return child.wait(POLL_SECONDS)
         except subprocess.TimeoutExpired:
             pass
-        if stopping and not asked_to_stop:
-            asked_to_stop = True
+        owner_gone = os.getppid() != watch.owner
+        if owner_gone and watch.owner_gets_grace and not watch.stopping:
+            watch.stopping.append(time.monotonic())
+        if watch.stopping and not watch.termed:
+            watch.termed.append(True)
             with suppress(OSError):
-                os.killpg(group, signal.SIGTERM)
-        grace_over = bool(stopping) and time.monotonic() - stopping[0] > grace_seconds
-        if os.getppid() != owner or grace_over:
+                os.killpg(watch.group, signal.SIGTERM)
+        grace_over = bool(watch.stopping) and time.monotonic() - watch.stopping[0] > watch.grace_seconds
+        if grace_over or (owner_gone and not watch.owner_gets_grace):
             with suppress(OSError):
-                os.killpg(group, signal.SIGKILL)
+                os.killpg(watch.group, signal.SIGKILL)
 
 
-def supervise(owner: int, grace_seconds: float, status_fd: int, output: str, command: list[str]) -> None:
+def _helpers_in_group(group: int) -> bool:
+    """Whether a live process other than the anchor, which leads the group, is in `group`. A table that cannot
+    be read counts as yes, so the grace is waited out."""
+    try:
+        table = subprocess.run(
+            ["ps", "-A", "-o", "pid=,pgid=,stat="],
+            capture_output=True,
+            text=True,
+            timeout=PS_SECONDS,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    rows = (line.split() for line in table.stdout.splitlines())
+    return any(
+        len(row) == 3 and int(row[1]) == group and int(row[0]) != group and not row[2].startswith("Z")
+        for row in rows
+    )
+
+
+def _wind_down(watch: Watch) -> None:
+    """Provider mode: the provider is over, but its helpers in the group get TERM and the rest of the grace, counted
+    from the stop request when there was one, until the group is empty. The caller then kills what is left."""
+    started = watch.stopping[0] if watch.stopping else time.monotonic()
+    if not watch.termed:
+        watch.termed.append(True)
+        with suppress(OSError):
+            os.killpg(watch.group, signal.SIGTERM)
+    while time.monotonic() - started <= watch.grace_seconds and _helpers_in_group(watch.group):
+        time.sleep(POLL_SECONDS)
+
+
+class Start(NamedTuple):
+    """What to run: the output mode (`PIPES` or `log:<max bytes>`), the command, and whether it is a provider."""
+
+    output: str
+    command: list[str]
+    provider: bool = False
+
+
+def supervise(owner: int, grace_seconds: float, status_fd: int, start: Start) -> None:
     stopping = _install_stop_handler()
     if os.getppid() != owner:
         os._exit(START_FAILED)
+    output, command = start.output, start.command
+    # The owner's payload, possibly empty: a provider's whole environment. A job has none.
+    environment = json.loads(os.environ[ENVIRONMENT_VARIABLE]) if start.provider else None
     piped = output == PIPES
     log_max_bytes = 0 if piped else int(output.removeprefix(LOG_PREFIX))
     anchor = _fork_anchor(status_fd, piped=piped)
     try:
-        child = _start_command(command, anchor, logged=not piped)
+        child = _start_command(command, anchor, logged=not piped, environment=environment)
     except OSError as error:
         _report(status_fd, f"error {error.errno or 0} {str(error.strerror or error).splitlines()[0]}")
         _end_group(anchor)
@@ -238,7 +319,10 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, output: str, com
     _report(status_fd, "started")
     os.close(status_fd)
     reader = None if piped else _start_copy(child, log_max_bytes)
-    code = _wait_for(child, owner, grace_seconds, anchor, stopping)
+    watch = Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider, termed=[])
+    code = _wait_for(child, watch)
+    if start.provider:
+        _wind_down(watch)
     _end_group(anchor)  # closes the pipe's write end in every process of the group
     if reader is not None:
         reader.join(READER_JOIN_SECONDS)
@@ -246,4 +330,13 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, output: str, com
 
 
 if __name__ == "__main__":
-    supervise(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:])
+    arguments = sys.argv[1:]
+    provider_mode = arguments[:1] == [PROVIDER_MODE]
+    if provider_mode:
+        arguments = arguments[1:]
+    supervise(
+        int(arguments[0]),
+        float(arguments[1]),
+        int(arguments[2]),
+        Start(arguments[3], arguments[4:], provider_mode),
+    )

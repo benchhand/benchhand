@@ -48,6 +48,12 @@ class BenchhandProviderSettingsProvisional(ContractModel):
     """
     The provider names this file selects, by registered manifest name. A selection only narrows the providers the user authorized and authorizes none. No key in any file means every authorized provider; an empty list selects none. A project's value overrides the user's
     """
+    env_passthrough: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]] | None = (
+        None
+    )
+    """
+    The names of host environment variables that a provider also gets (letters, digits and underscores, not starting with a digit), beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked
+    """
     timeouts: (
         dict[
             Annotated[
