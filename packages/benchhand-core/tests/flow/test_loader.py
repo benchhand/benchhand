@@ -778,13 +778,21 @@ def test_a_malformed_rule_list_file_name_is_refused_without_its_value(flow_folde
     assert finding.path == "flow.yaml" and "private" not in finding.message
 
 
-def test_a_flow_that_sets_the_reapproval_scope_is_refused_naming_the_approvals_spec(
-    flow_folder: Path,
-) -> None:
-    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
-    issue = _only(_load(flow_folder), loader.REAPPROVAL_SCOPE)
-    _located(issue, "flow.yaml", "/reapproval_scope", _where(text, '"true"'))
-    assert "approvals spec" in issue.message
+def test_a_flow_that_sets_the_reapproval_scope_loads_with_its_checked_program(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    cel = SyntaxOnlyCel()
+    load = _load(flow_folder, cel=cel)
+    assert load.issues == ()
+    assert load.flow is not None
+    assert (ScopeSlot.approval_scope_selector, "true") in cel.checked
+    assert load.flow.program("/reapproval_scope") is not None
+
+
+def test_a_reapproval_scope_that_doesnt_check_is_refused_at_its_pointer(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true &&"\n\nrules:\n')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    assert issue.pointer == "/reapproval_scope"
+    assert issue.line == _where(text, '"true &&"')[0]
 
 
 def test_a_value_that_breaks_the_flow_contract_is_located_without_its_text(flow_folder: Path) -> None:
