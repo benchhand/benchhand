@@ -22,6 +22,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -33,11 +34,12 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
+    CLI_DISPLAY,
     REGISTRY,
-    SETTINGS_LIMIT_NOT_APPLIED,
     ResolvedLimits,
     limit_refusals,
     resolve_limits,
@@ -53,6 +55,7 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Chain,
+    ChainSlots,
     Envelope,
     InputModelMissing,
     NamedRoot,
@@ -61,6 +64,7 @@ from benchhand_core.middleware import (
     ToolRegistry,
     build_chain,
 )
+from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
@@ -86,14 +90,17 @@ REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076). Every
-other command is refused when a file that exists gave no layer (``require_readable_settings``), sets a limit to a
-value that can't be applied (``require_known_limits``) or has a limit in force at a value other than its default
-(``require_default_limits``, ``STUB(bhn-ut5o)``), and prints any other finding on stderr and goes on. Each check
-tells a reporter by ``reports_config``, the one rule."""
-LIMITLESS_COMMANDS = frozenset({"version"})
-"""The commands that read no limit, so a limit's value in force never reaches them: ``require_default_limits`` lets
-them run with a limit raised. The invalid-value gate (``require_known_limits``) still refuses them (``STUB(bhn-ut5o)``:
-every command not listed here reads every limit until its consumers read their resolved value)."""
+other command is refused when a file that exists gave no layer (``require_readable_settings``) or sets a limit to a
+value that can't be applied (``require_known_limits``), and prints any other finding on stderr and goes on. Each
+check tells a reporter by ``reports_config``, the one rule."""
+LIMIT_OPTION = "--limit"
+LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
+"""Fixed text of the usage error of a malformed ``--limit`` (FR-064, FR-073); it never quotes the value given."""
+_LIMIT_VALUE = re.compile(r"([+-]?)([0-9]+)")
+_LIMIT_DIGITS = 18
+_LIMIT_BEYOND = 10**_LIMIT_DIGITS
+"""A whole number of more digits than this (zeros before the first other digit not counted) is read as ±this bound, far
+past every limit's ceiling, so it is out of range with no unbounded integer conversion (FR-073)."""
 
 ProjectOption = Annotated[
     Path | None,
@@ -105,6 +112,16 @@ ProjectOption = Annotated[
 ]
 """The ``--project DIR`` option of a command that works on a project. ``main()`` reads the same option before
 the command runs; the command passes its value to ``Edge.require_project``."""
+LimitOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        LIMIT_OPTION,
+        metavar="NAME=VALUE",
+        help="Set a limit for this run only, such as chain.max_arguments_bytes=4096; give it once per limit.",
+    ),
+]
+"""The ``--limit NAME=VALUE`` option every command takes, more than once (spec 009, FR-072). ``main()`` reads it
+before the command runs, so the command itself ignores the value: it is in force through ``Edge.limits``."""
 
 
 class EdgeFailed(Exception):
@@ -192,7 +209,8 @@ class Edge:
     loaded: LoadedConfig[BenchhandConfig]
     limits: ResolvedLimits
     """Each registered limit's value in force from the user's and the project's file, and a finding for each value
-    refused (FR-072, FR-073). No ``--limit`` layer yet (bhn-ut5o)."""
+    refused (FR-072, FR-073), over the user's file, the project's file and the run's ``--limit`` values. The chain
+    reads its own bounds from it (``_slots``); a command that reads another limit reads it here, never its default."""
     project_given: Path | None
     """The ``--project`` value of the command line, or None."""
     project_root: Path | None
@@ -249,6 +267,8 @@ class Invocation:
 
     project: Path | None
     """The ``--project`` value of the command that runs, or None."""
+    limits: tuple[str, ...]
+    """Each ``--limit`` value of the command line, as given."""
     help: bool
     """Whether a command's ``--help`` was given, or a group that shows its help when given nothing was given
     nothing: no command runs, so the edge isn't built."""
@@ -262,11 +282,11 @@ def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
     try:
         parsed = _parse(typer.main.get_command(app), list(argv))
     except typer.TyperException:
-        return Invocation(project=None, help=False)
+        return Invocation(project=None, limits=(), help=False)
     project = _project_of(ctx for ctx, _ in reversed(parsed))
     last, words = parsed[-1]
     asks_help = any(_help_given(ctx) for ctx, _ in parsed) or (last.command.no_args_is_help and not words)
-    return Invocation(project=project, help=asks_help)
+    return Invocation(project=project, limits=_limits_of(ctx for ctx, _ in parsed), help=asks_help)
 
 
 def _project_of(contexts: Iterable[Context]) -> Path | None:
@@ -277,6 +297,36 @@ def _project_of(contexts: Iterable[Context]) -> Path | None:
             value = ctx.params.get(option.name)
             return None if value is None else Path(value)
     return None
+
+
+def _limits_of(contexts: Iterable[Context]) -> tuple[str, ...]:
+    """Each ``--limit`` value that the parser read for ``contexts``, in the order given."""
+    found: list[str] = []
+    for ctx in contexts:
+        option = next((param for param in ctx.command.params if LIMIT_OPTION in param.opts), None)
+        if option is not None and option.name is not None:
+            found.extend(ctx.params.get(option.name) or ())
+    return tuple(found)
+
+
+def _limit_number(sign: str, digits: str) -> int:
+    """The whole number of `sign` and `digits`, without converting a digit string past the bound."""
+    stripped = digits.lstrip("0") or "0"
+    magnitude = _LIMIT_BEYOND if len(stripped) > _LIMIT_DIGITS else int(stripped)
+    return -magnitude if sign == "-" else magnitude
+
+
+def parse_limit_options(given: Sequence[str]) -> dict[str, int]:
+    """The ``--limit NAME=VALUE`` values of ``given`` by name. Raises ``EdgeFailed``, a usage error by FR-064, for a
+    value with no name or no whole number, and for a name given twice. The text never quotes a value."""
+    limits: dict[str, int] = {}
+    for item in given:
+        name, _, number = item.partition("=")
+        match = _LIMIT_VALUE.fullmatch(number)
+        if not name or match is None or name in limits:
+            raise EdgeFailed([], LIMIT_USAGE)
+        limits[name] = _limit_number(match.group(1), match.group(2))
+    return limits
 
 
 def _parse(command: Command, args: list[str]) -> list[tuple[Context, list[str]]]:
@@ -311,8 +361,9 @@ def resolve_project(given: Path | None, cwd: Path) -> Path | None:
         return None
 
 
-def build_edge(given: Path | None, host: Host) -> Edge:
-    """Build the run's edge from the command line's ``--project`` value ``given`` and ``host``: decide every
+def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | None = None) -> Edge:
+    """Build the run's edge from the command line's ``--project`` value ``given``, its ``--limit`` values
+    ``cli_limits`` by name and ``host``: decide every
     flag once, resolve the project, load the configuration and have the chain package bind the tool bodies and
     build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when
     ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
@@ -327,14 +378,14 @@ def build_edge(given: Path | None, host: Host) -> Edge:
         home=None if host.home is None else _resolved(host.home),
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
-    limits = resolve_limits(loaded.layers)
+    limits = resolve_limits(loaded.layers, cli_limits)
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
         project_root=project,
         _config=loaded.config,
     )
-    registry, chain = _chain(inputs, host.registry_folder)
+    registry, chain = _chain(inputs, host.registry_folder, _slots(limits))
     return Edge(
         flags=decisions,
         loaded=loaded,
@@ -360,7 +411,23 @@ def _state_dir(environ: Mapping[str, str]) -> Path | None:
         raise EdgeFailed([refused.finding], "the user state directory is refused") from None
 
 
-def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain]:
+def _slots(limits: ResolvedLimits) -> ChainSlots:
+    """The chain's limits in force: the bounds on a call's arguments and the audit's retention and rotation."""
+
+    def value(name: str) -> int:
+        return limits.values[name].value
+
+    return ChainSlots(
+        arguments=ArgumentBounds(
+            max_bytes=value("chain.max_arguments_bytes"), max_depth=value("chain.max_arguments_depth")
+        ),
+        audit=AuditSettings(
+            retention_days=value("audit.retention_days"), rotate_bytes=value("audit.rotate_bytes")
+        ),
+    )
+
+
+def _chain(inputs: EdgeInputs, folder: Traversable, slots: ChainSlots) -> tuple[ToolRegistry, Chain]:
     """The registry and chain ``build_chain`` builds over ``inputs``, each failure mapped to ``EdgeFailed``."""
     try:
         _require_object_schemas(folder)
@@ -369,6 +436,7 @@ def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain
             defined_flags={flag.key for flag in FLAGS},
             enabled_flags=inputs.flags.enabled,
             folder=folder,
+            slots=slots,
         )
     except RegistryRefused as refused:
         raise EdgeFailed(refused.findings, "the tool registry refused to load") from None
@@ -469,9 +537,6 @@ def _whose(finding: Finding) -> str:
     return "project's" if finding.path is not None else "user's"
 
 
-LIMIT_NOT_APPLIED_MESSAGE = "a limit is set to a value benchhand can't apply yet"
-"""Fixed text of the refusal of a run whose limits aren't all at their defaults."""
-
 UNREADABLE_SETTINGS_MESSAGE = (
     "a benchhand.toml that exists can't be read, parsed or checked, so the settings in it can't be known"
 )
@@ -503,8 +568,7 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
     applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
     ruling REFUSE of 2026-12-05): a value of the wrong type, one the contract check pruned, or one
-    out of its range. Today every command reads every limit, through ``require_default_limits``, so any such value
-    refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
+    out of its range. Every command reads every limit today, so any such value refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
     limits they read to ``limit_refusals`` (FR-075). The findings are the loader's or the resolver's own,
     each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
     The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
@@ -516,32 +580,13 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
         raise EdgeFailed(refusals, LIMIT_SETTINGS_MESSAGE)
 
 
-def require_default_limits(edge: Edge, argv: Sequence[str]) -> None:
-    """Raise ``EdgeFailed`` when a limit's value in force isn't its entry's default, with one
-    ``settings.limit_not_applied`` finding per such limit, naming only the limit. The config reporter, ``doctor``,
-    is exempt, by the same rule as every other settings check (``reports_config``): it shows each limit's value in
-    force and each layer's finding and goes on (spec 009, FR-073, FR-076; PR #210 review r1, P1). A command in
-    ``LIMITLESS_COMMANDS``, such as ``version``, reads no limit and is exempt too."""
-    # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
-    # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
-    # The reporter runs no consumer today. Doctor's probes use the fixed bounds of benchhand_core.env.limits.
-    if reports_config(argv) or command_word(argv) in LIMITLESS_COMMANDS:
-        return
-    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
-    changed = sorted(name for name, value in edge.limits.values.items() if value.value != defaults[name])
-    if changed:
-        raise EdgeFailed([_not_applied(name) for name in changed], LIMIT_NOT_APPLIED_MESSAGE)
-
-
-def _not_applied(name: str) -> Finding:
-    return Finding.model_validate(
-        {
-            "code": SETTINGS_LIMIT_NOT_APPLIED,
-            "severity": "error",
-            "subject": CONFIG_FILE,
-            "message": f"the limit {name} can't be changed from its default yet",
-        }
-    )
+def require_valid_cli_limits(edge: Edge) -> None:
+    """Raise ``EdgeFailed``, a usage error by FR-064, with the resolver's own finding for each ``--limit`` that names
+    no limit (``settings.limit_unknown``) or is out of its range (``settings.limit_out_of_range``). It holds for
+    every command, ``doctor`` included, and runs before any call. The finding never quotes the value."""
+    refused = [finding for finding in edge.limits.findings if finding.subject == CLI_DISPLAY]
+    if refused:
+        raise EdgeFailed(refused, f"{LIMIT_OPTION} can't be used")
 
 
 def _print_with_fix(finding: Finding) -> None:
