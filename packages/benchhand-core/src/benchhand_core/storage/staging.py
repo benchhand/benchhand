@@ -111,7 +111,7 @@ def _relative(layout: ProjectLayout, path: Path) -> str:
 
 
 @contextlib.contextmanager
-def _locked(layout: ProjectLayout, lock: ProjectLock | None) -> Iterator[ProjectLock]:
+def locked(layout: ProjectLayout, lock: ProjectLock | None) -> Iterator[ProjectLock]:
     """The project lock: the one passed down, checked, or one taken here for the block."""
     if lock is None:
         with ProjectLock.hold(layout.root) as held:
@@ -140,7 +140,7 @@ class BuildWriter:
         `ValueError`."""
         writer = cls(layout, job_id)
         writer._record = snapshot(layout.root)  # before the folder exists, so a refused tree leaves none
-        with writer._guard(gone=False), _locked(layout, lock):
+        with writer._guard(gone=False), locked(layout, lock):
             make_dirs(layout.staging)
             try:
                 writer.folder.mkdir()
@@ -352,7 +352,7 @@ class BuildWriter:
                     "build fewer outputs per job",
                 ) from None
             check_record_unchanged(self._record, snapshot(self.layout.root))
-            with _locked(self.layout, lock):
+            with locked(self.layout, lock):
                 self._require_open()  # by name again, under the lock spec 004's removal holds
                 self._publish(data)
         return canonical_sha256(document)

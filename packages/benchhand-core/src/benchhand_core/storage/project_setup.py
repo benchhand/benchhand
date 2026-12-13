@@ -22,8 +22,8 @@ Nothing is written before the last refusal that can be known: the branch is judg
 managed files are restored, so a branch name the contract refuses leaves the project as it was. Everything runs
 under the project lock, so a concurrent record write can't land between the read and the replace.
 
-What this does not do: the record's tracking check (`ignores.check_tracking`, FR-071) is not built yet, so setup
-doesn't ask git whether a parent rule hides `.benchhand/`. The product file is rendered again as a whole, so a
+What this does not do: setup doesn't run the tracking check (`ignores.check_tracking`, FR-071), which only the
+seal runs yet, so it doesn't ask git whether a parent rule hides `.benchhand/`. The product file is rendered again as a whole, so a
 comment in it isn't kept (the record store's writers behave the same). A product record that is missing is
 refused: the storage choice that the managed files follow lives in it.
 """

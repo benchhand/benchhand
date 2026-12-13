@@ -13,6 +13,8 @@ from the generated `LabelClaim` model: the label, the version digest (FR-059, th
 `<V>/manifest.json`, whose first 12 hex digits are in the file name) and the build digest of the staged build the
 seal sealed, which the version's manifest carries.
 
+`claimed_build_digests` gives the build digests those seals name, so the seal never seals a staged build twice.
+
 `check_label_collisions` reports `version.label_collision` for each label with two different seals, naming each
 seal's version digest, build digest and claim path. A version folder without a claim still holds a seal, with the
 claim computed from its manifest (FR-060), named by the path where its claim would stand. The user resolves a
@@ -120,7 +122,8 @@ def _legacy_labels(layout: ProjectLayout) -> Iterator[str]:
     yield from (name for name in names if _is_label(layout, name))
 
 
-def _taken_labels(layout: ProjectLayout) -> Iterator[str]:
+def taken_labels(layout: ProjectLayout) -> Iterator[str]:
+    """Each label that `sealed/versions/` holds as a folder or a claim and, with `legacy_record`, `hw/versions/` holds."""
     for name in _names(layout.sealed(BundleKind.versions)):
         if (label := _label_of(layout, name)) is not None:
             yield label
@@ -130,31 +133,45 @@ def _taken_labels(layout: ProjectLayout) -> Iterator[str]:
 def next_label(layout: ProjectLayout) -> str:
     """One more than the highest taken label, `v1` when none is taken (FR-016). Reads `sealed/versions/` and, with
     `legacy_record`, `hw/versions/`; a prototype folder that can't be opened or read is raised, not skipped."""
-    highest = max((int(label[1:]) for label in _taken_labels(layout)), default=0)
+    highest = max((int(label[1:]) for label in taken_labels(layout)), default=0)
     return f"v{highest + 1}"
 
 
-def _manifest_digest(layout: ProjectLayout, label: str) -> str | None:
+Reads = dict[str, str]
+"""The sha256 of each file a check read, by project-relative path."""
+
+
+def _read(layout: ProjectLayout, path: Path, reads: Reads | None) -> bytes:
+    """The bytes of the regular file `path`, noted in `reads` once read."""
+    raw = read_regular(path, MANIFEST_CAP)
+    if reads is not None:
+        reads[_project_path(layout, path)] = hashlib.sha256(raw).hexdigest()
+    return raw
+
+
+def _manifest_digest(layout: ProjectLayout, label: str, reads: Reads | None = None) -> str | None:
     """The sha256 of the raw bytes of `<label>/manifest.json` (the version digest, FR-059), None where it can't be
     read."""
     try:
-        return hashlib.sha256(read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)).hexdigest()
+        return hashlib.sha256(_read(layout, layout.sealed_version(label) / MANIFEST, reads)).hexdigest()
     except OSError:
         return None
 
 
-def _version_manifest(layout: ProjectLayout, label: str) -> tuple[str, BundleManifest] | None:
+def _version_manifest(
+    layout: ProjectLayout, label: str, reads: Reads | None = None
+) -> tuple[str, BundleManifest] | None:
     """The version digest of `<label>/manifest.json` and its parsed manifest."""
     try:
-        raw = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
+        raw = _read(layout, layout.sealed_version(label) / MANIFEST, reads)
         return hashlib.sha256(raw).hexdigest(), BundleManifest.model_validate_json(raw)
     except (OSError, ValueError):
         return None
 
 
-def _computed_claim(layout: ProjectLayout, label: str) -> LabelClaim | None:
+def _computed_claim(layout: ProjectLayout, label: str, reads: Reads | None = None) -> LabelClaim | None:
     """The claim that the version folder `label` implies, or None where its manifest gives none."""
-    found = _version_manifest(layout, label)
+    found = _version_manifest(layout, label, reads)
     if found is None:
         return None
     digest, manifest = found
@@ -178,10 +195,12 @@ def write_label_claim(layout: ProjectLayout, label: str) -> Path:
     return path
 
 
-def _read_claim(path: Path, label: str, sha12: str) -> LabelClaim | None:
+def _read_claim(
+    layout: ProjectLayout, path: Path, label: str, sha12: str, reads: Reads | None
+) -> LabelClaim | None:
     """The claim in the file `path`, None where it is unreadable, invalid, or doesn't match its own name."""
     try:
-        claim = LabelClaim.model_validate_json(read_regular(path, MANIFEST_CAP))
+        claim = LabelClaim.model_validate_json(_read(layout, path, reads))
     except (OSError, ValueError):
         return None
     return claim if claim.version == label and claim.manifest_sha256.startswith(sha12) else None
@@ -191,23 +210,23 @@ def _project_path(layout: ProjectLayout, path: Path) -> str:
     return path.relative_to(layout.root).as_posix()
 
 
-def _claim_seals(layout: ProjectLayout, names: list[str]) -> dict[str, list[_Seal]]:
+def _claim_seals(layout: ProjectLayout, names: list[str], reads: Reads | None) -> dict[str, list[_Seal]]:
     versions = layout.sealed(BundleKind.versions)
     seals: dict[str, list[_Seal]] = {}
     for name in names:
         parts = _claim_parts(layout, name)
-        if parts is not None and (claim := _read_claim(versions / name, *parts)) is not None:
+        if parts is not None and (claim := _read_claim(layout, versions / name, *parts, reads)) is not None:
             seals.setdefault(claim.version, []).append(_Seal(claim, _project_path(layout, versions / name)))
     return seals
 
 
-def _seals(layout: ProjectLayout) -> dict[str, list[_Seal]]:
+def _seals(layout: ProjectLayout, reads: Reads | None) -> dict[str, list[_Seal]]:
     """The seals of each label: its claim files, and the claim computed from its folder when no claim file names
     that folder's version digest."""
     names = _names(layout.sealed(BundleKind.versions))
-    seals = _claim_seals(layout, names)
+    seals = _claim_seals(layout, names, reads)
     for name in names:
-        if not _is_label(layout, name) or (computed := _computed_claim(layout, name)) is None:
+        if not _is_label(layout, name) or (computed := _computed_claim(layout, name, reads)) is None:
             continue
         held = seals.setdefault(name, [])
         if all(seal.claim.manifest_sha256 != computed.manifest_sha256 for seal in held):
@@ -237,12 +256,12 @@ def _collision(label: str, seals: list[_Seal]) -> Finding:
     )
 
 
-def _unverified(layout: ProjectLayout, label: str, seal: _Seal) -> Finding | None:
+def _unverified(layout: ProjectLayout, label: str, seal: _Seal, reads: Reads | None) -> Finding | None:
     """A `version.label_collision` finding for the one claim of `label`, when `<label>/manifest.json` doesn't have the
     digest the claim names; None when it does. A seal computed from the folder matches by construction."""
     if not seal.from_file:
         return None
-    digest = _manifest_digest(layout, label)
+    digest = _manifest_digest(layout, label, reads)
     if digest == seal.claim.manifest_sha256:
         return None
     found = "is missing or unreadable" if digest is None else f"has the digest {digest}"
@@ -265,16 +284,36 @@ def _unverified(layout: ProjectLayout, label: str, seal: _Seal) -> Finding | Non
     )
 
 
+@dataclass(frozen=True)
+class CollisionCheck:
+    """The findings of a collision check, and each file it read, by project-relative path, with its sha256."""
+
+    findings: list[Finding]
+    reads: Reads
+
+
+def check_label_collisions_reading(layout: ProjectLayout) -> CollisionCheck:
+    """`check_label_collisions`, with the claim files and version manifests it read (FR-051)."""
+    reads: Reads = {}
+    findings: list[Finding] = []
+    for label, held in sorted(_seals(layout, reads).items(), key=_by_number):
+        finding = _collision(label, held) if len(held) > 1 else _unverified(layout, label, held[0], reads)
+        if finding is not None:
+            findings.append(finding)
+    return CollisionCheck(findings, reads)
+
+
+def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:
+    """The build digests that a seal of some label names: each valid claim file's, and each version folder's own when no
+    claim file names it (FR-060). A staged build with one of these digests is sealed already. Nothing is written."""
+    return frozenset(seal.claim.build_digest for held in _seals(layout, None).values() for seal in held)
+
+
 def check_label_collisions(layout: ProjectLayout) -> list[Finding]:
     """One `version.label_collision` finding for each label with two or more different seals, in label order. It
     names each seal's manifest sha256, build digest and claim path. A label left with one claim that its folder's
     manifest digest doesn't match gives the same code, naming that claim. Nothing is written."""
-    findings: list[Finding] = []
-    for label, held in sorted(_seals(layout).items(), key=_by_number):
-        finding = _collision(label, held) if len(held) > 1 else _unverified(layout, label, held[0])
-        if finding is not None:
-            findings.append(finding)
-    return findings
+    return check_label_collisions_reading(layout).findings
 
 
 def _by_number(item: tuple[str, list[_Seal]]) -> int:
