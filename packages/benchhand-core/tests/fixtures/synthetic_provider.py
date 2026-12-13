@@ -17,6 +17,9 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   `result-wrong-type` and `result-extra` (a result whose `coverage.status` is an integer, or that carries
   properties the schema doesn't define), `hook-error` (answers a hook with `external-missing`), `ask` (sends a
   request of its own after `initialized`), `stray-response` (answers an id nobody asked about after `initialized`);
+- `before_read`: messages written before the provider reads anything, then the file `ready` is created;
+- `after_initialized`: messages written after `initialized`;
+- `hook_output`: keys added to the `output` of each hook result;
 - `child`: a file; a child that sleeps is started and its pid written there.
 """
 
@@ -60,7 +63,8 @@ def reply_result() -> dict[str, Any]:
 
 def hook_result(params: dict[str, Any]) -> dict[str, Any]:
     coverage: dict[str, Any] = {"status": "pass"}
-    result: dict[str, Any] = {"coverage": coverage, "artifacts": [], "output": {"received": params}}
+    output = {"received": params, **CONFIG.get("hook_output", {})}
+    result: dict[str, Any] = {"coverage": coverage, "artifacts": [], "output": output}
     if FAULT == "result-wrong-type":
         coverage["status"] = 7
     if FAULT == "result-extra":
@@ -119,13 +123,15 @@ def on_hook(message: dict[str, Any]) -> None:
 
 
 def on_initialized() -> None:
+    for message in CONFIG.get("after_initialized", []):
+        send(message)
     if FAULT == "ask":
         send({"jsonrpc": "2.0", "id": 7, "method": "kernel/build", "params": {}})
     if FAULT == "stray-response":
         send({"jsonrpc": "2.0", "id": 99, "result": {}})
 
 
-def main() -> None:
+def before_reading() -> None:
     if "child" in CONFIG:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         Path(CONFIG["child"]).write_text(str(child.pid))
@@ -135,6 +141,14 @@ def main() -> None:
     if FAULT == "huge-header":
         OUT.write(b"X-Pad: " + b"a" * 2000 + b"\r\n\r\n")
         OUT.flush()
+    for message in CONFIG.get("before_read", []):
+        send(message)
+    if "ready" in CONFIG:
+        Path(CONFIG["ready"]).touch()
+
+
+def main() -> None:
+    before_reading()
     stdin = sys.stdin.buffer
     while True:
         body = framing.read_frame(stdin, lambda: 1 << 25)

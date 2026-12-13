@@ -23,6 +23,7 @@ from benchhand_core.providers.diagnostics import (
     PROVIDER_PROTOCOL_VIOLATION,
     ProviderFailure,
     host_failure,
+    qualified_hook,
 )
 
 HOST_NAME = "benchhand"
@@ -63,28 +64,33 @@ def initialize_params(
     }
 
 
-def version_failure(
-    host_min: int, host_max: int, provider_range: dict[str, int] | None, chosen: int | None
-) -> ProviderFailure:
-    """`protocol-version-unsupported` with both ranges, as FR-006 asks."""
-    provider = (
-        f"{provider_range['min']} to {provider_range['max']}" if provider_range else f"version {chosen} only"
-    )
-    return host_failure(
-        "protocol-version-unsupported",
-        f"the host speaks protocol versions {host_min} to {host_max}, the provider {provider}",
-        detail={"host": {"min": host_min, "max": host_max}, "provider": provider_range or {"chosen": chosen}},
-    )
+def registered_range(manifest: ProviderManifest) -> dict[str, int]:
+    """The protocol versions the manifest registers for the provider."""
+    return {"min": manifest.protocol.min, "max": manifest.protocol.max}
 
 
-def refusal_of_error(error: dict[str, Any]) -> ProviderFailure:
+def version_failure(provider_range: dict[str, int], chosen: int | None = None) -> ProviderFailure:
+    """`protocol-version-unsupported` with both ranges, as FR-006 asks, and the version a reply chose."""
+    host_min, host_max = MIN_PROTOCOL_VERSION, contract.protocol_version()
+    message = (
+        f"the host speaks protocol versions {host_min} to {host_max}, "
+        f"the provider {provider_range['min']} to {provider_range['max']}"
+    )
+    detail: dict[str, Any] = {"host": {"min": host_min, "max": host_max}, "provider": dict(provider_range)}
+    if chosen is not None:
+        message += f", and its reply chose {chosen}"
+        detail["chosen"] = chosen
+    return host_failure("protocol-version-unsupported", message, detail=detail)
+
+
+def refusal_of_error(manifest: ProviderManifest, error: dict[str, Any]) -> ProviderFailure:
     """The failure of an error reply to `initialize`: the two refusals FR-006 names, and anything else as a
-    violation, because a provider has no other reason to fail it."""
+    violation, because a provider has no other reason to fail it. A version refusal that leaves out the range
+    the provider supports is reported with the range its manifest registers."""
     data = error["data"]
     code = data["code"]
     if code == "protocol-version-unsupported":
-        supported = data.get("supported")
-        return version_failure(MIN_PROTOCOL_VERSION, contract.protocol_version(), supported, None)
+        return version_failure(data.get("supported") or registered_range(manifest))
     if code == "required-feature-missing":
         return host_failure(
             code, f"the provider requires a feature the host lacks: {error['message']}", detail=data
@@ -101,7 +107,9 @@ def _declared(reply: dict[str, Any]) -> frozenset[tuple[str, str]]:
 def _mismatch(manifest: ProviderManifest, reply: dict[str, Any]) -> str | None:
     """What the reply declares that the manifest doesn't (protocol section 3), or None."""
     listed = {(hook.kind.value, hook.id) for hook in manifest.hooks}
-    unlisted = sorted(f"{kind}/{hook_id}" for kind, hook_id in _declared(reply) - listed)
+    unlisted = sorted(
+        qualified_hook(manifest.name, kind, hook_id) for kind, hook_id in _declared(reply) - listed
+    )
     if unlisted:
         return f"the provider declares hooks the manifest doesn't list: {', '.join(unlisted)}"
     kinds = {kind for kind, _ in _declared(reply)}
@@ -114,10 +122,15 @@ def _mismatch(manifest: ProviderManifest, reply: dict[str, Any]) -> str | None:
 
 
 def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_bytes: int) -> Negotiated:
-    """The reply to `initialize`, or the refusal that stops the load (FR-006, FR-007)."""
+    """The reply to `initialize`, or the refusal that stops the load (FR-006, FR-007). The version it chose must
+    be in the host's range and in the one the manifest registers."""
     version = reply["protocolVersion"]
-    if not MIN_PROTOCOL_VERSION <= version <= contract.protocol_version():
-        raise version_failure(MIN_PROTOCOL_VERSION, contract.protocol_version(), None, version)
+    registered = registered_range(manifest)
+    if not (
+        MIN_PROTOCOL_VERSION <= version <= contract.protocol_version()
+        and registered["min"] <= version <= registered["max"]
+    ):
+        raise version_failure(registered, version)
     missing = [name for name in reply["features"]["required"] if name not in HOST_FEATURES]
     if missing:
         raise host_failure(

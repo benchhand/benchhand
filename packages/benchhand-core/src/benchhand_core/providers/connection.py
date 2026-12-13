@@ -6,13 +6,16 @@
 
 `Connection` reads the provider's standard output on a thread of its own, frame by frame, with the runtime's
 `framing` and the limits of protocol section 1: 1 MiB before `initialize` completes, then the negotiated
-`maxMessageBytes`. A framing error, an unparsable body, a message that can't be attributed to a request and
-breaks the schema, and any byte outside a frame are fatal: the host kills the provider's process group and
-fails every pending request with `provider-protocol-violation` (FR-003). A message of a known request that
-breaks the schema fails that request alone, with the schema path (FR-009).
+`maxMessageBytes`. A framing error, an unparsable body, a message past the transport limits of section 1 (read
+or not), a message that can't be attributed to a request and breaks the schema, and any byte outside a frame
+are fatal: the host kills the provider's process group and fails every pending request with
+`provider-protocol-violation` (FR-003). Every message's envelope is validated before it is routed or ignored. A
+message of a known request that breaks the schema fails that request alone, with the schema path (FR-009). Two
+messages are ignored once their envelope validates: a response to an id nobody waits for (FR-010), and a
+notification of a method the schema doesn't name (protocol section 5).
 
-The reader dispatches on the message kind through a table of handlers. `start()` runs the handshake and
-returns when `initialize` and `initialized` have completed; `call()` refuses before that, and refuses a hook the
+The reader dispatches on the message kind through a table of handlers. It starts once `initialize` is written,
+so nothing it answers can go out first (FR-005). `start()` runs the handshake and returns when `initialize` and `initialized` have completed; `call()` refuses before that, and refuses a hook the
 provider didn't declare before anything is sent (FR-005, FR-008).
 
 Deferred to the next block (bhn-mol-psm3.1): the `maxInFlight` queue, `$/progress` and `$/log` forwarding, the
@@ -136,8 +139,9 @@ class Connection:
 
     def start(self) -> negotiation.Negotiated:
         """`initialize`, its reply checked against the host's offer and the manifest, then `initialized`. Raises the
-        `ProviderFailure` that stops the load; the provider is stopped then (FR-005 to FR-007)."""
-        self._reader.start()
+        `ProviderFailure` that stops the load; the provider is stopped then (FR-005 to FR-007). The reader starts
+        only once `initialize` is written, so no answer of the host's to a provider that writes first can precede
+        it."""
         try:
             future = self._send(
                 "initialize",
@@ -146,6 +150,7 @@ class Connection:
                 ),
                 on_result=self._accept_initialize,
             )
+            self._reader.start()
             negotiated = future.result(timeout=self._initialize_seconds)
             self._notify("initialized")
         except FutureTimeout:
@@ -233,36 +238,33 @@ class Connection:
             )
 
     def _dispatch(self, value: Any, body: bytes) -> None:
-        handler = self._handlers.get(message_kind(value) or "")
-        if handler is None:
-            _, found = contract.receive("", value)
-            self._stop(
-                wire.violation_failure(found, "the message")
-                if found
-                else host_failure(
-                    PROVIDER_PROTOCOL_VIOLATION, "the message is no request, notification or response"
-                )
-            )
-            return
+        """Route one message, after the transport limits that bind every message, read or not (FR-003). A
+        failure a handler raises ends the connection."""
         try:
+            problem = wire.transport_problem(value, body)
+            if problem is not None:
+                raise problem
+            handler = self._handlers.get(message_kind(value) or "")
+            if handler is None:
+                raise _no_kind(value)
             handler(value, body)
         except ProviderFailure as failure:
             self._stop(failure)
 
     def _on_request(self, value: Any, body: bytes) -> None:
-        """A request from the provider: in protocol 1 only the host sends them, so it gets `invalid-request`."""
-        request_id = value.get("id")
-        if type(request_id) is not int or request_id < 1:
-            raise host_failure(PROVIDER_PROTOCOL_VIOLATION, "a request of the provider has no valid id")
+        """A request from the provider: in protocol 1 only the host sends them, so a valid one gets
+        `invalid-request`, whatever its method (protocol section 5)."""
+        message = wire.accept_envelope(value, body, "Request", any_method=True)
         error = provider_error("invalid-request", "the host accepts no request from a provider")
-        self._answer({"jsonrpc": "2.0", "id": request_id, "error": error}, "ErrorResponse")
+        self._answer({"jsonrpc": "2.0", "id": message["id"], "error": error}, "ErrorResponse")
 
     def _on_notification(self, value: Any, body: bytes) -> None:
-        method = value.get("method")
+        message = wire.accept_envelope(value, body, "Notification", any_method=True)
+        method = message["method"]
         if method not in contract.METHODS:
-            self._drop_once(str(method))
+            self._drop_once(method)
             return
-        wire.accept(value, body, "Notification", wire.params_payload(method))
+        wire.accept_payload(message, body, "Notification", wire.params_payload(method))
         log.debug("a %s notification of the provider is dropped: nothing consumes it yet", method)
 
     def _drop_once(self, method: str) -> None:
@@ -271,45 +273,55 @@ class Connection:
             log.warning("a notification of an unknown method from the provider is dropped: %r", method[:80])
 
     def _on_response(self, value: Any, body: bytes) -> None:
-        pending = self._take(value)
-        if pending is None:
-            return
-        try:
-            message = wire.accept(value, body, "SuccessResponse", wire.result_payload(pending.method))
-            result = message["result"]
-            pending.future.set_result(pending.on_result(result) if pending.on_result else result)
-        except ProviderFailure as failure:
-            pending.future.set_exception(failure)
+        self._settle(value, body, "SuccessResponse", self._result_of)
 
     def _on_error(self, value: Any, body: bytes) -> None:
-        pending = self._take(value)
-        if pending is None:
-            return
-        try:
-            message = wire.accept(value, body, "ErrorResponse", None)
-            failure = (
-                negotiation.refusal_of_error(message["error"])
-                if pending.method == "initialize"
-                else provider_error_failure(message["error"])
-            )
-        except ProviderFailure as violation:
-            failure = violation
-        pending.future.set_exception(failure)
+        self._settle(value, body, "ErrorResponse", self._error_of)
 
-    def _take(self, value: dict[str, Any]) -> _Pending | None:
-        """The pending request a response answers, or None for a response nobody waits for: it is logged and
-        ignored (FR-010). A response with no usable id can't be attributed, so it is fatal."""
+    def _settle(
+        self,
+        value: dict[str, Any],
+        body: bytes,
+        envelope: str,
+        outcome: Callable[[_Pending, Any, bytes], None],
+    ) -> None:
+        """A response: its envelope validated first, then the pending request it answers settled by `outcome`.
+        An envelope that breaks the schema fails the request it names, or ends the connection when it names
+        none. A valid response to an id nobody waits for, the null id of protocol section 8 among them, is
+        logged and ignored (FR-010)."""
+        message, found = wire.receive_envelope(value, body, envelope)
         request_id = value.get("id")
-        if request_id is None and "error" in value:
-            log.warning("the provider sent an error with no id: ignored")
-            return None
-        if type(request_id) is not int:
-            raise host_failure(PROVIDER_PROTOCOL_VIOLATION, "a response of the provider has no valid id")
+        pending = self._take(request_id) if type(request_id) is int else None
+        if found:
+            failure = wire.violation_failure(found, f"the {wire.LABELS[envelope]}")
+            if pending is None:
+                raise failure
+            pending.future.set_exception(failure)
+        elif pending is None:
+            _log_ignored(request_id)
+        else:
+            try:
+                outcome(pending, message, body)
+            except ProviderFailure as failure:
+                pending.future.set_exception(failure)
+
+    def _result_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
+        accepted = wire.accept_payload(message, body, "SuccessResponse", wire.result_payload(pending.method))
+        result = accepted["result"]
+        pending.future.set_result(pending.on_result(result) if pending.on_result else result)
+
+    def _error_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
+        error = message["error"]
+        pending.future.set_exception(
+            negotiation.refusal_of_error(self._manifest, error)
+            if pending.method == "initialize"
+            else provider_error_failure(error)
+        )
+
+    def _take(self, request_id: int) -> _Pending | None:
+        """The pending request `request_id` names, taken out of the table; None when nobody waits for it."""
         with self._lock:
-            pending = self._pending.pop(request_id, None)
-        if pending is None:
-            log.warning("the provider answered request %d, which isn't pending: ignored", request_id)
-        return pending
+            return self._pending.pop(request_id, None)
 
     def _accept_initialize(self, reply: dict[str, Any]) -> negotiation.Negotiated:
         """Runs on the reader thread, so the limit the reply fixes applies to the next frame it reads."""
@@ -355,6 +367,21 @@ class Connection:
             if not item.future.done():
                 item.future.set_exception(first)
         return first
+
+
+def _log_ignored(request_id: Any) -> None:
+    if request_id is None:
+        log.warning("the provider sent an error with no id: ignored")
+    else:
+        log.warning("the provider answered request %d, which isn't pending: ignored", request_id)
+
+
+def _no_kind(value: Any) -> ProviderFailure:
+    """The violation of a message that is no request, notification or response, with the schema path."""
+    _, found = contract.receive("", value)
+    if found:
+        return wire.violation_failure(found, "the message")
+    return host_failure(PROVIDER_PROTOCOL_VIOLATION, "the message is no request, notification or response")
 
 
 def provider_error(code: str, message: str) -> dict[str, Any]:

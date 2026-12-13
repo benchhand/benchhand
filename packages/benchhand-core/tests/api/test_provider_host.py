@@ -32,6 +32,7 @@ from benchhand_core.providers import (
     ProviderFailure,
     ProviderProcess,
     diagnostics,
+    negotiation,
     wire,
 )
 from benchhand_provider import framing
@@ -41,18 +42,21 @@ from pydantic import BaseModel
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
 PROTOCOL_DOC = Path(__file__).resolve().parents[4] / "docs" / "contract" / "provider-protocol.md"
 PROTOCOL_SCHEMA = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+UNSAFE = 2**53  # one past the largest integer a message may carry
 BUILD = ("kernel", "build")
 EXPORT = ("kernel", "export")
 KILLED_SECONDS = 15.0  # for a killed group to be gone
 
 
-def manifest(*hooks: tuple[str, str], needs: dict[str, bool] | None = None) -> ProviderManifest:
+def manifest(
+    *hooks: tuple[str, str], needs: dict[str, bool] | None = None, protocol: tuple[int, int] = (1, 1)
+) -> ProviderManifest:
     declared = hooks or (BUILD,)
     return ProviderManifest.model_validate(
         {
             "name": "synthetic",
             "version": "1.0.0",
-            "protocol": {"min": 1, "max": 1},
+            "protocol": {"min": protocol[0], "max": protocol[1]},
             "kinds": sorted({kind for kind, _ in declared}),
             "hooks": [{"kind": kind, "id": hook_id} for kind, hook_id in declared],
             "command": ["python", "synthetic_provider.py"],
@@ -192,6 +196,53 @@ def test_connection_initialize_that_is_never_answered_ends_in_a_timeout_and_kill
     assert_group_killed(each)
 
 
+def assert_ended_with(each: Session, schema_path: str | None = None) -> ProviderFailure:
+    """The connection ended with a protocol violation: the group is gone and a later call gets the failure."""
+    assert_group_killed(each)
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(build_request())
+    assert raised.value.code == "infra.provider.protocol_violation"
+    if schema_path is not None:
+        assert raised.value.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/{schema_path}"
+    return raised.value
+
+
+def test_connection_unsafe_integer_in_a_hook_result_kills_the_group_and_fails_the_request(
+    session: Callable[..., Session],
+) -> None:
+    each = session({"hook_output": {"n": UNSAFE}, "with_child": True})
+    each.connection.start()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(build_request()).result(timeout=KILLED_SECONDS)
+    assert raised.value.code == "infra.provider.protocol_violation"
+    assert raised.value.message == (
+        "the message has an integer outside \u00b1(2^53\u22121) at /result/output/n"
+    )
+    assert_ended_with(each)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"jsonrpc": "2.0", "id": 99, "result": {"n": UNSAFE}},
+        {"jsonrpc": "2.0", "method": "x-vendor/note", "params": {"n": -UNSAFE}},
+        {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "m", "data": {"code": "invalid-request", "detail": UNSAFE}},
+        },
+    ],
+    ids=["unknown-id-response", "unknown-notification", "null-id-error"],
+)
+def test_connection_unsafe_integer_in_a_message_nothing_reads_still_kills_the_group(
+    session: Callable[..., Session], message: dict[str, Any]
+) -> None:
+    each = session({"after_initialized": [message], "with_child": True})
+    each.connection.start()
+    failure = assert_ended_with(each)
+    assert "an integer outside" in failure.message
+
+
 # ---- FR-005: initialize, initialized, then hooks
 
 
@@ -217,6 +268,29 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
     }
 
 
+def test_connection_initialize_is_the_first_frame_even_when_the_provider_writes_first(
+    session: Callable[..., Session], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the provider sends a request before it reads anything, and the host is slow to build initialize: the
+    # host's answer to that request still goes out after initialize
+    ready = tmp_path / "ready"
+    request = {"jsonrpc": "2.0", "id": 7, "method": "kernel/build", "params": {}}
+    each = session({"before_read": [request], "ready": str(ready)})
+    assert wait_until(ready.exists), "the provider never wrote its request"
+    build = negotiation.initialize_params
+
+    def slow(*args: Any) -> dict[str, Any]:
+        time.sleep(0.5)
+        return build(*args)
+
+    monkeypatch.setattr(negotiation, "initialize_params", slow)
+    each.connection.start()
+    assert wait_until(lambda: any("error" in body for body in each.bodies()))
+    bodies = each.bodies()
+    assert bodies[0]["method"] == "initialize"
+    assert [body["id"] for body in bodies if "error" in body] == [7]
+
+
 # ---- FR-006: version and feature negotiation
 
 
@@ -233,6 +307,37 @@ def test_connection_unsupported_version_reports_both_ranges(session: Callable[..
     assert raised.value.message == "the host speaks protocol versions 1 to 1, the provider 3 to 4"
     assert raised.value.detail == {"host": {"min": 1, "max": 1}, "provider": {"min": 3, "max": 4}}
     assert each.process.wait(KILLED_SECONDS) != 0
+
+
+def test_connection_version_refusal_without_the_providers_range_reports_the_registered_one(
+    session: Callable[..., Session],
+) -> None:
+    error = {"code": -32001, "message": "no", "data": {"code": "protocol-version-unsupported"}}
+    each = session({"error": error}, manifest(protocol=(1, 1)))
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    assert raised.value.code == "infra.provider.protocol_version_unsupported"
+    assert raised.value.message == "the host speaks protocol versions 1 to 1, the provider 1 to 1"
+    assert raised.value.detail == {"host": {"min": 1, "max": 1}, "provider": {"min": 1, "max": 1}}
+
+
+def test_connection_reply_version_outside_the_registered_range_stops_the_load(
+    session: Callable[..., Session],
+) -> None:
+    each = session({"with_child": True}, manifest(protocol=(2, 3)))  # the reply chooses version 1
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    assert raised.value.code == "infra.provider.protocol_version_unsupported"
+    assert raised.value.message == (
+        "the host speaks protocol versions 1 to 1, the provider 2 to 3, and its reply chose 1"
+    )
+    assert raised.value.detail == {
+        "host": {"min": 1, "max": 1},
+        "provider": {"min": 2, "max": 3},
+        "chosen": 1,
+    }
+    assert each.wait_for_methods(1) == ["initialize"]  # no initialized: the provider isn't used
+    assert_group_killed(each)
 
 
 def test_connection_required_feature_the_host_lacks_stops_the_load(session: Callable[..., Session]) -> None:
@@ -264,11 +369,11 @@ def test_connection_optional_feature_the_host_lacks_is_skipped_with_no_finding(
     [
         (
             {"hooks": [{"kind": "kernel", "id": "build"}, {"kind": "kernel", "id": "export"}]},
-            "the provider declares hooks the manifest doesn't list: kernel/export",
+            "the provider declares hooks the manifest doesn't list: synthetic:kernel/export",
         ),
         (
             {"hooks": [{"kind": "kernel", "id": "build"}, {"kind": "store", "id": "put"}]},
-            "the provider declares hooks the manifest doesn't list: store/put",
+            "the provider declares hooks the manifest doesn't list: synthetic:store/put",
         ),
         (
             {"needs": {"freecad": True, "chromium": False, "network": False}},
@@ -384,6 +489,144 @@ def test_connection_outbound_message_that_breaks_the_schema_is_refused_with_its_
     ]  # the refused one wasn't sent
 
 
+def deep(levels: int) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for _ in range(levels):
+        value = {"a": value}
+    return value
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (deep(70), "nesting deeper than 64 at /params/input" + "/a" * 62),
+        ({1: "x"}, "a key that isn't a string at /params/input"),
+        ({"in": {"ok": [{None: 1}]}}, "a key that isn't a string at /params/input/in/ok/0"),
+        ({"pair": (1, 2)}, "a value of type tuple, which isn't JSON at /params/input/pair"),
+        ({"n": float("nan")}, "NaN or Infinity at /params/input/n"),
+        ({"n": -UNSAFE}, "an integer outside \u00b1(2^53\u22121) at /params/input/n"),
+    ],
+    ids=["too-deep", "int-key", "none-key-nested", "tuple", "nan", "unsafe-integer"],
+)
+def test_connection_outbound_value_json_cant_hold_is_refused_before_it_is_serialised(
+    session: Callable[..., Session], value: dict[Any, Any], problem: str
+) -> None:
+    # a hook's input is an open object, so only the check of the original value can see these
+    each = session()
+    each.connection.start()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(
+            HookRequest("kernel", "build", {"projectRoot": "/p", "outDir": "/p/o", "input": value})
+        )
+    assert raised.value.code == "provider.invalid_params"
+    assert raised.value.message == f"the request to the provider has {problem}"
+    each.connection.call(build_request()).result(timeout=KILLED_SECONDS)
+    assert each.wait_for_methods(3) == [
+        "initialize",
+        "initialized",
+        "kernel/build",
+    ]  # the refused one wasn't sent
+
+
+def test_connection_the_checks_leave_out_only_what_the_published_schema_leaves_open() -> None:
+    assert wire.elided_fields("Request") == {"params"}
+    assert wire.elided_fields("Notification") == {"params"}
+    assert wire.elided_fields("SuccessResponse") == {"result"}
+    assert wire.elided_fields("ErrorResponse") == set()
+    assert wire.open_fields("KernelBuildParams") == {"input"}
+    assert wire.open_fields("KernelBuildResult") == {"output"}
+    assert wire.open_fields("CliRunParams") == set()  # its input is CliRunInput, which the checks keep
+    assert wire.open_fields("InitializeParams") == set()
+
+
+def test_connection_cli_run_input_is_checked_by_its_schema(session: Callable[..., Session]) -> None:
+    each = session({"reply": {"hooks": [{"kind": "cli", "id": "run"}]}}, manifest(("cli", "run")))
+    each.connection.start()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(
+            HookRequest("cli", "run", {"projectRoot": "/p", "outDir": "/p/o", "input": {"command": "probe"}})
+        )
+    assert raised.value.code == "provider.invalid_params"
+    assert raised.value.pointer == "/input"
+    assert raised.value.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/CliRunInput/required"
+
+
+@pytest.mark.parametrize(
+    ("message", "schema_path"),
+    [
+        ({"jsonrpc": "1.0", "id": 99, "result": {}}, "SuccessResponse/properties/jsonrpc/const"),
+        ({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "m"}}, "ErrorObject/required"),
+        ({"jsonrpc": "2.0", "id": 0, "method": "kernel/build"}, "RequestId/minimum"),
+        ({"jsonrpc": "1.0", "id": 7, "method": "kernel/build"}, "Request/properties/jsonrpc/const"),
+        ({"jsonrpc": "2.0", "method": 5}, "Method/enum"),
+        ({"jsonrpc": "2.0", "method": []}, "Method/enum"),
+        ({"jsonrpc": "2.0", "method": "$/log", "params": {"level": "loud", "message": "m"}}, None),
+    ],
+    ids=[
+        "unknown-id-response",
+        "null-id-error",
+        "request-id-zero",
+        "request-bad-jsonrpc",
+        "int-method",
+        "list-method",
+        "bad-log-params",
+    ],
+)
+def test_connection_inbound_envelope_is_validated_before_the_message_is_routed_or_ignored(
+    session: Callable[..., Session], message: dict[str, Any], schema_path: str | None
+) -> None:
+    each = session({"after_initialized": [message], "with_child": True})
+    each.connection.start()
+    failure = assert_ended_with(each, schema_path)
+    assert failure.schema_path
+    assert "breaks the protocol schema at" in failure.message
+    assert not any("error" in body for body in each.bodies())  # no answer went to the provider
+
+
+def test_connection_notification_of_a_method_the_schema_doesnt_name_is_dropped_and_logged_once(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    note = {"jsonrpc": "2.0", "method": "x-vendor/note", "params": {"a": [1]}}
+    each = session({"after_initialized": [note, note]})
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        each.connection.start()
+        assert each.connection.call(build_request()).result(timeout=KILLED_SECONDS)["coverage"] == {
+            "status": "pass"
+        }
+    assert caplog.text.count("unknown method from the provider is dropped: 'x-vendor/note'") == 1
+
+
+# ---- the negotiated maxMessageBytes binds both directions
+
+
+def test_connection_negotiated_message_limit_refuses_a_larger_request_before_it_is_sent(
+    session: Callable[..., Session],
+) -> None:
+    each = session({"reply": {"limits": {"maxMessageBytes": 65536, "maxInFlight": 1}}})
+    assert each.connection.start().max_message_bytes == 65536
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(build_request(pad="a" * 65536))
+    assert raised.value.code == "provider.message_too_large"
+    each.connection.call(build_request()).result(timeout=KILLED_SECONDS)
+    assert each.wait_for_methods(3) == ["initialize", "initialized", "kernel/build"]
+
+
+def test_connection_negotiated_message_limit_kills_the_group_on_a_larger_reply(
+    session: Callable[..., Session],
+) -> None:
+    config = {
+        "reply": {"limits": {"maxMessageBytes": 65536, "maxInFlight": 1}},
+        "hook_output": {"pad": "a" * 65536},
+    }
+    each = session({**config, "with_child": True})
+    each.connection.start()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(build_request()).result(timeout=KILLED_SECONDS)
+    assert raised.value.code == "infra.provider.protocol_violation"
+    assert "exceeds the limit of 65536" in raised.value.message
+    assert_group_killed(each)
+
+
 # ---- FR-018: the host's diagnostics stay out of the protocol
 
 
@@ -424,6 +667,17 @@ def test_connection_response_to_an_unknown_id_is_ignored_and_logged(
     assert each.connection.call(build_request()).result(timeout=KILLED_SECONDS)["coverage"] == {
         "status": "pass"
     }
+
+
+def test_connection_error_with_a_null_id_is_ignored_and_logged(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    error = {"code": -32600, "message": "id 1 is not above 1", "data": {"code": "invalid-request"}}
+    each = session({"after_initialized": [{"jsonrpc": "2.0", "id": None, "error": error}]})
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        each.connection.start()
+        assert wait_until(lambda: "an error with no id: ignored" in caplog.text)
+    each.connection.call(build_request()).result(timeout=KILLED_SECONDS)
 
 
 def test_connection_provider_error_reaches_the_caller_with_the_code_provider_name(
