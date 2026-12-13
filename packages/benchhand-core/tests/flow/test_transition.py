@@ -1486,6 +1486,29 @@ def test_a_gate_on_two_edges_is_not_closed_by_a_decision_naming_neither(
     assert _project(lamp_arm) == before
 
 
+def test_a_decision_for_an_edge_ahead_of_the_stage_does_not_close_the_gate_behind_it(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    flow = _edited_flow(
+        flow_folder,
+        ("guard: record.bom.reconciled", "guard: record.interfaces.present"),
+        (
+            "  - {from: detail, to: bom, gate: detail}\n",
+            "  - {from: detail, to: bom, gate: detail}\n  - {from: detail, to: design_freeze, gate: detail}\n",
+        ),
+    )
+    _approve_gates_before_bom(
+        lamp_arm, detail={"status": "provisional", "transition": {"from": "detail", "to": "design_freeze"}}
+    )
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow), to=Stage.analysis)
+
+    _refused_with(result, stage="bom")
+    assert [(f.code, f.subject) for f in result.findings] == [("flow.stage.unapproved", "detail")]
+    assert _project(lamp_arm) == before
+
+
 def test_a_hand_edit_to_the_last_stage_reports_the_unapproved_gates_not_a_missing_edge(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:

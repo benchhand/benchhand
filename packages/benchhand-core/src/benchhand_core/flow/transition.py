@@ -297,14 +297,12 @@ def unapproved_edges(flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stag
     edit of `flow.stage` leaves (FR-018). A gate on more than one edge is closed by a decision that names any one of
     them, so the edge the record didn't take needs none; it is reported once, by its first edge."""
     by_id = {gate.id: gate for gate in gates}
-    closed = {
-        edge.gate for edge in flow.flow.edges if edge.gate is not None and _closed(by_id[edge.gate], edge)
-    }
     behind = [
         edge
         for edge in flow.flow.edges
         if edge.gate is not None and STAGES.index(edge.to) <= STAGES.index(stage)
     ]
+    closed = {edge.gate for edge in behind if _closed(by_id[edge.gate or ""], edge)}
     behind.sort(key=lambda edge: STAGES.index(edge.to))
     first: dict[str, FlowEdge] = {}
     for edge in behind:
