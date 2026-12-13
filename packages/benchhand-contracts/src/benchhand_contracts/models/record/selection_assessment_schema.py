@@ -48,7 +48,7 @@ class RecordedSelection(ContractModel):
 
 class MissingFact1(ContractModel):
     """
-    A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+    A use-case fact the record doesn't hold, with the question that tracks it and that question's flags. A fact no question tracks has no flags to read, so it could change the choice and safety: both flags are true (FR-008, FR-066)
     """
 
     model_config = ConfigDict(
@@ -72,7 +72,7 @@ class MissingFact1(ContractModel):
 
 class MissingFact2(ContractModel):
     """
-    A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+    A use-case fact the record doesn't hold, with the question that tracks it and that question's flags. A fact no question tracks has no flags to read, so it could change the choice and safety: both flags are true (FR-008, FR-066)
     """
 
     model_config = ConfigDict(
@@ -84,11 +84,11 @@ class MissingFact2(ContractModel):
     The use-case fact path, such as environment.temperature
     """
     question: Annotated[str | None, Field(pattern="^Q-[0-9]{3}$")] = None
-    material_to_choice: Literal[False]
+    material_to_choice: Literal[True]
     """
     true when the fact could change the material or process choice
     """
-    safety_relevant: Literal[False]
+    safety_relevant: Literal[True]
     """
     true when the fact could change safety
     """

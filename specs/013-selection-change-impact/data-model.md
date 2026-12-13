@@ -22,7 +22,7 @@ The payload of `selection.assess`. It is computed from the record and never stor
 | `input_sha256` | `Common.sha256` | the digest of `DIGEST_SCOPE` the assessment read (FR-001, FR-067) |
 | `report_sha256` | `Common.sha256` | `fingerprints.digest` of the report payload with this field left out, attached after hashing; `confirm()` takes it as the reviewed digest (FR-049, FR-050) |
 | `recorded` | `{status, input_sha256?, decision?, current}` | the recorded assessment and whether its digest equals `input_sha256` |
-| `use_case` | `{ready, missing[], open_questions[]}` | each missing fact names its question and whether it could change the choice or safety (FR-008) |
+| `use_case` | `{ready, missing[], open_questions[]}` | each missing fact names its question and whether it could change the choice or safety (FR-008); a fact no question tracks has no flags to read, so both are true (FR-066) |
 | `decisions` | list of `{part, candidates[], recommendation}` | one decision per part (FR-007) |
 | `candidates[]` | `{id, route, material, evaluations[], status}` | `status` is `final`, `conditional` or `eliminated` (FR-009) |
 | `evaluations[]` | `{requirement, outcome, reason?, criterion?, value?, uncertainty?, source?}` | reuses `record/manufacturing-selection`'s evaluation item; `outcome` is pass, fail, unknown or not_applicable, and each unknown has its reason |
