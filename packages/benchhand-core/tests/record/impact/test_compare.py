@@ -129,7 +129,7 @@ from benchhand_core.record.impact.sides import (
 from benchhand_core.record.selection.digest import input_digest, is_current
 from benchhand_core.record.store import load_record, read_record
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from ..evidence.test_evidence import ROUTE, cite_in_the_print_profile, edit_with_no_record_edit
 from .test_sides import RING, SNAPSHOT, edit_yaml, tree
 

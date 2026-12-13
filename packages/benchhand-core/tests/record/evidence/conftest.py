@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import LEGACY_ROOT, SEALED_ROOT
 
 SNAPSHOT_DOCUMENTS = (
     "product.yaml",
@@ -72,14 +72,21 @@ def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = No
     return record
 
 
-def build(root: Path, version: str = "v1", shipped: Path | None = None) -> str:
+def build(
+    root: Path, version: str = "v1", shipped: Path | None = None, *, sealed_root: str = SEALED_ROOT
+) -> str:
     """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256. The
-    snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012)."""
-    design, sealed = root / "design", root / SEALED_ROOT
+    snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012), or below `sealed_root`."""
+    design, sealed = root / "design", root / sealed_root
     snapshot(design, sealed, version, shipped)
     models = sorted((design / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": sha256(path)} for path in models}
     return seal(sealed / "versions" / version, version=version, parts=parts)
+
+
+def build_legacy(root: Path, version: str = "v1", shipped: Path | None = None) -> str:
+    """`build`, sealed at the prototype's hw/versions/<V>/, where a legacy read finds it (FR-005)."""
+    return build(root, version, shipped, sealed_root=LEGACY_ROOT)
 
 
 def write_yaml(path: Path, data: Any) -> None:
