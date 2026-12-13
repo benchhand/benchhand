@@ -34,8 +34,15 @@ it, and re-runs the assessment on the record as it is. It writes nothing. It giv
 unless the named candidate is `final` under the named part and that part's recommendation isn't conditional;
 otherwise it gives the decision, carrying the id the boundary will allocate, and the one effect, the text of
 `selection.yaml` as `confirmed` (the assessment with its input digest, method, date and `decision`, and a final
-recommendation of the candidate). The caller passes both to `WriteSession.commit` while it still holds the lock,
-so the decision and the selection write publish in one record transaction, or neither does.
+recommendation of the candidate). Every final role of that recommendation (the new `primary` and a kept
+`end_use`) must be `final` under every part's decision that lists it, else `selection.confirm_ineligible`
+(FR-009): a candidate eliminated or conditional on any part is never a final choice. The recorded reasons are
+kept only for the candidate they were recorded for; for another, the reason cites the confirming decision.
+`selection.choice_eliminated` (FR-054), when the report carries it, rides on the confirmation's findings,
+refused or not; the replacement of an eliminated recorded choice is not blocked by it. The caller passes the
+decision and the effect to `WriteSession.commit` with `expect_id=decision.id` while it still holds the lock, so
+the decision and the selection write publish in one record transaction, or neither does, and an id the
+transaction allocates other than the one the effect cites is refused.
 """
 
 from __future__ import annotations
@@ -53,7 +60,7 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
-from benchhand_core.record.finding import Finding, error
+from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.formats import ordered_like, parse_yaml, render_yaml
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.selection.assess import SelectionAssessment, assess_record
@@ -81,6 +88,8 @@ CONFIRM_STALE = "selection.confirm_stale"
 CONFIRM_INELIGIBLE = "selection.confirm_ineligible"
 
 _UNRECORDED = "not recorded: see the confirming decision"
+# the recommendation's text about the choice it was recorded for; the other roles are kept
+_OF_A_CHOICE = ("reasons", "limits", "what_would_change")
 
 Clock = Callable[[], datetime.date]
 
@@ -111,7 +120,8 @@ class RefreshPlan:
 @dataclass(frozen=True)
 class Confirmation:
     """What `SelectionRefresh.confirm` gives: the findings that refused it, with nothing to write, or the
-    `decision` to write, with the `effects` that go with it, by project path."""
+    `decision` to write, with the `effects` that go with it, by project path. A confirmed one may still carry
+    findings (`selection.choice_eliminated`): they don't refuse it."""
 
     findings: tuple[Finding, ...] = ()
     decision: Decision | None = None
@@ -226,29 +236,27 @@ class SelectionRefresh:
         if read.record is None:
             return Confirmation(read.findings[:1])
         report = assess_record(read.record)
-        refused = _stale(report, reviewed_sha256) or _ineligible(report, part, candidate)
+        carried = tuple(f for f in report.findings if f.code == CHOICE_ELIMINATED)
+        data = parse_yaml(read_text(self.root, SELECTION.path))
+        refused = (
+            _stale(report, reviewed_sha256)
+            or _ineligible(report, part, candidate)
+            or _roles_ineligible(report, data, candidate)
+        )
         if refused is not None:
-            return Confirmation((refused,))
-        # the id the write boundary allocates next, under the lock this call holds
+            return Confirmation((refused, *carried))
+        # the id the write boundary allocates next, under the lock this call holds; the commit refuses another
         key = next_decision_id(self.root)
         named = dataclasses.replace(decision, front=decision.front.model_copy(update={"id": key}))
-        text = self._confirmed_text(report, part, candidate, key)
-        return Confirmation(decision=named, effects={SELECTION.path: text})
+        text = self._confirmed_text(report, data, part, candidate, key)
+        return Confirmation(carried, named, {SELECTION.path: text})
 
     def _confirmed_text(
-        self, report: SelectionAssessment, part: str, candidate: str, decision_id: str
+        self, report: SelectionAssessment, data: dict[str, Any], part: str, candidate: str, decision_id: str
     ) -> str:
-        """`selection.yaml` as it is, confirmed: the recorded recommendation (reasons, limits and what would
-        change) with the chosen candidate as its final primary, or, where none is recorded, the assessment's
-        reason and a note that the decision holds the rest."""
-        text = read_text(self.root, SELECTION.path)
-        data = parse_yaml(text)
-        reason = next(d.recommendation.reason for d in report.decisions if d.part == part)
-        recorded = data.get("recommendation") or {
-            "reasons": [reason],
-            "limits": [_UNRECORDED],
-            "what_would_change": [_UNRECORDED],
-        }
+        """`selection.yaml` as it is, confirmed: the recommendation (reasons, limits and what would change) with
+        the chosen candidate as its final primary. The recorded one is kept for the candidate it was recorded for;
+        else the reasons are the assessment's, when the candidate is its ranked primary, or cite the decision."""
         written = {
             **data,
             "status": CONFIRMED,
@@ -258,7 +266,11 @@ class SelectionRefresh:
                 "date": self._clock().isoformat(),
                 "decision": decision_id,
             },
-            "recommendation": {**recorded, "status": "final", "primary": candidate},
+            "recommendation": {
+                **_recorded_for(report, data, part, candidate, decision_id),
+                "status": "final",
+                "primary": candidate,
+            },
         }
         check_document(SELECTION, written)
         return render_yaml(ordered_like(written, data))
@@ -342,6 +354,50 @@ def _why_ineligible(report: SelectionAssessment, part: str, candidate: str) -> s
         return f"its status is {found.status.value}, not final"
     if decision.recommendation.conditional:
         return f"the part's recommendation is conditional: {decision.recommendation.reason}"
+    return None
+
+
+def _recorded_for(
+    report: SelectionAssessment, data: dict[str, Any], part: str, candidate: str, decision_id: str
+) -> dict[str, Any]:
+    """The recommendation `candidate` is confirmed with: the recorded one when it was recorded for `candidate`
+    (its primary, else the part's ranked primary), else reasons for `candidate` alone."""
+    recorded = data.get("recommendation") or {}
+    ranked = next(d.recommendation for d in report.decisions if d.part == part)
+    if recorded and (recorded.get("primary") or ranked.primary) == candidate:
+        return recorded
+    if not recorded and ranked.primary == candidate:
+        reason = ranked.reason
+    else:
+        reason = f"{candidate} was chosen by the user in {decision_id}, after reviewing the assessment report"
+    kept = {k: v for k, v in recorded.items() if k not in _OF_A_CHOICE}
+    return {**kept, "reasons": [reason], "limits": [_UNRECORDED], "what_would_change": [_UNRECORDED]}
+
+
+def _roles_ineligible(report: SelectionAssessment, data: dict[str, Any], candidate: str) -> Finding | None:
+    """`selection.confirm_ineligible` unless every final role the confirmed recommendation holds, the new
+    `primary` and a kept `end_use`, is `final` under every part's decision that lists it (FR-009)."""
+    recorded = data.get("recommendation") or {}
+    roles = {"primary": candidate, **{r: recorded[r] for r in ("end_use",) if recorded.get(r)}}
+    for role, ident in roles.items():
+        why = _why_not_final_anywhere(report, ident)
+        if why is not None:
+            return error(
+                CONFIRM_INELIGIBLE,
+                SELECTION.path,
+                f"the final {role.replace('_', ' ')} {ident} can't be recorded: {why}",
+                pointer=pointer("recommendation", role),
+                subject=ident,
+                action="choose candidates that are final under every part they are listed under",
+            )
+    return None
+
+
+def _why_not_final_anywhere(report: SelectionAssessment, ident: str) -> str | None:
+    for decision in report.decisions:
+        for found in decision.candidates:
+            if found.id == ident and found.status.value != "final":
+                return f"its status under {decision.part} is {found.status.value}, not final"
     return None
 
 

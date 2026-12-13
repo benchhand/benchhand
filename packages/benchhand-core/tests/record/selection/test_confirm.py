@@ -29,8 +29,8 @@ from benchhand_core.record.selection.digest import is_current
 from benchhand_core.record.selection.refresh import Confirmation, SelectionRefresh
 from benchhand_core.record.store import load_record
 
-from .support import FIRST_PART, SECOND_PART, write_record
-from .test_assess import STIFFNESS, bracket, machined, printed, ready_use_case, set_question
+from .support import FIRST_PART, SECOND_PART, candidate, confirmed, cpart, evaluation, step, write_record
+from .test_assess import STIFFNESS, STRENGTH, bracket, machined, printed, ready_use_case, set_question
 
 TODAY = datetime.date(2031, 2, 3)
 SELECTION = "design/manufacturing/selection.yaml"
@@ -98,7 +98,7 @@ def publish(root: Path, confirmation: Confirmation) -> Any:
     """The write boundary's one commit of the confirmation, as the design-decision tool makes it."""
     assert confirmation.decision is not None
     with WriteBoundary(root, RecordStoreDecisionWriter()).write([SELECTION]) as session:
-        return session.commit(confirmation.decision, confirmation.effects)
+        return session.commit(confirmation.decision, confirmation.effects, expect_id=confirmation.decision.id)
 
 
 # --- the confirmed write ---------------------------------------------------------------------------------------
@@ -271,3 +271,246 @@ def test_a_reopened_selection_is_confirmed_only_on_a_freshly_reviewed_report(rea
     assert publish(ready, fresh).decision_id == "DR-012"
     assert is_current(load_record(ready)) is True
     assert selection_data(ready)["assessment"]["decision"] == "DR-012"
+
+
+# --- every final role is eligible under every part (FR-009) ---------------------------------------------------
+
+
+def both_parts(ident: str, second: str) -> dict[str, Any]:
+    """A candidate for both parts: it passes the strength requirement of the first and `second` the stiffness
+    requirement of the second."""
+    return candidate(
+        ident,
+        [
+            cpart(FIRST_PART, "tst_metal_h", step("cnc", "tst_mill", "outsourced")),
+            cpart(SECOND_PART, "tst_metal_h", step("cnc", "tst_mill", "outsourced")),
+        ],
+        evaluations=[evaluation("REQ-001", "pass", STRENGTH), evaluation("REQ-002", second, STIFFNESS)],
+    )
+
+
+@pytest.mark.parametrize(
+    ("second", "status"),
+    [("fail", "eliminated"), ("unknown", "conditional")],
+    ids=["eliminated", "conditional"],
+)
+def test_a_candidate_final_on_one_part_and_not_final_on_another_is_not_a_final_primary(
+    ready: Path, second: str, status: str
+) -> None:
+    write_record(ready, bracket(machined("machined", FIRST_PART, "pass"), both_parts("both", second)))
+    ready_use_case(ready)
+    before = tree(ready)
+
+    confirmation = confirm(ready, candidate="both")
+
+    refused(ready, confirmation, "selection.confirm_ineligible", before)
+    assert confirmation.findings[0].message == (
+        f"the final primary both can't be recorded: its status under LMP-0002 is {status}, not final"
+    )
+
+
+def recommended(status: str, **roles: str) -> dict[str, Any]:
+    return {
+        "status": "assessed",
+        "recommendation": {
+            "status": status,
+            "reasons": ["TST: the old reason"],
+            "limits": ["TST: old limits"],
+            "what_would_change": ["TST: old change"],
+        }
+        | roles,
+    }
+
+
+def ends_in(root: Path, end_use: str, status: str = "conditional") -> None:
+    write_record(
+        root,
+        bracket(
+            machined("machined", FIRST_PART, "pass"),
+            printed("final_alt", FIRST_PART, "pass"),
+            printed("unknown_result", FIRST_PART, "unknown"),
+            printed("eliminated", FIRST_PART, "fail"),
+            **recommended(status, primary="machined", end_use=end_use),
+        ),
+    )
+    ready_use_case(root)
+
+
+@pytest.mark.parametrize(
+    ("end_use", "status"), [("unknown_result", "conditional"), ("eliminated", "eliminated")]
+)
+def test_a_kept_end_use_that_is_not_final_is_not_promoted_to_a_final_choice(
+    ready: Path, end_use: str, status: str
+) -> None:
+    ends_in(ready, end_use)
+    before = tree(ready)
+
+    confirmation = confirm(ready)
+
+    assert [f.code for f in confirmation.findings][0] == "selection.confirm_ineligible"
+    assert confirmation.findings[0].message == (
+        f"the final end use {end_use} can't be recorded: its status under LMP-0001 is {status}, not final"
+    )
+    assert confirmation.findings[0].pointer == "/recommendation/end_use"
+    assert (confirmation.decision, dict(confirmation.effects)) == (None, {})
+    assert tree(ready) == before
+
+
+def test_a_kept_end_use_that_is_final_stays_in_the_confirmed_recommendation(ready: Path) -> None:
+    ends_in(ready, "final_alt")
+
+    confirmation = confirm(ready)
+
+    assert confirmation.confirmed is True
+    recommendation = yaml.safe_load(confirmation.effects[SELECTION])["recommendation"]
+    assert (recommendation["status"], recommendation["primary"], recommendation["end_use"]) == (
+        "final",
+        "machined",
+        "final_alt",
+    )
+
+
+# --- one lock from the validation through the publication ------------------------------------------------------
+
+
+def design_files(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in (root / "design").rglob("*.yaml"))
+
+
+def test_an_input_that_changes_between_confirm_and_commit_is_refused_by_the_commits_own_recheck(
+    ready: Path,
+) -> None:
+    with WriteBoundary(ready, RecordStoreDecisionWriter()).write(design_files(ready)) as session:
+        confirmation = SelectionRefresh(ready, lambda: TODAY).confirm(
+            design(), reviewed(ready), part=FIRST_PART, candidate="machined", lock=session.lock
+        )
+        assert confirmation.confirmed is True
+        assert confirmation.decision is not None
+        change_input(ready)
+        after_edit = tree(ready)
+
+        outcome = session.commit(
+            confirmation.decision, confirmation.effects, expect_id=confirmation.decision.id
+        )
+
+    assert outcome.decision_id is None
+    assert {f.code for f in outcome.findings} == {"flow.write.conflict"}
+    assert "design/requirements.yaml" in {f.path for f in outcome.findings}
+    assert tree(ready) == after_edit
+    assert not (ready / DECISION_FILE).exists()
+
+
+def test_a_decision_id_other_than_the_one_the_effect_cites_is_refused(ready: Path) -> None:
+    with WriteBoundary(ready, RecordStoreDecisionWriter()).write([SELECTION]) as session:
+        confirmation = SelectionRefresh(ready, lambda: TODAY).confirm(
+            design(), reviewed(ready), part=FIRST_PART, candidate="machined", lock=session.lock
+        )
+        assert confirmation.decision is not None and confirmation.decision.id == "DR-011"
+        taken = ready / "design/decisions/DR-011-added-by-an-editor.md"
+        taken.write_text("# added by an editor\n", encoding="utf-8")
+        after_edit = tree(ready)
+
+        outcome = session.commit(confirmation.decision, confirmation.effects, expect_id="DR-011")
+
+    assert outcome.decision_id is None
+    [finding] = outcome.findings
+    assert finding.code == "flow.write.conflict"
+    assert (
+        finding.message
+        == "the decision id the transaction allocated is not the one the effects were made for"
+    )
+    assert tree(ready) == after_edit
+    assert selection_data(ready)["status"] == "assessed"
+
+
+# --- the eliminated recorded choice is carried -----------------------------------------------------------------
+
+
+def old_choice_eliminated(root: Path) -> None:
+    write_record(
+        root,
+        bracket(
+            machined("machined", FIRST_PART, "pass"),
+            printed("old_choice", FIRST_PART, "fail"),
+            **confirmed("old_choice"),
+        ),
+    )
+    ready_use_case(root)
+
+
+def test_the_eliminated_recorded_choice_is_carried_and_does_not_block_its_replacement(ready: Path) -> None:
+    old_choice_eliminated(ready)
+
+    confirmation = confirm(ready)
+
+    assert confirmation.confirmed is True
+    [finding] = confirmation.findings
+    assert (finding.code, finding.pointer, finding.subject) == (
+        "selection.choice_eliminated",
+        "/recommendation/primary",
+        "old_choice",
+    )
+    assert publish(ready, confirmation).written
+    assert selection_data(ready)["recommendation"]["primary"] == "machined"
+
+
+def test_the_eliminated_recorded_choice_is_carried_on_a_stale_refusal(ready: Path) -> None:
+    old_choice_eliminated(ready)
+    review = reviewed(ready)
+    change_input(ready)
+
+    confirmation = confirm(ready, review)
+
+    assert [f.code for f in confirmation.findings] == [
+        "selection.confirm_stale",
+        "selection.choice_eliminated",
+    ]
+    assert (confirmation.decision, dict(confirmation.effects)) == (None, {})
+
+
+def test_the_eliminated_recorded_choice_is_carried_on_an_ineligible_refusal(ready: Path) -> None:
+    old_choice_eliminated(ready)
+
+    confirmation = confirm(ready, candidate="old_choice")
+
+    assert [f.code for f in confirmation.findings] == [
+        "selection.confirm_ineligible",
+        "selection.choice_eliminated",
+    ]
+    assert (confirmation.decision, dict(confirmation.effects)) == (None, {})
+
+
+# --- the rationale belongs to the chosen candidate --------------------------------------------------------------
+
+
+def reasons_of(confirmation: Confirmation) -> list[str]:
+    return yaml.safe_load(confirmation.effects[SELECTION])["recommendation"]["reasons"]
+
+
+def test_a_candidate_other_than_the_ranked_primary_gets_a_reason_that_cites_the_decision(ready: Path) -> None:
+    confirmation = confirm(ready, candidate="printed")
+
+    assert reasons_of(confirmation) == [
+        "printed was chosen by the user in DR-011, after reviewing the assessment report"
+    ]
+    assert reasons_of(confirm(ready)) == ["machined meets every mandatory constraint it was assessed against"]
+
+
+def test_a_recorded_rationale_is_kept_only_for_the_candidate_it_was_recorded_for(ready: Path) -> None:
+    write_record(
+        ready,
+        bracket(
+            machined("machined", FIRST_PART, "pass"),
+            printed("printed", FIRST_PART, "pass"),
+            **recommended("conditional", primary="machined"),
+        ),
+    )
+    ready_use_case(ready)
+
+    assert reasons_of(confirm(ready)) == ["TST: the old reason"]
+    other = confirm(ready, candidate="printed")
+    assert reasons_of(other) == [
+        "printed was chosen by the user in DR-011, after reviewing the assessment report"
+    ]
+    written = yaml.safe_load(other.effects[SELECTION])["recommendation"]
+    assert written["limits"] == ["not recorded: see the confirming decision"]
