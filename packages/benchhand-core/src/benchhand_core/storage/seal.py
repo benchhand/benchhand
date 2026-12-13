@@ -14,17 +14,20 @@ between (FR-060, FR-061). The steps follow research R6:
 2. The build is the latest completed staged build in the order `(completed_at, job_id)` whose build digest no
    label claim names; with none the seal answers `version.no_staged_build`, with a build as the next action. The
    label is `next_label`.
+   Then, still before any write, `ignores.check_tracking` asks git about every file the version plans to hold:
+   one git ignores is `ignores.shadowed`, one git would convert at checkout is `ignores.converted` (FR-071).
 3. `take_results` renames the build's `results/` to `results.taken/`, the cutoff for late check writers.
 4. The record is read from `design/`, junk skipped by `storage.hashing.snapshot`, and the sha256 of the bytes
    read is compared with the build's recorded inputs: a difference is `version.record_changed`, naming each path
    and `design/`.
-5. The build's text outputs are read and hashed; an output whose sha256 differs from `build.json`, or that can't
-   be read as a regular file below `build/`, refuses the seal with `version.build_changed`. A binary comes from
-   the object store by the sha256 `build.json` records, and `link_into` checks its bytes. `build.json` is copied
-   as it stands, and its RFC 8785 sha256 must still be the build digest.
+5. The build's text outputs are read and hashed, and each staged binary is hashed as a stream; an output whose
+   sha256 differs from `build.json`, or that can't be read as a regular file below `build/`, refuses the seal with
+   `version.build_changed` before anything is linked. A binary then comes from the object store by the sha256
+   `build.json` records, and `link_into` checks its bytes. `build.json` is copied as it stands, and its RFC 8785
+   sha256 must still be the build digest.
 6. Carry-forward judgement: bead bhn-9fx2.
 7. `assemble_bundle` writes the version under `.benchhand/staging/` with every file's sha256 as written, and the
-   manifest last. The record is then hashed again; any change since step 4 refuses the seal.
+   manifest last; a manifest over the reader's 16 MiB cap is `storage.budget_exceeded`. The record is then hashed again; any change since step 4 refuses the seal.
 8. The seal intent: bead bhn-mol-9jv.3.
 9. `publish_bundle` renames the version into `sealed/versions/<V>/`, the commit point. A failed sync of the
    folders after the rename is the warning `storage.durability_unconfirmed`, and the seal goes on.
@@ -33,19 +36,23 @@ between (FR-060, FR-061). The steps follow research R6:
 12. `restore_managed_files` brings both managed files to the record's storage choice, each restore reported.
 13. Cleanup and collection: bead bhn-5tze.
 
-Before the commit point a refusal, a failure, a full disk (`storage.disk_full`) or a cancellation
-(`storage.cancelled`) removes the assembly folder and hands the results back, so staging is as it was; that
-includes a `results.taken/` that `take_results` left when it raised after its rename. From the commit point on
+Before the commit point every failure removes the assembly folder and hands the results back, so staging is as it
+was; that includes a `results.taken/` that `take_results` left when it raised after its rename. A refusal keeps
+its finding, a full disk is `storage.disk_full`, a cancellation `storage.cancelled` and any other `OSError`
+`storage.write_failed`, naming only its errno. An interrupt is raised as it is once it is rolled back. A hand-back
+that fails is one more finding, `version.hand_back_failed`, or a note on an interrupt. From the commit point on
 the version stands, `cancelled` is no longer asked, and a failure answers `version.seal_incomplete`, naming the
 version and the steps left.
 
-Each record file and each text output is read whole, up to `FILE_CAP` bytes; a larger one raises
-`FileOverCapError` before the commit point, with the results handed back.
+Each record file and each text output is read whole, up to `FILE_CAP` bytes; a larger record file is
+`storage.write_failed` and a larger output `version.build_changed`, both before the commit point. Nothing bounds
+the total that the seal holds in memory.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -72,8 +79,8 @@ from benchhand_core.storage.bundles import (
 )
 from benchhand_core.storage.git import check_main_line
 from benchhand_core.storage.hashing import TreeRefusedError, snapshot
-from benchhand_core.storage.ignores import IgnoresRefused, restore_managed_files
-from benchhand_core.storage.inside import inside, read_regular
+from benchhand_core.storage.ignores import IgnoresRefused, check_tracking, restore_managed_files
+from benchhand_core.storage.inside import inside, read_regular, sha256_regular
 from benchhand_core.storage.labels import (
     LabelClaimUnavailableError,
     check_label_collisions,
@@ -96,12 +103,16 @@ from benchhand_core.storage.staging import (
 NO_STAGED_BUILD = "version.no_staged_build"
 BUILD_CHANGED = "version.build_changed"
 SEAL_INCOMPLETE = "version.seal_incomplete"
+HAND_BACK_FAILED = "version.hand_back_failed"
 DURABILITY_UNCONFIRMED = "storage.durability_unconfirmed"
+DISK_FULL = "storage.disk_full"
+WRITE_FAILED = "storage.write_failed"
 
 FILE_CAP = 256 << 20  # bytes; a record file or text output read into a version is at most this large
 BUILD_JSON = "build.json"
 _RECORD = "record/"
 _BUILD = f"{BUILD_FOLDER}/"
+_FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
 _REBUILD = "Run the build again, then seal again."
 # The steps this module runs after the commit point, by the names of `version/seal` recovery_step.
 _AFTER_COMMIT = ("claim", "managed_files")
@@ -155,15 +166,40 @@ def _build_changed(build: CompletedBuild, paths: list[str]) -> _Refused:
     )
 
 
+def _disk_full() -> Finding:
+    return _finding(
+        DISK_FULL,
+        "seal",
+        "The disk is full, so the version wasn't published.",
+        "Free disk space, then seal again.",
+    )
+
+
+def _errno_name(error: OSError) -> str:
+    return errno.errorcode.get(error.errno or 0, type(error).__name__)
+
+
+def _write_failed(error: OSError) -> Finding:
+    return _finding(
+        WRITE_FAILED,
+        "seal",
+        f"A file of the seal couldn't be read or written ({_errno_name(error)}), so the version wasn't published.",
+        "Fix the cause, then seal again.",
+    )
+
+
 @contextlib.contextmanager
 def _refusals() -> Iterator[None]:
-    """Turn each named refusal of a step before the commit point into the seal's refusal."""
+    """Turn each failure of a step before the commit point into the seal's refusal: a named refusal keeps its
+    finding, a full disk is `storage.disk_full` and any other `OSError` is `storage.write_failed`."""
     try:
         yield
     except RecordChangedError as changed:
         raise _Refused(changed.finding()) from None
     except (TreeRefusedError, BundleRefusedError, ObjectStoreRefusedError) as refused:
         raise _Refused(refused.finding) from None
+    except OSError as error:
+        raise _Refused(_disk_full() if error.errno in _FULL else _write_failed(error)) from None
 
 
 def _policy(layout: ProjectLayout, environ: Mapping[str, str]) -> Any:
@@ -198,10 +234,56 @@ def _eligible_build(layout: ProjectLayout) -> CompletedBuild:
     return eligible[-1]
 
 
-def _hand_back(build: CompletedBuild) -> None:
-    """Rename `results.taken/` back to `results/` when this seal's take left it, even a take that raised."""
-    if (build.folder / "results.taken").is_dir() and not os.path.lexists(build.folder / "results"):
-        hand_back(build)
+@dataclass
+class _Attempt:
+    """What a seal has done before its commit point: the assembly it staged, and whether the publish renamed it."""
+
+    staged: StagedBundle | None = None
+    committed: bool = False
+
+
+def _hand_back_failed(layout: ProjectLayout, build: CompletedBuild, error: OSError) -> Finding:
+    taken = (build.folder / "results.taken").relative_to(layout.root).as_posix()
+    return _finding(
+        HAND_BACK_FAILED,
+        f"staged build {build.job_id}",
+        f"The results of build {build.job_id} couldn't be handed back ({_errno_name(error)}); they stay in {taken}.",
+        f"Rename {taken} back to results/, or seal again so that its recovery hands them back.",
+    )
+
+
+def _roll_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt) -> Finding | None:
+    """Remove the assembly, and rename `results.taken/` back to `results/` when this seal's take left it, a take
+    that raised after its rename included. A hand-back that fails is its finding."""
+    if attempt.staged is not None:
+        shutil.rmtree(attempt.staged.folder, ignore_errors=True)
+    taken = build.folder / "results.taken"
+    try:
+        if taken.is_dir() and not os.path.lexists(build.folder / "results"):
+            hand_back(build)
+    except OSError as error:
+        if taken.is_dir():
+            return _hand_back_failed(layout, build, error)
+    return None
+
+
+@contextlib.contextmanager
+def _rolled_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt) -> Iterator[None]:
+    """Before the commit point every failure, an interrupt included, rolls back and keeps its original error: a
+    refusal gets a failed hand-back as one more finding, and any other exception gets it as a note."""
+    try:
+        with _refusals():
+            yield
+    except BaseException as error:
+        if attempt.committed:
+            raise
+        problem = _roll_back(layout, build, attempt)
+        if problem is None:
+            raise
+        if isinstance(error, _Refused):
+            raise _Refused(*error.findings, problem) from None
+        error.add_note(problem.message)
+        raise
 
 
 def _read_record(layout: ProjectLayout, build: CompletedBuild) -> dict[str, bytes]:
@@ -228,6 +310,14 @@ def _read_output(build: CompletedBuild, path: str) -> bytes | None:
         return None
 
 
+def _staged_sha256(build: CompletedBuild, path: str) -> str | None:
+    """The sha256 of the staged binary `path` below `build/`, streamed; None when it isn't a regular file there."""
+    try:
+        return sha256_regular(inside(build.folder / BUILD_FOLDER, path))
+    except (OSError, ValueError):
+        return None
+
+
 def _read_build_json(layout: ProjectLayout, build: CompletedBuild) -> bytes:
     """`build.json` as it stands, once its RFC 8785 sha256 is still the build digest."""
     with contextlib.suppress(OSError, ValueError):
@@ -239,13 +329,15 @@ def _read_build_json(layout: ProjectLayout, build: CompletedBuild) -> bytes:
 
 def _read_outputs(build: CompletedBuild) -> tuple[dict[str, bytes], dict[str, str]]:
     """Step 5: the text outputs' bytes by their key `build/<path>`, and each binary's sha256 by its key, once every
-    text output hashes to `build.json` and every binary is one of its outputs."""
+    output, a staged binary included, hashes to `build.json` and every binary is one of its outputs."""
     outputs = build.manifest.outputs
     binaries = set(build.manifest.binaries)
     changed = sorted(binaries - outputs.keys())
     texts: dict[str, bytes] = {}
     for path, sha256 in sorted(outputs.items()):
         if path in binaries:
+            if _staged_sha256(build, path) != sha256:
+                changed.append(path)
             continue
         data = _read_output(build, path)
         if data is None or hashlib.sha256(data).hexdigest() != sha256:
@@ -262,48 +354,55 @@ def _version_fields(build: CompletedBuild, label: str) -> dict[str, Any]:
     return {"version": label, "build_digest": build.digest, "parts": parts}
 
 
+def _check_tracking(
+    layout: ProjectLayout, build: CompletedBuild, label: str, choice: Any, environ: Mapping[str, str]
+) -> None:
+    """Before any write: git tracks every file the version plans to hold as written (FR-071)."""
+    version = layout.sealed_version(label).relative_to(layout.root).as_posix()
+    binaries = set(build.manifest.binaries)
+    texts = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}"]
+    texts += [f"{version}/{_RECORD}{path}" for path in snapshot(layout.root)]
+    texts += [f"{version}/{_BUILD}{path}" for path in sorted(build.manifest.outputs) if path not in binaries]
+    planned = [f"{version}/{_BUILD}{path}" for path in sorted(binaries)]
+    if findings := check_tracking(layout, texts, planned, choice, environ=environ):
+        raise _Refused(*findings)
+
+
 def _assemble(
-    layout: ProjectLayout, build: CompletedBuild, label: str, cancelled: Callable[[], bool]
+    layout: ProjectLayout, build: CompletedBuild, label: str, cancelled: Callable[[], bool], attempt: _Attempt
 ) -> tuple[StagedBundle, tuple[str, ...]]:
-    """Steps 3 to 8: the version assembled in staging, and the record keys it read. Any failure removes the
-    assembly and hands the results back."""
-    staged: StagedBundle | None = None
-    try:
-        take_results(build)
-        record = _read_record(layout, build)
-        texts, binaries = _read_outputs(build)
-        # STUB(bhn-9fx2): step 6 judges the results that `take_results` listed for carry-forward here.
-        staged = assemble_bundle(
-            layout,
-            FilesystemObjectStore(layout),
-            path=layout.sealed_version(label).relative_to(layout.root).as_posix(),
-            kind=BundleKind.versions,
-            files={**record, **texts, BUILD_JSON: _read_build_json(layout, build)},
-            binaries=binaries,
-            fields=_version_fields(build, label),
-            cancelled=cancelled,
-        )
-        check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
-        # STUB(bhn-mol-9jv.3): step 8 writes the seal intent here, before the commit point.
-    except BaseException:
-        if staged is not None:
-            shutil.rmtree(staged.folder, ignore_errors=True)
-        _hand_back(build)
-        raise
+    """Steps 3 to 8: the version assembled in staging, and the record files it read. `_rolled_back` undoes them on
+    any failure."""
+    take_results(build)
+    record = _read_record(layout, build)
+    texts, binaries = _read_outputs(build)
+    # STUB(bhn-9fx2): step 6 judges the results that `take_results` listed for carry-forward here.
+    staged = attempt.staged = assemble_bundle(
+        layout,
+        FilesystemObjectStore(layout),
+        path=layout.sealed_version(label).relative_to(layout.root).as_posix(),
+        kind=BundleKind.versions,
+        files={**record, **texts, BUILD_JSON: _read_build_json(layout, build)},
+        binaries=binaries,
+        fields=_version_fields(build, label),
+        cancelled=cancelled,
+    )
+    check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
+    # STUB(bhn-mol-9jv.3): step 8 writes the seal intent here, before the commit point.
     return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record))
 
 
 def _commit(
-    layout: ProjectLayout, build: CompletedBuild, staged: StagedBundle, cancelled: Callable[[], bool]
+    layout: ProjectLayout, staged: StagedBundle, attempt: _Attempt, cancelled: Callable[[], bool]
 ) -> tuple[Finding, ...]:
-    """Step 9: publish the version, the commit point. A failure before the rename removes the assembly and hands
-    the results back; a failure after it, which can only be a folder sync, is the warning
-    `storage.durability_unconfirmed`."""
+    """Step 9: publish the version, the commit point. A failure before the rename is `_rolled_back`'s; an `OSError`
+    after it, which can only be a folder sync, is the warning `storage.durability_unconfirmed`."""
     target = layout.root / staged.path
     try:
         publish_bundle(layout, staged, cancelled=cancelled)
-    except OSError:
-        if not staged.folder.exists() and (target / MANIFEST).is_file():
+    except BaseException as error:
+        attempt.committed = not staged.folder.exists() and (target / MANIFEST).is_file()
+        if attempt.committed and isinstance(error, OSError):
             return (
                 _finding(
                     DURABILITY_UNCONFIRMED,
@@ -313,9 +412,8 @@ def _commit(
                     Severity.warning,
                 ),
             )
-        shutil.rmtree(staged.folder, ignore_errors=True)
-        _hand_back(build)
         raise
+    attempt.committed = True
     return ()
 
 
@@ -357,9 +455,12 @@ def _seal(layout: ProjectLayout, cancelled: Callable[[], bool], environ: Mapping
         # STUB(bhn-mol-9jv.3): step 1 recovers an interrupted seal from its intent here, under this hold.
         build = _eligible_build(layout)
         label = next_label(layout)
-        staged, inputs = _assemble(layout, build, label, cancelled)
-        warnings = _commit(layout, build, staged, cancelled)
-    choice = product.storage.sealed_binaries if product.storage else None
+        choice = product.storage.sealed_binaries if product.storage else None
+        _check_tracking(layout, build, label, choice, environ)
+    attempt = _Attempt()
+    with _rolled_back(layout, build, attempt):
+        staged, inputs = _assemble(layout, build, label, cancelled, attempt)
+        warnings = _commit(layout, staged, attempt, cancelled)
     manifest_sha256, restored, findings = _complete(layout, label, choice)
     return SealOutcome(
         version=label,
@@ -381,8 +482,8 @@ def seal(
 ) -> SealOutcome | SealRefused:
     """Seal the latest eligible staged build and the record as the next version, under the project lock: the one
     `lock` passed down, or one taken here for the whole seal. `cancelled` is asked before the commit point only.
-    A refusal is a `SealRefused`; a write failure before the commit point raises its `OSError` with the results
-    handed back."""
+    A refusal is a `SealRefused`, a failed write before the commit point included. An interrupt before the commit
+    point is raised as it is, once the results are handed back."""
     try:
         with contextlib.ExitStack() as stack:
             held = lock if lock is not None else stack.enter_context(ProjectLock.hold(layout.root))

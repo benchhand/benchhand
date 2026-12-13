@@ -8,21 +8,25 @@ FR-016, FR-019, FR-023, FR-024, FR-030, FR-059, FR-060, FR-062; research R6; ADR
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
-from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.storage import bundles, seal, staging
 from benchhand_core.storage.hashing import snapshot
+from benchhand_core.storage.ignores import restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
@@ -36,6 +40,7 @@ STL_SHA = hashlib.sha256(STL).hexdigest()
 REPORT = b'{"mass_g": 41}'
 PART = b"pn: LMP-0001\nmake_buy: make\n"
 DATASHEET = b"%PDF-1.4 a datasheet\n"
+RESULT = b'{"check": "static", "status": "pass"}'
 
 
 @pytest.fixture(autouse=True)
@@ -71,19 +76,50 @@ def layout(tmp_path: Path) -> ProjectLayout:
     return ProjectLayout(project.resolve())
 
 
-def _build(layout: ProjectLayout, job_id: str = "job-1", *, minute: int = 0) -> str:
-    """A completed staged build of the record as it stands: one text output and one STL from the object store."""
+def _build(
+    layout: ProjectLayout,
+    job_id: str = "job-1",
+    *,
+    minute: int = 0,
+    note: str | None = None,
+    copy: bool = False,
+) -> str:
+    """A completed staged build of the record as it stands: one text output, one STL from the object store, and one
+    staged check result in `results/`. `note` pads the part's entry in `build.json`; `copy` makes the build copy the
+    STL, as it does where the file system can't link."""
     source = layout.root.parent / f"{job_id}.stl"
     source.write_bytes(STL)
     sha256 = FilesystemObjectStore(layout).put(source)
     writer = BuildWriter.start(layout, job_id)
     writer.write_output("metrics/report.json", REPORT)
-    writer.link_binary(sha256, "parts/LMP-0001.stl")
-    return writer.complete(
+    no_link = OSError(errno.EXDEV, "Cross-device link")
+    with mock.patch.object(staging.os, "link", side_effect=no_link) if copy else contextlib.nullcontext():
+        writer.link_binary(sha256, "parts/LMP-0001.stl")
+    part: dict[str, Any] = {"outputs": ["parts/LMP-0001.stl"]}
+    if note is not None:
+        part["note"] = note
+    digest = writer.complete(
         snapshot(layout.root),
-        {"LMP-0001": VersionPart(outputs=["parts/LMP-0001.stl"])},
+        {"LMP-0001": VersionPart.model_validate(part)},
         completed_at=datetime(2026, 11, 28, 9, minute, tzinfo=UTC),
     )
+    result = layout.staged_build(job_id) / "results/checks/LMP-0001/result.json"
+    result.parent.mkdir(parents=True)
+    result.write_bytes(RESULT)
+    return digest
+
+
+def _result_bytes(layout: ProjectLayout, job_id: str = "job-1") -> bytes:
+    """The staged check result, read from `results/`, where a refused seal hands it back."""
+    return (layout.staged_build(job_id) / "results/checks/LMP-0001/result.json").read_bytes()
+
+
+def _jcs_sha256(raw: bytes) -> str:
+    """The RFC 8785 sha256 of `raw`, by the standard library alone: for ASCII strings and integers, sorted keys and no
+    whitespace are RFC 8785."""
+    return hashlib.sha256(
+        json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def _sealed(outcome: SealOutcome | SealRefused) -> SealOutcome:
@@ -130,14 +166,23 @@ def test_a_seal_publishes_the_version_with_its_record_build_build_json_and_manif
     ]
     raw = (version / "manifest.json").read_bytes()
     manifest = json.loads(raw)
+    assert sorted(manifest) == ["binaries", "build_digest", "files", "kind", "parts", "path", "version"]
+    assert manifest["build_digest"] == _jcs_sha256((version / "build.json").read_bytes()) == digest
+    assert sorted(manifest["files"]) == [
+        "build.json",
+        "build/metrics/report.json",
+        "build/parts/LMP-0001.stl",
+        "record/parts/LMP-0001/part.yaml",
+        "record/product.yaml",
+        "record/sources/datasheet.pdf",
+    ]
+    assert manifest["files"]["build/metrics/report.json"] == hashlib.sha256(REPORT).hexdigest()
+    assert manifest["files"]["build/parts/LMP-0001.stl"] == STL_SHA
+    assert manifest["files"]["record/parts/LMP-0001/part.yaml"] == hashlib.sha256(PART).hexdigest()
+    assert manifest["files"]["record/sources/datasheet.pdf"] == hashlib.sha256(DATASHEET).hexdigest()
     assert (
-        manifest["build_digest"]
-        == canonical_sha256(json.loads((version / "build.json").read_bytes()))
-        == digest
+        manifest["files"]["build.json"] == hashlib.sha256((version / "build.json").read_bytes()).hexdigest()
     )
-    assert manifest["files"] == {
-        key: hashlib.sha256((version / key).read_bytes()).hexdigest() for key in manifest["files"]
-    }
     assert (manifest["path"], manifest["kind"], manifest["version"]) == (
         ".benchhand/sealed/versions/v1",
         "versions",
@@ -364,22 +409,234 @@ def test_a_full_disk_during_the_snapshot_publishes_nothing_and_leaves_staging_by
     assert _versions(layout) == []
 
 
+def _failing_once(function: Any, error: BaseException) -> Any:
+    """`function`, whose first call raises `error` and whose later calls run it."""
+    calls: list[bool] = []
+
+    def wrapped(*arguments: Any) -> Any:
+        if not calls:
+            calls.append(True)
+            raise error
+        return function(*arguments)
+
+    return wrapped
+
+
 def test_a_take_that_raises_after_its_rename_hands_the_results_back(
     layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _build(layout)
     before = _tree(layout.staging)
+    monkeypatch.setattr(staging, "sync_folder", _failing_once(staging.sync_folder, OSError(errno.EIO, "I/O")))
 
-    def unsynced(_folder: Path) -> None:
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "storage.write_failed",
+            "A file of the seal couldn't be read or written (EIO), so the version wasn't published.",
+        )
+    ]
+    assert _tree(layout.staging) == before
+    assert _result_bytes(layout) == RESULT
+
+
+def test_a_full_disk_at_the_results_take_is_disk_full_and_hands_the_results_back(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build(layout)
+    before = _tree(layout.staging)
+    full = OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(staging, "sync_folder", _failing_once(staging.sync_folder, full))
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["storage.disk_full"]
+    assert _tree(layout.staging) == before
+    assert _result_bytes(layout) == RESULT
+    assert _versions(layout) == []
+
+
+def test_a_failed_publish_rename_is_write_failed_and_keeps_the_result_bytes(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build(layout)
+    before = _tree(layout.staging)
+
+    def broken(*_arguments: Any) -> None:
         raise OSError(errno.EIO, "Input/output error")
 
-    monkeypatch.setattr(staging, "sync_folder", unsynced)
+    monkeypatch.setattr(bundles, "rename_noreplace", broken)
 
-    with pytest.raises(OSError, match="Input/output error"):
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["storage.write_failed"]
+    assert _tree(layout.staging) == before
+    assert _result_bytes(layout) == RESULT
+    assert _versions(layout) == []
+
+
+def test_a_hand_back_that_fails_too_is_its_own_finding_after_the_original(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build(layout)
+
+    def broken(*_arguments: Any) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(bundles, "rename_noreplace", broken)
+    monkeypatch.setattr(seal, "hand_back", broken)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "storage.write_failed",
+            "A file of the seal couldn't be read or written (EIO), so the version wasn't published.",
+        ),
+        (
+            "version.hand_back_failed",
+            "The results of build job-1 couldn't be handed back (EIO); they stay in "
+            ".benchhand/staging/job-1/results.taken.",
+        ),
+    ]
+    taken = layout.staged_build("job-1") / "results.taken/checks/LMP-0001/result.json"
+    assert taken.read_bytes() == RESULT
+    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-1"]
+
+
+def test_an_interrupt_at_the_publish_rolls_back_and_is_raised_as_it_is(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build(layout)
+    before = _tree(layout.staging)
+
+    def interrupted(*_arguments: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(bundles, "rename_noreplace", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
         seal.seal(layout)
 
-    monkeypatch.undo()
     assert _tree(layout.staging) == before
+    assert _result_bytes(layout) == RESULT
+    assert _versions(layout) == []
+
+
+def test_a_version_manifest_over_the_reader_cap_is_refused_before_the_publish(layout: ProjectLayout) -> None:
+    """A `build.json` within the 16 MiB cap whose version manifest, with its `record/` and `build/` keys, is over."""
+    _build(layout, note="")
+    base = len(layout.staged_build_manifest("job-1").read_bytes())
+    shutil.rmtree(layout.staged_build("job-1"))
+    _build(layout, note="x" * ((16 << 20) - base - 64))
+    assert (16 << 20) - 128 < len(layout.staged_build_manifest("job-1").read_bytes()) <= 16 << 20
+    before = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["storage.budget_exceeded"]
+    assert _tree(layout.staging) == before
+    assert _result_bytes(layout) == RESULT
+    assert _versions(layout) == []
+
+
+def test_a_staged_binary_replaced_by_a_rename_refuses_with_build_changed(layout: ProjectLayout) -> None:
+    _build(layout)
+    binary = layout.staged_build("job-1") / "build/parts/LMP-0001.stl"
+    replacement = binary.with_name("replacement.tmp")
+    replacement.write_bytes(b"solid other\nendsolid other\n")
+    os.replace(replacement, binary)
+    before = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "version.build_changed",
+            "These outputs of build job-1 differ from its build.json: parts/LMP-0001.stl.",
+        )
+    ]
+    assert _tree(layout.staging) == before
+    assert _versions(layout) == []
+
+
+def test_an_edited_fallback_copy_of_a_staged_binary_refuses_with_build_changed(layout: ProjectLayout) -> None:
+    """Where the file system can't link, the build copies the object; an edit of that copy leaves the object as it was."""
+
+    _build(layout, copy=True)
+    binary = layout.staged_build("job-1") / "build/parts/LMP-0001.stl"
+    assert binary.stat().st_nlink == 1
+    with binary.open("r+b") as copy:
+        copy.write(b"S")
+    before = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["version.build_changed"]
+    assert "parts/LMP-0001.stl" in refused.findings[0].message
+    assert _tree(layout.staging) == before
+    assert _versions(layout) == []
+
+
+def _git_project(layout: ProjectLayout) -> None:
+    """The project as a repository on its main line `trunk`, with the managed files restored."""
+    (layout.design / "product.yaml").write_bytes(_product({"main_line": "trunk"}))
+    _git(layout.root, "init", "-q", "-b", "trunk")
+    _git(layout.root, "commit", "-q", "--allow-empty", "-m", "first")
+    restore_managed_files(layout)
+
+
+def test_a_checkout_conversion_from_info_attributes_refuses_the_seal_before_any_write(
+    layout: ProjectLayout,
+) -> None:
+    _git_project(layout)
+    (layout.root / ".git/info/attributes").write_text("*.yaml text eol=crlf\n")
+    _build(layout)
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.converted"]
+    assert refused.findings[0].message == (
+        "Git would convert files the version would track at checkout: "
+        ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml (text=set), "
+        ".benchhand/sealed/versions/v1/record/parts/LMP-0001/part.yaml (eol=crlf), "
+        ".benchhand/sealed/versions/v1/record/product.yaml (text=set), "
+        ".benchhand/sealed/versions/v1/record/product.yaml (eol=crlf). Nothing was written."
+    )
+    assert _tree(layout.root / ".benchhand") == before
+    assert _result_bytes(layout) == RESULT
+
+
+def test_a_sealed_file_git_ignores_despite_the_managed_exceptions_refuses_the_seal(
+    layout: ProjectLayout,
+) -> None:
+    _git_project(layout)
+    (layout.root / ".git/info/exclude").write_text(".benchhand/\n")
+    _build(layout)
+    before = _tree(layout.root / ".benchhand")
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.shadowed"]
+    assert refused.findings[0].message.startswith(
+        "Git ignores files the version would track, despite the managed exceptions: "
+        ".benchhand/sealed/versions/v1/manifest.json, .benchhand/sealed/versions/v1/build.json, "
+    )
+    assert _tree(layout.root / ".benchhand") == before
+
+
+def test_a_git_project_with_the_managed_files_seals_and_its_version_verifies(layout: ProjectLayout) -> None:
+    """The tracking check passes on the managed rules alone, with a top-level rule that ignores `*.json`."""
+    _git_project(layout)
+    (layout.root / ".gitignore").write_text("*.json\n*.stl\n")
+    _build(layout)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.version == "v1"
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
 
 
 def test_a_failure_after_the_commit_point_answers_seal_incomplete_and_the_version_stands(

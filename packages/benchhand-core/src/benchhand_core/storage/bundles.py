@@ -8,7 +8,8 @@ FR-008, FR-067; research R2; ADR-0026).
 `assemble_bundle` builds a bundle in a new folder under `.benchhand/staging/`, on the same file system as
 `sealed/`. It writes each file, links each binary from the object store, syncs every file and folder, and writes
 `manifest.json` last, with the fields of data-model.md "Bundle manifest". A failure, a full disk
-(`storage.disk_full`) or a cancellation (`storage.cancelled`) removes the folder and publishes nothing.
+(`storage.disk_full`), a cancellation (`storage.cancelled`) or a manifest over the readers' `MANIFEST_CAP`
+(`storage.budget_exceeded`) removes the folder and publishes nothing.
 
 `publish_bundle` asks for a cancellation right before the rename, then renames the folder onto the manifest's `path` with `rename_noreplace` and syncs the parents,
 so a reader sees no bundle or the whole one. Anything already at the target, an empty folder included, refuses the
@@ -65,6 +66,7 @@ DISK_FULL = "storage.disk_full"
 CANCELLED = "storage.cancelled"
 PATH_REFUSED = "storage.path_refused"
 OBJECT_UNUSABLE = "storage.object_unusable"
+BUDGET_EXCEEDED = "storage.budget_exceeded"
 
 MANIFEST = "manifest.json"
 MANIFEST_CAP = 16 << 20  # bytes; a manifest larger than this names no object for `bundles_naming`
@@ -259,6 +261,18 @@ def _manifest_bytes(
     return canonical_json(manifest.model_dump(mode="json", exclude_none=True))
 
 
+def _check_manifest_size(manifest: bytes, path: str) -> None:
+    """A manifest larger than `MANIFEST_CAP` is one no reader takes, so the bundle isn't written."""
+    if len(manifest) > MANIFEST_CAP:
+        raise _refusal(
+            BUDGET_EXCEEDED,
+            path,
+            f"The manifest of {path} would be {len(manifest)} bytes, over the {MANIFEST_CAP} byte limit that every "
+            "reader applies, so the bundle wasn't written.",
+            "Put fewer or smaller entries in the bundle.",
+        )
+
+
 def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own argument
     layout: ProjectLayout,
     objects: ObjectStore,
@@ -277,8 +291,8 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     `objects`. `fields` are the manifest's other fields (`version`, `build_digest`, `inputs`, `parts`,
     `version_manifest_sha256` and so on); `files`, `path`, `kind` and `binaries` are written by this call. Every file
     and folder is synced, then `manifest.json` is written last. `cancelled` is asked before each file and after the manifest, and a True
-    removes the folder and raises `storage.cancelled`. A full disk raises `storage.disk_full`. Any failure
-    removes the staging folder."""
+    removes the folder and raises `storage.cancelled`. A full disk raises `storage.disk_full`, and a manifest over
+    `MANIFEST_CAP` bytes `storage.budget_exceeded`. Any failure removes the staging folder."""
     _destination(layout, path, kind)
     kind = BundleKind(kind)
     binaries = binaries or {}
@@ -294,7 +308,9 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
             hashes |= _link_binaries(folder, objects, binaries, cancelled, path)
             _check_cancelled(cancelled, path)
             sync_folder(folder)
-            write_new(folder / MANIFEST, _manifest_bytes(path, kind, hashes, list(binaries), fields or {}))
+            manifest = _manifest_bytes(path, kind, hashes, list(binaries), fields or {})
+            _check_manifest_size(manifest, path)
+            write_new(folder / MANIFEST, manifest)
             _check_cancelled(cancelled, path)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
