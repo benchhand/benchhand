@@ -1527,6 +1527,55 @@ def test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].approved
 
 
+def test_an_agent_owned_staged_human_step_records_an_auto_decision_with_no_approval(
+    lamp_arm: Path, hybrid_folder: Path
+) -> None:
+    # The hybrid profile's parts gate is agent-owned; its sweep requirement is dropped, as no producer assesses the
+    # sweep yet (STUB(bhn-2pbd)).
+    hybrid = _edited_flow(
+        hybrid_folder,
+        (
+            "        - prev_human_gate.approved\n        - >-\n"
+            "          full_check.sweep.unproved_intervals.size() == 0\n"
+            "          || decisions.items.exists(d, d.accepts_unproved_intervals\n"
+            "          && d.version == version.label)\n  - id: detail\n",
+            "        - prev_human_gate.approved\n  - id: detail\n",
+        ),
+    )
+    (lamp_arm / POLICY_FILE).write_text(yaml.safe_dump({"policy_version": 1}), encoding="utf-8")
+    _decide(lamp_arm, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
+    _decide(
+        lamp_arm, 12, "brief", "approved", stage="specify", transition={"from": "specify", "to": "concept"}
+    )
+    _decide(
+        lamp_arm, 13, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"}
+    )
+    _decide(lamp_arm, 14, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _decide(lamp_arm, 15, "parts", "provisional", transition={"from": "parts", "to": "detail"})
+    _at(lamp_arm, "detail")
+    sha = build(lamp_arm)
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    state = replace(_state(lamp_arm, hybrid), facts=_Synthetic())
+    before = _project(lamp_arm)
+
+    result = transition(state, to=Stage.detail, version="v1")
+
+    assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-016")
+    assert result.stage is Stage.detail
+    assert sorted(_written(before, lamp_arm)) == [
+        "design/decisions/DR-016-parts-approved-on-v1.md",
+        "design/decisions/index.md",
+    ]
+    front = _decision(lamp_arm, "DR-016")
+    assert front.approval is not None
+    assert (front.approval.channel.value, front.approval.by) == (
+        "auto",
+        "the flow profile marks the step agent-owned",
+    )
+    assert front.transition is not None
+    assert (front.transition.from_.value, front.transition.to.value) == ("parts", "detail")
+
+
 def test_a_provisional_step_on_main_is_refused_until_its_required_checks_are_derived(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
