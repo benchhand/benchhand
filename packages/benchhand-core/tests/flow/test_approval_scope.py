@@ -38,6 +38,7 @@ from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.transition import transition
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.impact.sides import Side, current_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.store import decision_from_text
 from record.evidence.conftest import build
@@ -562,3 +563,107 @@ def test_a_candidate_with_scores_is_a_scores_item_fingerprinted_by_its_preferenc
 
     # The sha256 of the scores' canonical JSON, sorted keys and no spaces, as the shared digest forms it.
     assert found[("scores", "printed")] == SCORES_PRINTED
+
+
+def _edit_design(root: Path, rel: str, change: Any) -> None:
+    path = root / "design" / rel
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def _moved(before: dict[tuple[str, str], str], after: dict[tuple[str, str], str]) -> list[tuple[str, str]]:
+    return sorted(key for key in before if after[key] != before[key])
+
+
+def test_the_concept_envelope_and_joint_items_are_the_digest_of_spec_007s_per_domain_fingerprints(
+    lamp_arm: Path,
+) -> None:
+    record = _record(lamp_arm)
+    side = current_side(lamp_arm, record, shipped_guidelines=None)
+    assert isinstance(side, Side)
+    subjects = fp.item_subject_fingerprints(side.record_view(), side.inventory, side.geometry)
+
+    found = _fingerprints(item_scope(lamp_arm, record))
+
+    assert (found[("concept", "concept")], found[("envelope", "envelope")], found[("joint", "J-002")]) == (
+        fp.digest(subjects["concept"]),
+        fp.digest(subjects["envelope"]),
+        fp.digest(subjects["joint:J-002"]),
+    )
+    assert (found[("concept", "concept")], found[("envelope", "envelope")], found[("joint", "J-002")]) == (
+        CONCEPT,
+        ENVELOPE,
+        J_002,
+    )
+
+
+def _set_text(data: Any) -> None:
+    data["requirements"][0]["text"] = (
+        "The lamp head shall pivot through at least 50 degrees in each direction."
+    )
+
+
+def _move_ring(data: Any) -> None:
+    data["occurrences"][0]["placement"]["translation_mm"] = [0, 0, 22.0]
+
+
+def _widen_elbow(data: Any) -> None:
+    data["joints"][1]["max"] = 5
+
+
+def test_changing_one_domain_of_the_concept_moves_only_the_concept_item(lamp_arm: Path) -> None:
+    before = _fingerprints(item_scope(lamp_arm, _record(lamp_arm)))
+    _edit_design(lamp_arm, "requirements.yaml", _set_text)
+
+    after = _fingerprints(item_scope(lamp_arm, _record(lamp_arm)))
+
+    assert _moved(before, after) == [("concept", "concept"), ("requirement", "REQ-001")]
+
+
+def test_changing_one_domain_of_the_envelope_moves_the_envelope_item_and_the_items_that_reach_it(
+    lamp_arm: Path,
+) -> None:
+    before = _fingerprints(item_scope(lamp_arm, _record(lamp_arm)))
+    _edit_design(lamp_arm, "assembly.yaml", _move_ring)
+
+    after = _fingerprints(item_scope(lamp_arm, _record(lamp_arm)))
+
+    assert _moved(before, after) == [
+        ("envelope", "envelope"),
+        ("interface", "IF-001"),
+        ("interface", "IF-003"),
+        ("interface", "IF-005"),
+        ("part", "LMP-0001"),
+        ("part", "LMP-0002"),
+        ("part", "LMP-0003"),
+        ("part", "LMP-0004"),
+        ("part", "LMP-0005"),
+        ("part", "LMP-0006"),
+        ("part", "LMP-0007"),
+        ("part", "LMP-0011"),
+    ]
+
+
+def test_changing_one_domain_of_one_joint_moves_that_joint_item_and_the_items_that_reach_it(
+    lamp_arm: Path,
+) -> None:
+    before = _fingerprints(item_scope(lamp_arm, _record(lamp_arm)))
+    _edit_design(lamp_arm, "assembly.yaml", _widen_elbow)
+
+    after = _fingerprints(item_scope(lamp_arm, _record(lamp_arm)))
+
+    assert _moved(before, after) == [
+        ("envelope", "envelope"),
+        ("interface", "IF-001"),
+        ("interface", "IF-003"),
+        ("interface", "IF-005"),
+        ("joint", "J-002"),
+        ("part", "LMP-0001"),
+        ("part", "LMP-0002"),
+        ("part", "LMP-0003"),
+        ("part", "LMP-0004"),
+        ("part", "LMP-0005"),
+        ("part", "LMP-0006"),
+        ("part", "LMP-0007"),
+    ]
