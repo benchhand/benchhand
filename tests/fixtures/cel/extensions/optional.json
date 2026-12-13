@@ -1,0 +1,27 @@
+{
+  "extension": "optional",
+  "functions": [
+    "optional.of", "optional.ofNonZeroValue", "optional.none", "hasValue", "value", "or", "orValue",
+    "optMap", "optFlatMap", "first", "last", "select ?.", "index [?]", "map entry {?}", "list element [?]"
+  ],
+  "cases": [
+    {"function": "optional.of", "expression": "optional.of(1).value() == 1"},
+    {"function": "optional.ofNonZeroValue", "expression": "optional.ofNonZeroValue(0) == optional.none()"},
+    {"function": "optional.ofNonZeroValue", "expression": "optional.ofNonZeroValue(2).value() == 2"},
+    {"function": "optional.none", "expression": "optional.none().hasValue() == false"},
+    {"function": "hasValue", "expression": "optional.of(1).hasValue()"},
+    {"function": "value", "expression": "optional.of(3).value() == 3"},
+    {"function": "or", "expression": "optional.none().or(optional.of(2)).value() == 2"},
+    {"function": "orValue", "expression": "optional.none().orValue(7) == 7"},
+    {"function": "optMap", "expression": "optional.of(1).optMap(x, x + 1).value() == 2"},
+    {"function": "optFlatMap", "expression": "optional.of(1).optFlatMap(x, optional.of(x + 1)).value() == 2"},
+    {"function": "first", "expression": "[1, 2, 3].first() == optional.of(1)"},
+    {"function": "last", "expression": "[1, 2, 3].last() == optional.of(3)"},
+    {"function": "select ?.", "expression": "{'a': 1}.?a.orValue(0) == 1"},
+    {"function": "select ?.", "expression": "{'a': 1}.?b.orValue(0) == 0"},
+    {"function": "index [?]", "expression": "[1, 2][?1].orValue(0) == 2"},
+    {"function": "index [?]", "expression": "[1, 2][?5].orValue(0) == 0"},
+    {"function": "map entry {?}", "expression": "{?'a': optional.of(1), ?'b': optional.none()} == {'a': 1}"},
+    {"function": "list element [?]", "expression": "[?optional.none(), 1] == [1]"}
+  ]
+}
