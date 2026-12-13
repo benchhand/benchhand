@@ -27,12 +27,19 @@ func presenceLint(verified *profile.Verified, place func(lint.Refusal) contracts
 	}
 	fields := lint.NewFields(set)
 	var findings []contracts.Finding
+	// seen holds the refusals given so far: the output and explanation expressions of one list share their
+	// conditions, so the one refusal at one place is given once.
+	seen := map[lint.Refusal]bool{}
 	for _, expression := range checked {
 		refused, err := lint.Check(expression.NativeRep(), fields)
 		if err != nil {
 			return nil, err
 		}
 		for _, refusal := range refused {
+			if seen[refusal] {
+				continue
+			}
+			seen[refusal] = true
 			findings = append(findings, place(refusal))
 		}
 	}

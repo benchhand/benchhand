@@ -5,13 +5,11 @@
 package lint
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"cel.dev/cel-go/cel"
@@ -27,24 +25,10 @@ const (
 	casesPath = repoRoot + "/tests/fixtures/cel/presence/cases.yaml"
 )
 
-// fixtureScopes generates the test-only scopes of tests/fixtures/cel/test-scopes.yaml once per run, with the
+// generateFixtureScopes generates the test-only scopes of tests/fixtures/cel/test-scopes.yaml into dir, with the
 // generator the host's tests use, and returns the folder that holds their profiles. Without uv and buf the test
 // is skipped on a developer's machine; CI installs both, so a missing one fails there and no case drops out.
-var fixtureScopes = sync.OnceValues(func() (string, error) {
-	root, err := os.MkdirTemp("", "celcheck-fixture-scopes-")
-	if err != nil {
-		return "", err
-	}
-	command := exec.Command("uv", "run", "--all-packages", "--locked", "python", "-m", "contracts_gen", "fixture-scopes", root)
-	command.Dir = repoRoot
-	command.Env = append(os.Environ(), "PYTHONPATH=tools/gen")
-	if output, err := command.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("generating the fixture scopes: %w\n%s", err, output)
-	}
-	return filepath.Join(root, "cel"), nil
-})
-
-func scopeFolder(t *testing.T) string {
+func generateFixtureScopes(t *testing.T, dir string) string {
 	t.Helper()
 	for _, tool := range []string{"uv", "buf"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -54,11 +38,13 @@ func scopeFolder(t *testing.T) string {
 			t.Skipf("%s isn't installed: run `mise install` to generate the test scopes", tool)
 		}
 	}
-	folder, err := fixtureScopes()
-	if err != nil {
-		t.Fatal(err)
+	command := exec.Command("uv", "run", "--all-packages", "--locked", "python", "-m", "contracts_gen", "fixture-scopes", dir)
+	command.Dir = repoRoot
+	command.Env = append(os.Environ(), "PYTHONPATH=tools/gen")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("generating the fixture scopes: %v\n%s", err, output)
 	}
-	return folder
+	return filepath.Join(dir, "cel")
 }
 
 // presenceCase is one case of the shared file. A case's activation and value are the host's to run on eval.
@@ -121,7 +107,7 @@ func lintExpression(t *testing.T, env *cel.Env, fields *Fields, expression strin
 // verdict: the same refusals at the same lines and columns, none for a passing case.
 func TestEverySharedPresenceCaseGivesItsVerdict(t *testing.T) {
 	file := loadPresence(t)
-	env, fields := scopeOf(t, scopeFolder(t), file.Scope)
+	env, fields := scopeOf(t, generateFixtureScopes(t, t.TempDir()), file.Scope)
 	if len(file.Cases) == 0 {
 		t.Fatal("the case file holds no case")
 	}
@@ -180,8 +166,6 @@ func TestAReadNoHasOfItsOwnPathDecidesIsRefused(t *testing.T) {
 		{"(has(" + current + ") && record.use_case.present) || !" + current, "!" + current},
 		{"has(record.selection.decision) && !" + current, "!" + current},
 		{"[record.selection].all(s, !s.current)", "s.current"},
-		// the comprehension's own variable record shadows the guard on the path it roots
-		{"has(" + current + ") && [record.selection].all(record, !record.current)", "record.current"},
 	}
 	for _, c := range cases {
 		t.Run(c.expression, func(t *testing.T) {
@@ -194,6 +178,17 @@ func TestAReadNoHasOfItsOwnPathDecidesIsRefused(t *testing.T) {
 				t.Fatalf("refused %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// The comprehension's own variable record shadows the guard on the path it roots: the inner read is refused at
+// its own column, the second occurrence of the path. The shared file holds the same case on the part scope.
+func TestAComprehensionVariableShadowsTheGuardOnItsPath(t *testing.T) {
+	env, fields := scopeOf(t, shippedScopes, "flow.gate")
+	expression := "has(" + current + ") && [record].all(record, !" + current + ")"
+	want := []Refusal{{CodeUnguarded, 1, strings.LastIndex(expression, current) + 1}}
+	if got := lintExpression(t, env, fields, expression); !slices.Equal(got, want) {
+		t.Fatalf("refused %v, want %v", got, want)
 	}
 }
 

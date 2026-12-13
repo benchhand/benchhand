@@ -78,6 +78,16 @@ func TestCompileOfAnUnguardedReadInAnExplanationWritesNoBundle(t *testing.T) {
 	}
 }
 
+// A list with explanations holds its conditions in both the output and the explanation expression, and the lint
+// refuses the one condition once: one finding per code, line and column.
+func TestCompileOfARefusedConditionInAListWithExplanationsReportsItOnce(t *testing.T) {
+	code, stdout, _ := compileDispatch(t, "    - condition: operation.kind == \"weld\"\n      output: '\"weld-check\"'\n      explanation: '\"welds\"'\n    - output: '\"other\"'\n      explanation: '\"anything else\"'\n")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	requirePresenceRefusal(t, stdout, "cel.presence.unguarded", 4, 18)
+}
+
 func TestCompileOfAHasOnARequiredFieldExitsOneWithHasOnRequired(t *testing.T) {
 	code, stdout, bundle := compileDispatch(t, "    - condition: has(obligation.id)\n      output: '\"x\"'\n    - output: '\"other\"'\n")
 	if code != 1 {
