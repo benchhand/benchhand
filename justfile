@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel test-go cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel test-go cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -78,6 +78,15 @@ cel-tool out=(justfile_directory() / "build" / "celcheck" / "benchhand-celcheck"
 # The Go tests of the compile tool.
 test-go: (_need "go")
     cd {{celcheck}} && GOTOOLCHAIN=local go test ./...
+
+# The extension proofs (spec 002, FR-042, SC-011): each function of each enabled extension checks and evaluates on
+# both engines, cel-go through the compile tool's checker and cel-expr-python through the host, over the shared
+# cases in tests/fixtures/cel/extensions/. An extension that fails on an engine gives a
+# `cel.conformance.extension_failed` finding naming the extension, its version and the engine, and the run exits
+# non-zero. The owner decides whether the extension leaves the profile.
+cel-extensions: (_need "go")
+    cd {{celcheck}} && GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .
+    uv run pytest packages/benchhand-core/tests/cel/test_extensions.py
 
 # Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
 # ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks
