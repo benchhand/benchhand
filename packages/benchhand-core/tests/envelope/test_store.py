@@ -13,15 +13,17 @@ from pathlib import Path
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.envelope.limits import (
+    STORE_RESULT_MAX_BYTES,
+    STORE_SESSION_MAX_BYTES,
+    STORE_SESSION_MAX_RESULTS,
+)
 from benchhand_core.envelope.store import (
     DROPPED_HANDLES_MAX,
     HANDLE_EXPIRED,
     HANDLE_NOT_SAVED,
     HANDLE_UNKNOWN,
     MARKER_BYTES,
-    STORE_RESULT_MAX_BYTES,
-    STORE_SESSION_MAX_BYTES,
-    STORE_SESSION_MAX_RESULTS,
     HandleRefused,
     PartFound,
     ResultStore,

@@ -9,7 +9,8 @@ opaque retrieve handles. A handle is 128 random bits as 32 lowercase hexadecimal
 session or count. The store maps it to the project, the session, the result and the part it names. A result has
 one handle for each part that was issued for it, so a later ``result.retrieve`` call is idempotent.
 
-The limits are per session: one result at most ``max_result_bytes``, the session at most ``max_session_bytes``
+The limits are per session, and registry entries of the ``envelope`` table (``envelope/limits.py``; the caller
+passes the effective values, and the defaults apply otherwise): one result at most ``max_result_bytes``, the session at most ``max_session_bytes``
 and ``max_session_results`` results. A save that would pass a session limit drops the oldest results first, and
 their handles become the expired case. A save is whole or nothing: a result over the one-result limit, or one
 whose save fails, keeps nothing but a marker of its handle, which counts toward both session limits at a fixed
@@ -36,19 +37,15 @@ from typing import NewType
 
 from benchhand_contracts import Envelope
 
+from benchhand_core.envelope.limits import (
+    STORE_RESULT_MAX_BYTES,
+    STORE_SESSION_MAX_BYTES,
+    STORE_SESSION_MAX_RESULTS,
+)
 from benchhand_core.middleware.step import CallContext
 
 RetrieveHandle = NewType("RetrieveHandle", str)
 """An opaque handle: 32 lowercase hexadecimal characters (the contract's ``RetrieveHandle`` scalar)."""
-
-STORE_RESULT_MAX_BYTES = 16 * 1024 * 1024  # STUB(bhn-5gsb): registry entry envelope.store_max_result_bytes
-"""The most bytes of one saved result, 16 MiB (ceiling 256 MiB; FR-048, ADR-0024)."""
-
-STORE_SESSION_MAX_BYTES = 64 * 1024 * 1024  # STUB(bhn-5gsb): registry entry envelope.store_max_session_bytes
-"""The most bytes one session's saved results and markers hold, 64 MiB (ceiling 1 GiB; FR-048, ADR-0024)."""
-
-STORE_SESSION_MAX_RESULTS = 256  # STUB(bhn-5gsb): registry entry envelope.store_max_session_results
-"""The most results and markers one session holds, 256 (ceiling 4,096; FR-048, ADR-0024)."""
 
 MARKER_BYTES = 256
 """What a marker counts toward the session's byte limit: a fixed size, whatever its handle, project and session."""
