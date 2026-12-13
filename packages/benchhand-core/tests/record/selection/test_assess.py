@@ -305,9 +305,9 @@ def test_a_missing_fact_no_question_tracks_could_change_the_choice_and_safety(la
     [untracked] = [m for m in report.use_case.missing if m.fact == "environment.uv"]
     assert untracked == MissingFact2(fact="environment.uv", material_to_choice=True, safety_relevant=True)
     dumped = payload(report)
-    assert {"fact": "environment.uv", "material_to_choice": True, "safety_relevant": True} in dumped["use_case"][
-        "missing"
-    ]
+    assert {"fact": "environment.uv", "material_to_choice": True, "safety_relevant": True} in dumped[
+        "use_case"
+    ]["missing"]
     assert violations(SCHEMA, dumped) == []
 
 
