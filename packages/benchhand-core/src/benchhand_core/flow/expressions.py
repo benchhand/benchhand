@@ -32,6 +32,14 @@ _Branch = tuple[int, int]
 in it."""
 
 
+class NotAnExpression(ValueError):
+    """A node the contract types as a CEL expression holds something other than text (a strict walk only)."""
+
+    def __init__(self, pointer: str, value: object) -> None:
+        super().__init__(f"{pointer}: an expression is text, not {type(value).__name__}")
+        self.pointer = pointer
+
+
 @dataclass(frozen=True)
 class FoundExpression:
     """A standalone expression: its JSON pointer in the document and its text."""
@@ -48,6 +56,7 @@ class _Visit:
     instance: Any
     pointer: str
     branches: tuple[_Branch, ...] = ()
+    strict: bool = False
 
 
 @functools.cache
@@ -80,6 +89,10 @@ def _cel(visit: _Visit, target: str) -> list[FoundExpression]:
     else:
         items = visit.instance if isinstance(visit.instance, list) else []
         texts = [(visit.pointer + json_pointer(index), item) for index, item in enumerate(items)]
+    if visit.strict:
+        for at, text in texts:
+            if not isinstance(text, str):
+                raise NotAnExpression(at, text)
     return [FoundExpression(at, text) for at, text in texts if isinstance(text, str)]
 
 
@@ -146,10 +159,11 @@ class _Walk:
         return all(len(indices) == self.groups[group] for group, indices in taken.items())
 
 
-def standalone_expressions(schema_id: str, document: Any) -> list[FoundExpression]:
-    """Every standalone expression in `document`, read against the contract at `schema_id`, in pointer order."""
+def standalone_expressions(schema_id: str, document: Any, *, strict: bool = False) -> list[FoundExpression]:
+    """Every standalone expression in `document`, read against the contract at `schema_id`, in pointer order.
+    A node that isn't text is skipped (the contract check reports it), or with `strict` raises `NotAnExpression`."""
     walk = _Walk()
-    pending = [_Visit(_schema(schema_id), schema_id, document, "")]
+    pending = [_Visit(_schema(schema_id), schema_id, document, "", strict=strict)]
     while pending:
         visit = pending.pop()
         if not isinstance(visit.schema, dict):
