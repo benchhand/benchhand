@@ -25,8 +25,10 @@ and matched, and nothing stands in the folder that the manifest doesn't list. A 
   binary with no file. Under `lfs` it is a binary whose file is a well-formed LFS pointer (at most 1 KiB) with
   the manifest's sha256 as `oid`; a pointer that is malformed or has another oid is `version.file_changed`. Under
   `git` a missing binary is a missing file.
+- A `path` in the manifest that isn't the bundle's own path is `version.file_changed` on `manifest.json`: a moved
+  bundle breaks its seal (ADR-0023). A manifest with no `path` is a prototype one and isn't checked.
 
-A file that can't be read raises `OSError`; nothing is skipped silently.
+A file or folder that can't be read or listed raises `OSError`; nothing is skipped silently.
 """
 
 from __future__ import annotations
@@ -77,6 +79,10 @@ def _is_pointer_to(path: Path, sha256: str) -> bool:
     except (FileOverCapError, NotRegularFileError):
         return False
     return found is not None and found[1].decode() == sha256
+
+
+def _raise(error: OSError) -> None:
+    raise error
 
 
 class _Verification:
@@ -155,7 +161,19 @@ class _Verification:
                 f"{MANIFEST} doesn't read as a bundle manifest, so the bundle can't be verified.",
                 "Restore the bundle from a copy or a Git checkout.",
             )
+        elif manifest.path is not None and manifest.path != self._where():
+            self._add(
+                FILE_CHANGED,
+                Severity.error,
+                MANIFEST,
+                f"{MANIFEST} names the bundle {escaped(manifest.path)}, so a bundle moved here breaks its seal.",
+                "Put the bundle back where it was sealed, or seal it again.",
+            )
         return manifest
+
+    def _where(self) -> str:
+        """The project-relative path of the folder being verified."""
+        return self._folder.relative_to(self._layout.root.resolve()).as_posix()
 
     def _listed(self, key: str, sha256: str, *, binary: bool) -> None:
         if "" in (parts := key.split("/")) or "." in parts or ".." in parts:
@@ -218,10 +236,10 @@ class _Verification:
         )
 
     def _unlisted(self, listed: set[str]) -> None:
-        for folder, names, files in os.walk(self._folder):
+        for folder, names, files in os.walk(self._folder, onerror=_raise):
             below = Path(folder).relative_to(self._folder)
             for name in names[:]:
-                if (below / name).as_posix() in listed or is_junk(below / name):
+                if is_junk(below / name):
                     names.remove(name)  # a junk folder hides what is below it
                 elif (Path(folder) / name).is_symlink():
                     self._links.add((below / name).as_posix())

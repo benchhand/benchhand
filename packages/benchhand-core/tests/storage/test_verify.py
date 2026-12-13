@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -365,3 +366,53 @@ def test_a_listed_file_that_is_a_folder_is_file_changed(
     (folder / "iso.png").unlink()
     os.mkdir(folder / "iso.png")
     assert codes(verify_bundle(layout, OTHER)) == [(CHANGED, f"{OTHER}/iso.png")]
+
+
+def test_a_bundle_copied_to_another_label_is_file_changed_on_its_manifest(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    """ADR-0023: moving a bundle breaks its seal, so a copy of `v1` at `v2` doesn't pass as `v2`."""
+    folder = sealed_with_step(layout, store)
+    shutil.copytree(folder, layout.root / ".benchhand/sealed/versions/v2", symlinks=True)
+    assert verify_bundle(layout, VERSION) == ()
+    moved = verify_bundle(layout, ".benchhand/sealed/versions/v2")
+    assert codes(moved) == [(CHANGED, ".benchhand/sealed/versions/v2/manifest.json")]
+    assert "names the bundle .benchhand/sealed/versions/v1" in moved[0].message
+
+
+def test_a_manifest_without_a_path_is_not_checked_against_one(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    folder = sealed_with_step(layout, store)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    del manifest["path"], manifest["kind"]
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert verify_bundle(layout, VERSION) == ()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists any folder")
+def test_a_folder_that_cannot_be_listed_is_never_a_pass(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    folder = sealed_with_step(layout, store)
+    (folder / "hidden").mkdir()
+    (folder / "hidden" / "stray.json").write_bytes(b"{}")
+    (folder / "hidden").chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            verify_bundle(layout, VERSION)
+    finally:
+        (folder / "hidden").chmod(0o755)
+
+
+def test_a_listed_file_replaced_by_a_folder_reports_what_is_inside_it(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    folder = seal(layout, store, OTHER, files={"iso.png": PNG})
+    (folder / "iso.png").unlink()
+    (folder / "iso.png").mkdir()
+    (folder / "iso.png" / "extra.txt").write_bytes(b"x")
+    assert codes(verify_bundle(layout, OTHER)) == [
+        (CHANGED, f"{OTHER}/iso.png"),
+        (UNLISTED, f"{OTHER}/iso.png/extra.txt"),
+    ]
