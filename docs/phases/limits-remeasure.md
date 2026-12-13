@@ -7,7 +7,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 - **No default changes.** No measurement shows a real workload hitting a bound. A default changes only on such a measurement.
 - **This is a partial re-measure, and the bead stays open.** The ceiling runs (ADR-0024 decision 7: defaults and ceilings together) were not run, there is no spec 006 verdict, and the real-record run is deferred. T054 stays open. See "What was measured, built but not measured, and not available".
 - **The record copy is the committed replay fixture.** It stands in for a real record. The host that ran this (w1) holds no copy of the test project, and `BENCHHAND_TEST_PROJECT` is unset. The numbers for "a real record" come from `tests/fixtures/replay/hw` (58 files). The owner reruns the one command below on a copy of the test project and replaces the "Record copy" table. Until then, the record-size rows only show headroom over a small record.
-- **The limits are registered, but a value set in a file isn't applied yet.** The registry holds 18 entries (table below). Each consumer still reads its entry's default, and the CLI edge refuses a command whose value isn't the default, with `settings.limit_not_applied` (`STUB(bhn-ut5o)`). So "tunable per project and through the CLI" holds for the registry and `config`, and not yet for the code that uses the limits. That bead is the producer this one needs for its first sentence.
+- **The limits are registered, but a value set in a file isn't applied yet.** The registry holds 29 entries (table below; spec 010's eleven host limits joined it after this run, bead `bhn-mol-psm3.7`). Each consumer still reads its entry's default, and the CLI edge refuses a command whose value isn't the default, with `settings.limit_not_applied` (`STUB(bhn-ut5o)`). So "tunable per project and through the CLI" holds for the registry and `config`, and not yet for the code that uses the limits. That bead is the producer this one needs for its first sentence.
 - **Most of the specs' estimates are no longer settings.** ADR-0026 turned them into fixed constants or retired them. The table by spec below lists each under the spec that set it.
 
 ## Command
@@ -20,7 +20,7 @@ The run reads the copy and writes nothing in it. It writes its journal measureme
 
 ## Registry entries
 
-Each entry's default and minimum come from its generated field, and its ceiling is 16 times the default (256 levels for a depth). A test checks this table against the registry.
+Each entry's default and minimum come from its generated field, and its ceiling is 16 times the default (256 levels for a depth), except `providers.stderr_tail_bytes`, whose ceiling is the stderr ring's minimum. A test checks this table against the registry.
 
 | Name | Owner | Default | Minimum | Ceiling | Unit |
 |---|---|---|---|---|---|
@@ -39,8 +39,19 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | jobs.max_running_jobs | 004 | 8 | 1 | 128 | entries |
 | jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | jobs.writer_wait_ms | 004 | 5,000 | 1 | 80,000 | milliseconds |
+| providers.build_lock_wait_s | 010 | 900 | 1 | 14,400 | seconds |
+| providers.build_queue_keys | 010 | 16 | 1 | 256 | entries |
+| providers.build_timeout_s | 010 | 900 | 1 | 14,400 | seconds |
+| providers.download_max_bytes | 010 | 2,147,483,648 | 1 | 34,359,738,368 | bytes |
+| providers.download_timeout_s | 010 | 600 | 1 | 9,600 | seconds |
 | providers.hook_timeout_s | 010 | 300 | 1 | 4,800 | seconds |
+| providers.initialize_timeout_s | 010 | 60 | 1 | 960 | seconds |
 | providers.long_hook_timeout_s | 010 | 3,600 | 1 | 57,600 | seconds |
+| providers.request_queue_length | 010 | 64 | 1 | 1,024 | entries |
+| providers.shutdown_timeout_s | 010 | 5 | 1 | 80 | seconds |
+| providers.stderr_ring_bytes | 010 | 65,536 | 65,536 | 1,048,576 | bytes |
+| providers.stderr_tail_bytes | 010 | 4,096 | 1 | 65,536 | bytes |
+| providers.warm_pool_size | 010 | 4 | 1 | 64 | entries |
 | record.quote_max_chars | 007 | 120 | 1 | 1,920 | chars |
 
 ## Fixed constants
@@ -149,7 +160,7 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 | 007 | 4 MiB, 10,000 rows, 64 levels, 1,000 aliases, 5,000 part folders, 10,000 files, 1 GiB; pending threshold (200 packets, 256 MiB) | **Partly measured.** The text, depth, alias and row bounds are fixed constants, scanned on the stand-in with production counting. The part-folder, matrix and BOM keys are retired with no constant. The file and byte bounds are spec 013's recheck constants (20,000 entries, 1 GiB), measured against `design/` in a Git tree, which the stand-in doesn't have. The pending threshold has no code on `main`. `record.quote_max_chars` (120) is the one entry. |
 | 008 | Result bound, part budget, session limits, 14-day and 1,000-row retention | **Not measured.** Spec 008's `bound` is a stub (`bhn-ozek`), and no envelope-handle store exists on `main`. |
 | 009 | Doctor and setup resource caps | **Recorded, not measured.** They are fixed constants (S24), and the download and extraction bounds belong to code that isn't built (spec 015). |
-| 010 | Build, lock-wait and download limits, warm-up pool, 16-key and 64-request queues | **Not measured.** The provider runtime isn't built (`bhn-348m`). The two hook deadlines are entries (300 s and 3,600 s). Nothing reads them yet. |
+| 010 | Build, lock-wait and download limits, warm-up pool, 16-key and 64-request queues | **Not measured.** The provider runtime isn't built (`bhn-348m`). Each of these and the host timers is an entry (bead `bhn-mol-psm3.7`, research R9), at R9's estimates. Only the stderr ring and tail are read yet, at their defaults. |
 | 011 | Chain reserve and the 20,000-byte bound against real tool results | **Partly measured.** The argument depth bound and a size near the byte bound (11 bytes short) are measured above. The reserve and the result bound need spec 008's `bound` (`bhn-ozek`). `chain_run` gave 16 to 19 ms per call on a real record copy (`docs/phases/phase-2-tool-chain.md`). |
 
 ## What was measured, built but not measured, and not available
@@ -163,7 +174,7 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 
 **Built, not measured** (the code is on `main`; this run did not exercise it)
 
-- The 18 registry entries and their ceilings: no ceiling was measured, and no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
+- The 29 registry entries and their ceilings: no ceiling was measured, and no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
 - `jobs.journal_max_rows`, `jobs.log_max_bytes`, `jobs.max_running_jobs`, `jobs.writer_wait_ms`: no run fills one.
 - Recheck stamp and verify and their bounds (20,000 entries, 64 MiB, 1 GiB, 30 s of Git, 100 changed inputs): needs a Git project with `design/`. The tool lists that set, and no copy was available.
 - The assembly caps (5,000, 1,000, 2,000, 10,000) and the storage marker cap (4,097 bytes).

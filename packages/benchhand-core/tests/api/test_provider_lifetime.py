@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.config.limits import REGISTRY
 from benchhand_core.jobs import process as job_process
 from benchhand_core.providers import ProviderProcess, provider_environment
 from benchhand_core.providers import process as provider_process
@@ -629,8 +630,10 @@ def test_a_provider_flooding_stderr_never_blocks_and_the_ring_keeps_the_last_byt
 def test_the_ring_and_the_tail_have_research_r9s_defaults(
     tmp_path: Path, providers: list[ProviderProcess]
 ) -> None:
-    assert provider_process.STDERR_RING_BYTES == 64 * 1024
-    assert provider_process.STDERR_TAIL_BYTES == 4 * 1024
+    """The sizes are the registry entries' defaults (bhn-mol-psm3.7), which a provider's ring then keeps."""
+    entries = {entry.name: entry for entry in REGISTRY.entries()}
+    assert provider_process.STDERR_RING_BYTES == entries["providers.stderr_ring_bytes"].default == 64 * 1024
+    assert provider_process.STDERR_TAIL_BYTES == entries["providers.stderr_tail_bytes"].default == 4 * 1024
     written = random.Random(7).randbytes(FLOOD)
     with flood(tmp_path, providers) as provider:
         assert provider.stderr.contents() == written[-64 * 1024 :]

@@ -28,10 +28,11 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO
 
+from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, ExactEnvironment, SupervisedProcess
 
-STDERR_RING_BYTES = 64 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_ring_bytes, research R9's default
-STDERR_TAIL_BYTES = 4 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_tail_bytes, research R9's default
+STDERR_RING_BYTES = ENTRIES["providers.stderr_ring_bytes"].default  # FR-004, the registry's entry
+STDERR_TAIL_BYTES = ENTRIES["providers.stderr_tail_bytes"].default  # FR-004, the registry's entry
 READER_STOP_SECONDS = 5.0  # for the stderr reader to end once it is told to stop
 # FR-002: inherited from the host's own environment when set. Prefixes cover LC_*, XDG_* and BENCHHAND_*.
 INHERITED_NAMES = frozenset({
