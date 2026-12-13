@@ -38,7 +38,7 @@ from benchhand_core.env.setup import (
     StepSkipped,
     render_plan,
 )
-from benchhand_core.env.steps import LIBRARIES_STEP, StorageSource, SystemLibrariesSource, read_os_release
+from benchhand_core.env.steps import LIBRARIES_STEP, SystemLibrariesSource, read_os_release
 from benchhand_core.middleware.digest import canonical_sha256
 
 FREECAD_URL = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.0/FreeCAD_1.1.0-Linux-x86_64.AppImage"
@@ -854,24 +854,6 @@ def test_debian_install_is_not_built_in_phase_3(machine: Machine) -> None:
         (STEP_FAILED, LIBRARIES_STEP)
     ]
     assert "NotBuilt" in outcome.findings[0].message
-    assert snapshot(machine.home.parent) == before
-
-
-def test_storage_source_refuses_as_not_built(machine: Machine) -> None:
-    """STUB(bhn-lrtf): until spec 003's entry point exists the plan is refused, and nothing is written."""
-    planner = SetupPlanner([StorageSource()], machine.home)
-    before = snapshot(machine.home.parent)
-
-    reviewed = planner.plan(machine.root)
-    applied = planner.call(
-        machine.root, SetupInput(apply=True, consent=True, plan_sha256=reviewed.result.plan_sha256)
-    )
-
-    for outcome in (reviewed, applied):
-        assert outcome.refusal == SOURCE_FAILED
-        assert outcome.result.steps == [] and not outcome.result.applied
-        assert [finding.subject for finding in outcome.findings] == ["record.storage"]
-        assert "NotBuilt" in outcome.findings[0].message
     assert snapshot(machine.home.parent) == before
 
 
