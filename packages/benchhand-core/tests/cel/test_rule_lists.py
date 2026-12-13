@@ -78,6 +78,17 @@ def _kind_and_output_type(document: dict[str, Any]) -> None:
     document["rule_list"].update({"kind": "rigor", "output_type": "list(string)"})
 
 
+def _list_without_explanations(setup: Setup) -> None:
+    text = 'name: dispatch\nrule:\n  match:\n    - condition: obligation.family == "process"\n      output: \'"p"\'\n    - output: \'"u"\'\n'
+    (setup.root / LIST).write_text(text, encoding="utf-8")
+
+
+def _hash_of_list(setup: Setup) -> Edit:
+    """An edit that gives the bundle the hash of the list as it is now, so the source hash isn't what's wrong."""
+    digest = hashlib.sha256((setup.root / LIST).read_bytes()).hexdigest()
+    return _set(("rule_list", "source_sha256"), digest)
+
+
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
@@ -240,6 +251,81 @@ class TestBundle:
             stream.write(" \n")
         found = only(refusal(host, setup))
         assert (found.code, "reason source_changed" in found.message) == ("cel.bundle.stale", True)
+
+    def test_a_bundle_with_its_explanation_deleted_is_stale(self, tmp_path: Path, host: CelHost) -> None:
+        # The list's choices have explanations and its hash is the bundle's, so only the missing field is wrong.
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish_edited(_drop("explanation"))
+        found = only(refusal(host, setup))
+        assert (found.code, "reason source_changed" in found.message) == ("cel.bundle.stale", True)
+
+    def test_a_project_bundle_with_its_explanation_deleted_is_compiled_again_once(
+        self, tmp_path: Path, host: CelHost
+    ) -> None:
+        setup = setup_for(tmp_path, Origin.project)
+        setup.publish_edited(_drop("explanation"))
+        recorder = Recorder()
+        load_bundle(host, setup.source, compiler=recorder)
+        assert [call[2] for call in recorder.calls] == [CompileReason.source_changed]
+
+    def test_a_bundle_with_an_explanation_the_list_doesnt_call_for_is_stale(
+        self, tmp_path: Path, host: CelHost
+    ) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        _list_without_explanations(setup)
+        setup.publish_edited(_hash_of_list(setup))
+        found = only(refusal(host, setup))
+        assert (found.code, "reason source_changed" in found.message) == ("cel.bundle.stale", True)
+
+    def test_a_list_without_explanations_loads_with_a_bundle_without_one(
+        self, tmp_path: Path, host: CelHost
+    ) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        _list_without_explanations(setup)
+        hashed = _hash_of_list(setup)
+        setup.publish_edited(lambda document: (hashed(document), document.pop("explanation")))
+        loaded = load_bundle(host, setup.source)
+        assert (loaded.explanation, loaded.compiled) == (None, None)
+
+    @pytest.mark.parametrize(
+        "text",
+        ["name: [unclosed\n", "rule: {}\n", "name: x\nrule:\n  match: []\n", "- not a mapping\n"],
+        ids=["not_yaml", "no_match", "empty_match", "not_a_list"],
+    )
+    def test_a_list_that_doesnt_read_as_a_rule_list_is_stale(
+        self, tmp_path: Path, host: CelHost, text: str
+    ) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        (setup.root / LIST).write_text(text, encoding="utf-8")
+        setup.publish_edited(_hash_of_list(setup))
+        found = only(refusal(host, setup))
+        assert (found.code, "reason source_changed" in found.message) == ("cel.bundle.stale", True)
+
+    def test_an_explanation_deleted_is_judged_before_the_payload_digests(
+        self, tmp_path: Path, host: CelHost, program_spy: list[str]
+    ) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish_edited(
+            lambda document: (_drop("explanation")(document), _set(("output", "sha256"), "c" * 64)(document))
+        )
+        found = only(refusal(host, setup))
+        assert (found.code, "reason source_changed" in found.message, program_spy) == (
+            "cel.bundle.stale",
+            True,
+            [],
+        )
+
+    def test_a_bad_explanation_digest_is_judged_before_any_payload_is_deserialized(
+        self, tmp_path: Path, host: CelHost, program_spy: list[str]
+    ) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish_edited(_set(("explanation", "sha256"), "c" * 64))  # the output is valid
+        found = only(refusal(host, setup))
+        assert (found.code, "explanation payload's SHA-256" in found.message) == (
+            "cel.bundle.payload_mismatch",
+            True,
+        )
+        assert program_spy == []
 
     @pytest.mark.parametrize(
         "edit",
@@ -544,7 +630,15 @@ class TestBundle:
         with pytest.raises(FileNotFoundError):
             load_bundle(host, source)
 
-    def test_a_verified_bundle_is_evaluated_without_a_check(self, tmp_path: Path, host: CelHost) -> None:
+    def test_a_verified_bundle_is_evaluated_without_a_check(
+        self, tmp_path: Path, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def checker(*_: object, **__: object) -> None:
+            raise AssertionError(
+                "the checker ran: a verified bundle is neither loaded nor evaluated through it"
+            )
+
+        monkeypatch.setattr(CelHost, "check", checker)
         setup = setup_for(tmp_path, Origin.provider)
         setup.publish()
         loaded = load_bundle(host, setup.source)

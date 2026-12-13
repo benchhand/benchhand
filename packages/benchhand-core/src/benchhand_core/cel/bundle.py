@@ -17,7 +17,8 @@ and its base64-decoded payload bytes:
 3. the JSON against ``Cel.Bundle``, a payload's base64 form included: ``malformed``;
 4. ``rule_list`` against the list's path, scope, kind and output type: ``wrong_list``;
 5. the recorded profile digest, the checker and the source hash: ``profile_changed``, ``checker_changed`` and
-   ``source_changed``;
+   ``source_changed``; then that the bundle holds an explanation exactly when the list's choices have one, or
+   ``source_changed`` (a list that doesn't read as a rule list is the same);
 6. each payload's SHA-256 over its decoded bytes: ``payload_mismatch``;
 7. only then each payload is deserialized, and one that isn't a ``CheckedExpr`` is ``malformed``.
 
@@ -75,7 +76,7 @@ from benchhand_core.cel.profile import ScopeRefused
 from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.record.formats import MAX_TEXT_BYTES, parse_yaml
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -388,6 +389,7 @@ class _Judge:
         self._host = host
         self._loaded = loaded
         self._source = source
+        self._text = text
         self._digest = hashlib.sha256(text).hexdigest()
 
     def verified(
@@ -397,6 +399,7 @@ class _Judge:
         bundle = self._contract(self._readable(data))
         self._wrong_list(bundle)
         self._stale(bundle)
+        self._explained(bundle)
         decoded = self._payloads(bundle)
         output = self._program(decoded[0], ProgramRole.output)
         explanation = None if len(decoded) == 1 else self._program(decoded[1], ProgramRole.explanation)
@@ -487,6 +490,13 @@ class _Judge:
         if bundle.rule_list.source_sha256 != self._digest:
             raise self._stale_reason(CompileReason.source_changed)
 
+    def _explained(self, bundle: RulesBundle) -> None:
+        """The bundle holds an explanation exactly when the list's choices have explanations (FR-019), judged
+        before any payload hash like the Go verifier does: a bundle that differs, or a list that can't be read as
+        a rule list, is ``source_changed``."""
+        if _calls_for_explanation(self._text) is not (bundle.explanation is not None):
+            raise self._stale_reason(CompileReason.source_changed)
+
     def _stale_reason(self, reason: CompileReason) -> _NotValid:
         return self._fail(reason, BUNDLE_STALE, f"the bundle is stale, reason {reason.value}")
 
@@ -528,6 +538,20 @@ class _Judge:
         except PayloadRefused:
             message = f"the {role.value} payload isn't a CheckedExpr this scope's environment reads"
             raise self._fail(CompileReason.malformed, BUNDLE_MALFORMED, message) from None
+
+
+def _calls_for_explanation(text: bytes) -> bool | None:
+    """Whether the list's first choice has an explanation, the field the Go verifier reads (``HasExplanations``:
+    the walker refuses a list where only some choices have one). None when the text isn't a list of that shape,
+    which matches no bundle, so the judgement fails closed."""
+    try:
+        document = parse_yaml(text.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError and FormatError, the bounded loader's refusals, are ValueErrors
+        return None
+    rule = document.get("rule") if isinstance(document, dict) else None
+    match = rule.get("match") if isinstance(rule, dict) else None
+    first = match[0] if isinstance(match, list) and match else None
+    return "explanation" in first if isinstance(first, dict) else None
 
 
 def _unique_members(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
