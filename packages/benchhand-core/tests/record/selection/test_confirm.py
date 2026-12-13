@@ -62,9 +62,10 @@ def reviewed(root: Path) -> str:
 
 def confirm(root: Path, reviewed_sha256: str | None = None, *, candidate: str = "machined") -> Confirmation:
     digest = reviewed(root) if reviewed_sha256 is None else reviewed_sha256
-    return SelectionRefresh(root, lambda: TODAY).confirm(
-        design(), digest, part=FIRST_PART, candidate=candidate
-    )
+    with WriteBoundary(root, RecordStoreDecisionWriter()).write([SELECTION]) as session:
+        return SelectionRefresh(root, lambda: TODAY).confirm(
+            design(), digest, part=FIRST_PART, candidate=candidate, lock=session.lock
+        )
 
 
 def selection_data(root: Path) -> dict[str, Any]:
@@ -249,6 +250,20 @@ def test_a_refused_confirmation_leaves_the_boundary_with_neither_write(ready: Pa
             design(), review, part=FIRST_PART, candidate="machined", lock=session.lock
         )
         assert [f.code for f in confirmation.findings] == ["selection.confirm_stale"]
+    assert tree(ready) == before
+    assert not (ready / DECISION_FILE).exists()
+
+
+def test_a_deleted_selection_yaml_after_review_gives_confirm_stale_not_record_missing(ready: Path) -> None:
+    review = reviewed(ready)
+    (ready / SELECTION).unlink()
+    before = tree(ready)
+
+    confirmation = confirm(ready, review)
+
+    assert [f.code for f in confirmation.findings] == ["selection.confirm_stale"]
+    assert confirmation.decision is None
+    assert confirmation.effects == {}
     assert tree(ready) == before
     assert not (ready / DECISION_FILE).exists()
 
