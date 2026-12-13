@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
 )
 
@@ -154,16 +156,94 @@ func TestCompileAndVerifyRefuseABadProfileBeforeAnythingElse(t *testing.T) {
 	}
 }
 
-// compile and verify aren't built, so a good profile gives exit 2 and no output: never a pass.
-func TestCompileAndVerifyOfAGoodProfileAreInfrastructureErrorsUntilBuilt(t *testing.T) {
+// verify isn't built, so a good profile gives exit 2 and no output: never a pass.
+func TestVerifyOfAGoodProfileIsAnInfrastructureErrorUntilBuilt(t *testing.T) {
 	path := scopeCopy(t, unchanged, unchangedBytes)
+	code, stdout, stderr := runTool("verify", "--scope", path, "list.celpolicy")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "verify isn't built yet") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+const (
+	refusalFixtures  = "../../tests/fixtures/cel/policy-refusals"
+	explanationCases = "../../tests/fixtures/cel/explanations"
+)
+
+type fixtureCase struct {
+	File   string `yaml:"file"`
+	Kind   string `yaml:"kind"`
+	Code   string `yaml:"code"`
+	Line   int    `yaml:"line"`
+	Column int    `yaml:"column"`
+	At     []struct {
+		Line   int `yaml:"line"`
+		Column int `yaml:"column"`
+	} `yaml:"at"`
+}
+
+func fixtureCases(t *testing.T, dir string) []fixtureCase {
+	t.Helper()
+	var file struct {
+		Cases []fixtureCase `yaml:"cases"`
+	}
+	if err := yaml.Unmarshal(mustRead(t, filepath.Join(dir, "cases.yaml")), &file); err != nil || len(file.Cases) == 0 {
+		t.Fatalf("%s: %d cases, %v", dir, len(file.Cases), err)
+	}
+	return file.Cases
+}
+
+// Each refusal fixture exits 1 with its code and the file, line and column it refuses, and no bundle.
+func TestCompileExitsOneForEachRefusalFixtureWithItsCodeFileLineAndColumn(t *testing.T) {
+	for _, c := range fixtureCases(t, refusalFixtures) {
+		t.Run(c.File, func(t *testing.T) {
+			scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
+			list := filepath.Join(refusalFixtures, c.File+".celpolicy")
+			code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
+			}
+			findings := findingLines(t, stdout)
+			if len(findings) != 1 || string(findings[0].Code) != c.Code || findings[0].HostPath == nil || *findings[0].HostPath != list ||
+				findings[0].Line == nil || int(*findings[0].Line) != c.Line || findings[0].Column == nil || int(*findings[0].Column) != c.Column {
+				t.Fatalf("findings %s; want one %s at %s:%d:%d", stdout, c.Code, list, c.Line, c.Column)
+			}
+		})
+	}
+}
+
+// A list with some explanations is refused with its code and one finding per unexplained choice.
+func TestCompileExitsOneForAListWithSomeExplanations(t *testing.T) {
+	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
+	list := filepath.Join(explanationCases, "dispatch-final-explained.celpolicy")
+	code, stdout, _ := runTool("compile", "--scope", scope, "--kind", "dispatch", list)
+	findings := findingLines(t, stdout)
+	if code != 1 || len(findings) != 2 || findings[0].Code != "cel.policy.explanation" || findings[1].Code != "cel.policy.explanation" {
+		t.Fatalf("exit %d, stdout %q", code, stdout)
+	}
+}
+
+// An accepted list isn't written until the bundle writer exists: exit 2, no output, never a pass.
+func TestCompileOfAnAcceptedListIsAnInfrastructureErrorUntilTheBundleWriterIsBuilt(t *testing.T) {
+	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
+	list := filepath.Join(explanationCases, "dispatch-all-explained.celpolicy")
+	code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", "dispatch", list)
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "bundle writer isn't built yet") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// A kind other than the scope's slot, and a list that can't be read, are the caller's errors: exit 2.
+func TestCompileWithTheWrongKindOrAMissingListIsAnInfrastructureError(t *testing.T) {
+	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
+	list := filepath.Join(explanationCases, "dispatch-all-explained.celpolicy")
 	for _, args := range [][]string{
-		{"compile", "--scope", path, "--kind", "dispatch", "list.celpolicy"},
-		{"verify", "--scope", path, "list.celpolicy"},
+		{"compile", "--scope", scope, "--kind", "fidelity", list},
+		{"compile", "--scope", scope, list},
+		{"compile", "--scope", scope, "--kind", "dispatch", filepath.Join(t.TempDir(), "absent.celpolicy")},
 	} {
-		code, stdout, stderr := runTool(args...)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, args[0]+" isn't built yet") {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", args[0], code, stdout, stderr)
+		if code, stdout, _ := runTool(args...); code != 2 || stdout != "" {
+			t.Errorf("%v: exit %d, stdout %q; want exit 2 and no stdout", args, code, stdout)
 		}
 	}
 }
