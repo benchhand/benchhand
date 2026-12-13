@@ -9,17 +9,25 @@ opaque retrieve handles. A handle is 128 random bits as 32 lowercase hexadecimal
 session or count. The store maps it to the project, the session, the result and the part it names. A result has
 one handle for each part that was issued for it, so a later ``result.retrieve`` call is idempotent.
 
-The limits are per session, and registry entries of the ``envelope`` table (``envelope/limits.py``; the caller
+The limits are per session, whatever the projects its calls name (one budget for the session; each entry keeps its own
+project, which every lookup checks), and registry entries of the ``envelope`` table (``envelope/limits.py``; the caller
 passes the effective values, and the defaults apply otherwise): one result at most ``max_result_bytes``, the session at most ``max_session_bytes``
 and ``max_session_results`` results. A save that would pass a session limit drops the oldest results first, and
 their handles become the expired case. A save is whole or nothing: a result over the one-result limit, or one
 whose save fails, keeps nothing but a marker of its handle, which counts toward both session limits at a fixed
-size, ``MARKER_BYTES``, and is dropped oldest first like a result. So the refusal state is bounded too.
+size, ``MARKER_BYTES``, and is dropped oldest first like a result. Markers have a cap of their own,
+``MARKERS_MAX``, whatever the result limit. A store whose session budget is under one marker is refused when it is
+made; a marker that can't fit anyway (a session that holds no results) is not kept, and its handle is expired. So the
+refusal state is bounded too.
+
+A result has one handle for each part, issued once: a second ``issue_part`` for the same part returns the same
+handle, and a result has at most ``PART_HANDLES_MAX`` handles, so the handles don't grow with the calls.
 
 A handle the store dropped is remembered, by the handle alone, in a list capped at ``DROPPED_HANDLES_MAX``, so
-that its lookup says expired. A handle older than that list is no longer known to the store and gets the unknown
-case; the caller's row of ended sessions (a later task) answers it. The bound is a choice, so the store's memory
-stays bounded however long the server runs.
+that its lookup says expired. Once that list has dropped a handle of a project and session, a well-formed handle
+that is unknown for that project and session says expired too (FR-048), since it may be the one dropped. Another
+project's handle stays unknown. The bound is a choice, so the store's memory stays bounded however long the server
+runs.
 
 A lookup takes the project and the session from the call's ``CallContext`` (spec 011, FR-069). A handle that names
 another project is as good as unknown, so it tells nothing; one that names another session of the same project is
@@ -27,6 +35,7 @@ expired, as an ended session's handle is (FR-040)."""
 
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 from collections import OrderedDict
@@ -36,6 +45,7 @@ from pathlib import Path
 from typing import NewType
 
 from benchhand_contracts import Envelope
+from pydantic import TypeAdapter
 
 from benchhand_core.envelope.limits import (
     STORE_RESULT_MAX_BYTES,
@@ -49,6 +59,12 @@ RetrieveHandle = NewType("RetrieveHandle", str)
 
 MARKER_BYTES = 256
 """What a marker counts toward the session's byte limit: a fixed size, whatever its handle, project and session."""
+
+MARKERS_MAX = 256
+"""The most markers one session keeps, whatever the result limit."""
+
+PART_HANDLES_MAX = 256
+"""The most handles one saved result has, one for each part issued."""
 
 DROPPED_HANDLES_MAX = 4_096
 """The most dropped handles the store remembers, so that they say expired."""
@@ -74,9 +90,13 @@ _REASONS = {
 
 Serialise = Callable[[Envelope], bytes]
 
+_ENVELOPE = TypeAdapter(Envelope)
+_WELL_FORMED = re.compile(r"[0-9a-f]{32}")
+
 
 def _serialise(whole: Envelope) -> bytes:
-    return whole.model_dump_json(exclude_none=True).encode()
+    """The JSON of ``whole`` as bytes, without a text copy beside them."""
+    return _ENVELOPE.dump_json(whole, exclude_none=True)
 
 
 @dataclass(frozen=True)
@@ -106,7 +126,8 @@ class _Result:
 
     data: bytes | None
     size: int
-    handles: list[str] = field(default_factory=list)
+    handles: dict[int, str] = field(default_factory=dict)
+    """The handle of each part issued, by part number."""
 
 
 @dataclass(frozen=True)
@@ -120,6 +141,7 @@ class _Entry:
 @dataclass
 class _Session:
     results: OrderedDict[int, _Result] = field(default_factory=OrderedDict)
+    markers: set[int] = field(default_factory=set)
     size: int = 0
 
 
@@ -135,6 +157,9 @@ class ResultStore:
         max_session_results: int = STORE_SESSION_MAX_RESULTS,
         serialise: Serialise = _serialise,
     ) -> None:
+        if max_session_bytes < MARKER_BYTES:
+            msg = f"the session budget {max_session_bytes} is under one marker ({MARKER_BYTES} bytes)"
+            raise ValueError(msg)
         self._max_result = max_result_bytes
         self._max_session = max_session_bytes
         self._max_count = max_session_results
@@ -142,7 +167,8 @@ class ResultStore:
         self._lock = threading.Lock()
         self._entries: dict[str, _Entry] = {}
         self._dropped: OrderedDict[str, tuple[Path | None, str]] = OrderedDict()
-        self._sessions: dict[tuple[Path | None, str], _Session] = {}
+        self._overflowed: set[tuple[Path | None, str]] = set()
+        self._sessions: dict[str, _Session] = {}
         self._counter = 0
 
     def save(self, context: CallContext, whole: Envelope) -> RetrieveHandle:
@@ -153,20 +179,30 @@ class ResultStore:
         data = self._kept(whole)
         with self._lock:
             size = MARKER_BYTES if data is None else len(data)
-            result = _Result(data=data, size=size)
-            session = self._session(context)
-            self._admit(session, size)
+            if self._max_count < 1:
+                return self._expired(context)
+            session = self._sessions.setdefault(context.session_id, _Session())
+            self._admit(session, size, marker=data is None)
             self._counter += 1
+            result = _Result(data=data, size=size)
             session.results[self._counter] = result
+            if data is None:
+                session.markers.add(self._counter)
             session.size += size
             return self._issue(context, result, part=1)
 
     def issue_part(self, context: CallContext, handle: RetrieveHandle, part: int) -> RetrieveHandle | None:
-        """A new handle for ``part`` of the result ``handle`` names, or None when ``handle`` doesn't name a saved
-        result for this call's project and session. Each part has its own handle (research R12)."""
+        """The handle of ``part`` of the result ``handle`` names, or None when ``handle`` doesn't name a saved
+        result for this call's project and session, ``part`` is under 1, or the result has its most handles. Each
+        part has its own handle, and asking again for a part returns the same one (research R12)."""
         with self._lock:
             entry = self._entries.get(handle)
-            if entry is None or not _owns(entry, context) or entry.result.data is None:
+            if entry is None or not _owns(entry, context) or entry.result.data is None or part < 1:
+                return None
+            known = entry.result.handles.get(part)
+            if known is not None:
+                return RetrieveHandle(known)
+            if len(entry.result.handles) >= PART_HANDLES_MAX:
                 return None
             return self._issue(context, entry.result, part=part)
 
@@ -178,12 +214,25 @@ class ResultStore:
     def session_bytes(self, context: CallContext) -> int:
         """The bytes the call's session holds: its saved results and its markers at their fixed size."""
         with self._lock:
-            return self._session(context).size
+            session = self._sessions.get(context.session_id)
+            return 0 if session is None else session.size
 
     def session_results(self, context: CallContext) -> int:
         """The results and markers the call's session holds."""
         with self._lock:
-            return len(self._session(context).results)
+            session = self._sessions.get(context.session_id)
+            return 0 if session is None else len(session.results)
+
+    def session_handles(self, context: CallContext) -> int:
+        """The live handles of the call's session."""
+        with self._lock:
+            session = self._sessions.get(context.session_id)
+            return 0 if session is None else sum(len(r.handles) for r in session.results.values())
+
+    def open_sessions(self) -> int:
+        """The sessions the store holds a budget for. Only a save opens one."""
+        with self._lock:
+            return len(self._sessions)
 
     def _kept(self, whole: Envelope) -> bytes | None:
         """The bytes to keep of ``whole``, or None when nothing is kept: it is over the one-result limit or the
@@ -196,30 +245,44 @@ class ResultStore:
             return None
         return data
 
-    def _session(self, context: CallContext) -> _Session:
-        return self._sessions.setdefault((context.project_root, context.session_id), _Session())
-
-    def _admit(self, session: _Session, size: int) -> None:
-        """Drop the session's oldest results until one more of ``size`` bytes fits both limits."""
+    def _admit(self, session: _Session, size: int, *, marker: bool) -> None:
+        """Drop the session's oldest results, and its oldest marker when it holds ``MARKERS_MAX``, until one more
+        of ``size`` bytes fits every limit."""
+        while marker and len(session.markers) >= MARKERS_MAX:
+            self._drop(session, min(session.markers))
         while session.results and (
             len(session.results) + 1 > self._max_count or session.size + size > self._max_session
         ):
-            _, oldest = session.results.popitem(last=False)
-            session.size -= oldest.size
-            self._forget(oldest)
+            self._drop(session, next(iter(session.results)))
+
+    def _drop(self, session: _Session, key: int) -> None:
+        result = session.results.pop(key)
+        session.markers.discard(key)
+        session.size -= result.size
+        self._forget(result)
 
     def _forget(self, result: _Result) -> None:
         """Move the handles of a dropped result to the bounded list of dropped handles."""
-        for handle in result.handles:
+        for handle in result.handles.values():
             entry = self._entries.pop(handle)
-            self._dropped[handle] = (entry.project, entry.session)
+            self._remember(handle, entry.project, entry.session)
         result.handles.clear()
+
+    def _remember(self, handle: str, project: Path | None, session: str) -> None:
+        self._dropped[handle] = (project, session)
         while len(self._dropped) > DROPPED_HANDLES_MAX:
-            self._dropped.popitem(last=False)
+            _, aged = self._dropped.popitem(last=False)
+            self._overflowed.add(aged)
+
+    def _expired(self, context: CallContext) -> RetrieveHandle:
+        """A handle for a result that fits no session: it is born dropped."""
+        handle = secrets.token_hex(16)
+        self._remember(handle, context.project_root, context.session_id)
+        return RetrieveHandle(handle)
 
     def _issue(self, context: CallContext, result: _Result, *, part: int) -> RetrieveHandle:
         handle = secrets.token_hex(16)
-        result.handles.append(handle)
+        result.handles[part] = handle
         self._entries[handle] = _Entry(context.project_root, context.session_id, result, part)
         return RetrieveHandle(handle)
 
@@ -228,9 +291,11 @@ class ResultStore:
         if entry is not None:
             return self._answer(context, entry)
         dropped = self._dropped.get(handle)
-        if dropped is None or dropped[0] != context.project_root:
-            return _refuse(HANDLE_UNKNOWN)
-        return _refuse(HANDLE_EXPIRED)
+        if dropped is not None and dropped[0] == context.project_root:
+            return _refuse(HANDLE_EXPIRED)
+        if _WELL_FORMED.fullmatch(handle) and (context.project_root, context.session_id) in self._overflowed:
+            return _refuse(HANDLE_EXPIRED)
+        return _refuse(HANDLE_UNKNOWN)
 
     def _answer(self, context: CallContext, entry: _Entry) -> Lookup:
         if entry.project != context.project_root:
