@@ -16,6 +16,35 @@ import (
 // destination folder and the temporary file's name, and an error it returns stops the publish as a crash would.
 var beforeRename func(folder *os.Root, temporary string) error
 
+// syncFolder makes the folder's entries durable; a test swaps it to see when it runs.
+var syncFolder = func(folder *os.File) error { return folder.Sync() }
+
+// RefuseSource refuses a bundle path that is the list's own file, before anything is published: a bundle never
+// replaces its source (FR-046). A list on standard input has no file to replace.
+func RefuseSource(l Location, list string) error {
+	if list == "-" {
+		return nil
+	}
+	target, err := filepath.Abs(l.Path)
+	if err != nil {
+		return err
+	}
+	source, err := filepath.Abs(list)
+	if err != nil {
+		return err
+	}
+	same := target == source
+	if !same {
+		targetInfo, targetErr := os.Stat(target)
+		sourceInfo, sourceErr := os.Stat(source)
+		same = targetErr == nil && sourceErr == nil && os.SameFile(targetInfo, sourceInfo)
+	}
+	if same {
+		return l.outside("is the list's own file, which a bundle never replaces")
+	}
+	return nil
+}
+
 // Publish writes data as the bundle at the location, whole: the destination folder is opened confined to the
 // root (and made when it is missing), a temporary file is written and synced in it, and renamed to the bundle's
 // name relative to that opened folder, so a reader sees the old bundle or the new one and never a partial one,
@@ -90,5 +119,23 @@ func (l Location) replace(folder *os.Root, name string, data []byte) (err error)
 	if err != nil {
 		return err
 	}
-	return l.confined(folder.Rename(temporary, name))
+	if err := folder.Rename(temporary, name); err != nil {
+		return l.confined(err)
+	}
+	return l.syncFolder(folder)
+}
+
+// syncFolder syncs the destination folder after the rename, so the new entry survives a crash (ADR-0026 section 2).
+// The bundle is in place already, but without the sync its durability is unknown, so the publish isn't reported
+// as done.
+func (l Location) syncFolder(folder *os.Root) error {
+	handle, err := folder.Open(".")
+	if err != nil {
+		return l.confined(err)
+	}
+	err = syncFolder(handle)
+	if closeErr := handle.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }

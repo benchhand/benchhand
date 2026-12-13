@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -366,5 +367,112 @@ func TestVerifyOfAMissingBundleAndOfAnEditedSource(t *testing.T) {
 	code, stdout, _ := runTool(args...)
 	if findings := findingLines(t, stdout); code != 1 || findings[0].Code != "cel.bundle.stale" || !strings.Contains(findings[0].Message, "source_changed") {
 		t.Errorf("edited: exit %d, stdout %q", code, stdout)
+	}
+}
+
+// editedFixtureBundle writes the valid fixture bundle with change applied to its JSON, and returns its path.
+func editedFixtureBundle(t *testing.T, dir string, change func(map[string]any)) string {
+	t.Helper()
+	var document map[string]any
+	if err := json.Unmarshal(mustRead(t, filepath.Join(staleFixtures, "valid.celbundle.json")), &document); err != nil {
+		t.Fatal(err)
+	}
+	change(document)
+	out, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeFile(t, filepath.Join(dir, "edited.celbundle.json"), out)
+}
+
+// requireStale checks that verify gave exit 1 and one cel.bundle.stale finding naming source_changed.
+func requireStale(t *testing.T, what string, code int, stdout string) {
+	t.Helper()
+	findings := findingLines(t, stdout)
+	if code != 1 || len(findings) != 1 || string(findings[0].Code) != "cel.bundle.stale" || !strings.Contains(findings[0].Message, "source_changed") {
+		t.Errorf("%s: exit %d, stdout %q; want one cel.bundle.stale naming source_changed", what, code, stdout)
+	}
+}
+
+// A bundle whose explanation was deleted, with every digest untouched, isn't the bundle of a list that has
+// explanations: it is stale.
+func TestVerifyRefusesADeletedExplanation(t *testing.T) {
+	deleted := editedFixtureBundle(t, t.TempDir(), func(b map[string]any) { delete(b, "explanation") })
+	code, stdout, _ := runTool("verify", "--scope", dispatchManifest(), "--bundle", deleted, filepath.Join(staleFixtures, "dispatch.celpolicy"))
+	requireStale(t, "deleted explanation", code, stdout)
+}
+
+// A bundle with an explanation the list doesn't call for isn't the bundle of that list either.
+func TestVerifyRefusesAnExplanationTheListDoesNotCallFor(t *testing.T) {
+	dir := t.TempDir()
+	plain := writeFile(t, filepath.Join(dir, "plain.celpolicy"), mustRead(t, filepath.Join(explanationCases, "dispatch-none-explained.celpolicy")))
+	compileOK(t, plain)
+	bundlePath := filepath.Join(dir, "plain.celbundle.json")
+	var document map[string]any
+	if err := json.Unmarshal(mustRead(t, bundlePath), &document); err != nil {
+		t.Fatal(err)
+	}
+	document["explanation"] = document["output"]
+	added, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, bundlePath, added)
+	code, stdout, _ := runTool("verify", "--scope", dispatchManifest(), plain)
+	requireStale(t, "added explanation", code, stdout)
+}
+
+// One list compiled under two different roots gives the same bundle, byte for byte.
+func TestTheSameListCompiledUnderTwoRootsGivesTheSameBundleBytes(t *testing.T) {
+	var bundles [2][]byte
+	for i := range bundles {
+		root := t.TempDir()
+		list := writeFile(t, filepath.Join(root, "design", "rules", "d.celpolicy"), fixtureList(t))
+		compileOK(t, "--root", root, list)
+		bundles[i] = mustRead(t, filepath.Join(root, "design", "rules", "d.celbundle.json"))
+	}
+	if len(bundles[0]) == 0 || !bytes.Equal(bundles[0], bundles[1]) {
+		t.Errorf("the bundles differ (%d and %d bytes)", len(bundles[0]), len(bundles[1]))
+	}
+}
+
+// An --out that is the list's own file is refused before anything is written, even for a list saved under a
+// bundle's name and given with --file as a list; the source stays as it was.
+func TestOutNamingTheSourceIsRefusedAndTheSourceKept(t *testing.T) {
+	root := t.TempDir()
+	source := writeFile(t, filepath.Join(root, "x.celbundle.json"), fixtureList(t))
+	code, stdout, _ := runTool("compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root", root,
+		"--file", "x.celpolicy", "--out", source, source)
+	findings := findingLines(t, stdout)
+	if code != 1 || len(findings) != 1 || string(findings[0].Code) != "cel.path.outside_root" {
+		t.Errorf("exit %d, stdout %q; want exit 1 and cel.path.outside_root", code, stdout)
+	}
+	if got := mustRead(t, source); !bytes.Equal(got, fixtureList(t)) {
+		t.Error("the source was replaced")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the folder holds %v (%v); want the source alone", entries, err)
+	}
+}
+
+// A --file that isn't a .celpolicy name is refused, for compile and for verify.
+func TestAFileThatIsNotACelpolicyNameIsRefused(t *testing.T) {
+	root := t.TempDir()
+	source := writeFile(t, filepath.Join(root, "x.celbundle.json"), fixtureList(t))
+	for _, command := range []string{"compile", "verify"} {
+		args := []string{command, "--scope", dispatchManifest(), "--root", root, "--file", "x.celbundle.json"}
+		if command == "compile" {
+			args = append(args, "--kind", "dispatch", "--out", filepath.Join(root, "y.celbundle.json"))
+		} else {
+			args = append(args, "--bundle", filepath.Join(root, "y.celbundle.json"))
+		}
+		code, stdout, stderr := runTool(append(args, source)...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, ".celpolicy") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 naming .celpolicy", command, code, stdout, stderr)
+		}
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 1 {
+		t.Errorf("the folder holds %v; want the source alone", entries)
 	}
 }

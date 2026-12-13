@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand-next/tools/celcheck/internal/policy"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
 )
 
@@ -27,6 +28,10 @@ const (
 	CodeStale           = "cel.bundle.stale"
 	CodePayloadMismatch = "cel.bundle.payload_mismatch"
 )
+
+// checkedExprTypeURL is the one type URL the host accepts for a payload (host.py, CHECKED_EXPR_TYPE_URL); the
+// protobuf library matches only the message name after the last slash, so the URL is compared whole.
+const checkedExprTypeURL = "type.googleapis.com/cel.expr.CheckedExpr"
 
 // Expected is what the host holds against a bundle: the list it is loading (its path relative to its origin's
 // root, scope, kind and exact bytes) and the profile it loaded (its digest and checkers of record).
@@ -59,7 +64,31 @@ func Verify(l Location, data []byte, want Expected) error {
 	if reason := stale(found, want); reason != "" {
 		return l.refuse(CodeStale, "the bundle is stale, reason "+reason+"; compile the list again with benchhand rules compile")
 	}
+	reason, err := explanationStale(found, want)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return l.refuse(CodeStale, "the bundle is stale, reason "+reason+"; compile the list again with benchhand rules compile")
+	}
 	return judgePayloads(l, expressions(found))
+}
+
+// explanationStale judges that the bundle holds an explanation exactly when its source's choices have explanations
+// (FR-019): a bundle without one, or with one the source doesn't call for, doesn't belong to the source, so it is
+// stale with the reason source_changed. A source the tool can't read as a rule list is judged the same way.
+func explanationStale(found *contracts.RulesBundle, want Expected) (string, error) {
+	explained, err := policy.HasExplanations(want.List.File, want.List.Source)
+	var refusal *profile.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		return "source_changed", nil
+	case err != nil:
+		return "", err
+	case explained != (found.Explanation != nil):
+		return "source_changed", nil
+	}
+	return "", nil
 }
 
 // judgePayloads checks every payload's digest before it reads any payload as a CheckedExpr (FR-045).
@@ -177,7 +206,7 @@ func expressions(found *contracts.RulesBundle) []named {
 
 func isCheckedExpr(payload []byte) bool {
 	packed := &anypb.Any{}
-	if err := proto.Unmarshal(payload, packed); err != nil {
+	if err := proto.Unmarshal(payload, packed); err != nil || packed.GetTypeUrl() != checkedExprTypeURL {
 		return false
 	}
 	return packed.UnmarshalTo(&exprpb.CheckedExpr{}) == nil

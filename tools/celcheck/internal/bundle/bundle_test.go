@@ -6,12 +6,21 @@ package bundle
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/policy"
@@ -110,26 +119,26 @@ func TestVerifyJudgesEachFailureWithItsOwnCode(t *testing.T) {
 	}{
 		"a field the contract lacks": {
 			change: func(b map[string]any) { b["extra"] = 1 },
-			code:   CodeMalformed,
+			code:   "cel.bundle.malformed",
 		},
 		"a payload that isn't base64": {
 			change: func(b map[string]any) { b["output"].(map[string]any)["payload"] = "not base64!" },
-			code:   CodeMalformed,
+			code:   "cel.bundle.malformed",
 		},
 		"another list path": {
 			change: func(b map[string]any) { b["rule_list"].(map[string]any)["file"] = "other.celpolicy" },
-			code:   CodeWrongList,
+			code:   "cel.bundle.wrong_list",
 		},
 		"another kind": {
 			change: func(b map[string]any) {
 				rule := b["rule_list"].(map[string]any)
 				rule["kind"], rule["output_type"] = "fidelity", "string"
 			},
-			code: CodeWrongList,
+			code: "cel.bundle.wrong_list",
 		},
 		"another scope": {
 			change: func(b map[string]any) { b["rule_list"].(map[string]any)["scope"] = "rule_list.fidelity" },
-			code:   CodeWrongList,
+			code:   "cel.bundle.wrong_list",
 		},
 		"a payload of the right digest that isn't a CheckedExpr": {
 			change: func(b map[string]any) {
@@ -138,23 +147,93 @@ func TestVerifyJudgesEachFailureWithItsOwnCode(t *testing.T) {
 				output["payload"] = "aGk="
 				output["sha256"] = "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
 			},
-			code: CodeMalformed,
+			code: "cel.bundle.malformed",
 		},
 		"an explanation payload that differs from its digest": {
 			change: func(b map[string]any) {
 				b["explanation"].(map[string]any)["sha256"] = strings.Repeat("0", 64)
 			},
-			code: CodePayloadMismatch,
+			code: "cel.bundle.payload_mismatch",
+		},
+		"an explanation deleted though the source has explanations": {
+			change: func(b map[string]any) { delete(b, "explanation") },
+			code:   "cel.bundle.stale", reason: "source_changed",
+		},
+		"a payload under another type URL prefix, with its own digest": {
+			change: func(b map[string]any) { retype(t, b["output"].(map[string]any), "example.com/cel.expr.CheckedExpr") },
+			code:   "cel.bundle.malformed",
 		},
 		"a checker of another cel-go": {
 			change: func(b map[string]any) { b["checker"].(map[string]any)["cel_go"] = "v0.1.0" },
-			code:   CodeStale, reason: "checker_changed",
+			code:   "cel.bundle.stale", reason: "checker_changed",
 		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			err := Verify(Location{Path: "b", Scope: dispatchScope}, edited(t, data, c.change), want)
 			code, message := refusalCode(t, err)
+			if code != c.code || !strings.Contains(message, c.reason) {
+				t.Errorf("%s %q; want %s naming %q", code, message, c.code, c.reason)
+			}
+		})
+	}
+}
+
+// retype puts another type URL in the Any a payload holds, and gives the payload the digest of its new bytes, so
+// that only the type URL is wrong.
+func retype(t *testing.T, expression map[string]any, url string) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(expression["payload"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := &anypb.Any{}
+	if err := proto.Unmarshal(raw, packed); err != nil {
+		t.Fatal(err)
+	}
+	packed.TypeUrl = url
+	raw, err = proto.MarshalOptions{Deterministic: true}.Marshal(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	expression["payload"] = base64.StdEncoding.EncodeToString(raw)
+	expression["sha256"] = hex.EncodeToString(sum[:])
+}
+
+// A bundle with several faults is judged by the first of FR-045's order: the contract, the list, the profile,
+// checker and source, and last the payload digests. The expected codes are the wire codes, written out.
+func TestVerifyGivesTheFirstFaultOfSeveral(t *testing.T) {
+	data, want := dispatchBundle(t)
+	badDigest := func(b map[string]any) { b["output"].(map[string]any)["sha256"] = strings.Repeat("0", 64) }
+	staleSource := func(b map[string]any) { b["rule_list"].(map[string]any)["source_sha256"] = strings.Repeat("1", 64) }
+	staleProfile := func(b map[string]any) { b["profile_sha256"] = strings.Repeat("2", 64) }
+	staleChecker := func(b map[string]any) { b["checker"].(map[string]any)["cel_go"] = "v0.1.0" }
+	otherList := func(b map[string]any) { b["rule_list"].(map[string]any)["file"] = "other.celpolicy" }
+	unknownField := func(b map[string]any) { b["extra"] = 1 }
+	noExplanation := func(b map[string]any) { delete(b, "explanation") }
+	cases := []struct {
+		name    string
+		changes []func(map[string]any)
+		code    string
+		reason  string
+	}{
+		{"malformed over wrong list", []func(map[string]any){unknownField, otherList, staleSource, badDigest}, "cel.bundle.malformed", ""},
+		{"wrong list over stale", []func(map[string]any){otherList, staleSource, staleProfile, badDigest}, "cel.bundle.wrong_list", ""},
+		{"profile over checker and source", []func(map[string]any){staleProfile, staleChecker, staleSource, badDigest}, "cel.bundle.stale", "profile_changed"},
+		{"checker over source", []func(map[string]any){staleChecker, staleSource, badDigest}, "cel.bundle.stale", "checker_changed"},
+		{"source over payload", []func(map[string]any){staleSource, badDigest}, "cel.bundle.stale", "source_changed"},
+		{"a missing explanation over a payload digest", []func(map[string]any){noExplanation, badDigest}, "cel.bundle.stale", "source_changed"},
+		{"payload digest alone", []func(map[string]any){badDigest}, "cel.bundle.payload_mismatch", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			change := func(b map[string]any) {
+				for _, one := range c.changes {
+					one(b)
+				}
+			}
+			code, message := refusalCode(t, Verify(Location{Path: "b", Scope: dispatchScope}, edited(t, data, change), want))
 			if code != c.code || !strings.Contains(message, c.reason) {
 				t.Errorf("%s %q; want %s naming %q", code, message, c.code, c.reason)
 			}
@@ -171,8 +250,8 @@ func TestVerifyRefusesANestedBundleWithTheLimitCode(t *testing.T) {
 		t.Errorf("code %s, want cel.limit.exceeded", code)
 	}
 	atBound := strings.Repeat(`{"a":`, MaxJSONDepth) + "1" + strings.Repeat("}", MaxJSONDepth)
-	if code, _ := refusalCode(t, Verify(Location{Path: "b", Scope: dispatchScope}, []byte(atBound), want)); code != CodeMalformed {
-		t.Errorf("a bundle at the bound: code %s, want %s", code, CodeMalformed)
+	if code, _ := refusalCode(t, Verify(Location{Path: "b", Scope: dispatchScope}, []byte(atBound), want)); code != "cel.bundle.malformed" {
+		t.Errorf("a bundle at the bound: code %s, want cel.bundle.malformed", code)
 	}
 }
 
@@ -264,8 +343,9 @@ func killedPublish(t *testing.T, old string) (bundle string, entries []os.DirEnt
 	return string(got), entries, err
 }
 
-// A run killed between the write and the rename leaves the old bundle whole, or none.
-func TestPublishKilledBeforeTheRenameLeavesTheOldBundleOrNone(t *testing.T) {
+// An error between the write and the rename, as a deferred cleanup sees it, leaves the old bundle whole, or none,
+// and no temporary file. It doesn't kill a process: TestPublishKilledByASignalLeavesTheOldBundleOrNone does.
+func TestPublishFailingBeforeTheRenameLeavesTheOldBundleOrNoneAndNoTemporaryFile(t *testing.T) {
 	t.Cleanup(func() { beforeRename = nil })
 	beforeRename = func(*os.Root, string) error { return errors.New("killed") }
 	got, entries, err := killedPublish(t, "old")
@@ -275,6 +355,129 @@ func TestPublishKilledBeforeTheRenameLeavesTheOldBundleOrNone(t *testing.T) {
 	got, entries, err = killedPublish(t, "")
 	if !errors.Is(err, os.ErrNotExist) || len(entries) != 0 {
 		t.Errorf("with none: bundle %q (%v), folder %v; want no bundle and no temporary file", got, err, entries)
+	}
+}
+
+const (
+	killHelperEnv = "BENCHHAND_PUBLISH_KILL_HELPER"
+	killReadyEnv  = "BENCHHAND_PUBLISH_KILL_READY"
+)
+
+// TestPublishKillHelper is the child of TestPublishKilledByASignalLeavesTheOldBundleOrNone, not a test of its own: it
+// publishes into the folder named by the environment, announces that the temporary file is written, and waits
+// to be killed before the rename.
+func TestPublishKillHelper(t *testing.T) {
+	root, ready := os.Getenv(killHelperEnv), os.Getenv(killReadyEnv)
+	if root == "" {
+		t.Skip("runs only as the child of the kill test")
+	}
+	beforeRename = func(*os.Root, string) error {
+		if err := os.WriteFile(ready, nil, 0o600); err != nil {
+			return err
+		}
+		time.Sleep(time.Minute)
+		return nil
+	}
+	_ = Publish(Location{Root: root, Path: filepath.Join(root, ".benchhand", "rules", "a", "x.celbundle.json")}, []byte("new"))
+}
+
+// killedByASignal runs a publish in a child process, SIGKILLs it once its temporary file is written and before
+// the rename, and returns the bundle path.
+func killedByASignal(t *testing.T, root string) string {
+	t.Helper()
+	ready := filepath.Join(t.TempDir(), "ready")
+	child := exec.Command(os.Args[0], "-test.run=^TestPublishKillHelper$")
+	child.Env = append(os.Environ(), killHelperEnv+"="+root, killReadyEnv+"="+ready)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- child.Wait() }()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case err := <-waited:
+			t.Fatalf("the child ended before it was killed: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			_ = child.Process.Kill()
+			t.Fatal("the child never reached the rename")
+		}
+	}
+	if err := child.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	err := <-waited
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != -1 {
+		t.Fatalf("the child wasn't killed by a signal: %v", err)
+	}
+	return filepath.Join(root, ".benchhand", "rules", "a", "x.celbundle.json")
+}
+
+// seedBundle puts an old bundle at path, or none when old is empty.
+func seedBundle(t *testing.T, path, old string) {
+	t.Helper()
+	if old == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A process killed by SIGKILL after it wrote the temporary file and before the rename leaves at the bundle's
+// path the old bundle whole, or nothing, and a publish after it succeeds.
+func TestPublishKilledByASignalLeavesTheOldBundleOrNone(t *testing.T) {
+	for name, old := range map[string]string{"an old bundle": "old", "no bundle": ""} {
+		t.Run(name, func(t *testing.T) {
+			root, path := publishTarget(t)
+			seedBundle(t, path, old)
+			if killed := killedByASignal(t, root); killed != path {
+				t.Fatalf("the child published to %s, the test checks %s", killed, path)
+			}
+			got, err := os.ReadFile(path)
+			if old != "" && (err != nil || string(got) != old) || old == "" && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("bundle %q (%v); want the old bundle %q whole, or none when empty", got, err, old)
+			}
+			if err := Publish(Location{Root: root, Path: path}, []byte("again")); err != nil {
+				t.Fatalf("publish after the kill: %v", err)
+			}
+			if got := readFile(t, path); string(got) != "again" {
+				t.Errorf("bundle %q after the next publish", got)
+			}
+		})
+	}
+}
+
+// The destination folder is synced after the rename, before success is reported, and a failed sync is reported.
+func TestPublishSyncsTheFolderAfterTheRenameAndReportsAFailedSync(t *testing.T) {
+	t.Cleanup(func() { syncFolder = func(folder *os.File) error { return folder.Sync() } })
+	root, path := publishTarget(t)
+	synced := 0
+	syncFolder = func(folder *os.File) error {
+		synced++
+		if got, err := os.ReadFile(path); err != nil || string(got) != "new" {
+			t.Errorf("at the sync the bundle holds %q (%v); want the renamed bundle", got, err)
+		}
+		if filepath.Base(filepath.Clean(folder.Name())) != "a" {
+			t.Errorf("synced %s, want the destination folder a", folder.Name())
+		}
+		return nil
+	}
+	if err := Publish(Location{Root: root, Path: path}, []byte("new")); err != nil || synced != 1 {
+		t.Fatalf("publish: %v, %d syncs; want success after one sync", err, synced)
+	}
+	syncFolder = func(*os.File) error { return errors.New("disk gone") }
+	if err := Publish(Location{Root: root, Path: path}, []byte("newer")); err == nil {
+		t.Error("a failed folder sync was reported as success")
 	}
 }
 

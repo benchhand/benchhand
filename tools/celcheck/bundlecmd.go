@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"cel.dev/cel-go/cel"
 
@@ -52,6 +53,9 @@ func readList(opts options, arg string, stdin io.Reader, scope string) (*list, e
 // --root (to its own folder without --root). A list on standard input has no path, so it needs --file.
 func listFile(opts options, arg string) (string, error) {
 	if opts.file != "" {
+		if !strings.HasSuffix(opts.file, bundle.ListSuffix) {
+			return "", fmt.Errorf("--file %s isn't a %s file: a list's path ends in %s", opts.file, bundle.ListSuffix, bundle.ListSuffix)
+		}
 		return opts.file, nil
 	}
 	if arg == stdinPath {
@@ -92,6 +96,9 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 	destination, err := compileDestination(opts, arg)
 	if err != nil {
 		return infrastructure(stderr, err)
+	}
+	if err := bundle.RefuseSource(bundle.Location{Root: opts.root, Path: destination, Scope: scope}, arg); err != nil {
+		return loadFailure(err, stdout, stderr)
 	}
 	found, err := readList(opts, arg, stdin, scope)
 	if err != nil {

@@ -107,6 +107,16 @@ func Compile(env *cel.Env, scope, path, name string, source []byte, kind contrac
 	return compile(env, r, parsed, want, ruleLocation(&doc))
 }
 
+// HasExplanations reports whether the list's choices have explanations, reading the source as the compiler does.
+// name is the list's name; a source the tool refuses gives a *profile.Refusal.
+func HasExplanations(name string, source []byte) (bool, error) {
+	parsed, err := parse(reporter{path: name}, name, source)
+	if err != nil {
+		return false, err
+	}
+	return hasExplanations(parsed), nil
+}
+
 func parse(r reporter, name string, source []byte) (*celpolicy.Policy, error) {
 	parser, err := celpolicy.NewParser()
 	if err != nil {
