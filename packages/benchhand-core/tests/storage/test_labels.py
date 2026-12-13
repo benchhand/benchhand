@@ -17,7 +17,6 @@ import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_core.storage.bundles import assemble_bundle, publish_bundle
 from benchhand_core.storage.labels import (
-    LABEL_COLLISION,
     LabelClaimUnavailableError,
     check_label_collisions,
     next_label,
@@ -148,7 +147,7 @@ def test_a_version_folder_with_no_claim_counts_with_a_claim_computed_from_its_ma
     other_path = layout.sealed(BundleKind.versions) / f"v4.{'c' * 12}.claim.json"
     other_path.write_text(json.dumps(other), encoding="utf-8")
     (finding,) = check_label_collisions(layout)
-    assert finding.code == LABEL_COLLISION
+    assert finding.code == "version.label_collision"
     for expected in (
         folder_digest,
         BUILD_A,
@@ -168,9 +167,10 @@ def test_a_malformed_claim_is_no_seal_but_its_name_holds_its_label(tmp_path: Pat
     assert next_label(layout) == "v6"
 
 
-def _merged_seals(tmp_path: Path) -> tuple[ProjectLayout, Path, Path]:
+def _merged_seals(tmp_path: Path, *, resolved: bool = True) -> tuple[ProjectLayout, Path, Path]:
     """Two clones of a project at v3 each seal v4, and the second merges the first. The merge conflicts on `v4/`;
-    the second keeps its own v4 folder and both claims stand. Returns the merged layout and the two claims."""
+    when `resolved` the second keeps its own v4 folder, otherwise the conflict is left in the folder. Both claims
+    stand. Returns the merged layout, the second clone's claim and the first's."""
     origin = tmp_path / "origin"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "main")
@@ -188,9 +188,10 @@ def _merged_seals(tmp_path: Path) -> tuple[ProjectLayout, Path, Path]:
     _git(second, "commit", "-q", "-m", "second v4")
     merge = _git(second, "pull", "-q", "--no-rebase", "--no-edit", str(origin), "main", check=False)
     assert merge.returncode != 0, "two seals of v4 must conflict on the version folder"
-    _git(second, "checkout", "--ours", "--", ".benchhand/sealed/versions/v4")
-    _git(second, "add", "-A")
-    _git(second, "commit", "-q", "-m", "merge")
+    if resolved:
+        _git(second, "checkout", "--ours", "--", ".benchhand/sealed/versions/v4")
+        _git(second, "add", "-A")
+        _git(second, "commit", "-q", "-m", "merge")
     return second_layout, second_claim, second.resolve() / first_claim.relative_to(origin.resolve())
 
 
@@ -201,7 +202,7 @@ def test_two_clones_that_each_sealed_v4_collide_and_the_check_names_both_every_t
     claims = {path: path.read_bytes() for path in (first_claim, second_claim)}
     for _ in range(2):
         (finding,) = check_label_collisions(layout)
-        assert finding.code == LABEL_COLLISION
+        assert finding.code == "version.label_collision"
         for claim in (first_claim, second_claim):
             record = json.loads(claim.read_text(encoding="utf-8"))
             assert record["manifest_sha256"] in finding.message
@@ -226,3 +227,45 @@ def test_deleting_the_claim_the_folder_verifies_against_leaves_the_collision(tmp
     second_claim.unlink()
     (finding,) = check_label_collisions(layout)
     assert first_claim.relative_to(layout.root).as_posix() in finding.message
+
+
+def _the_one_finding(layout: ProjectLayout, claim: Path) -> str:
+    (finding,) = check_label_collisions(layout)
+    assert finding.code == "version.label_collision"
+    assert finding.path == claim.relative_to(layout.root).as_posix()
+    return finding.message
+
+
+def test_a_claim_deleted_from_an_unresolved_merge_does_not_clear_the_collision(tmp_path: Path) -> None:
+    """The folder still holds git's conflict markers, so it verifies against neither claim."""
+    layout, second_claim, first_claim = _merged_seals(tmp_path, resolved=False)
+    manifest = layout.sealed_version("v4") / "manifest.json"
+    assert b"<<<<<<<" in manifest.read_bytes()
+    first_claim.unlink()
+    message = _the_one_finding(layout, second_claim)
+    assert hashlib.sha256(manifest.read_bytes()).hexdigest() in message
+
+
+def test_a_claim_deleted_while_the_manifest_is_missing_does_not_clear_the_collision(tmp_path: Path) -> None:
+    layout, second_claim, first_claim = _merged_seals(tmp_path)
+    (layout.sealed_version("v4") / "manifest.json").unlink()
+    first_claim.unlink()
+    assert "missing or unreadable" in _the_one_finding(layout, second_claim)
+
+
+def test_a_claim_deleted_while_the_manifest_has_another_digest_does_not_clear_the_collision(
+    tmp_path: Path,
+) -> None:
+    layout, second_claim, first_claim = _merged_seals(tmp_path)
+    manifest = layout.sealed_version("v4") / "manifest.json"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    first_claim.unlink()
+    assert hashlib.sha256(manifest.read_bytes()).hexdigest() in _the_one_finding(layout, second_claim)
+
+
+def test_a_claim_deleted_while_the_manifest_has_the_digest_of_the_claim_left_is_clean(tmp_path: Path) -> None:
+    layout, second_claim, first_claim = _merged_seals(tmp_path)
+    first_claim.unlink()
+    digest = hashlib.sha256((layout.sealed_version("v4") / "manifest.json").read_bytes()).hexdigest()
+    assert json.loads(second_claim.read_text(encoding="utf-8"))["manifest_sha256"] == digest
+    assert check_label_collisions(layout) == []

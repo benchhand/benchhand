@@ -17,8 +17,11 @@ seal sealed, which the version's manifest carries.
 seal's version digest, build digest and claim path. A version folder without a claim still holds a seal, with the
 claim computed from its manifest (FR-060), named by the path where its claim would stand. The user resolves a
 collision by deleting the losing claim in git; it is resolved once `<V>/` verifies against the one claim left, that is,
-once its manifest's digest is the one the left claim names. The check only reads. A claim file that is malformed or
-whose name doesn't match its content is no seal, but its name still holds its label.
+once the sha256 of the raw bytes of `<V>/manifest.json` is the `manifest_sha256` that claim names. With one claim left
+and a manifest that is missing, unreadable, mid-merge or of another digest, the check still reports
+`version.label_collision`, naming the claim. Only that digest is compared here: checking the other files of a
+mixed merge against the manifest belongs to `verify_bundle`, which validation also runs. The check only reads. A claim
+file that is malformed or whose name doesn't match its content is no seal, but its name still holds its label.
 """
 
 from __future__ import annotations
@@ -65,6 +68,7 @@ class _Seal:
 
     claim: LabelClaim
     path: str
+    from_file: bool = True
 
 
 def _is_label(layout: ProjectLayout, name: str) -> bool:
@@ -130,8 +134,17 @@ def next_label(layout: ProjectLayout) -> str:
     return f"v{highest + 1}"
 
 
+def _manifest_digest(layout: ProjectLayout, label: str) -> str | None:
+    """The sha256 of the raw bytes of `<label>/manifest.json` (the version digest, FR-059), None where it can't be
+    read."""
+    try:
+        return hashlib.sha256(read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)).hexdigest()
+    except OSError:
+        return None
+
+
 def _version_manifest(layout: ProjectLayout, label: str) -> tuple[str, BundleManifest] | None:
-    """The sha256 of the raw bytes of `<label>/manifest.json` (the version digest, FR-059) and its parsed manifest."""
+    """The version digest of `<label>/manifest.json` and its parsed manifest."""
     try:
         raw = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
         return hashlib.sha256(raw).hexdigest(), BundleManifest.model_validate_json(raw)
@@ -199,7 +212,7 @@ def _seals(layout: ProjectLayout) -> dict[str, list[_Seal]]:
         held = seals.setdefault(name, [])
         if all(seal.claim.manifest_sha256 != computed.manifest_sha256 for seal in held):
             claim_path = layout.label_claim(name, computed.manifest_sha256[:12])
-            held.append(_Seal(computed, _project_path(layout, claim_path)))
+            held.append(_Seal(computed, _project_path(layout, claim_path), from_file=False))
     return seals
 
 
@@ -224,11 +237,44 @@ def _collision(label: str, seals: list[_Seal]) -> Finding:
     )
 
 
+def _unverified(layout: ProjectLayout, label: str, seal: _Seal) -> Finding | None:
+    """A `version.label_collision` finding for the one claim of `label`, when `<label>/manifest.json` doesn't have the
+    digest the claim names; None when it does. A seal computed from the folder matches by construction."""
+    if not seal.from_file:
+        return None
+    digest = _manifest_digest(layout, label)
+    if digest == seal.claim.manifest_sha256:
+        return None
+    found = "is missing or unreadable" if digest is None else f"has the digest {digest}"
+    return Finding.model_validate(
+        {
+            "code": LABEL_COLLISION,
+            "severity": Severity.error,
+            "subject": label,
+            "path": seal.path,
+            "message": (
+                f"The label {label} is left with one claim, {seal.path}, which names the manifest sha256 "
+                f"{seal.claim.manifest_sha256}, but {label}/manifest.json {found}, so {label}/ doesn't verify "
+                "against it."
+            ),
+            "action": (
+                f"Bring {label}/ to the seal that the claim names, or delete the claim of a seal you dropped "
+                f"and keep the claim that {label}/ verifies against."
+            ),
+        }
+    )
+
+
 def check_label_collisions(layout: ProjectLayout) -> list[Finding]:
     """One `version.label_collision` finding for each label with two or more different seals, in label order. It
-    names each seal's manifest sha256, build digest and claim path. Nothing is written."""
-    seals = _seals(layout)
-    return [_collision(label, held) for label, held in sorted(seals.items(), key=_by_number) if len(held) > 1]
+    names each seal's manifest sha256, build digest and claim path. A label left with one claim that its folder's
+    manifest digest doesn't match gives the same code, naming that claim. Nothing is written."""
+    findings: list[Finding] = []
+    for label, held in sorted(_seals(layout).items(), key=_by_number):
+        finding = _collision(label, held) if len(held) > 1 else _unverified(layout, label, held[0])
+        if finding is not None:
+            findings.append(finding)
+    return findings
 
 
 def _by_number(item: tuple[str, list[_Seal]]) -> int:
