@@ -420,6 +420,13 @@ def test_an_assessed_selection_with_an_eliminated_final_choice_carries_the_block
     assert [finding.code for finding in result.findings] == ["selection.choice_eliminated"]
     assert selection_data(lamp_arm)["assessment"]["input_sha256"] == current_digest(lamp_arm)
 
+    before = tree(lamp_arm)
+    again = make(lamp_arm).refresh()
+
+    assert again.kind is RefreshKind.UNCHANGED
+    assert [finding.code for finding in again.findings] == ["selection.choice_eliminated"]
+    assert tree(lamp_arm) == before
+
 
 def test_a_refresh_racing_a_second_writer_is_serialised_by_the_lock(assessed: Path) -> None:
     """A second writer holds the project lock and edits a selection input. The refresh waits for it, then
