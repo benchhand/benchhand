@@ -79,9 +79,10 @@ class StageTable:
     selection_stages: frozenset[Stage]
 
 
-# The currency fact a gate reads to see the selection (spec 013, FR-044, FR-074). A stage whose gate requires it
+# The record field a gate reads to see the selection (spec 013, FR-044, FR-074). A stage whose gate requires any
+# member of it (current, decision, the ?. and .? forms; a textual match, over-inclusion fails closed)
 # is a selection stage: in hybrid revision 2, layout, the stage the layout_freeze gate closes.
-_SELECTION_FACT = "record.selection.current"
+_SELECTION_FACT = "record.selection"
 
 
 def _gate_expressions(gate: FlowSingleHumanGate | FlowStagedGate) -> Iterator[str]:
