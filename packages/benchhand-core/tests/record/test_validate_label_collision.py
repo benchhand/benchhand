@@ -13,7 +13,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from benchhand_core.record.validate import validate
-
 from storage.test_labels import _merged_seals
 
 LABEL_COLLISION = "version.label_collision"
