@@ -1,0 +1,393 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The shipped hybrid profile's revision 2 (spec 001, FR-066 to FR-075; spec
+# 013, FR-074 and FR-078), beside the pinned legacy profile in flow.yaml and
+# hybrid revision 1 in hybrid.yaml, whose bytes don't change. A record runs
+# under it only when its product.yaml names flow.definition {id: hybrid,
+# revision: 2}; no migration moves a record here. It is hybrid.yaml with two
+# changes:
+# - the layout_freeze human step requires spec 013's selection-currency fact,
+#   guarded by has(), so an absent fact fails the step (013 FR-044, FR-074);
+# - each stage lists its recheck_domains, the fingerprint domains whose change
+#   reopens its checks (013 D1, FR-078): the prototype's DOMAIN_STAGE table
+#   (skills/cad-record/scripts/impact.py at 412b5d9), each domain at the
+#   earliest stage that accepts it.
+# Hybrid revision 1 keeps flow.yaml's stages, gates, edges, VOID scope, stage
+# checks and rule lists, and adds:
+# - the brief gate on the edge out of specify, where the owner commits to the
+#   requirements and their verification plans (FR-068);
+# - asks_user on every human step (FR-074). The four commitment steps, brief,
+#   layout_freeze, design_freeze and release, ask the user under every mode
+#   (FR-027). The intent, variant, parts, detail and analysis human steps are
+#   agent-owned: no approval answers them, so their requirements read no
+#   answer and no mode;
+# - the phases (FR-066), the commitments (FR-068), how the record shows each
+#   expected check (FR-072) and where each finding goes (FR-070), as
+#   tests/fixtures/flow/prototype-412b5d9/hybrid-flow.yaml writes them.
+# The four rule lists beside this file are spec 002's (002, FR-021), which
+# this file only names.
+flow_version: 1
+
+stages:
+  ground:
+    guides: {lead: guides/ground.md}
+    outputs: [product.yaml]
+  intent:
+    guides: {lead: guides/intent.md}
+    recheck_domains: [use_case, load, environment]
+  specify:
+    guides: {lead: guides/specify.md}
+    outputs: [requirements.yaml, interfaces.yaml, verification.csv]
+    recheck_domains: [criterion, interface, occurrences]
+  concept:
+    guides:
+      lead: guides/concept.md
+      cad-concept-designer: guides/concept.md#variant-unit
+  layout:
+    guides: {lead: guides/layout.md}
+    outputs: [assembly.yaml, bom.csv, parts/]
+    recheck_domains: [geometry]
+  parts:
+    guides:
+      lead: guides/parts.md
+      cad-part-designer: guides/parts.md#part-unit
+      cad-sourcing-researcher: guides/parts.md#sourcing-unit
+      cad-mech-reviewer: guides/parts.md#light-review
+      cad-dfm-reviewer: guides/parts.md#light-review
+    recheck_domains: [material, condition, process, route, capability, source]
+  detail:
+    guides:
+      lead: guides/detail.md
+      cad-part-designer: guides/detail.md#detail-unit
+    recheck_domains: [setup, orientation, finish, appearance]
+  bom:
+    guides:
+      lead: guides/bom.md
+      cad-clerk: guides/bom.md#clerk-chore
+  analysis:
+    guides:
+      lead: guides/analysis.md
+      cad-analyst: guides/analysis.md#analysis-case
+  critique:
+    guides:
+      lead: guides/critique.md
+      cad-mech-reviewer: guides/critique.md#mechanical-review
+      cad-dfm-reviewer: guides/critique.md#dfm-review
+  reconcile:
+    guides: {lead: guides/reconcile.md}
+  design_freeze:
+    guides: {lead: guides/design-freeze.md}
+  release:
+    guides: {lead: guides/release.md}
+    recheck_domains: [lot]
+
+
+gates:
+  # The brief commitment, before concept (FR-068).
+  - id: brief
+    stage: specify
+    kind: single-human
+    asks_user: true
+    requires:
+      human:
+        - record.requirements.size() > 0
+        - record.profile.findings.size() == 0
+        - policy.mode != "auto" && answer.approved
+  # The prototype's INTENT and VARIANT gates, agent-owned. At variant the
+  # agent recommends a variant and gives its reason in chat (FR-032).
+  - id: intent
+    stage: intent
+    kind: single-human
+    asks_user: false
+    requires:
+      human:
+        - record.selection.decision.present
+  - id: variant
+    stage: concept
+    kind: single-human
+    asks_user: false
+    requires:
+      human:
+        - has(record.concept.handoff) && record.concept.handoff.checked
+        - record.profile.findings.size() == 0
+  # The freeze and issue commitments, which always need the user (FR-027).
+  # The release gate sits on no edge: the release step at stage release
+  # approves it and leaves the stage at release (FR-057).
+  - id: design_freeze
+    stage: design_freeze
+    kind: single-human
+    asks_user: true
+    requires:
+      human:
+        # "After every stage's human gate"
+        - >-
+          gates.items.filter(g, g.kind == "provisional+full+human")
+          .all(g, g.approved)
+        - record.made_parts.all(p, p.manufacturing_outputs.complete)
+        - record.profile.findings.size() == 0
+        - policy.mode != "auto" && answer.approved
+  - id: release
+    stage: release
+    kind: single-human
+    asks_user: true
+    requires:
+      human:
+        - prev_human_gate.approved
+        - record.frozen.present
+        - record.profile.findings.size() == 0
+        - policy.mode != "auto" && answer.approved
+
+  # "LAYOUT freeze, PARTS, DETAIL and ANALYSIS", as in flow.yaml. The approach
+  # commitment is the layout_freeze human step, whose approval cites the
+  # provisional decision. The parts, detail and analysis human steps are
+  # agent-owned. A decision on the same version must accept the unproved
+  # between-sample intervals the sweep left, which the engine reads from the
+  # record (docs/contract/flow.md, "Gate decisions").
+  - id: layout_freeze
+    stage: layout
+    kind: provisional+full+human
+    asks_user: true
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
+        - record.profile.findings.size() == 0
+      full:
+        - full_check.status == "pass"
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          policy.mode != "auto"
+          && answer.approved && provisional.id in answer.cites
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.items.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+        # The confirmed selection is current: its recorded assessment's digest
+        # is the digest of the current selection inputs (013 FR-044, FR-074).
+        - has(record.selection.current) && record.selection.current
+  - id: parts
+    stage: parts
+    kind: provisional+full+human
+    asks_user: false
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
+        - record.profile.findings.size() == 0
+      full:
+        # "the full check counts as done only after both reviews have
+        # returned", and a MAJOR light-review finding voids the gate.
+        - full_check.status == "pass"
+        - >-
+          has(light_review.mechanical) && light_review.mechanical.returned
+          && has(light_review.dfm) && light_review.dfm.returned
+        - >-
+          has(light_review.findings)
+          && !light_review.findings.items.exists(f, f.severity == "MAJOR")
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.items.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+  - id: detail
+    stage: detail
+    kind: provisional+full+human
+    asks_user: false
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
+        - record.profile.findings.size() == 0
+      full:
+        - full_check.status == "pass"
+        - version.drawings.all(d, d.published)
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.items.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+  - id: analysis
+    stage: analysis
+    kind: provisional+full+human
+    asks_user: false
+    requires:
+      provisional:
+        - >-
+          version.fast_checks.size() > 0
+          && version.fast_checks.all(c, c.status == "pass" && c.current)
+        # Every fast check the provisional step requires is present, passed
+        # and current (FR-014).
+        - >-
+          has(version.provisional_checks)
+          && version.provisional_checks.items.all(id, version.fast_checks
+          .exists(c, c.id == id && c.status == "pass" && c.current))
+        - record.profile.findings.size() == 0
+      full:
+        # "at L4 the joint sweep case is the full check"
+        - >-
+          full_check.cases.exists(c,
+          c.kind == "joint_sweep" && c.status == "pass")
+        - >-
+          full_check.cases.filter(c, c.kind == "fea")
+          .all(c, c.status == "pass")
+      human:
+        - full_check.status == "pass"
+        - prev_human_gate.approved
+        - record.profile.findings.size() == 0
+        - >-
+          full_check.sweep.unproved_intervals.size() == 0
+          || decisions.items.exists(d, d.accepts_unproved_intervals
+          && has(d.version) && d.version == version.label)
+
+edges:
+  - {from: ground, to: intent, guard: record.use_case.present}
+  - {from: intent, to: specify, gate: intent}
+  - from: specify
+    to: concept
+    gate: brief
+    guard: >-
+      record.requirements.size() > 0 && record.interfaces.present
+      && record.profile.findings.size() == 0
+  - {from: concept, to: layout, gate: variant}
+  - {from: layout, to: parts, gate: layout_freeze}
+  - {from: parts, to: detail, gate: parts}
+  - {from: detail, to: bom, gate: detail}
+  - {from: bom, to: analysis, guard: record.bom.reconciled}
+  # Critique "may start on the provisional ANALYSIS gate".
+  - {from: analysis, to: critique, gate: analysis}
+  - from: critique
+    to: reconcile
+    guard: >-
+      has(critique.mechanical) && critique.mechanical.verdict.present
+      && has(critique.dfm) && critique.dfm.verdict.present
+  - from: reconcile
+    to: design_freeze
+    # findings wraps its list, so has() tells a critique with no findings
+    # from findings not yet returned.
+    guard: >-
+      has(critique.findings)
+      && critique.findings.items.all(f, f.disposition.present)
+  - {from: design_freeze, to: release, gate: design_freeze}
+
+# "reopens the stage and everything built on it". built_on is absent for a
+# stage whose approval is on no version, so the scope guards it with has().
+void_scope: >-
+  stage.index > voided.stage.index
+  && has(stage.built_on) && stage.built_on == voided.version
+
+# Where a tool of each stage-gate class may run (FR-046): seal at layout,
+# index 4 of the record's stage enum, and every later stage; freeze only at
+# design_freeze; release only at release, once the release step approved the
+# release gate (FR-057).
+stage_checks:
+  seal: stage.index >= 4
+  freeze: stage.id == "design_freeze"
+  release: >-
+    stage.id == "release"
+    && gates.items.exists(g, g.id == "release" && g.approved)
+
+# STUB(bhn-6dy): spec 002's B8 writes these four lists and their bundles
+# beside this file (002, FR-021); until then a load refuses each with
+# flow.load.bundle_unverified.
+rules:
+  checks_by_iteration:
+    file: checks-by-iteration.celpolicy
+    rules_version: 1
+  dispatch: {file: dispatch.celpolicy, rules_version: 1}
+  fidelity: {file: fidelity.celpolicy, rules_version: 1}
+  rigor: {file: rigor.celpolicy, rules_version: 1}
+
+# Every stage sits in exactly one phase (FR-066). Make and test covers no
+# stage: it shows only when the project switches it on and a current issue
+# commitment exists.
+phases:
+  - id: brief
+    label: Brief
+    view: obligations
+    stages: [ground, intent, specify]
+  - id: choose
+    label: Choose a design
+    view: risks_and_options
+    stages: [concept, layout]
+  - id: develop
+    label: Develop and verify
+    view: iterations_and_coverage
+    stages: [parts, detail, bom, analysis, critique, reconcile, design_freeze]
+  - id: issue
+    label: Issue a revision
+    view: packets
+    stages: [release]
+  - id: make_and_test
+    label: Make and test
+    view: trials
+    stages: []
+    optional: true
+
+# The four commitments, each on its gate (FR-068). A brief or approach binds
+# named basis items; a freeze or issue binds the sealed bytes of its version
+# and evidence.
+commitments:
+  brief: {gate: brief, items: [requirement, verification]}
+  approach: {gate: layout_freeze, items: [variant, scores, interface]}
+  freeze: {gate: design_freeze}
+  issue: {gate: release}
+
+# How the record shows each check the pinned list selects (FR-072). A check
+# with no entry is the check bundle named by its id. The full sweep's entry
+# excludes every smoke case, so no smoke sweep matches it.
+check_evidence:
+  form_check.due: {top: checks, kind: process}
+  fea.all_cases: {top: checks, producer: cad-analysis}
+  fea.stale_cases: {top: checks, producer: cad-analysis}
+  sweep.full:
+    top: motion
+    operation: sweep
+    options: {smoke: false, changed_only: null}
+    case_excludes: smoke
+  motion.default_render: {top: motion, operation: motion_render}
+  drawings.all: {top: drawings}
+
+# A finding goes to the activity of the first route whose prefix starts its
+# code (FR-070).
+finding_routes:
+  - {prefix: assembly., activity: detail/cad-part-designer}
+  - {prefix: process., activity: parts/cad-dfm-reviewer}
+  - {prefix: route., activity: parts/cad-dfm-reviewer}
+  - {prefix: purchase., activity: parts/cad-sourcing-researcher}
+  - {prefix: cad., activity: detail/cad-part-designer}
+  - {prefix: export., activity: detail/cad-part-designer}
+  - {prefix: motion., activity: layout/lead}
+  - {prefix: engineering., activity: analysis/cad-analyst}
+  - {prefix: drawings., activity: detail/cad-part-designer}

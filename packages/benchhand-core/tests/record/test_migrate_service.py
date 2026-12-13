@@ -273,12 +273,13 @@ def test_a_current_record_with_a_decision_on_a_packaged_edge_validates_against_t
     assert _codes(result.remaining) == []
 
 
-def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Path) -> None:
-    # Spec 012, FR-016: a record pinned to hybrid revision 1 is validated against hybrid.yaml, whose brief gate
-    # sits on specify to concept; the legacy flow puts no gate on that edge.
+@pytest.mark.parametrize("revision", [1, 2])
+def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Path, revision: int) -> None:
+    # Spec 012, FR-016: a record pinned to hybrid revision 1 or 2 is validated against hybrid.yaml or
+    # hybrid-2.yaml, whose brief gate sits on specify to concept; the legacy flow puts no gate on that edge.
     root = _copy(LAMP_ARM_HW, tmp_path)
     _current_with_gate_decision(root, "brief", "specify", {"from": "specify", "to": "concept"})
-    _pin_profile(root, {"id": "hybrid", "revision": 1})
+    _pin_profile(root, {"id": "hybrid", "revision": revision})
 
     result = migrate(root)
 
@@ -288,7 +289,7 @@ def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Pat
 
 @pytest.mark.parametrize(
     "definition",
-    [{"id": "hybrid", "revision": 2}, {"id": "other", "revision": 1}],
+    [{"id": "hybrid", "revision": 3}, {"id": "other", "revision": 1}],
     ids=["another revision", "another profile"],
 )
 def test_an_unknown_profile_pin_declares_no_edge_and_keeps_the_legacy_stage_outputs(

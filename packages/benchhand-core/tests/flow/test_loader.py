@@ -1073,7 +1073,7 @@ def test_a_limit_is_tuned_up_to_its_ceiling(flow_folder: Path) -> None:
 
 def test_shipped_flow_within_bounds() -> None:
     # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists, which have the same names.
-    for name in ("flow.yaml", "hybrid.yaml"):
+    for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
         source = (SHIPPED_FLOW / name).read_bytes()
         assert file_bound(name, source) is None, name
         load = _load_with(PROTOTYPE_FLOW, source)

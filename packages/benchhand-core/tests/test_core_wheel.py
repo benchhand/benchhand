@@ -76,8 +76,8 @@ for entry in manifests:
     assert host.load(scope).env.compile("true").eval().value() is True, scope
 """
 
-# Runs in the fresh venv: the packaged flow/data/flow.yaml and hybrid.yaml load with no issue. The CEL check is the
-# syntax-only stand-in of tests/flow/conftest.py, as pytest isn't installed there.
+# Runs in the fresh venv: the packaged flow/data/flow.yaml, hybrid.yaml and hybrid-2.yaml load with no issue. The CEL
+# check is the syntax-only stand-in of tests/flow/conftest.py, as pytest isn't installed there.
 # STUB(bhn-fl87): spec 002's host adapter replaces the stand-in.
 # STUB(bhn-6dy): the prototype's rule lists, read from the checkout, stand in for spec 002's shipped lists.
 FLOW_SCRIPT = """
@@ -133,14 +133,14 @@ for kind in RuleListKind:
     rule_lists[kind] = VerifiedRuleList(kind, source, RulesBundle.model_validate(bundle))
 
 data = files("benchhand_core.flow") / "data"
-for name in ("flow.yaml", "hybrid.yaml"):
+for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
     load = load_flow((data / name).read_bytes(), cel=SyntaxOnlyCel(), rule_lists=rule_lists)
     assert load.issues == () and load.flow is not None, (name, load.issues)
 """
 
 
-# Runs in the fresh venv: every guide fragment the packaged flow.yaml and hybrid.yaml name resolves to a packaged
-# guide file and heading (spec 001 B3, bhn-51k4; spec 008 FR-021).
+# Runs in the fresh venv: every guide fragment the packaged flow.yaml, hybrid.yaml and hybrid-2.yaml name resolves to
+# a packaged guide file and heading (spec 001 B3, bhn-51k4; spec 008 FR-021).
 GUIDE_SCRIPT = """
 from importlib.resources import files
 
@@ -150,7 +150,7 @@ from benchhand_core.guide.fragments import GuidePackage, GuideReader
 reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
 data = files("benchhand_core.flow") / "data"
 named = 0
-for name in ("flow.yaml", "hybrid.yaml"):
+for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
     flow = yaml.safe_load((data / name).read_bytes())
     for stage, entry in flow["stages"].items():
         for role, fragment in entry["guides"].items():
