@@ -385,7 +385,7 @@ def test_the_stale_check_refuses_a_machine_folder_linked_outside(project: Path, 
     (project / _MACHINE).symlink_to(outside, target_is_directory=True)
     result = stale_managed_files(ProjectLayout(project), None)
     assert isinstance(result, IgnoresRefused)
-    assert result.finding.code == PATH_REFUSED
+    assert result.finding.code == "storage.path_refused"
 
 
 @pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
