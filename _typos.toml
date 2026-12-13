@@ -26,6 +26,8 @@ extend-exclude = [
   "tools/probe/runs/",
   # Recorded experiment output; its inputs misspell field names on purpose to see how each evaluator fails.
   "research/",
+  # A copy of the research suite, whose expressions hold string fragments like 'fo' and 'ba'.
+  "tests/fixtures/cel/spec-simple/suite.json",
   "tools/equiv/results/",
 ]
 

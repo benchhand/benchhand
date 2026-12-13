@@ -164,6 +164,9 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     },
     "flow/merge.py:_list_name": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_wrong_type": {"_list_name(kind, origin)": _LIST},
+    "flow/obligations.py:_out_of_scope": {
+        "known": "a service class of the record's table or `unknown`, a closed set"
+    },
     "flow/policy.py:_read_refusal": {
         "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
     },
@@ -239,6 +242,12 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_request.py:_voided": {
         "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_scope": {
+        "'approval.scope_incomplete'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_unreadable": {
+        "'approval.item_unreadable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/transition.py:_unavailable": {
         "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"

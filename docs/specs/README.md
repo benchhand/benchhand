@@ -4,14 +4,12 @@ specs:
   - flow-engine
   - decisions-approvals
   - record-validation
+  - selection-change-impact
 not_yet_specced:
   - middleware-chain
   - guide-service
   - version-snapshots
   - project-profile
-  - selection-assessment
-  - change-impact
-  - design-recheck
   - existing-equipment
   - assembly-steps-and-coupons
   - product-scene-structure

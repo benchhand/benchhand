@@ -43,8 +43,10 @@ issues:
         Its acceptance test is on the stage guides. The checks_by_iteration list that reads the profile is data the
         guide spec cites.
     - id: IR-173
-      to: selection-assessment
-      reason: The use-case questions and their not_applicable fill belong to the use-case assessment.
+      to: evidence-assessment
+      reason: >-
+        The use-case questions and their not_applicable fill belong to the use-case assessment, which spec 007 built in
+        `record/evidence/use_case.py`. The selection spec builds no question rules.
     - id: IR-175
       to: guide-service
       reason: The intent-stage questions are guide content.
@@ -123,7 +125,7 @@ blocks:
     title: The flow end to end through the services
     size: M
     requirements: [REQ-25]
-    depends_on: [FE-6, FE-7, FE-10, capability:selection-assessment]
+    depends_on: [FE-6, FE-7, FE-10, SI-3]
   - id: FE-14
     title: A version frozen through a provisional and VOID cycle
     size: S
@@ -203,7 +205,7 @@ IR-083 and IR-085 are the plan's `c7q.2` and `c7q.4` (`docs/design-plan.md:565`)
 |---|---|---|
 | IR-081 | `decision-records` | A check on the decision the engine writes. |
 | IR-166 | `guide-service` | Its acceptance test is on the stage guides. |
-| IR-173 | `selection-assessment` | The use-case questions belong to the use-case assessment. |
+| IR-173 | `evidence-assessment` | The use-case questions belong to the use-case assessment. |
 | IR-175 | `guide-service` | The intent-stage questions are guide content. |
 | IR-049 | `evidence-assessment` | The one service-class table is the assessment's. FE-5 reads it. |
 | IR-086 | `version-snapshots` | Comparing with a freeze snapshot is versioning. FE-12 records the freeze it reads. |
@@ -365,7 +367,7 @@ Size M. After FE-5. Needs `version-snapshots`. The freeze records `flow.frozen` 
 
 ### FE-13: The flow end to end through the services
 
-Size M. After FE-6, FE-7 and FE-10. Needs `selection-assessment` for the selection digest.
+Size M. After FE-6, FE-7 and FE-10. Needs SI-3, the selection refresh, for the selection digest.
 
 **Scope.** An end-to-end flow test from GROUND to LAYOUT on a synthetic record, through the engine's services only.
 

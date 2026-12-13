@@ -15,6 +15,11 @@ Third-party files keep their own licences. The licence texts are in LICENSES/.
       filters the tests; suite-summary.txt, beside it, counts what the filter
       dropped. Both stay under Apache-2.0 (LICENSES/Apache-2.0.txt).
 
+  tests/fixtures/cel/spec-simple/suite.json
+      A copy of research/cel-neutral/conformance/suite.json (above), the suite
+      of the cel-spec gate (tools/cel_spec). Apache-2.0
+      (LICENSES/Apache-2.0.txt).
+
   reference/skills/cad-model/tests/fixtures/3mf-schema/
       3MF Consortium XML schemas, BSD 2-Clause (LICENSE.spec_core and
       LICENSE.test_suites beside them). xml.xsd there is the W3C XML namespace

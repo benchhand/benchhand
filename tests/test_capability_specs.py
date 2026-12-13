@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
+from capability_specs.checks import joined_issues
 from capability_specs.cli import REPO_ROOT, run
 from capability_specs.render import waves
 from capability_specs.specs import (
@@ -23,6 +24,7 @@ from capability_specs.specs import (
     SPECS_DIR,
     SpecError,
     load_index,
+    load_sources,
     load_specs,
 )
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
@@ -229,6 +231,91 @@ def test_the_decisions_and_approvals_spec_is_listed_and_its_capabilities_are_spe
     assert {"decision-records", "scoped-reapproval"}.isdisjoint(index.not_yet_specced)
     spec = next(item for item in load_specs(REPO_ROOT, index) if item.id == "decisions-approvals")
     assert spec.front["capabilities"] == ["decision-records", "scoped-reapproval"]
+
+
+SELECTION_CAPABILITIES = ["selection-assessment", "change-impact", "design-recheck"]
+
+
+def _selection_change_impact() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "selection-change-impact")
+
+
+def test_the_specs_index_lists_the_selection_change_impact_spec_and_not_its_capabilities_as_unspecced() -> (
+    None
+):
+    index = load_index(REPO_ROOT)
+    spec = _selection_change_impact()
+
+    assert "selection-change-impact" in index.specs
+    assert spec.capabilities == SELECTION_CAPABILITIES
+    assert [c for c in SELECTION_CAPABILITIES if c in index.not_yet_specced] == []
+
+
+def test_the_phase_2_page_names_the_selection_change_impact_spec_for_each_of_its_capabilities() -> None:
+    page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
+    rows = [line for line in page.splitlines() if line.startswith("| [")]
+
+    for capability in SELECTION_CAPABILITIES:
+        row = next(line for line in rows if line.startswith(f"| [{capability}]"))
+        assert row.endswith("| [selection-change-impact](selection-change-impact.md) |")
+
+
+def test_the_selection_change_impact_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _selection_change_impact()
+    joined = joined_issues(spec, load_sources(REPO_ROOT))
+
+    assert joined == [
+        "IR-048",
+        "IR-061",
+        "IR-065",
+        "IR-066",
+        "IR-067",
+        "IR-068",
+        "IR-069",
+        "IR-070",
+        "IR-073",
+        "IR-075",
+        "IR-077",
+        "IR-080",
+        "IR-083",
+        "IR-087",
+    ]
+    assert sorted(entry["id"] for entry in spec.closes) == [
+        "IR-065",
+        "IR-066",
+        "IR-067",
+        "IR-068",
+        "IR-069",
+        "IR-070",
+        "IR-075",
+        "IR-077",
+        "IR-080",
+        "IR-087",
+    ]
+    assert sorted((entry["id"], entry["to"]) for entry in spec.defers) == [
+        ("IR-048", "flow-engine"),
+        ("IR-061", "gate-policy"),
+        ("IR-073", "units-model"),
+        ("IR-083", "flow-engine"),
+    ]
+
+
+def test_the_selection_change_impact_spec_has_the_block_sections_of_its_plan() -> None:
+    spec = _selection_change_impact()
+
+    assert [block["id"] for block in spec.blocks] == [
+        "SI-1",
+        "SI-2",
+        "SI-3",
+        "SI-4",
+        "SI-5",
+        "SI-6",
+        "SI-7",
+        "SI-8",
+    ]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 23)]
 
 
 def test_the_index_and_the_page_are_where_the_justfile_expects() -> None:
