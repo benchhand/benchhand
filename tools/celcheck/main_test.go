@@ -22,8 +22,13 @@ const gateScope = "flow.gate"
 
 // runTool runs the tool's entry point and returns its exit code, standard output and standard error.
 func runTool(args ...string) (int, string, string) {
+	return runToolWithInput("", args...)
+}
+
+// runToolWithInput runs the tool with stdin as its standard input.
+func runToolWithInput(stdin string, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(args, &stdout, &stderr)
+	code := run(args, strings.NewReader(stdin), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -156,15 +161,6 @@ func TestCompileAndVerifyRefuseABadProfileBeforeAnythingElse(t *testing.T) {
 	}
 }
 
-// verify isn't built, so a good profile gives exit 2 and no output: never a pass.
-func TestVerifyOfAGoodProfileIsAnInfrastructureErrorUntilBuilt(t *testing.T) {
-	path := scopeCopy(t, unchanged, unchangedBytes)
-	code, stdout, stderr := runTool("verify", "--scope", path, "list.celpolicy")
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "verify isn't built yet") {
-		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-}
-
 const (
 	refusalFixtures  = "../../tests/fixtures/cel/policy-refusals"
 	explanationCases = "../../tests/fixtures/cel/explanations"
@@ -253,16 +249,6 @@ func TestCompileExitsOneForAListWithSomeExplanations(t *testing.T) {
 	}
 }
 
-// An accepted list isn't written until the bundle writer exists: exit 2, no output, never a pass.
-func TestCompileOfAnAcceptedListIsAnInfrastructureErrorUntilTheBundleWriterIsBuilt(t *testing.T) {
-	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
-	list := filepath.Join(explanationCases, "dispatch-all-explained.celpolicy")
-	code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", "dispatch", list)
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "bundle writer isn't built yet") {
-		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-}
-
 // A kind other than the scope's slot, and a list that can't be read, are the caller's errors: exit 2.
 func TestCompileWithTheWrongKindOrAMissingListIsAnInfrastructureError(t *testing.T) {
 	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
@@ -280,7 +266,7 @@ func TestCompileWithTheWrongKindOrAMissingListIsAnInfrastructureError(t *testing
 
 func TestCheckAcceptsAnExpressionOfTheScope(t *testing.T) {
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
-	code, stdout, stderr := runTool("check", "--scope", path, "gate.stage == 'x' || [1, 2, 3].last() == optional.of(3)")
+	code, stdout, stderr := runTool("check", "--scope", path, "gate.stage == 'x' || optional.of(3).optFlatMap(x, optional.of(x + 1)).value() == 4")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want a silent 0", code, stdout, stderr)
 	}
@@ -439,11 +425,11 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken p
 // nor a refusal exit 1 without its finding.
 func TestAFailedWriteOfOutputIsAnInfrastructureError(t *testing.T) {
 	var stderr bytes.Buffer
-	if code := run([]string{"version"}, failingWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "broken pipe") {
+	if code := run([]string{"version"}, strings.NewReader(""), failingWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "broken pipe") {
 		t.Errorf("version: exit %d, stderr %q; want exit 2 naming the write error", code, stderr.String())
 	}
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
-	if code := run([]string{"check", "--scope", path, "nothing_here"}, failingWriter{}, &stderr); code != 2 {
+	if code := run([]string{"check", "--scope", path, "nothing_here"}, strings.NewReader(""), failingWriter{}, &stderr); code != 2 {
 		t.Errorf("a refusal: exit %d, want 2", code)
 	}
 }

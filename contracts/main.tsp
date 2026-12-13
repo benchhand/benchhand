@@ -49,6 +49,7 @@ import "./config/limits.tsp";
 import "./env/doctor.tsp";
 import "./env/setup.tsp";
 import "./envelope/envelope.tsp";
+import "./envelope/retrieve.tsp";
 import "./flow/activation.tsp";
 import "./flow/flow.tsp";
 import "./flow/gate-state.tsp";
