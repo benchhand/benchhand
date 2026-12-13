@@ -72,20 +72,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.activation_schema import Kind, VersionFacts
 from benchhand_contracts.models.flow.flow_schema import (
-    ApprovedItemKind,
     GateTransition,
-    GateViewIncompleteItem,
     TransitionRequest,
 )
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import Approval, Channel, GateDecision, Status
 from benchhand_contracts.models.record.policy_schema import Mode
 
-from benchhand_core.flow.approval_scope import ItemScope
+from benchhand_core.flow.approval_scope import SCOPE_ACTION, ItemScope, unreadable_finding
 from benchhand_core.flow.decision_writer import RELEASE, GateDecisionError
 from benchhand_core.flow.decisions import slug_of
 from benchhand_core.flow.definition import Flow
@@ -117,14 +114,6 @@ _BLANK_ACTION = "Ask the user, then repeat the call with who decided and their w
 _HUMAN_CHANNELS = frozenset({"app", "chat"})
 _SCOPE_UNKNOWN = "the approval scope was not computed, so the approval can't record the items it covers"
 _SCOPE_INCOMPLETE = "the approval can't fingerprint every item it covers; each item that can't be fingerprinted has its own finding"
-_ITEM_UNREADABLE = (
-    "the item's fingerprint can't be computed, because a file it relies on doesn't read or is refused; a finding "
-    "on that file says why when it is refused"
-)
-_SCOPE_ACTION = (
-    "Make each named file read again, or fix what its finding names, then repeat the call; nothing was written. "
-    "Don't leave the item out or edit the decision by hand; ask the user when the file can't be restored."
-)
 _REMOVED_ACTION = "Change the flow back to declare the edge, or record a new step on an edge it declares."
 _NO_GATE = "the edge passes through no gate, so no decision records it"
 _NO_GATE_ACTION = "Repeat the call with a `to` whose edge passes through a gate."
@@ -442,41 +431,20 @@ def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> s
     return max(same, key=lambda found: int(found.id.removeprefix("DR-"))).id if same else None
 
 
-_ITEM_DOCUMENTS = {
-    ApprovedItemKind.concept: documents.manufacturing("selection").path,
-    ApprovedItemKind.envelope: documents.ASSEMBLY.path,
-    ApprovedItemKind.interface: documents.INTERFACES.path,
-    ApprovedItemKind.joint: documents.ASSEMBLY.path,
-}
-
-
-def _unreadable(entry: GateViewIncompleteItem) -> Finding:
-    """The finding on an item the approval scope can't fingerprint, at the file that doesn't read, or else at the
-    document that holds the item, with the item as its subject (FR-069)."""
-    where = entry.path or _ITEM_DOCUMENTS.get(entry.kind) or f"{documents.DESIGN}/parts/{entry.id}/part.yaml"
-    return error(
-        "approval.item_unreadable",
-        where,
-        _ITEM_UNREADABLE,
-        subject=f"{entry.kind.value}:{entry.id}",
-        action=_SCOPE_ACTION,
-    )
-
-
 def _scope(context: RequestContext) -> dict[str, Any]:
     """The `scope` an approval records, or the refusal that names each item it can't fingerprint (FR-069)."""
     found = context.scope
     if found is None:
-        raise _refuse("approval.scope_incomplete", _SCOPE_UNKNOWN, "/approval", _SCOPE_ACTION)
+        raise _refuse("approval.scope_incomplete", _SCOPE_UNKNOWN, "/approval", SCOPE_ACTION)
     if found.incomplete:
         finding = error(
             "approval.scope_incomplete",
             documents.DECISIONS_DIR,
             _SCOPE_INCOMPLETE,
             pointer="/approval",
-            action=_SCOPE_ACTION,
+            action=SCOPE_ACTION,
         )
-        related = [*(_unreadable(entry) for entry in found.incomplete), *found.causes]
+        related = [*(unreadable_finding(entry) for entry in found.incomplete), *found.causes]
         raise GateDecisionError(finding, related=related)
     return found.scope().model_dump(mode="json", by_alias=True, exclude_none=True)
 
