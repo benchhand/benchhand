@@ -43,8 +43,7 @@ LONG_HOOK_SECONDS = 3600.0
 CANCEL_GRACE_SECONDS = 5.0
 SHUTDOWN_SECONDS = 5.0
 EXIT_SECONDS = 2.0
-MAX_IN_FLIGHT_CAP = 16
-"""The host's timers and its cap on ``maxInFlight`` (protocol section 8)."""
+"""The host's timers (protocol section 8)."""
 LONG_HOOKS = frozenset({"solver/solve", "collision/sweep"})
 
 
@@ -163,7 +162,6 @@ class Session:
         self.null_id_errors: list[dict[str, Any]] = []
         self._null_id_expected = 0
         self.abandoned: set[int] = set()
-        self.notifications: list[dict[str, Any]] = []
         self.features: frozenset[str] = frozenset()
         self.initialized_ok = False
         self.initialized_at: float | None = None
@@ -419,7 +417,6 @@ class Session:
             raise CaseFailure(
                 f"the provider sent the notification {method}; section 5 allows $/progress and $/log"
             )
-        self.notifications.append(message)
 
     def _take_progress(self, params: Any) -> None:
         _require_valid("ProgressParams", params, "$/progress")
@@ -457,11 +454,6 @@ class Session:
         if reply is None:
             raise CaseFailure(f"provider-timeout: no answer to {what} within {seconds:g} s")
         return reply.message
-
-    def call(self, method: str, params: Any, *, check: bool = True) -> Reply:
-        """A hook request under its section 8 deadline: on expiry ``$/cancelRequest``, then the cancel grace."""
-        request_id = self.request(method, params, check=check)
-        return self.await_call(request_id, time.monotonic() + self.timers.hook_seconds(method))
 
     def await_call(self, request_id: int, deadline: float) -> Reply:
         reply = self.response(request_id, deadline)

@@ -31,6 +31,7 @@ EXIT_PASSED = 0
 EXIT_FAILED = 1
 EXIT_INCOMPLETE = 2
 STATUSES = ("pass", "fail", "incomplete", "not-applicable")
+UNKNOWN = "unknown"
 INPUT_KINDS = ("call", "slow", "outside", "overlap")
 
 
@@ -42,9 +43,20 @@ class CaseResult:
     detail: str = ""
 
 
+WRITE_SCOPE = CaseResult(
+    "write-scope",
+    "a hook writes only in its own outDir (protocol section 4)",
+    UNKNOWN,
+    "watched only in the project root and the TMPDIR each session gets; writes to the provider's package "
+    "directory, HOME or any other path are unchecked",
+)
+"""Coverage the kit can't give, reported in every run. It doesn't change the exit status."""
+
+
 @dataclass
 class Report:
     results: list[CaseResult] = field(default_factory=list)
+    unchecked: list[CaseResult] = field(default_factory=lambda: [WRITE_SCOPE])
 
     @property
     def failed(self) -> list[CaseResult]:
@@ -61,7 +73,7 @@ class Report:
 
     def to_text(self) -> str:
         lines = []
-        for r in self.results:
+        for r in (*self.results, *self.unchecked):
             lines.append(f"{r.status.upper():14} {r.name}: {r.summary}")
             if r.detail:
                 lines.extend(f"{'':15}{line}" for line in r.detail.splitlines())
@@ -73,7 +85,7 @@ class Report:
         return "\n".join(lines)
 
     def to_json(self) -> str:
-        return json.dumps([r.__dict__ for r in self.results], indent=2)
+        return json.dumps([r.__dict__ for r in (*self.results, *self.unchecked)], indent=2)
 
 
 def load_manifest(path: Path) -> dict[str, Any]:

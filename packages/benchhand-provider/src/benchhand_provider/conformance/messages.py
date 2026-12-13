@@ -115,7 +115,8 @@ def failure(request_id: Any, code: int, name: str, text: str) -> Message:
     """An error response, from the ``ErrorResponse`` example. ``name`` is the error's ``data.code``."""
     message = _valid("ErrorResponse")
     message["id"] = request_id
-    message["error"] = {**message["error"], "code": code, "message": text, "data": {"code": name}}
+    error = message["error"]
+    error["code"], error["message"], error["data"]["code"] = code, text, name
     return message
 
 
@@ -129,7 +130,8 @@ def initialize_params(
     ``versions`` (lowest, highest) and proposes ``limit``. ``project_root`` is left out when ``None``."""
     params = _valid("InitializeParams")
     params["minProtocolVersion"], params["protocolVersion"] = versions
-    params["capabilities"] = {"hooks": [kind.value for kind in HookKind], "features": list(features)}
+    capabilities = params["capabilities"]
+    capabilities["hooks"], capabilities["features"] = [kind.value for kind in HookKind], list(features)
     params["limits"]["maxMessageBytes"] = limit
     if project_root is None:
         del params["projectRoot"]

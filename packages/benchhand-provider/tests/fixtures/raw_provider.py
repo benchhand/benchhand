@@ -16,6 +16,11 @@ With no mode it is conformant. It serves ``initialize``, ``shutdown``, ``exit``,
 
 A mode (``argv[1]``) adds one protocol violation. Each is a defect the runtime itself prevents, so only a
 hand-written provider can make it, and the kit must fail it.
+
+The message literals, error codes and schema paths below are written by hand, on purpose. This is the
+provider a third party writes from the protocol document alone, so it must not take its shapes from the
+contract's generated models or examples the way the kit and the runtime do (ADR-0017 covers benchhand's own
+code, not this stand-in for someone else's).
 """
 
 from __future__ import annotations
@@ -41,6 +46,9 @@ MAX_LINES = 8
 PRE_INIT_LIMIT = 1024 * 1024
 DEFAULT_LIMIT = 16 * 1024 * 1024
 MAX_IN_FLIGHT = 16 if MODE == "rejects-fifth" else 4
+VERSIONS = (1, 2) if MODE == "picks-highest" else (1, 1)
+"""The protocol range this provider speaks; ``picks-highest`` claims a version 2 and always chooses it."""
+SCHEMA = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/"
 OVERLAP_ACCEPTED = 4
 """In ``rejects-fifth`` the provider declares 16 in flight but takes only this many."""
 BARRIER_SIZE = MAX_IN_FLIGHT
@@ -58,14 +66,14 @@ NOT_REQUESTS = {"initialized", "exit", "$/cancelRequest", "$/progress", "$/log"}
 CANCELLED: dict[int, threading.Event] = {}
 WORKERS: list[threading.Thread] = []
 LEFTOVERS: list[Path] = []
-SESSION: dict[str, Any] = {"state": "new", "highest": 0, "limit": PRE_INIT_LIMIT, "barrier": 0, "arrived": 0}
+SESSION: dict[str, Any] = {"state": "new", "highest": 0, "limit": PRE_INIT_LIMIT, "arrived": 0}
 
 
 class Fatal(Exception):
     """A framing error: the stream can't be trusted any more."""
 
 
-class Unparseable(Exception):
+class Unparsable(Exception):
     """The body isn't JSON; the stream stays usable."""
 
 
@@ -89,6 +97,14 @@ def error(request_id: Any, code: str, text: str | None = None) -> dict[str, Any]
         "id": request_id,
         "error": {"code": number, "message": text or code, "data": {"code": code}},
     }
+
+
+def refusal(request_id: Any, code: str, text: str, path: str) -> dict[str, Any]:
+    """An error for a violation of the schema, naming the schema path under ``$defs`` it breaks."""
+    bad = error(request_id, code, text)
+    if MODE != "no-schema-path":
+        bad["error"]["data"]["detail"] = {"schemaPath": SCHEMA + path}
+    return bad
 
 
 def result(request_id: int, value: Any) -> dict[str, Any]:
@@ -178,15 +194,15 @@ def parse(body: bytes) -> Any:
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise Unparseable from exc
+        raise Unparsable from exc
     if text.startswith("\ufeff"):
-        raise Unparseable
+        raise Unparsable
     try:
         value = json.loads(text, object_pairs_hook=pairs, parse_constant=lambda name: 1 / 0)
     except RecursionError as exc:
         raise Fatal("nesting too deep") from exc
     except (ValueError, ZeroDivisionError) as exc:
-        raise Unparseable from exc
+        raise Unparsable from exc
     if depth(value) > MAX_DEPTH:
         raise Fatal("nesting too deep")
     return value
@@ -206,43 +222,105 @@ def is_int(value: Any) -> bool:
 
 
 # Checking params ----------------------------------------------------------------------------------
+# Each check returns the schema path, under ``$defs``, of the first violation it finds, or None.
 
 
 def text(value: Any) -> bool:
     return isinstance(value, str)
 
 
-def valid_initialize(params: Any) -> bool:
+def first(*problems: str | None) -> str | None:
+    return next((problem for problem in problems if problem), None)
+
+
+def missing(value: dict[str, Any], keys: tuple[str, ...], where: str) -> str | None:
+    return f"{where}/required" if any(key not in value for key in keys) else None
+
+
+def version_problem(value: Any) -> str | None:
+    if not is_int(value):
+        return "ProtocolVersion/type"
+    return "ProtocolVersion/minimum" if value < 1 else None
+
+
+def path_problem(value: Any) -> str | None:
+    if not text(value):
+        return "AbsPath/type"
+    if len(value) < 2:
+        return "AbsPath/minLength"
+    return None if value.startswith("/") else "AbsPath/pattern"
+
+
+def strings_problem(value: Any, where: str) -> str | None:
+    if not isinstance(value, list):
+        return f"{where}/type"
+    return None if all(text(item) for item in value) else f"{where}/items/type"
+
+
+def object_problem(value: Any, keys: tuple[str, ...], where: str) -> str | None:
+    if not isinstance(value, dict):
+        return f"{where}/type"
+    return missing(value, keys, where) or next(
+        (f"{where}/properties/{k}/type" for k in keys if not text(value[k])), None
+    )
+
+
+def limits_problem(limits: Any) -> str | None:
+    if not isinstance(limits, dict):
+        return "Limits/type"
+    for key in ("maxMessageBytes", "maxInFlight"):
+        if key in limits and not is_int(limits[key]):
+            return f"Limits/properties/{key}/type"
+    return None
+
+
+def initialize_problem(params: Any) -> str | None:
     if not isinstance(params, dict):
-        return False
-    host, caps, limits = params.get("host"), params.get("capabilities"), params.get("limits", {})
-    ok = (
-        is_int(params.get("protocolVersion"))
-        and is_int(params.get("minProtocolVersion", 1))
-        and isinstance(host, dict)
-        and text(host.get("name"))
-        and text(host.get("version"))
-        and isinstance(caps, dict)
-        and isinstance(caps.get("hooks"), list)
-        and isinstance(caps.get("features"), list)
-        and all(text(f) for f in (*caps.get("hooks", []), *caps.get("features", [])))
-        and isinstance(limits, dict)
+        return "InitializeParams/type"
+    caps = "InitializeParams/properties/capabilities"
+    return missing(
+        params, ("protocolVersion", "host", "capabilities", "limits"), "InitializeParams"
+    ) or first(
+        version_problem(params["protocolVersion"]),
+        version_problem(params["minProtocolVersion"]) if "minProtocolVersion" in params else None,
+        object_problem(params["host"], ("name", "version"), "InitializeParams/properties/host"),
+        caps + "/type" if not isinstance(params["capabilities"], dict) else None,
+        missing(params["capabilities"], ("hooks", "features"), caps)
+        if isinstance(params["capabilities"], dict)
+        else None,
+        limits_problem(params["limits"]),
+        path_problem(params["projectRoot"]) if "projectRoot" in params else None,
     )
-    sizes = (limits.get("maxMessageBytes", 65536), limits.get("maxInFlight", 1)) if ok else ()
-    return bool(ok and all(is_int(n) and n >= 1 for n in sizes) and text(params.get("projectRoot", "/")))
 
 
-def valid_call(params: Any) -> bool:
-    if not isinstance(params, dict) or not text(params.get("projectRoot")) or not text(params.get("outDir")):
-        return False
-    given = params.get("input")
-    return (
-        isinstance(given, dict)
-        and text(given.get("command"))
-        and re.fullmatch(r"[a-z][a-z0-9-]*", given["command"]) is not None
-        and isinstance(given.get("args"), list)
-        and all(text(arg) for arg in given["args"])
+def input_problem(given: Any) -> str | None:
+    if MODE == "lax-input":
+        return None
+    if not isinstance(given, dict):
+        return "CliRunInput/type"
+    if missing(given, ("command", "args"), "CliRunInput"):
+        return "CliRunInput/required"
+    if not text(given["command"]):
+        return "CliCommandName/type"
+    if re.fullmatch(r"[a-z][a-z0-9-]*", given["command"]) is None:
+        return "CliCommandName/pattern"
+    return strings_problem(given["args"], "CliRunInput/properties/args")
+
+
+def call_problem(params: Any) -> str | None:
+    if not isinstance(params, dict):
+        return "CliRunParams/type"
+    return missing(params, ("projectRoot", "outDir", "input"), "CliRunParams") or first(
+        path_problem(params["projectRoot"]), path_problem(params["outDir"]), input_problem(params["input"])
     )
+
+
+def envelope_problem(message: dict[str, Any]) -> str | None:
+    if "jsonrpc" not in message:
+        return "Request/required"
+    if message["jsonrpc"] != "2.0":
+        return "Request/properties/jsonrpc/const"
+    return None if isinstance(message["method"], str) else "Method/enum"
 
 
 # Serving ------------------------------------------------------------------------------------------
@@ -250,11 +328,13 @@ def valid_call(params: Any) -> bool:
 
 def initialize_reply(request_id: int, params: dict[str, Any]) -> dict[str, Any] | None:
     high, low = params["protocolVersion"], params.get("minProtocolVersion", 1)
-    if low > 1 or high < 1:
-        bad = error(request_id, "protocol-version-unsupported", "this provider speaks protocol 1")
-        bad["error"]["data"]["supported"] = {"min": 1, "max": 1}
+    lowest, highest = VERSIONS
+    if low > highest or high < lowest or low > high:
+        bad = error(request_id, "protocol-version-unsupported", f"this provider speaks {lowest}..{highest}")
+        bad["error"]["data"]["supported"] = {"min": lowest, "max": highest}
         send(bad)
         return None
+    chosen = highest if MODE == "picks-highest" else min(high, highest)
     proposed = params.get("limits", {}).get("maxMessageBytes", DEFAULT_LIMIT)
     limit = min(proposed, DEFAULT_LIMIT)
     limits: dict[str, Any] = {"maxMessageBytes": limit}
@@ -264,7 +344,7 @@ def initialize_reply(request_id: int, params: dict[str, Any]) -> dict[str, Any] 
         result(
             request_id,
             {
-                "protocolVersion": 1,
+                "protocolVersion": chosen,
                 "provider": {"name": "raw", "version": "0.0.0"},
                 "hooks": [{"kind": "cli", "id": "run"}],
                 "features": {"required": [], "optional": ["progress", "artifacts", "cancel", "project-root"]},
@@ -279,8 +359,8 @@ def initialize_reply(request_id: int, params: dict[str, Any]) -> dict[str, Any] 
 def on_initialize(request_id: int, params: Any) -> None:
     if SESSION["state"] != "new":
         send(error(request_id, "invalid-request", "initialize was already answered"))
-    elif not valid_initialize(params):
-        send(error(request_id, "invalid-params", "initialize params"))
+    elif (problem := initialize_problem(params)) is not None:
+        send(refusal(request_id, "invalid-params", "initialize params", problem))
     else:
         settled = initialize_reply(request_id, params)
         if settled is not None:
@@ -369,7 +449,7 @@ def finish_call(request_id: int, args: list[str]) -> None:
 
 
 def hook(request_id: int, params: dict[str, Any]) -> None:
-    out_dir, args = Path(params["outDir"]), params["input"]["args"]
+    out_dir, args = Path(params["outDir"]), params["input"].get("args", [])
     if "--barrier" in args and not barrier(request_id, out_dir):
         return
     if "--slow" not in args:
@@ -384,8 +464,9 @@ def hook(request_id: int, params: dict[str, Any]) -> None:
 
 
 def on_call(request_id: int, params: Any) -> None:
-    if not valid_call(params):
-        send(error(request_id, "invalid-params", "cli/run params"))
+    problem = call_problem(params)
+    if problem is not None:
+        send(refusal(request_id, "invalid-params", "cli/run params", problem))
         return
     CANCELLED[request_id] = threading.Event()
     worker = threading.Thread(target=hook, args=(request_id, params), daemon=True)
@@ -395,12 +476,12 @@ def on_call(request_id: int, params: Any) -> None:
 
 def on_request(message: dict[str, Any]) -> None:
     request_id = message["id"]
-    if (
-        message.get("jsonrpc") != "2.0"
-        or not isinstance(message["method"], str)
-        or unsafe(message.get("params"))
-    ):
-        send(error(request_id, "invalid-request", "not a valid request"))
+    problem = envelope_problem(message)
+    if problem is not None:
+        send(refusal(request_id, "invalid-request", "not a valid request", problem))
+        return
+    if unsafe(message.get("params")):
+        send(error(request_id, "invalid-request", "an integer outside the safe range"))
         return
     method, params = message["method"], message.get("params")
     state = SESSION["state"]
@@ -425,15 +506,21 @@ def on_request(message: dict[str, Any]) -> None:
 
 def dispatch_request(message: dict[str, Any]) -> None:
     request_id = message["id"]
-    if not is_int(request_id) or not 1 <= request_id <= MAX_SAFE or request_id <= SESSION["highest"]:
+    if (
+        not is_int(request_id)
+        or not 1 <= request_id <= MAX_SAFE
+        or (request_id <= SESSION["highest"] and MODE != "replays-ids")
+    ):
         send(error(None, "invalid-request", "an id that isn't above the last one"))
         return
-    SESSION["highest"] = request_id
+    SESSION["highest"] = max(SESSION["highest"], request_id)
     on_request(message)
 
 
 def on_notification(message: dict[str, Any]) -> int | None:
     method, params = message["method"], message.get("params")
+    if message.get("jsonrpc") != "2.0" and MODE != "lax-notifications":
+        return None  # not a valid notification: ignored, and never answered
     if method == "exit":
         return 0 if SESSION["state"] == "shutdown" else 1
     if method == "$/cancelRequest" and isinstance(params, dict) and is_int(params.get("id")):
@@ -465,7 +552,7 @@ def main() -> int:
             if body is None:
                 return 0 if SESSION["state"] == "shutdown" else 1
             message = parse(body)
-        except Unparseable:
+        except Unparsable:
             send(error(None, "parse-error", "not JSON"))
             continue
         except Fatal:

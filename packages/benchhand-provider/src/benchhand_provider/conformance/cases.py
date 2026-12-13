@@ -25,10 +25,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts import schema_at
+
 from .. import contract, framing
 from . import messages, watch
 from .messages import ROOT, Invalid
 from .session import (
+    SENTINEL_METHOD,
     CaseFailure,
     CaseIncomplete,
     CaseNotApplicable,
@@ -44,6 +47,8 @@ SMALLEST_LIMIT = 65536
 """The lowest ``maxMessageBytes`` the contract allows, which the message-limits case proposes."""
 REFUSALS = ("invalid-request", "invalid-params", "method-not-found", "internal-error")
 UNTESTABLE_INPUT = ("input-unsupported", "external-missing")
+DEFAULT_MIN_VERSION = 1
+"""The lowest version a host speaks when ``InitializeParams`` leaves out ``minProtocolVersion``."""
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,7 @@ class Kit:
     probe_deadline: float = 0.5
     _sessions: int = 0
     _first: dict[str, Any] | None = None
+    _range: tuple[int, int] | None = None
 
     @contextlib.contextmanager
     def session(self) -> Iterator[Session]:
@@ -129,7 +135,52 @@ class Kit:
         request_id = session.request("initialize", params, check=False)
         reply = session.require(request_id, self.timers.initialize, "initialize")
         session.initialized_ok = "result" in reply
+        if session.initialized_ok:
+            self._check_negotiated(params, reply["result"]["protocolVersion"])
         return reply
+
+    def _check_negotiated(self, params: Any, chosen: int) -> None:
+        """Protocol section 3: the version is the highest in both the offered range and the provider's."""
+        offer, found = contract.receive("InitializeParams", params)
+        if found:
+            return  # an offer the provider must refuse: the case judges the reply
+        low, high = offer.get("minProtocolVersion", DEFAULT_MIN_VERSION), offer["protocolVersion"]
+        if not low <= chosen <= high:
+            raise CaseFailure(
+                f"initialize chose protocol version {chosen}, outside the offered range {low}..{high}"
+            )
+        lowest, highest = self.provider_range()
+        if not lowest <= chosen <= highest:
+            raise CaseFailure(
+                f"initialize chose protocol version {chosen}, outside the provider's range {lowest}..{highest}"
+            )
+        if chosen != min(high, highest):
+            raise CaseFailure(
+                f"initialize chose protocol version {chosen}; the highest in both {low}..{high} and "
+                f"{lowest}..{highest} is {min(high, highest)}"
+            )
+
+    def provider_range(self) -> tuple[int, int]:
+        """The provider's protocol range: the manifest's, else the one it states refusing a range beyond it."""
+        if self._range is None:
+            stated = self.manifest["protocol"] if self.manifest is not None else self.refused_range()
+            self._range = (stated["min"], stated["max"])
+        return self._range
+
+    def refused_range(self) -> dict[str, int]:
+        """``data.supported`` from the refusal of a version range beyond the contract's."""
+        beyond = contract.protocol_version() + 1000
+        with self.session() as session:
+            params = self.initialize_params(session, versions=(beyond, beyond))
+            request_id = session.request("initialize", params)
+            reply = session.require(request_id, self.timers.initialize, "initialize")
+            what = f"the version range {beyond}..{beyond}"
+            supported = expect_error(reply, "protocol-version-unsupported", what)["data"].get("supported")
+            if supported is None:
+                raise CaseFailure("protocol-version-unsupported must carry data.supported")
+            if supported["min"] <= beyond <= supported["max"]:
+                raise CaseFailure(f"data.supported {supported} includes the refused version {beyond}")
+        return dict(supported)
 
     def initialize(self, session: Session, **options: Any) -> dict[str, Any]:
         """Run initialize; the reply must be a result."""
@@ -223,17 +274,27 @@ def _outcome(reply: Reply) -> str:
 
 # Examples ------------------------------------------------------------------------
 
-LIVE = frozenset({"Request", "Notification", "InitializeParams", "HookParamsBase", "CancelParams"})
-"""The definitions whose invalid examples the kit puts to the provider, as messages a host sends. The root
-schema's own invalid examples are live when they mutate a request. Every other invalid example is a message a
-provider sends, or a part of one, and the kit's own validator refuses it (``schema-refusals``)."""
+HOST_SENT = frozenset({"Request", "Notification", "InitializeParams", "HookParamsBase", "CancelParams"})
+"""The definitions of messages a host sends, or of their params, whose invalid examples the kit puts to the
+provider. The root schema's own invalid examples are sent when they mutate a request, and a hook's own params
+and input definitions (``hook_definitions``) when the provider declares the hook. Every other invalid example
+is a message a provider sends, or a part of one, and the kit's own validator refuses it (``schema-refusals``)."""
+
+
+def hook_definitions(method: str) -> tuple[str, ...]:
+    """The params definition of ``method``, then the definition its ``input`` refers to, if it has one."""
+    definition = contract.params_definition(method)
+    schema = schema_at(contract.schema_id(definition))
+    ref = schema.get("properties", {}).get("input", {}).get("$ref", "")
+    return (definition, ref.rpartition("/")[2]) if ref.startswith("#/$defs/") else (definition,)
 
 
 def live(invalid: Invalid) -> bool:
-    """Whether a case sends ``invalid`` to the provider."""
+    """Whether a case sends ``invalid`` to the provider (a hook's own examples, when it declares the hook)."""
     if invalid.definition == ROOT:
         return isinstance(invalid.source, dict) and {"id", "method"} <= set(invalid.source)
-    return invalid.definition in LIVE
+    hooks = {d for method in contract.HOOK_METHODS for d in hook_definitions(method)}
+    return invalid.definition in HOST_SENT or invalid.definition in hooks
 
 
 def _live(definition: str) -> list[Invalid]:
@@ -274,6 +335,21 @@ def _variant(invalid: Invalid) -> str:
     return "SuccessResponse" if "result" in source else "ErrorResponse"
 
 
+def expect_refusal(reply: dict[str, Any], code: str, what: str, definition: str, sent: Any) -> None:
+    """``reply`` refuses ``sent`` with ``code``, and names in ``data.detail.schemaPath`` the schema path of a
+    violation of ``sent`` against ``$defs/<definition>`` (protocol section 9: a violation is a typed error
+    with the schema path). The path is absolute, in the protocol schema, as the runtime sends it."""
+    error = expect_error(reply, code, what)
+    detail = error["data"].get("detail")
+    path = detail.get("schemaPath") if isinstance(detail, dict) else None
+    paths = sorted({v.schema_path for v in contract.receive(definition, sent)[1]})
+    if path not in paths:
+        raise CaseFailure(
+            f"{what} must carry the schema path of its violation in data.detail.schemaPath "
+            f"({' or '.join(paths)}), not {path!r}"
+        )
+
+
 @case("schema-refusals", "every invalid example of the schema is refused with its schema path")
 def schema_refusals(kit: Kit) -> str:
     found = refusals()
@@ -281,10 +357,12 @@ def schema_refusals(kit: Kit) -> str:
     return f"{len(found)} invalid examples refused, {sent} of them also sent to the provider"
 
 
-def _transplant(invalid: Invalid, onto: dict[str, Any]) -> dict[str, Any]:
-    """``onto`` with the one top-level field ``invalid`` mutates set to its mutated value, or removed."""
+def _transplant(invalid: Invalid, onto: dict[str, Any]) -> messages.Message:
+    """``onto`` with the one top-level field ``invalid`` mutates set to its mutated value, or removed. The
+    copy keeps the invalid example as its source."""
     key = invalid.pointer.removeprefix("/")
-    moved = copy.deepcopy(onto)
+    moved = messages.Message(copy.deepcopy(onto))
+    moved.source = invalid.instance.source
     if key in invalid.instance:
         moved[key] = copy.deepcopy(invalid.instance[key])
     else:
@@ -292,9 +370,9 @@ def _transplant(invalid: Invalid, onto: dict[str, Any]) -> dict[str, Any]:
     return moved
 
 
-def _answer(kit: Kit, session: Session, message: Any) -> str:
-    """Send a request example on a fresh id, with its paths on scratch; the reply's code. A message
-    without an integer id can only be answered with a null id."""
+def _answer(kit: Kit, session: Session, message: Any) -> tuple[dict[str, Any], Any]:
+    """Send a request example on a fresh id, with its paths on scratch; the reply and what was sent. A
+    message without an integer id can only be answered with a null id."""
     message = copy.deepcopy(message)
     method = message.get("method") if isinstance(message, dict) else None
     request_id = None
@@ -312,44 +390,42 @@ def _answer(kit: Kit, session: Session, message: Any) -> str:
         kit.timers.hook_seconds(str(method)) if method in contract.HOOK_METHODS else kit.timers.cancel_grace
     )
     if request_id is None:
-        return session.take_null_id_error(f"a request without an integer id: {message!r:.80}")["error"][
-            "data"
-        ]["code"]
+        return session.take_null_id_error(f"a request without an integer id: {message!r:.80}"), message
     reply = session.response(request_id, time.monotonic() + seconds)
     if reply is None:
         raise CaseFailure(f"provider-timeout: no answer to {method} within {seconds:g} s")
-    return reply.code
+    return reply.message, message
+
+
+def _code(reply: dict[str, Any]) -> str:
+    return Reply(reply, 0.0, 0).code
 
 
 @case(
-    "request-examples", "each Request example's mutations: unknown fields ignored, the rest invalid-request"
+    "request-examples",
+    "each Request example's mutations: unknown fields ignored, the rest invalid-request with its schema path",
 )
 def request_examples(kit: Kit) -> str:
     sent = [i for i in messages.invalid_examples() if i.definition in (ROOT, "Request") and live(i)]
-    notifications = _live("Notification")
     with kit.ready() as (session, _):
         for invalid in sent:
-            expected = _answer(kit, session, invalid.source)
-            got = _answer(kit, session, invalid.instance)
+            expected = _code(_answer(kit, session, invalid.source)[0])
+            reply, message = _answer(kit, session, invalid.instance)
+            got = _code(reply)
             if invalid.tolerated and got != expected:
                 raise CaseFailure(
                     f"a {invalid.describe()} got {got}, the example {expected}: "
                     "unknown fields are ignored (section 9)"
                 )
-            if not invalid.tolerated and got != "invalid-request":
-                raise CaseFailure(f"a {invalid.describe()} must get invalid-request, not {got}")
-        for invalid in notifications:
-            notification = copy.deepcopy(invalid.instance)
-            if isinstance(notification.get("params"), dict) and "id" in notification["params"]:
-                notification["params"]["id"] = session.next_id()  # an id never sent: the cancel is ignored
-            session.send(notification, check=False)
+            if not invalid.tolerated:
+                expect_refusal(reply, "invalid-request", f"a {invalid.describe()}", "Request", message)
         session.sentinel()
-    return f"{len(sent)} requests, {len(notifications)} notifications"
+    return f"{len(sent)} requests"
 
 
-def _initialize_code(kit: Kit, params: Any) -> str:
+def _initialize_reply(kit: Kit, params: Any) -> dict[str, Any]:
     with kit.session() as session:
-        return Reply(kit.initialize_reply(session, params), 0.0, 0).code
+        return kit.initialize_reply(session, params)
 
 
 def _accepted_code(kit: Kit, params: Any) -> str:
@@ -363,20 +439,25 @@ def _accepted_code(kit: Kit, params: Any) -> str:
 
 @case(
     "initialize-examples",
-    "InitializeParams examples and unknown fields are accepted; other mutations invalid-params",
+    "InitializeParams examples and unknown fields are accepted; other mutations invalid-params with the path",
 )
 def initialize_examples(kit: Kit) -> str:
     valid = messages.valid_examples("InitializeParams")
     invalid = _live("InitializeParams")
     for example in valid:
-        code, expected = _initialize_code(kit, example), _accepted_code(kit, example)
+        code, expected = _code(_initialize_reply(kit, example)), _accepted_code(kit, example)
         if code != expected:
             raise CaseFailure(f"the InitializeParams example must get {expected}, not {code}")
     for mutation in invalid:
-        code = _initialize_code(kit, mutation.instance)
-        expected = _accepted_code(kit, mutation.instance) if mutation.tolerated else "invalid-params"
-        if code != expected:
-            raise CaseFailure(f"{mutation.describe()} must get {expected}, not {code}")
+        reply = _initialize_reply(kit, mutation.instance)
+        if not mutation.tolerated:
+            expect_refusal(
+                reply, "invalid-params", mutation.describe(), "InitializeParams", mutation.instance
+            )
+        elif _code(reply) != _accepted_code(kit, mutation.instance):
+            raise CaseFailure(
+                f"{mutation.describe()} must get {_accepted_code(kit, mutation.instance)}, not {_code(reply)}"
+            )
     with kit.session() as session:
         params = kit.initialize_params(session)
         for key in ("host", "capabilities", "limits"):
@@ -389,13 +470,40 @@ def initialize_examples(kit: Kit) -> str:
     return f"{len(valid)} valid, {len(invalid)} mutations, nested unknown fields"
 
 
+def _judge_mutation(kit: Kit, session: Session, method: str, mutation: Invalid, params: Any) -> None:
+    """A tolerated mutation isn't refused; any other gets ``invalid-params`` with its schema path."""
+    reply = kit.checked_call(session, method, params, check=False)
+    what = f"{method} with {mutation.describe()}"
+    if mutation.tolerated and reply.code in REFUSALS:
+        raise CaseFailure(f"{what} got {reply.code}: unknown fields are ignored (section 9)")
+    if not mutation.tolerated:
+        expect_refusal(reply.message, "invalid-params", what, contract.params_definition(method), params)
+
+
+def _own_examples(kit: Kit, session: Session, method: str) -> int:
+    """The invalid examples of the hook's own params, moved onto scratch, and of its own input, sent as
+    the input of its params. The number sent."""
+    sent = 0
+    for position, definition in enumerate(hook_definitions(method)):
+        for mutation in _live(definition):
+            if position == 0:
+                params = _onto_scratch(kit, session, method, mutation.instance)
+            else:
+                params = kit.hook_params(session, method)
+                params["input"] = mutation.instance
+            _judge_mutation(kit, session, method, mutation, params)
+            sent += 1
+    return sent
+
+
 @case(
     "hook-examples",
-    "each hook accepts its example params and unknown fields, and refuses other mutations",
+    "each hook accepts its example params and unknown fields, and refuses other mutations with the path",
 )
 def hook_examples(kit: Kit) -> str:
     invalid = _live("HookParamsBase")
     hooks = kit.declared_hooks()
+    own = []
     with kit.ready() as (session, _):
         for method in hooks:
             reply = kit.checked_call(session, method, kit.hook_params(session, method))
@@ -403,27 +511,82 @@ def hook_examples(kit: Kit) -> str:
                 raise CaseFailure(f"{method} refused its example params with {reply.code}")
             for mutation in invalid:
                 params = _transplant(mutation, kit.hook_params(session, method))
-                reply = kit.checked_call(session, method, params, check=False)
-                what = f"{method} with {mutation.mutation} {mutation.pointer}"
-                if mutation.tolerated and reply.code in REFUSALS:
-                    raise CaseFailure(f"{what} got {reply.code}: unknown fields are ignored (section 9)")
-                if not mutation.tolerated:
-                    expect_error(reply.message, "invalid-params", what)
-    return f"{len(hooks)} hooks, 1 valid and {len(invalid)} mutations each"
+                _judge_mutation(kit, session, method, mutation, params)
+            own.append(f"{method} {_own_examples(kit, session, method)}")
+    return f"{len(hooks)} hooks, 1 valid and {len(invalid)} mutations each; their own: {', '.join(own)}"
 
 
-@case("cancel-examples", "a $/cancelRequest with invalid params, or for an id not in flight, gets no answer")
+def _left_running(kit: Kit, session: Session, request_id: int, what: str) -> None:
+    """The provider has read ``what`` (a request sent after it is answered), and request ``request_id`` is
+    still unanswered ``probe_deadline`` later."""
+    probe = session.request(SENTINEL_METHOD, check=False)
+    reply = session.response(probe, time.monotonic() + kit.timers.cancel_grace)
+    if reply is None:
+        raise CaseFailure(f"provider-timeout: no answer to a request sent after {what}")
+    if session.response(request_id, time.monotonic() + kit.probe_deadline) is not None:
+        raise CaseFailure(f"{what} cancelled request {request_id}: an invalid notification is ignored")
+    expect_error(reply.message, "method-not-found", "an unknown method")
+
+
+@case(
+    "cancel-examples",
+    "a malformed $/cancelRequest aimed at a call in flight leaves it running; one with unknown fields cancels",
+)
 def cancel_examples(kit: Kit) -> str:
-    invalid = _live("CancelParams")
+    method = kit.declared_hooks()[0]
+    kit.need_input(method, "slow")
+    notifications, params = _live("Notification"), _live("CancelParams")
     with kit.ready() as (session, _):
-        for mutation in invalid:
-            params = copy.deepcopy(mutation.instance)
-            if framing.is_integer(params.get("id")):
-                params["id"] = session.next_id()
-            session.notify("$/cancelRequest", params, check=False)
-        session.notify("$/cancelRequest", messages.cancel_params(session.next_id()))
+        before = watch.snapshot(session.watch_roots)
+        request_id = session.request(method, kit.hook_params(session, method, "slow"))
+        for mutation in (m for m in notifications if not m.tolerated):
+            mutation.instance["params"] = messages.cancel_params(request_id)
+            session.send(mutation.instance, check=False)
+            _left_running(kit, session, request_id, f"a {mutation.describe()}")
+        for mutation in (m for m in params if not m.tolerated):  # no usable id: it can name no request
+            session.notify("$/cancelRequest", mutation.instance, check=False)
+            _left_running(kit, session, request_id, f"a $/cancelRequest with {mutation.describe()}")
+        (cancel,) = [m.instance for m in notifications if m.tolerated]
+        (cancel["params"],) = [m.instance for m in params if m.tolerated]
+        cancel["params"]["id"] = request_id
+        session.send(cancel, check=False)
+        if session.response(request_id, time.monotonic() + kit.timers.cancel_grace) is None:
+            session.kill()
+            raise CaseFailure(
+                f"provider-timeout: a $/cancelRequest with unknown fields got {method} no answer within the "
+                f"{kit.timers.cancel_grace:g} s cancel grace: unknown fields are ignored (section 9)"
+            )
+        session.judge_call(request_id, before)
         session.sentinel()
-    return f"1 valid, {len(invalid)} mutations"
+    return f"{len(notifications) + len(params) - 2} malformed left the call running, then 1 cancelled it"
+
+
+@case(
+    "request-ids",
+    "a replayed or lower request id gets invalid-request with a null id, and runs nothing (section 8)",
+)
+def request_ids(kit: Kit) -> str:
+    method = kit.declared_hooks()[0]
+    with kit.ready() as (session, _):
+        skipped = session.next_id()
+        params = kit.hook_params(session, method)
+        before = watch.snapshot(session.watch_roots)
+        request_id = session.request(method, params)
+        session.await_call(request_id, time.monotonic() + kit.timers.hook_seconds(method))
+        replays = [
+            (f"a replay of request {request_id}", messages.request(request_id, method, params)),
+            (
+                f"a request with the lower, unused id {skipped}",
+                messages.request(skipped, method, kit.hook_params(session, method)),
+            ),
+        ]
+        for what, message in replays:
+            session.expect_null_id()
+            session.send(message)
+            expect_error(session.take_null_id_error(what), "invalid-request", what)
+        session.sentinel()
+        session.judge_call(request_id, before)
+    return f"{method}: a replayed and a lower id refused"
 
 
 # Framing -------------------------------------------------------------------------------
@@ -634,26 +797,16 @@ def before_initialize(kit: Kit) -> None:
 )
 def version_range(kit: Kit) -> str:
     ours = contract.protocol_version()
-    beyond = ours + 1000
-    with kit.session() as session:
-        reply = kit.initialize_reply(session, versions=(beyond, beyond))
-        error = expect_error(reply, "protocol-version-unsupported", f"the version range {beyond}..{beyond}")
-        supported = error["data"].get("supported")
-        if supported is None:
-            raise CaseFailure("protocol-version-unsupported must carry data.supported")
-        if supported["min"] <= beyond <= supported["max"]:
-            raise CaseFailure(f"data.supported {supported} includes the refused version {beyond}")
-        if kit.manifest is not None and supported != kit.manifest["protocol"]:
-            raise CaseFailure(
-                f"data.supported {supported} isn't the manifest's protocol {kit.manifest['protocol']}"
-            )
-    with kit.session() as session:
-        result = kit.initialize(session, versions=(1, ours + 5))
-        expected = min(ours + 5, supported["max"])
-        if result["protocolVersion"] != expected:
-            raise CaseFailure(
-                f"the highest common version of 1..{ours + 5} is {expected}, not {result['protocolVersion']}"
-            )
+    supported = kit.refused_range()
+    if kit.manifest is not None and supported != kit.manifest["protocol"]:
+        raise CaseFailure(
+            f"data.supported {supported} isn't the manifest's protocol {kit.manifest['protocol']}"
+        )
+    lowest = supported["min"]
+    # A wider offer, then just the provider's lowest: each initialize checks the version it chose.
+    for offer in ((1, ours + 5), (lowest, lowest)):
+        with kit.session() as session:
+            kit.initialize(session, versions=offer)
     return f"provider range {supported['min']}..{supported['max']}"
 
 

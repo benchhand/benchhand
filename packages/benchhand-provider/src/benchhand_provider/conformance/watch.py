@@ -6,7 +6,7 @@
 
 The kit watches the session's project root and the ``TMPDIR`` it gives the provider. It can't see writes
 anywhere else: ``HOME`` (passed through, for caches), other absolute paths, or a file changed and restored
-between two snapshots.
+between two snapshots. Every run reports that write guarantee as ``unknown`` (``runner.WRITE_SCOPE``).
 
 Nothing here follows a symlink or blocks: an entry's type comes from ``lstat``, and only a regular file is
 opened, with ``O_NOFOLLOW | O_NONBLOCK``, and hashed only once ``fstat`` on the open descriptor confirms it

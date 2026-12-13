@@ -317,7 +317,8 @@ class Provider:
         transport = framing.transport_problem(message)
         if problems or transport is not None or not framing.is_integer(message.get("id")):
             reason = problems[0].message if problems else transport or "the id must be an integer"
-            raise ProtocolError("invalid-request", f"not a valid request: {reason}")
+            where = _where(problems[0]) if problems else None
+            raise ProtocolError("invalid-request", f"not a valid request: {reason}", detail=where)
         assert isinstance(method, str)
         self._gate(method)
         route = self._routes.get(method)

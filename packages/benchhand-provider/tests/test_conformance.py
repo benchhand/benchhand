@@ -21,7 +21,7 @@ import pytest
 from benchhand_provider import command, contract, framing
 from benchhand_provider.conformance import EXIT_FAILED, EXIT_INCOMPLETE, EXIT_PASSED, Timers
 from benchhand_provider.conformance import messages as kit_messages
-from benchhand_provider.conformance.cases import CASES, Kit, live, refusals
+from benchhand_provider.conformance.cases import CASES, Kit, refusals
 from benchhand_provider.conformance.session import CaseFailure, Session, provider_environment
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -175,6 +175,17 @@ RAW_FAULTS = [
     ("wrong-error-code", "unknown-method", "must have code -32601"),
     ("unknown-notification", "call", "the notification $/cancelRequest"),
     ("sends-request", "call", "the provider sent the request $/log"),
+    ("no-schema-path", "request-examples", "must carry the schema path of its violation"),
+    ("no-schema-path", "initialize-examples", "#/$defs/InitializeParams/required), not None"),
+    ("no-schema-path", "hook-examples", "#/$defs/CliRunParams/required), not None"),
+    ("lax-input", "hook-examples", "CliRunInput with remove-property /command must get invalid-params"),
+    ("lax-notifications", "cancel-examples", "Notification with remove-property /jsonrpc cancelled request"),
+    ("replays-ids", "request-ids", "a second reply to request"),
+]
+# A provider that speaks 1..2 and always picks 2: without a manifest, only the offer itself refutes it.
+UNSTATED_RANGE_FAULTS = [
+    ("picks-highest", "call", "initialize chose protocol version 2, outside the offered range 1..1"),
+    ("picks-highest", "version-range", "initialize chose protocol version 2, outside the offered range 1..1"),
 ]
 
 
@@ -196,6 +207,28 @@ def test_a_fault_of_a_provider_on_stdio_fails_its_case_and_the_kit_exits_1(
     assert status == EXIT_FAILED, out
     assert f"FAIL           {case}:" in out
     assert expected in out
+
+
+@pytest.mark.parametrize(("mode", "case", "expected"), UNSTATED_RANGE_FAULTS)
+def test_a_version_outside_the_offered_range_fails_without_a_manifest(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
+) -> None:
+    inputs = ["--inputs", str(FIXTURES / "raw-inputs.json")]
+    status, out = _kit(capsys, RAW, mode, *inputs, only=case)
+    assert status == 1, out
+    assert f"FAIL           {case}:" in out
+    assert expected in out
+
+
+def test_a_provider_that_floods_its_log_and_ignores_the_cancel_fails_and_exits_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``floods`` queues about 8 MB of $/log, then hangs: the kit reads all of it and times the call out."""
+    status, out = _kit(capsys, FAULTY, "floods", *FAULTY_OPTIONS, "--hook-timeout", "2", only="call")
+    assert status == 1, out
+    assert "FAIL           call:" in out
+    assert "provider-timeout: cli/run past its deadline got no answer within the 1 s cancel grace" in out
+    assert "flooding" in out  # the provider got past its last write: the kit kept reading
 
 
 @pytest.mark.parametrize(
@@ -286,56 +319,211 @@ def test_the_schema_refusals_case_passes_without_a_provider(capsys: pytest.Captu
     status = command.main(["conformance", "--only", "schema-refusals", "--", "/nonexistent/provider"])
     out = capsys.readouterr().out
     assert status == EXIT_PASSED
-    assert "83 invalid examples refused, 21 of them also sent to the provider" in out
+    assert "83 invalid examples refused, 27 of them also sent to the provider" in out
 
 
-def _recording(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """Every message a ``Session`` is asked to send from now on."""
-    sent: list[Any] = []
-    send = Session.send
+# What the kit writes to a provider: every frame, read back off the wire ---------------------------------
 
-    def record(self: Session, message: Any, **options: Any) -> None:
-        sent.append(message)
-        send(self, message, **options)
+BOM = b"\xef\xbb\xbf"
+NOT_AN_OBJECT = "x-conformance"
+"""The one JSON value the kit sends that isn't an object: the probe of a message that isn't one."""
+EMPTY_BODIES = {b"", b"{}"}
+"""The bodies of the fatal framing probes, after a header block the provider must refuse before any body."""
+EXTRAS = {"x-conformance-unknown", "x-conformance-pad"}
+"""The fields a case adds to a copy of an example: an unknown field it must ignore, and padding."""
+SET = {
+    "Request": {"/id", "/method", "/params"},
+    "Notification": {"/method", "/params"},
+    # /jsonrpc is removed by the probe of a response without it.
+    "SuccessResponse": {"/id", "/result", "/jsonrpc"},
+    "ErrorResponse": {"/id", "/error/code", "/error/message", "/error/data/code"},
+    "InitializeParams": {
+        "/protocolVersion",
+        "/minProtocolVersion",
+        "/capabilities/hooks",
+        "/capabilities/features",
+        "/limits/maxMessageBytes",
+        "/projectRoot",
+    },
+    "HookParamsBase": {"/projectRoot", "/outDir", "/input"},
+    "CancelParams": {"/id"},
+    "protocol.schema.json": {"/id"},
+}
+"""For a copy of each valid example, the fields a case may set or remove. Everything else is the example's."""
+MOVED = {"/id", "/params", "/projectRoot", "/outDir", "/input"}
+"""For an invalid example: an id moved onto a fresh one, and params and paths moved onto scratch. Each
+keeps its JSON type and its presence, so the mutation itself goes on the wire unchanged."""
+OPAQUE = {"/input", "/result"}
+"""Case data rather than shape: a hook's input (from ``--inputs``) and the null result of a dropped response."""
+HOST_SENT = ("Request", "Notification", "InitializeParams", "HookParamsBase", "CancelParams")
+CLI_RUN_OWN = ("CliRunParams", "CliRunInput")
 
-    monkeypatch.setattr(Session, "send", record)
-    return sent
+
+def _json_type(value: Any) -> str:
+    return type(value).__name__ if not isinstance(value, dict) else "object"
 
 
-def _sources(sent: list[Any]) -> set[tuple[str, str, int]]:
-    """The example entry of every message and of every params object among ``sent``."""
-    found = set()
-    for message in sent:
-        found.add(message.source)
-        params = message.get("params")
-        if isinstance(params, kit_messages.Message):
-            found.add(params.source)
+def _check_origin(value: Any) -> None:
+    """``value`` is a copy of its source example, changed only as ``SET`` or ``MOVED`` allows."""
+    if isinstance(value, list):  # the batch probe
+        for item in value:
+            _check_origin(item)
+        return
+    if value == NOT_AN_OBJECT:
+        return
+    assert isinstance(value, kit_messages.Message), f"a body that isn't a copy of an example: {value!r:.200}"
+    definition, kind, _ = value.source
+    changed = SET[definition] if kind == "valid" else MOVED
+    _compare(value, kit_messages.example_at(value.source), changed, kind == "invalid", "")
+
+
+def _compare(value: dict[str, Any], example: dict[str, Any], changed: set[str], moved: bool, at: str) -> None:
+    where = f"a copy of {getattr(value, 'source', 'the example')} at {at or '/'}"
+    for key in sorted(set(value) | set(example)):
+        path = f"{at}/{key}"
+        if key in EXTRAS and key not in example:
+            continue
+        if path in changed:
+            _check_changed(value, example, key, path, moved)
+            continue
+        assert key in value and key in example, f"{path} was added or removed in {where}"
+        if isinstance(value[key], kit_messages.Message):
+            _check_origin(value[key])
+        elif isinstance(value[key], dict) and isinstance(example[key], dict):
+            _compare(value[key], example[key], changed, moved, path)
+        else:
+            assert value[key] == example[key], f"{path} differs from the example in {where}"
+
+
+def _check_changed(value: dict[str, Any], example: dict[str, Any], key: str, path: str, moved: bool) -> None:
+    if moved:
+        assert (key in value) == (key in example), f"{path} of an invalid example was added or removed"
+        assert _json_type(value.get(key)) == _json_type(example.get(key)), f"{path} was retyped"
+    given = value.get(key)
+    if isinstance(given, kit_messages.Message):
+        _check_origin(given)
+    elif path in OPAQUE:
+        return
+    elif isinstance(given, dict):
+        assert isinstance(example.get(key), dict), f"{path} is an object written by hand"
+        _compare(given, example[key], set(), moved, path)
+
+
+def _lenient(body: bytes) -> Any:
+    """``body`` as JSON, a later duplicate key winning: the duplicate-key probe."""
+    return json.loads(body, object_pairs_hook=dict)
+
+
+def _decoded(body: bytes) -> list[Any]:
+    """What ``body`` can encode: itself, or one of the kit's byte-level probes undone (a missing last
+    byte, a byte order mark, a duplicate key)."""
+    found = []
+    for candidate in (body, body + b"}", body.removeprefix(BOM)):
+        try:
+            found.append(_lenient(candidate))
+        except ValueError:
+            continue
     return found
 
 
-def test_each_invalid_example_of_a_message_a_host_sends_is_put_to_the_provider(
+class Wire:
+    """Every frame a ``Session`` writes, each body resolved to the message object it encodes."""
+
+    def __init__(self) -> None:
+        self.objects: list[Any] = []
+        self.frames: list[tuple[bytes, Any]] = []
+
+    def resolve(self, raw: bytes) -> Any:
+        end = raw.find(b"\n\r\n")
+        body = b"" if end < 0 else raw[end + 3 :]
+        if body in EMPTY_BODIES:
+            return None
+        for value in _decoded(body):
+            for made in reversed(self.objects):
+                if made == value:
+                    return made
+            if value == NOT_AN_OBJECT:
+                return value
+        raise AssertionError(f"a body that no message of the kit encodes: {body[:200]!r}")
+
+    def sources(self) -> set[tuple[str, str, int]]:
+        found: set[tuple[str, str, int]] = set()
+        stack = [value for _, value in self.frames]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, kit_messages.Message):
+                found.add(value.source)
+            if isinstance(value, dict):
+                stack.extend(value.values())
+            elif isinstance(value, list):
+                stack.extend(value)
+        return found
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
+    """Record every message the kit makes or encodes, and every frame it writes, checked as it goes."""
+    wire = Wire()
+    tag, dumps, send_bytes = kit_messages._tag, framing.dumps, Session.send_bytes
+
+    def made(value: Any, source: tuple[str, str, int]) -> kit_messages.Message:
+        message = tag(value, source)
+        wire.objects.append(message)
+        return message
+
+    def encoded(value: Any) -> bytes:
+        wire.objects.append(value)
+        return dumps(value)
+
+    def written(self: Session, raw: bytes, **options: Any) -> None:
+        value = wire.resolve(raw)
+        if value is not None:
+            _check_origin(value)
+        wire.frames.append((raw, value))
+        send_bytes(self, raw, **options)
+
+    monkeypatch.setattr(kit_messages, "_tag", made)
+    monkeypatch.setattr(framing, "dumps", encoded)
+    monkeypatch.setattr(Session, "send_bytes", written)
+    return wire
+
+
+def _published(definitions: tuple[str, ...]) -> set[tuple[str, int]]:
+    return {key for key in _published_invalid() if key[0] in definitions}
+
+
+def _published_root_requests() -> set[tuple[str, int]]:
+    """The root schema's invalid examples that mutate a request, read straight from the packaged file."""
+    path = files("benchhand_contracts") / "examples" / "provider" / "protocol.examples.json"
+    (root,) = [e for e in json.loads(path.read_text(encoding="utf-8"))["cases"] if "#" not in e["schema_id"]]
+    return {
+        ("protocol.schema.json", index)
+        for index, entry in enumerate(root["invalid"])
+        if {"id", "method"} <= set(root["valid"][entry["example"]])
+    }
+
+
+def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sent = _recording(monkeypatch)
-    kit = Kit([sys.executable, str(RAW)], tmp_path, provider_environment([]), FAST_TIMERS)
+    """Read back off the wire, not from the kit's own list of what it sends: every invalid example of a
+    host message, of the root schema's requests, and of the declared ``cli/run`` hook's own params and
+    input."""
+    wire = _wire(monkeypatch)
+    kit = Kit(
+        [sys.executable, str(RAW)],
+        tmp_path,
+        provider_environment([]),
+        FAST_TIMERS,
+        inputs=json.loads((FIXTURES / "raw-inputs.json").read_text(encoding="utf-8")),
+    )
     for name in ("request-examples", "initialize-examples", "hook-examples", "cancel-examples"):
         (case,) = [c for c in CASES if c.name == name]
         case.run(kit)
-    reached = {(definition, index) for definition, kind, index in _sources(sent) if kind == "invalid"}
-    live_examples = [invalid for invalid, _ in refusals() if live(invalid)]
-    assert len(live_examples) == 21
-    # A HookParamsBase mutation reaches a hook as the same mutation of the hook's own params.
-    for invalid in live_examples:
-        if invalid.definition != "HookParamsBase":
-            assert invalid.key in reached, invalid.describe()
-            continue
-        key = invalid.pointer.removeprefix("/")
-        calls = [m["params"] for m in sent if m.get("method") == "cli/run"]
-        assert any(
-            (key in p and key in invalid.instance and p[key] == invalid.instance[key])
-            or (key not in p and key not in invalid.instance)
-            for p in calls
-        ), invalid.describe()
+    reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
+    expected = _published((*HOST_SENT, *CLI_RUN_OWN)) | _published_root_requests()
+    assert reached == expected
+    assert len(expected) == 27
+    assert _published(CLI_RUN_OWN) <= reached and len(_published(CLI_RUN_OWN)) == 6
 
 
 # Every message the kit sends comes from the schema's examples (FR-059) ---------------------------------
@@ -348,6 +536,14 @@ def test_no_case_message_is_written_by_hand() -> None:
         assert not re.search(r"""["']jsonrpc["']\s*:""", path.read_text(encoding="utf-8")), path.name
 
 
+def test_the_message_builders_rebuild_no_nested_object() -> None:
+    """``messages.py`` copies each shape from an example and sets single fields; it writes no object with
+    fields (the empty input of a hook without a ``Request`` example aside)."""
+    tree = ast.parse((KIT / "messages.py").read_text(encoding="utf-8"))
+    literals = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Dict) and node.keys]
+    assert literals == []
+
+
 def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_path: Path) -> None:
     kit = Kit([sys.executable, str(RAW)], tmp_path, provider_environment([]), FAST_TIMERS)
     with kit.session() as session:
@@ -357,36 +553,50 @@ def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_pa
         session.initialized()
 
 
-def test_each_message_a_full_run_sends_is_a_copy_of_a_schema_example(
+def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sent = _recording(monkeypatch)
+    wire = _wire(monkeypatch)
     status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
     assert status == EXIT_PASSED, out
-    assert len(sent) > 150
-    for message in sent:
-        assert isinstance(message, kit_messages.Message)
-        example = kit_messages.example_at(message.source)
-        assert set(message) <= set(example) | {"x-conformance-unknown"}, (message, example)
-        params = message.get("params")
-        verbatim = message.source[0] == "protocol.schema.json"  # a root example, sent as it is
-        if isinstance(params, dict) and message.source[1] == "valid" and not verbatim:
-            assert isinstance(params, kit_messages.Message), message
-            assert set(params) <= set(kit_messages.example_at(params.source)) | {
-                "x-conformance-unknown",
-                "x-conformance-pad",
-                "minProtocolVersion",  # optional in the schema, so absent from the example; a case sets it
-            }
-    sources = _sources(sent)
-    assert {definition for definition, _, _ in sources} >= {
+    assert len(wire.frames) > 150
+    raw_probes = [
+        value for raw, value in wire.frames if value is None or not raw.startswith(b"Content-Length")
+    ]
+    assert len(raw_probes) >= 10  # the framing probes are read back too, not only what goes through send
+    assert {source[0] for source in wire.sources()} >= {
         "Request",
         "Notification",
         "SuccessResponse",
         "InitializeParams",
         "HookParamsBase",
         "CancelParams",
+        "CliRunParams",
+        "CliRunInput",
         "protocol.schema.json",
     }
+
+
+def test_the_wire_check_refuses_a_body_or_a_nested_object_written_by_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wire = _wire(monkeypatch)
+    with pytest.raises(AssertionError, match="no message of the kit encodes"):
+        wire.resolve(framing.encode_frame(b'{"jsonrpc":"2.0","id":1,"method":"x-conformance/y"}'))
+    request = kit_messages.request(1, "cli/run", None)
+    request["params"] = {"projectRoot": "/a", "outDir": "/a/out", "input": {}}
+    with pytest.raises(AssertionError, match="/params/outDir differs from the example"):
+        _check_origin(request)
+    request["params"] = {"x-conformance/hand": True}
+    with pytest.raises(AssertionError, match="added or removed"):
+        _check_origin(request)
+    params = kit_messages.hook_params("cli/run", "/a", "/a/out", None)
+    params["outDir"] = 7
+    _check_origin(params)  # a valid example's outDir may be set to anything a case needs
+    invalid = kit_messages.invalid_examples()[0].instance
+    invalid["x"] = 1
+    with pytest.raises(AssertionError, match="added or removed"):
+        _check_origin(invalid)
 
 
 def test_an_initialize_message_is_the_example_with_only_the_fields_a_case_sets() -> None:
@@ -407,3 +617,19 @@ def test_the_requests_the_kit_sends_to_a_hook_take_their_input_from_the_request_
     assert kit_messages.default_input("kernel/build") == {}
     assert contract.hook_method("cli", "run") == "cli/run"
     assert framing.MAX_DEPTH == 64
+
+
+# What the kit can't check is reported ----------------------------------------------------------------
+
+
+def test_the_write_guarantee_outside_the_watched_directories_is_reported_unknown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS, only="call")
+    assert status == 0, out
+    assert "UNKNOWN        write-scope: a hook writes only in its own outDir (protocol section 4)" in out
+    assert "package directory, HOME or any other path are unchecked" in out
+    status = command.main(["conformance", "--format", "json", "--only", "schema-refusals", "--", "x"])
+    entries = json.loads(capsys.readouterr().out)
+    assert status == 0
+    assert [e["status"] for e in entries] == ["pass", "unknown"]
