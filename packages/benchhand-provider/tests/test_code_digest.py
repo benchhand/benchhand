@@ -184,3 +184,23 @@ print(*default_code_roots(), sep="\\n")
         timeout=30,
     )
     assert result.stdout.splitlines() == [str(tmp_path / "top")]
+
+
+def test_a_root_that_is_a_link_loop_has_no_digest(tmp_path: Path) -> None:
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises(CodeDigestError):
+        code_digest([loop], "k")
+
+
+def test_a_folder_that_cannot_be_searched_has_no_digest(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    hidden = root / "hidden"
+    hidden.mkdir(parents=True)
+    (hidden / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    hidden.chmod(0o444)
+    try:
+        with pytest.raises(CodeDigestError):
+            code_digest([root], "k")
+    finally:
+        hidden.chmod(0o755)

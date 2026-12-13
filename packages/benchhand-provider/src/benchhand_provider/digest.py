@@ -57,10 +57,14 @@ def code_digest(roots: Iterable[Path | str], env_key: str) -> str:
     entries: list[tuple[bytes, int, str]] = []
     seen: set[Path] = set()
     for root in roots:
-        resolved = Path(root).resolve()
-        if resolved not in seen:
+        try:
+            resolved = Path(root).resolve()
+            if resolved in seen:
+                continue
             seen.add(resolved)
             entries.extend((path, len(seen) - 1, file_digest) for path, file_digest in _entries(resolved))
+        except (OSError, RuntimeError) as error:
+            raise CodeDigestError(f"can't scan the code root {root}: {error}") from error
     entries.sort(key=lambda entry: entry[:2])
     outer = hashlib.sha256()
     for path, ordinal, file_digest in entries:
