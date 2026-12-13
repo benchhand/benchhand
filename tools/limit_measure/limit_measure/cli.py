@@ -43,9 +43,10 @@ def render(record_copy: Path) -> str:
         "",
         f"## Record copy ({record_copy.name}), read from {' and '.join(f'{name}/' for name in RECORD_FOLDERS)}",
         f"- files: {scan.files:,}; total bytes: {scan.total_bytes:,}; largest file: {scan.largest_file_bytes:,}",
-        f"- YAML files: {scan.yaml_files:,}, of which don't parse: {scan.unparsed_yaml_files:,}",
+        f"- YAML composition (no duplicate-key check): {scan.yaml_files:,} files, of which refused: {scan.unparsed_yaml_files:,}",
         f"- deepest YAML nesting: {scan.max_yaml_depth}; most aliases in one file: {scan.max_aliases}",
-        f"- longest line: {scan.max_line_chars:,}; most CSV data rows in one file: {scan.max_csv_rows:,}",
+        f"- longest line: {scan.max_line_chars:,}; most CSV data rows in one file: {scan.max_csv_rows:,} "
+        f"(production refuses past 100,000); CSV files the reader refused: {scan.refused_csv_files:,}",
         f"- most entries in one folder: {scan.max_folder_entries:,}",
         recheck_line,
         "",
@@ -55,7 +56,7 @@ def render(record_copy: Path) -> str:
         "## Shipped flows",
         *(f"- {name}: {text}" for name, text in shipped_flows().items()),
         "",
-        "## Job start, the journal writer's hold (after BEGIN IMMEDIATE, to the commit)",
+        "## Job start, the instrumented `_Hold` interval (handler install to removal)",
         f"- {summary(holds.holds_ms)}",
         f"- holds that began inside the transaction: {sum(holds.began_in_transaction)} of {len(holds.holds_ms)}; "
         f"ended after the commit: {sum(holds.ended_outside_transaction)}; rows read back committed: {holds.committed_rows}",

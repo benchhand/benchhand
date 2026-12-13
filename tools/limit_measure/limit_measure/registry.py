@@ -46,6 +46,7 @@ FIXED: tuple[Fixed, ...] = (
     Fixed("recheck.MAX_FILE_BYTES", "recheck.limits:RECHECK_MAX_FILE_BYTES", "013", "bytes"),
     Fixed("recheck.MAX_READ_BYTES", "recheck.limits:RECHECK_MAX_READ_BYTES", "013", "bytes"),
     Fixed("recheck.DEADLINE_S", "recheck.limits:RECHECK_DEADLINE_S", "013", "seconds"),
+    Fixed("envelope.QUOTE_MAX_CHARS", "envelope.builder:QUOTE_MAX_CHARS", "008", "chars"),
     Fixed("jobs.RESULT_MAX_BYTES", "jobs.limits:RESULT_MAX_BYTES", "004", "bytes"),
     Fixed("jobs.JOB_HANDLE_MAX_BYTES", "jobs.limits:JOB_HANDLE_MAX_BYTES", "004", "bytes"),
     Fixed("storage.LOCK_WAIT_SECONDS", "storage.lock:LOCK_WAIT_SECONDS", "003", "seconds"),

@@ -42,7 +42,10 @@ CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 @dataclass(frozen=True)
 class RecordScan:
     """What a record copy holds, against the bounds a record read keeps. The YAML depth and alias counts and the
-    CSV row count come from the production readers of `record.formats`."""
+    CSV row count come from the production readers of `record.formats`. The YAML figures are node composition
+    only: production's duplicate-key check is not run, so a file counted as composing may still be refused.
+    `refused_csv_files` counts CSV files the reader refused, which are not counted in `max_csv_rows`. The scan
+    applies no row cutoff; production refuses a CSV past `MAX_CSV_ROWS` (100,000)."""
 
     files: int
     total_bytes: int
@@ -53,6 +56,7 @@ class RecordScan:
     max_aliases: int
     max_line_chars: int
     max_csv_rows: int
+    refused_csv_files: int
     max_folder_entries: int
 
 
@@ -89,7 +93,20 @@ def csv_data_rows(text: str) -> int | None:
 def scan_record(root: Path, folders: tuple[str, ...] | None = None) -> RecordScan:
     """Walk `root`, or its `folders` that exist, without following a link, and measure each regular file."""
     counts: dict[str, int] = dict.fromkeys(
-        ("files", "bytes", "largest", "yaml", "unparsed", "depth", "aliases", "line", "csv", "folder"), 0
+        (
+            "files",
+            "bytes",
+            "largest",
+            "yaml",
+            "unparsed",
+            "depth",
+            "aliases",
+            "line",
+            "csv",
+            "refused",
+            "folder",
+        ),
+        0,
     )
     tops = [root] if folders is None else [root / name for name in folders if (root / name).is_dir()]
     for top in tops:
@@ -113,7 +130,11 @@ def _scan_text(path: Path, counts: dict[str, int]) -> None:
     lines = text.splitlines()
     counts["line"] = max(counts["line"], max(map(len, lines), default=0))
     if path.suffix == ".csv":
-        counts["csv"] = max(counts["csv"], csv_data_rows(text) or 0)
+        rows = csv_data_rows(text)
+        if rows is None:
+            counts["refused"] += 1  # the reader refused it: not zero rows
+        else:
+            counts["csv"] = max(counts["csv"], rows)
     if path.suffix in YAML_SUFFIXES:
         counts["yaml"] += 1
         shape = _yaml_shape(text)
@@ -238,8 +259,8 @@ def _entry(number: int) -> JobJournalEntry:
 
 @dataclass
 class JournalRun:
-    """What the journal measurement saw. `holds_ms` is each start's hold, from the journal's own `_Hold`
-    creation (right after `BEGIN IMMEDIATE`) to its release (right after the commit). `began_in_transaction`
+    """What the journal measurement saw. `holds_ms` is each start's instrumented `_Hold` interval: from the
+    journal's own `_Hold` creation (right after `BEGIN IMMEDIATE`) to its release (right after the commit). `began_in_transaction`
     and `ended_outside_transaction` record, for each hold, that the connection was inside the transaction when
     the hold began and outside it when the hold ended. `committed_rows` is the count of rows a separate
     connection reads afterwards."""
@@ -255,7 +276,9 @@ def journal_holds(starts: int = STARTS, inside: Callable[[], object] | None = No
     journal's `_Hold` is the object that `jobs.writer_hold_ms` governs: it is made after `BEGIN IMMEDIATE` and
     released after the COMMIT. The measurement wraps that class, for the run only, and changes no production
     code. A hold released while its transaction is still open (a rollback follows) shows as False in
-    `ended_outside_transaction`. `inside` runs inside each transaction block."""
+    `ended_outside_transaction`. `inside` runs inside each transaction block. Each entry is built before
+    `start()`, so reading and validating the fixture is outside the timed interval."""
+    entries = [_entry(number) for number in range(starts)]
     run = JournalRun([], [], [], 0)
     original = journal_module._Hold  # noqa: SLF001
 
@@ -279,9 +302,9 @@ def journal_holds(starts: int = STARTS, inside: Callable[[], object] | None = No
         with tempfile.TemporaryDirectory(prefix="limit-measure-") as folder:
             journal = JobJournal(JobsStateDatabase(Path(folder)))
             try:
-                for number in range(starts):
+                for entry in entries:
                     with journal.start() as transaction:
-                        transaction.insert_queued(_entry(number))
+                        transaction.insert_queued(entry)
                         if inside is not None:
                             inside()
                 run.committed_rows = _committed_rows(journal, starts)

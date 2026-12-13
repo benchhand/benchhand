@@ -63,6 +63,7 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | recheck.MAX_FILE_BYTES | 013 | 67,108,864 | bytes |
 | recheck.MAX_READ_BYTES | 013 | 1,073,741,824 | bytes |
 | recheck.DEADLINE_S | 013 | 30 | seconds |
+| envelope.QUOTE_MAX_CHARS | 008 | 200 | chars |
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
 | storage.LOCK_WAIT_SECONDS | 003 | 10 | seconds |
@@ -86,18 +87,19 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 
 ## Record copy
 
-Measured on `tests/fixtures/replay` (a stand-in; see the verdict), read from `design/` and `hw/`. The YAML depth, the alias count and the CSV row count come from the production readers of `record/formats.py`: an alias counts once plus the aliases of the node it names, and adds that node's depth; a CSV file's rows are its records less the header, a blank line is no row, and a quoted cell may span lines. An undefined alias or a text past a bound counts as "doesn't parse". The top collection is level 1.
+Measured on `tests/fixtures/replay` (a stand-in; see the verdict), read from `design/` and `hw/`. The YAML depth, the alias count and the CSV row count come from the production readers of `record/formats.py`: an alias counts once plus the aliases of the node it names, and adds that node's depth; a CSV file's rows are its records less the header, a blank line is no row, and a quoted cell may span lines. The YAML figures are **YAML composition (no duplicate-key check)**: the tool composes the nodes with production's bounded loader and does not run the duplicate-key check, so a file counted as composing may still be refused by production. An undefined alias or a text past a bound counts as refused. CSV files the reader refuses are reported separately and are never counted as zero rows. The scan applies no row cutoff; production refuses a CSV past 100,000 rows (`MAX_CSV_ROWS`). The top collection is level 1.
 
 | What | Value | Bound |
 |---|---|---|
 | Files | 58 | |
 | Total bytes | 15,503 | |
 | Largest file | 1,514 bytes | 4 MiB text read |
-| YAML files, of which don't parse | 13, 0 | |
+| YAML composition (no duplicate-key check): files, of which refused | 13, 0 | |
 | Deepest YAML nesting | 5 levels | 64 |
 | Most aliases in one file | 0 | 1,000 |
 | Longest line | 116 characters | `flow.excerpt_max_chars` 200 (a different bound: it cuts a quoted excerpt) |
-| Most CSV data rows in one file | 0 | 100,000 rows |
+| Most CSV data rows in one file | 0 | 100,000 rows (production's cutoff) |
+| CSV files the reader refused | 0 | |
 | Most entries in one folder | 11 | |
 | Recheck's file set (`design/` in HEAD's tree) | none measured | 20,000 manifest entries, 64 MiB per file, 1 GiB per snapshot, 30 s of Git |
 
@@ -129,11 +131,11 @@ Each row builds an input and calls the production check. The size is the input's
 
 This is the time of the bound check on those files, not of a full `load_flow`. The earlier draft extrapolated about 30 ms from the synthetic rate. The measured times are lower, so that extrapolation is withdrawn and nothing is concluded from the synthetic rate. The synthetic 4 MiB row shows only that this check took 9.6 to 11.3 s on that input. Whether flow, policy and contribution files should have a lower cap is the owner's call. It is not a setting today (security cut S23), and this bead changes no value.
 
-## Job start: the journal writer's hold
+## Job start: the instrumented `_Hold` interval
 
-The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_measure`; no production code changes). The journal makes a `_Hold` right after `BEGIN IMMEDIATE` and releases it right after the `COMMIT`, so a hold is timed from the first to the second. Opening the database and acquiring the writer are outside it. Each run checks that the connection was inside the transaction when each hold began and outside it when each ended, and that a separate read of the journal finds every row committed.
+The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_measure`; no production code changes). The journal makes a `_Hold` right after `BEGIN IMMEDIATE` and releases it right after the `COMMIT`, so a hold is timed from the first to the second. The figure is **the instrumented `_Hold` interval (handler install to removal, including the benchmark's entry preparation)**: the timer starts when `_Hold` installs its progress handler and stops after the handler is removed, not at the SQL `BEGIN IMMEDIATE` and `COMMIT` themselves. Opening the database and acquiring the writer are outside it. The tool builds each journal entry (reading and validating the fixture) before `start()`, so that work is outside the interval. What stays inside is the insert the benchmark runs in the block and the handler's own install and removal. Each run checks that the connection was inside the transaction when each hold began and outside it when each ended, and that a separate read of the journal finds every row committed.
 
-300 starts on a new journal, two runs of the tool: 300 of 300 holds began inside the transaction and ended after the commit, and 300 of 300 rows were read back committed, in both. Observed holds: median 4.3 to 4.8 ms, p95 8.4 to 13.6 ms, largest 18.8 to 23.2 ms. The default `jobs.writer_hold_ms` is 2,000 ms, and every observed hold was far under it on this host with one writer. The page draws no further conclusion. It doesn't cover a journal at its 20,000-row default, concurrent services or a slower disk. The earlier draft's figures (median 23 to 33 ms) were start latency, with the database setup and the writer acquisition inside them, and are withdrawn.
+300 starts on a new journal, two runs of the tool: 300 of 300 holds began inside the transaction and ended after the commit, and 300 of 300 rows were read back committed, in both. Observed intervals (entries prepared before `start()`; rerun on a host at load average 10 to 38): median 2.7 ms, p95 4.2 to 4.3 ms, largest 14.3 to 15.8 ms. The earlier figures (median 4.3 to 4.8 ms) had the entry preparation inside the interval and are replaced. The default `jobs.writer_hold_ms` is 2,000 ms, and every observed interval was far under it on this host with one writer. The page draws no further conclusion. It doesn't cover a journal at its 20,000-row default, concurrent services or a slower disk. The earlier draft's figures (median 23 to 33 ms) were start latency, with the database setup and the writer acquisition inside them, and are withdrawn.
 
 ## By spec
 
@@ -148,20 +150,20 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 | 008 | Result bound, part budget, session limits, 14-day and 1,000-row retention | **Not measured.** Spec 008's `bound` is a stub (`bhn-ozek`), and no envelope-handle store exists on `main`. |
 | 009 | Doctor and setup resource caps | **Recorded, not measured.** They are fixed constants (S24), and the download and extraction bounds belong to code that isn't built (spec 015). |
 | 010 | Build, lock-wait and download limits, warm-up pool, 16-key and 64-request queues | **Not measured.** The provider runtime isn't built (`bhn-348m`). The two hook deadlines are entries (300 s and 3,600 s). Nothing reads them yet. |
-| 011 | Chain reserve and the 20,000-byte bound against real tool results | **Partly measured.** The argument bounds are measured above. The reserve and the result bound need spec 008's `bound` (`bhn-ozek`). `chain_run` gave 16 to 19 ms per call on a real record copy (`docs/phases/phase-2-tool-chain.md`). |
+| 011 | Chain reserve and the 20,000-byte bound against real tool results | **Partly measured.** The argument depth bound and a size near the byte bound (11 bytes short) are measured above. The reserve and the result bound need spec 008's `bound` (`bhn-ozek`). `chain_run` gave 16 to 19 ms per call on a real record copy (`docs/phases/phase-2-tool-chain.md`). |
 
 ## What was measured, built but not measured, and not available
 
 **Measured here**
 
 - The flow loader's bound checks on synthetic input and on the three shipped flows.
-- `parse_arguments` at the chain's byte and depth bounds.
-- The journal writer's hold, over 300 starts with one writer.
+- `parse_arguments` near the chain's byte bound (11 bytes short of 1,048,576) and at its depth bound.
+- The instrumented `_Hold` interval, over 300 starts with one writer.
 - The record scan of the stand-in, with production counting.
 
 **Built, not measured** (the code is on `main`; this run did not exercise it)
 
-- The 18 registry entries and 4 ceilings: no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
+- The 18 registry entries and their ceilings: no ceiling was measured, and no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
 - `jobs.journal_max_rows`, `jobs.log_max_bytes`, `jobs.max_running_jobs`, `jobs.writer_wait_ms`: no run fills one.
 - Recheck stamp and verify and their bounds (20,000 entries, 64 MiB, 1 GiB, 30 s of Git, 100 changed inputs): needs a Git project with `design/`. The tool lists that set, and no copy was available.
 - The assembly caps (5,000, 1,000, 2,000, 10,000) and the storage marker cap (4,097 bytes).

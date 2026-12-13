@@ -11,14 +11,18 @@ import importlib
 import re
 import subprocess
 import time
+from importlib.resources import files
 from pathlib import Path
 
 import limit_measure.cli as cli
 import pytest
+from benchhand_core.env import limits as env_limits
+from benchhand_core.envelope import builder as envelope_builder
 from benchhand_core.recheck import limits as recheck_limits
 from benchhand_core.record.impact import limits as impact_limits
 from benchhand_core.record.rules import assembly
 from benchhand_core.storage import state
+from limit_measure import measure
 from limit_measure.measure import (
     JournalRun,
     csv_data_rows,
@@ -78,6 +82,16 @@ def test_the_scan_measures_a_record_copy_against_the_record_bounds(tmp_path: Pat
     assert (scan.max_line_chars, scan.max_csv_rows) == (150, 4)
     assert scan.largest_file_bytes == 151
     assert scan.max_folder_entries == 4
+    assert scan.refused_csv_files == 0
+
+
+def test_a_csv_the_reader_refuses_is_reported_apart_and_is_not_zero_rows(tmp_path: Path) -> None:
+    (tmp_path / "good.csv").write_text("id\na\nb\n", encoding="utf-8")
+    (tmp_path / "bad.csv").write_text('a,"unterminated\n', encoding="utf-8")
+
+    scan = scan_record(tmp_path)
+
+    assert (scan.refused_csv_files, scan.max_csv_rows) == (1, 2)
 
 
 def test_the_scan_counts_aliases_and_depth_as_the_production_loader_expands_them(tmp_path: Path) -> None:
@@ -131,14 +145,18 @@ def test_a_design_only_project_is_not_refused(tmp_path: Path, capsys: pytest.Cap
     assert capsys.readouterr().out.strip() == "ok"
 
 
-def test_the_shipped_flows_are_timed_by_their_own_bytes() -> None:
+def test_the_shipped_flows_are_timed_by_their_own_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, bytes]] = []
+    monkeypatch.setattr(measure, "file_bound", lambda name, raw: seen.append((name, raw)))
+    folder = files("benchhand_core") / "flow" / "data"
+    names = ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"]
+
     timed = shipped_flows()
 
-    assert [name.split(",")[1].strip() for name in timed] == [
-        "shipped flow.yaml",
-        "shipped hybrid.yaml",
-        "shipped hybrid-2.yaml",
-    ]
+    assert [name.split(",")[1].strip() for name in timed] == [f"shipped {name}" for name in names]
+    expected = [(name, (folder / name).read_bytes()) for name in names for _ in range(3)]
+    assert seen == expected  # each shipped file's exact bytes, on all three repeats
+    assert all(raw for _, raw in seen)
     assert all(re.search(r"\d\.\d\d to \d+\.\d\d ms over 3 runs", text) for text in timed.values())
 
 
@@ -181,6 +199,9 @@ def test_the_fixed_table_has_the_bounds_adr_0024_names() -> None:
         in rows
     )
     assert f"| recheck.DEADLINE_S | 013 | {recheck_limits.RECHECK_DEADLINE_S:,} | seconds |" in rows
+    assert f"| envelope.QUOTE_MAX_CHARS | 008 | {envelope_builder.QUOTE_MAX_CHARS:,} | chars |" in rows
+    assert envelope_builder.QUOTE_MAX_CHARS == 200  # ADR-0024 §Amendment
+    assert f"| env.PROBE_TIMEOUT_S | 009 | {int(env_limits.PROBE_TIMEOUT_S):,} | seconds |" in rows
 
 
 @pytest.mark.parametrize(
@@ -193,20 +214,27 @@ def test_the_fixed_table_has_the_bounds_adr_0024_names() -> None:
         ("jobs.limits", r"(RESULT|JOB_HANDLE)_MAX_BYTES"),
         ("cel.limits", r"[A-Z_]+"),
         ("env.limits", r"[A-Z_]+"),
+        ("envelope.builder", r"QUOTE_MAX_CHARS"),
     ],
 )
-def test_every_integer_limit_constant_of_a_limits_module_is_in_the_fixed_table(
+def test_every_numeric_limit_constant_of_a_limits_module_is_in_the_fixed_table(
     module: str, pattern: str
 ) -> None:
     held = importlib.import_module(f"benchhand_core.{module}")
     constants = {
         name
         for name, value in vars(held).items()
-        if re.fullmatch(pattern, name) and isinstance(value, int) and not isinstance(value, bool)
+        if re.fullmatch(pattern, name) and isinstance(value, int | float) and not isinstance(value, bool)
     }
     tabled = {item.source.partition(":")[2] for item in FIXED if item.source.startswith(f"{module}:")}
 
     assert constants - tabled == set()
+
+
+def test_the_cross_check_sees_the_float_constant_and_the_envelope_cap() -> None:
+    assert isinstance(env_limits.PROBE_TIMEOUT_S, float)
+    tabled = {item.source for item in FIXED}
+    assert {"env.limits:PROBE_TIMEOUT_S", "envelope.builder:QUOTE_MAX_CHARS"} <= tabled
 
 
 def test_the_summary_gives_the_median_the_95th_percentile_and_the_largest() -> None:
