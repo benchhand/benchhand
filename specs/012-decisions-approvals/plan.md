@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
 **Branch**: `specs/012-decisions-approvals` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/012-decisions-approvals/spec.md`, the owner's list item 16, which takes
-up `docs/specs/approvals.md` (AP-1 to AP-9). The owner answered Q1 to Q5 on 2026-12-03 and signed off the clarified
+up `docs/specs/decisions-approvals.md` (AP-1 to AP-9). The owner answered Q1 to Q5 on 2026-12-03 and signed off the clarified
 spec at `e357c9d6` (Inbox `msg_01M8XKTVPYAFHZN3WFDVRAW7PM`).
 
 ## Summary
@@ -245,7 +245,7 @@ Each case is ported to the version 3 shape. `reference/` is not edited.
 | `test_validate.py:541` `test_a_provisional_decision_never_opens_an_engineering_change` | B5 | the same name |
 | `reference/skills/cad-record/tests/test_flow_profile_gate.py:182` `test_a_cited_decision_that_does_not_approve_blocks_with_the_approvals_reason` | B4 | a regression case on validate's existing rule |
 
-The register tests come from `docs/specs/approvals.md`:
+The register tests come from `docs/specs/decisions-approvals.md`:
 
 - IR-081 in B4;
 - IR-084 in B1 and AP-3's task;
@@ -308,7 +308,7 @@ Users of `GateDecisionRequest` on `main` (`git grep`, 2026-12-03). No module in 
 | Generated | `packages/benchhand-contracts/src/benchhand_contracts/schemas/flow/flow.schema.json`, `models/flow/flow_schema.py`, `examples/flow/flow.examples.json`; `ui/shared/contracts/flow/flow.ts`, `flow.validate.js`, `flow.validate.d.ts`; `docs/contract/generated/flow/flow.md` and the domain-model pages under `docs/contract/generated/domain-model/flow/` |
 | Tests | `tests/test_flow_contract.py:25`, `:71`, `:409` |
 | Fixture comments | `tests/fixtures/flow/hybrid/flow.yaml:109`, `tests/fixtures/flow/prototype-412b5d9/flow.yaml:100`, `tests/fixtures/flow/prototype-412b5d9/hybrid-flow.yaml:113` |
-| Docs | `docs/contract/flow.md`, `docs/contract/flow-hybrid-delta.md`, `docs/contract/versioning.md`, `docs/phases/phase-0-1.md`, `docs/specs/approvals.md`, `docs/architecture/capabilities.yaml` (the dropped tools' `input`) |
+| Docs | `docs/contract/flow.md`, `docs/contract/flow-hybrid-delta.md`, `docs/contract/versioning.md`, `docs/phases/phase-0-1.md`, `docs/specs/decisions-approvals.md`, `docs/architecture/capabilities.yaml` (the dropped tools' `input`) |
 
 ### D3. Two typed citations on a gate decision
 
