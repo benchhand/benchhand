@@ -438,6 +438,33 @@
     },
     {
       "descriptor": {
+        "name": "result.retrieve",
+        "title": "Fetch the rest of a cut result",
+        "description": "Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
+        "version": "0.1.0"
+      },
+      "input_schema": "result.retrieve.input.schema.json",
+      "output_schema": "result.retrieve.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "rules.compile",
         "title": "Compile rule lists",
         "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",
