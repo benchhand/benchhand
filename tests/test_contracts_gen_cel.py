@@ -1102,11 +1102,11 @@ def _proto_fields(message: dict[str, Any]) -> dict[str, tuple[str, bool]]:
 
 
 def _expected_fields(fields: tuple[MessageField, ...]) -> dict[str, tuple[str, bool]]:
-    """ADR-0020: only an optional scalar that isn't nullable is a proto3 ``optional`` field."""
+    """ADR-0020: an optional scalar that isn't nullable and an optional message are proto3 ``optional`` fields."""
     return {
         field.name: (
             field.type.cel_name,
-            field.type.kind == "scalar" and not field.type.nullable and not field.required,
+            field.type.kind in ("scalar", "message") and not field.type.nullable and not field.required,
         )
         for field in fields
     }
@@ -1128,7 +1128,7 @@ def test_descriptor_set_types_each_field_by_the_adr_0020_table(
         "req_boolean": ("bool", False),
         "opt_string": ("string", True),
         "nullable_string": ("wrapper(string)", False),
-        "sealed": (f"{PACKAGE}.Leaf", False),
+        "sealed": (f"{PACKAGE}.Leaf", True),
         "map": ("map(string, int)", False),
         "array": ("list(string)", False),
         "enum": ("string", True),
@@ -1398,7 +1398,7 @@ def test_descriptor_set_of_a_cycle_broken_by_an_omission_builds(
     assert {name: _proto_fields(message) for name, message in messages.items()} == {
         "benchhand.contracts.test.cycle_0.Node": {
             "label": ("string", True),
-            "next": ("benchhand.contracts.test.cycle_1.Node", False),
+            "next": ("benchhand.contracts.test.cycle_1.Node", True),
         },
         "benchhand.contracts.test.cycle_1.Node": {"label": ("string", True)},
     }
