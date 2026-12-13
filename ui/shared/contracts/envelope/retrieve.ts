@@ -179,4 +179,35 @@ export interface ProvenanceProvider {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   code_sha256?: string;
+  runtime?: RuntimeReport;
+}
+/**
+ * The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits
+ */
+export interface RuntimeReport {
+  /**
+   * The runtime's name, such as freecad
+   */
+  name: string;
+  /**
+   * The runtime's version, as the runtime reports it
+   */
+  version: string;
+  /**
+   * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
+   */
+  addons: FreecadAddon[];
+}
+/**
+ * A FreeCAD addon pinned to one commit of its repository
+ */
+export interface FreecadAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
 }
