@@ -161,10 +161,12 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
 
 @dataclass(frozen=True)
 class SealedVersion:
-    """What the gates read of one sealed version: its facts and its full check, when it has one."""
+    """What the gates read of one sealed version: its facts, its full check, when it has one, and the project paths
+    of its fast checks' result files, which the provisional step's decision cites as its evidence (spec 012, FR-022)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
+    evidence: tuple[str, ...] = ()
 
 
 def _check_id(bundle: str) -> CheckId | None:
@@ -222,7 +224,12 @@ def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) 
         expected_checks=[],
         results=[],
     )
-    return SealedVersion(facts, _full_check(label, packets))
+    evidence = tuple(
+        f"{packet.bundle}/result.json"
+        for packet in packets
+        if packet.bundle.rsplit("/", 1)[-1] != FULL_CHECK_BUNDLE
+    )
+    return SealedVersion(facts, _full_check(label, packets), evidence)
 
 
 def read_sealed_version(

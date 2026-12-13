@@ -17,20 +17,26 @@ returns None to go on, or the result that ends the call:
    a transition from there with that gate's step as the next action, before any edge is resolved, so a hand edit to
    a stage no edge leaves still names the missing step;
 4. `_resolve_edge`: the one edge the call takes out of the current stage, or the refusal that names the next
-   valid call (FR-010);
-5. `_check_approval`: a single human gate needs the user's approval unless the policy says none is needed, when the
-   engine records the decision with channel `auto` (FR-009, FR-011). An empty, blank or declined answer records
-   nothing and leaves the gate open (FR-012);
-6. `_check_requirements`: the edge's guard and the human step's requirements hold, or the call is refused;
+   valid call (FR-010). A call whose `to` is the current stage takes the recorded step of a staged gate instead: the
+   edge into the stage that the gate's provisional decision advanced, whose human step is still to come;
+5. `_check_approval`: the gate step the call takes, by the gate's kind (research R9). A single human gate needs the
+   user's approval unless the policy says none is needed, when the engine records the decision with channel `auto`
+   (FR-009, FR-011). An empty, blank or declined answer records nothing and leaves the gate open (FR-012). On a
+   staged gate, an edge out of the stage is its provisional step: it names its version, takes no approval, and the
+   engine records the provisional decision itself with channel `auto` once every fast check the step requires passed
+   and is current, or finds the one it recorded on that gate and version and records nothing new (FR-014). The
+   recorded step is its human step, which opens only on the provisional version once the full check passed there
+   (FR-015). Neither step is taken on a version whose full check failed (FR-072);
+6. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused;
 7. `_write`: the decision and the stage, through the write boundary, in one record transaction that orders the
-   decision with its effect (FR-018). A plain edge needs no approval and writes no decision (FR-009).
+   decision with its effect (FR-018). A plain edge needs no approval and writes no decision (FR-009), and a staged
+   gate's human step leaves the stage where its provisional step moved it.
 
 A refused call has status `refused`, a reason and at least one next action, and writes nothing: the stage stays. A
 call the engine can't judge, an unreadable record or policy or a failed write, has status `error` and its findings.
 
 What this call leaves to later beads, refusing each fail closed rather than guessing:
 
-- STUB(bhn-glzn): a staged gate's provisional and full steps. A staged gate's edge is refused.
 - STUB(bhn-bq8): a VOID, the user's or the engine's, and the release step: a request with `decision` is refused,
   on a plain edge too, so a declined request never moves the stage.
 - STUB(bhn-bnny): a gate decision names the one edge through its gate as its transition (research R8) until
@@ -50,11 +56,12 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionRequest
-from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from pydantic import ValidationError
 
 from benchhand_core.flow.activation import (
+    FULL_CHECK_BUNDLE,
     GateContext,
     GateInputs,
     SealedVersion,
@@ -66,7 +73,13 @@ from benchhand_core.flow.activation import (
 )
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import FlowCel
-from benchhand_core.flow.decision_request import TRANSITION_TOOL, RequestContext, decision_for_request
+from benchhand_core.flow.decision_request import (
+    CHECKS_TOOL,
+    TRANSITION_TOOL,
+    RequestContext,
+    decision_for_request,
+    provisional_for_request,
+)
 from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
@@ -144,6 +157,7 @@ class TransitionState:
     sealed: dict[str, SealedVersion] = field(default_factory=dict)
     edge: FlowEdge | None = None
     edge_index: int = 0
+    step: str = "human"
     decision: Decision | None = None
 
 
@@ -181,8 +195,18 @@ def _describe(edge: FlowEdge) -> str:
 
 
 def _asks(call: TransitionState, edge: FlowEdge) -> bool:
-    """Whether the step on `edge` waits for the user: only a gate that needs an approval does."""
-    return edge.gate is not None and call.policy is not None and call.policy.needs_approval(edge.gate)
+    """Whether the step on `edge` waits for the user: only a gate step that needs an approval does. A staged gate's
+    provisional step, its next step while it is open or void, never takes one (FR-014, FR-040)."""
+    if edge.gate is None or call.policy is None:
+        return False
+    gate = _gate(call, edge.gate)
+    if gate is not None and gate.kind is Kind.provisional_full_human and gate.state in ("open", "void"):
+        return False
+    return call.policy.needs_approval(edge.gate)
+
+
+def _gate(call: TransitionState, gate_id: str) -> DerivedGate | None:
+    return None if call.context is None else next((g for g in call.context.gates if g.id == gate_id), None)
 
 
 def _step_call(call: TransitionState, edge: FlowEdge, why: str) -> EnvelopeNextAction:
@@ -254,12 +278,33 @@ def _outgoing(call: TransitionState) -> list[tuple[int, FlowEdge]]:
     return [(index, edge) for index, edge in enumerate(call.flow.flow.edges) if edge.from_ == stage]
 
 
+def _recorded_steps(call: TransitionState) -> list[tuple[int, FlowEdge]]:
+    """The edges into the current stage whose staged gate's provisional decision advanced the stage along them, and
+    whose human step is still to come: the gate reads `provisional` or `full_passed` on that very edge."""
+    stage = _stage(call)
+    found = []
+    for index, edge in enumerate(call.flow.flow.edges):
+        gate = _gate(call, edge.gate) if edge.gate is not None and edge.to == stage else None
+        if (
+            gate is not None
+            and gate.kind is Kind.provisional_full_human
+            and gate.state in ("provisional", "full_passed")
+            and gate.transition == (edge.from_.value, edge.to.value)
+        ):
+            found.append((index, edge))
+    return found
+
+
 def _resolve_edge(call: TransitionState) -> FlowResult | None:
     """The one edge out of the current stage that the call takes: the one that `to` names, or the only one there is.
-    A target no edge reaches, such as one past a gate, is refused, and so is a call that names none where several
-    edges leave; the next actions are the steps that do leave the stage (FR-010)."""
+    A `to` that names the current stage takes a staged gate's recorded step into it instead. A target no edge
+    reaches, such as one past a gate, is refused, and so is a call that names none where several edges leave; the
+    next actions are the steps that do leave the stage (FR-010)."""
     leaving = _outgoing(call)
-    chosen = [(index, edge) for index, edge in leaving if call.request.to in (None, edge.to)]
+    named = (
+        _recorded_steps(call) if call.request.to is not None and call.request.to == _stage(call) else leaving
+    )
+    chosen = [(index, edge) for index, edge in named if call.request.to in (None, edge.to)]
     if len(chosen) == 1:
         call.edge_index, call.edge = chosen[0]
         # STUB(bhn-bnny): the gate decision's transition is the one edge through its gate, until spec 16's decision
@@ -386,10 +431,8 @@ def _unavailable() -> Finding:
 
 
 def _check_approval(call: TransitionState) -> FlowResult | None:
-    """Build the gate decision the call records, or refuse it. A plain edge has none (FR-009). The decision writer's
-    request rules judge the approval: a single human gate needs the user's, unless its mode is `auto` or its step is
-    agent-owned, when the engine records channel `auto` (FR-011); no approval, a blank one and a declined one leave
-    the gate open (FR-012)."""
+    """Build the gate decision the call records, or refuse it. A plain edge has none (FR-009). The gate's kind picks
+    its step (research R9): a single human gate's human step, or a staged gate's provisional or human step."""
     edge = call.edge
     assert edge is not None and call.context is not None
     if call.request.decision is not None:  # STUB(bhn-bq8): a VOID and the release step
@@ -397,18 +440,97 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
     if edge.gate is None:
         return None
     gate = next(found for found in call.context.gates if found.id == edge.gate)
-    if gate.kind is not Kind.single_human:  # STUB(bhn-glzn): the staged gate's provisional and full steps
-        return _refused(call, f"the step of the staged gate {edge.gate} is not taken by this call", ())
+    return _GATE_STEPS[gate.kind](call, gate)
+
+
+def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
+    """The human step's decision. The decision writer's request rules judge the approval: the step needs the user's,
+    unless its mode is `auto` or it is agent-owned, when the engine records channel `auto` (FR-011); no approval, a
+    blank one and a declined one leave the gate open (FR-012)."""
+    assert call.edge is not None
     digest = _digest(call)
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
         call.decision = decision_for_request(_request_context(call, digest or _NO_DIGEST), call.request)
     except GateDecisionError as refusal:
         return _approval_refusal(call, refusal)
-    if digest is None:
-        return _refused(
-            call, _NO_EVIDENCE, [_step_call(call, edge, "Name a built version in the step")], [_unavailable()]
+    return _evidence_refusal(call, digest)
+
+
+def _evidence_refusal(call: TransitionState, digest: str | None) -> FlowResult | None:
+    """The refusal of a decision no built version forms an evidence digest for (FR-068); None when one does."""
+    if digest is not None:
+        return None
+    assert call.edge is not None
+    action = _step_call(call, call.edge, "Name a built version in the step")
+    return _refused(call, _NO_EVIDENCE, [action], [_unavailable()])
+
+
+def _staged_step(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
+    """A staged gate's step: the recorded step into the current stage is its human step, and an edge out of the
+    stage its provisional step. Neither is taken on a version whose full check failed (FR-072)."""
+    assert call.edge is not None
+    failed = _failed_version(call, gate)
+    if failed is not None:
+        return failed
+    if call.edge.to == _stage(call):
+        return _human_opens(call, gate) or _human_approval(call, gate)
+    call.step = "provisional"
+    return _provisional_approval(call)
+
+
+def _failed_version(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
+    """Refuse a step on a version whose full check failed: that version is ineligible for good, and only a new one
+    can pass the gate (FR-072). A repeat of its provisional step would otherwise find the recorded decision."""
+    version = call.request.version
+    sealed = call.sealed.get(version or "")
+    if sealed is None or sealed.full_check is None or sealed.full_check.status is not Outcome.fail:
+        return None
+    reason = f"the full check of {version} failed, so gate {gate.id} can't pass on it; only a new version can"
+    return _refused(call, reason, ())
+
+
+def _human_opens(call: TransitionState, gate: DerivedGate) -> FlowResult | None:
+    """Refuse a staged gate's human step unless it names the provisional version and the full check passed there:
+    a full check on another version doesn't count (FR-015)."""
+    assert call.edge is not None
+    if call.request.version != gate.version:
+        reason = f"the human step of gate {gate.id} decides on its provisional version {gate.version}"
+        action = EnvelopeNextAction(
+            tool=TRANSITION_TOOL,
+            arguments={"to": call.edge.to.value, "version": gate.version},
+            reason=f"Take the human step on the provisional version: {_describe(call.edge)}.",
+            needs_user=_asks(call, call.edge),
         )
+        return _refused(call, reason, [action])
+    if gate.state != "full_passed":
+        reason = f"the human step of gate {gate.id} opens only after the full check passes on {gate.version}"
+        action = EnvelopeNextAction(
+            tool=CHECKS_TOOL,
+            arguments={"version": gate.version, "check": FULL_CHECK_BUNDLE},
+            reason=f"Run the full check on {gate.version}; the human step of gate {gate.id} opens once it passes.",
+            needs_user=False,
+        )
+        return _refused(call, reason, [action])
     return None
+
+
+def _provisional_approval(call: TransitionState) -> FlowResult | None:
+    """The provisional step's decision, which the engine records itself with channel `auto` on the named version
+    whose required fast checks passed and are current, citing their result files (FR-014). A repeat for the same
+    gate and version finds the recorded decision, and records nothing new."""
+    digest = _digest(call)
+    sealed = call.sealed.get(call.request.version or "")
+    context = dataclasses.replace(
+        _request_context(call, digest or _NO_DIGEST),
+        version=None if sealed is None else sealed.version,
+        evidence=() if sealed is None else sealed.evidence,
+    )
+    try:
+        decided = provisional_for_request(context, call.request)
+    except GateDecisionError as refusal:
+        return _approval_refusal(call, refusal)
+    call.decision = decided if isinstance(decided, Decision) else None
+    return _evidence_refusal(call, digest)
 
 
 class _Evaluated:
@@ -440,24 +562,25 @@ def _guard_holds(call: TransitionState) -> bool:
     return _evaluate(call, program, data).value is True
 
 
-def _human_step(call: TransitionState) -> GateStepCheck:
+def _gate_step(call: TransitionState) -> GateStepCheck:
+    """Check the requirements of the gate step the call takes (`call.step`). Only the human step reads the approval:
+    the provisional step takes none."""
     edge = call.edge
     assert edge is not None and call.context is not None and edge.gate is not None
     sealed = call.sealed.get(call.request.version or "")
-    activation = gate_activation(
-        call.context, edge.gate, sealed, call.request, (edge.from_.value, edge.to.value)
-    )
+    request = call.request if call.step == "human" else None
+    activation = gate_activation(call.context, edge.gate, sealed, request, (edge.from_.value, edge.to.value))
     data = bindings(activation)
 
     def evaluate(requirement: GateRequirement) -> _Evaluated:
         return _evaluate(call, requirement.program, data)
 
-    return check_gate_step(call.flow, edge.gate, "human", evaluate)
+    return check_gate_step(call.flow, edge.gate, call.step, evaluate)
 
 
 def _check_requirements(call: TransitionState) -> FlowResult | None:
-    """The edge's guard holds, and, on a gate, so does every requirement of its human step. One that gives anything
-    but true, a failed evaluation included, doesn't hold (fail closed)."""
+    """The edge's guard holds, and, on a gate, so does every requirement of the gate step the call takes. One that
+    gives anything but true, a failed evaluation included, doesn't hold (fail closed)."""
     edge = call.edge
     assert edge is not None
     if not _guard_holds(call):
@@ -466,7 +589,7 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
     if edge.gate is None:
         return None
     try:
-        check = _human_step(call)
+        check = _gate_step(call)
     except KeyError:  # a requirement with no checked program never holds (fail closed)
         return _refused(call, f"a requirement of gate {edge.gate} has no checked program", ())
     if check.held:
@@ -475,7 +598,7 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
         ", ".join(requirement.pointer for requirement in check.unmet)
         or "a requirement that can't be evaluated"
     )
-    reason = f"the human step of gate {edge.gate} doesn't hold: {where}"
+    reason = f"the {call.step} step of gate {edge.gate} doesn't hold: {where}"
     return _refused(call, reason, (), check.unknown)
 
 
@@ -490,9 +613,10 @@ def _moved_product(call: TransitionState) -> str:
 
 def _write(call: TransitionState) -> FlowResult | None:
     """Write the decision, if the step has one, and the stage in one record transaction (FR-018): the decision is
-    there whenever the stage has moved. A plain edge writes the stage alone."""
+    there whenever the stage has moved. A plain edge, and a repeated provisional step, write the stage alone; a
+    staged gate's human step writes its decision alone, as its provisional step already moved the stage."""
     assert call.session is not None and call.edge is not None
-    effects = {PRODUCT: _moved_product(call)}
+    effects = {} if call.edge.to == _stage(call) else {PRODUCT: _moved_product(call)}
     if call.decision is None:
         written = call.session.commit_effects(effects)
     else:
@@ -501,6 +625,8 @@ def _write(call: TransitionState) -> FlowResult | None:
         return _failed(call, written.findings)
     return FlowResult(EnvelopeStatus.ok, call.edge.to, decision_id=written.decision_id)
 
+
+_GATE_STEPS = {Kind.single_human: _human_approval, Kind.provisional_full_human: _staged_step}
 
 _STEPS = (_load, _merge, _check_order, _resolve_edge, _check_approval, _check_requirements, _write)
 
@@ -535,6 +661,7 @@ def transition(
         sealed={},
         edge=None,
         edge_index=0,
+        step="human",
         decision=None,
     )
     try:
