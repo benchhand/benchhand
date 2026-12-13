@@ -242,9 +242,14 @@ def test_go_schemas_hold_every_schema_a_typed_contract_refers_to() -> None:
         ),
         Contract(
             "z/expr.schema.json",
-            {"$id": f"{BASE}z/expr.schema.json", "$defs": {"Expr": {"$ref": "../w/deep.schema.json#/$defs/D"}}},
+            {
+                "$id": f"{BASE}z/expr.schema.json",
+                "$defs": {"Expr": {"$ref": "../w/deep.schema.json#/$defs/D"}},
+            },
         ),
-        Contract("w/deep.schema.json", {"$id": f"{BASE}w/deep.schema.json", "$defs": {"D": {"type": "string"}}}),
+        Contract(
+            "w/deep.schema.json", {"$id": f"{BASE}w/deep.schema.json", "$defs": {"D": {"type": "string"}}}
+        ),
         Contract("v/unreferenced.schema.json", {"$id": f"{BASE}v/unreferenced.schema.json"}),
     ]
     files = render_go_types(contracts, ROOTS)
