@@ -358,6 +358,10 @@ MOVED_LIMITS = {
     "assembly.max_depth": (32, 1, 256, LimitUnit.levels),
     # spec 007, research R16
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
+    # spec 008, research R19
+    "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),
+    "envelope.store_max_session_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes),
+    "envelope.store_max_session_results": (256, 1, 4096, LimitUnit.entries),
     # spec 010, research R9
     "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds),
     "providers.long_hook_timeout_s": (3600, 1, 57_600, LimitUnit.seconds),

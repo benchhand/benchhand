@@ -68,7 +68,7 @@ func caseFailure(verified *profile.Verified, built *cel.Env, c extensionCase) st
 		return "has no slot type"
 	}
 	var stdout, stderr bytes.Buffer
-	if checkExpression(built, string(verified.Manifest.Name), want, c.Expression, &stdout, &stderr) != 0 {
+	if checkExpression(verified, built, string(verified.Manifest.Name), want, c.Expression, &stdout, &stderr) != 0 {
 		return "doesn't check"
 	}
 	if got, err := evaluate(built, c.Expression); err != nil || got != true {

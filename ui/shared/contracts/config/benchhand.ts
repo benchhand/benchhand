@@ -12,6 +12,7 @@ export interface BenchhandConfig {
   record?: RecordSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
+  envelope?: EnvelopeSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -204,6 +205,23 @@ export interface AuditSettings {
    * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
    */
   rotate_bytes?: number;
+}
+/**
+ * The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19)
+ */
+export interface EnvelopeSettings {
+  /**
+   * The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+   */
+  store_max_result_bytes?: number;
+  /**
+   * The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+   */
+  store_max_session_bytes?: number;
+  /**
+   * The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+   */
+  store_max_session_results?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)

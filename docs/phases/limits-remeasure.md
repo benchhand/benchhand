@@ -7,7 +7,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 - **No default changes.** No measurement shows a real workload hitting a bound. A default changes only on such a measurement.
 - **This is a partial re-measure, and the bead stays open.** The ceiling runs (ADR-0024 decision 7: defaults and ceilings together) were not run, there is no spec 006 verdict, and the real-record run is deferred. T054 stays open. See "What was measured, built but not measured, and not available".
 - **The record copy is the committed replay fixture.** It stands in for a real record. The host that ran this (w1) holds no copy of the test project, and `BENCHHAND_TEST_PROJECT` is unset. The numbers for "a real record" come from `tests/fixtures/replay/hw` (58 files). The owner reruns the one command below on a copy of the test project and replaces the "Record copy" table. Until then, the record-size rows only show headroom over a small record.
-- **The limits are registered, but a value set in a file isn't applied yet.** The registry holds 29 entries (table below; spec 010's eleven host limits joined it after this run, bead `bhn-mol-psm3.7`). Each consumer still reads its entry's default, and the CLI edge refuses a command whose value isn't the default, with `settings.limit_not_applied` (`STUB(bhn-ut5o)`). So "tunable per project and through the CLI" holds for the registry and `config`, and not yet for the code that uses the limits. That bead is the producer this one needs for its first sentence.
+- **The limits are registered, but a value set in a file isn't applied yet.** The registry holds 32 entries (table below; spec 010's eleven host limits, bead `bhn-mol-psm3.7`, and spec 008's three result-store limits, bead `bhn-4zxb`, joined it after this run). Each consumer still reads its entry's default, and the CLI edge refuses a command whose value isn't the default, with `settings.limit_not_applied` (`STUB(bhn-ut5o)`). So "tunable per project and through the CLI" holds for the registry and `config`, and not yet for the code that uses the limits. That bead is the producer this one needs for its first sentence.
 - **Most of the specs' estimates are no longer settings.** ADR-0026 turned them into fixed constants or retired them. The table by spec below lists each under the spec that set it.
 
 ## Command
@@ -29,6 +29,9 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | audit.rotate_bytes | 011 | 8,388,608 | 1 | 134,217,728 | bytes |
 | chain.max_arguments_bytes | 011 | 1,048,576 | 1 | 16,777,216 | bytes |
 | chain.max_arguments_depth | 011 | 64 | 1 | 256 | levels |
+| envelope.store_max_result_bytes | 008 | 16,777,216 | 1 | 268,435,456 | bytes |
+| envelope.store_max_session_bytes | 008 | 67,108,864 | 1 | 1,073,741,824 | bytes |
+| envelope.store_max_session_results | 008 | 256 | 1 | 4,096 | entries |
 | flow.escalate_after_attempts | 001 | 3 | 1 | 48 | attempts |
 | flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |
 | flow.max_issues | 001 | 100 | 1 | 1,600 | entries |
