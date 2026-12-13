@@ -85,6 +85,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
         "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
         "evidence.digest": _not_built("evidence.digest"),  # STUB(bhn-f9nh)
+        "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)
         "flow.impact": _not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
         "jobs.cancel": _not_built("jobs.cancel"),  # STUB(bhn-3ca0.1)

@@ -532,7 +532,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `fits.stackup` | [fits-calculators](#fits-calculators) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md:379` | `stackup.py` |
 | `flow.advance` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | dropped | catalogue: `c7q.2, the stage CLI` | – |
 | `flow.gate_packet` | [gate-packet](#gate-packet) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `the chat baseline of the human gate` | – |
-| `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
+| `flow.guide` | [guide-service](#guide-service) | read | `flow/guide.schema.json` | `flow/guide.schema.json#/$defs/GuidePayload` | sync | none | P3 | planned | contract: `contracts/flow/guide.tsp:25` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | `flow/impact.schema.json` | `record/change-impact.schema.json` | sync | none | P3 | planned | contract: `contracts/flow/impact.tsp:19` | `impact.py` |
 | `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp:24` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (115)
+### Missing interfaces (114)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (93)
+#### Tools with no contract (92)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -811,7 +811,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `fits.lookup`: input and output
 - `fits.stackup`: input and output
 - `flow.gate_packet`: input and output
-- `flow.guide`: input and output
 - `flow.transition`: output
 - `jobs.strays`: input and output
 - `layout.from_concept`: input and output

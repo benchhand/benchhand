@@ -89,6 +89,7 @@ STUB_BEADS = {
     "env.setup": "bhn-wqqi",
     "evidence.assess": "bhn-f9nh",
     "evidence.digest": "bhn-f9nh",
+    "flow.guide": "bhn-itwi",
     "flow.impact": "bhn-wn9bm",
     "jobs.cancel": "bhn-3ca0.1",
     "jobs.result": "bhn-3ca0.1",
