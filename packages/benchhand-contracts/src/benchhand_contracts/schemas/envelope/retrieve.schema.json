@@ -62,7 +62,7 @@
           "minLength": 1
         },
         "reason": {
-          "description": "The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result",
+          "description": "The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result. Only on a whole result whose status is refused",
           "type": "string",
           "minLength": 1
         },
@@ -85,7 +85,7 @@
           "$ref": "../tool/provenance.schema.json"
         },
         "metadata_continues": {
-          "description": "More of the saved metadata follows in the next part. Only ever true",
+          "description": "More of the saved metadata follows in the next part. Only ever true. A part that carries it carries no payload slice",
           "const": true
         }
       },
@@ -104,6 +104,30 @@
                 "whole_verdict"
               ]
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "whole_status": {
+                "const": "refused"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "reason"
+              ]
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "payload",
+              "metadata_continues"
+            ]
           }
         }
       ],

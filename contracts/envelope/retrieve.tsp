@@ -55,7 +55,12 @@ model RetrieveRequest {
     #{
       `if`: #{ properties: #{ whole_status: #{ `const`: "ok" } } },
       `else`: #{ not: #{ required: #["whole_verdict"] } },
-    }
+    },
+    #{
+      `if`: #{ properties: #{ whole_status: #{ `const`: "refused" } } },
+      `else`: #{ not: #{ required: #["reason"] } },
+    },
+    #{ not: #{ required: #["payload", "metadata_continues"] } }
   ]
 )
 model RetrievedPart {
@@ -82,7 +87,7 @@ model RetrievedPart {
   @minLength(1)
   guidance?: string;
 
-  /** The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result */
+  /** The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result. Only on a whole result whose status is refused */
   @minLength(1)
   reason?: string;
 
@@ -95,7 +100,7 @@ model RetrievedPart {
   /** The saved whole's provenance stamp, whole, in a leading part after a fallback. The retrieve envelope's own provenance stamps the retrieve call. A stamp too large for an empty part is absent, and an envelope.part_unshowable stand-in with the subject /stamp takes its place */
   stamp?: Tool.Provenance.ProvenanceStamp;
 
-  /** More of the saved metadata follows in the next part. Only ever true */
+  /** More of the saved metadata follows in the next part. Only ever true. A part that carries it carries no payload slice */
   metadata_continues?: true;
 }
 

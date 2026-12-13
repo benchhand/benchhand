@@ -42,11 +42,11 @@ Type: object
 | `payload` | any | no | The next slice of the saved payload. It validates against the original tool's payload contract |
 | `lossy` | `true` | no | The part holds a stand-in finding, envelope.part_unshowable, for an item it can't show. Only ever true |
 | `guidance` | string | no | The saved whole's guidance, or its next piece, in a leading part after a fallback `minLength: 1` |
-| `reason` | string | no | The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result `minLength: 1` |
+| `reason` | string | no | The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result. Only on a whole result whose status is refused `minLength: 1` |
 | `next_actions` | array of [`EnvelopeNextAction`](envelope.md#envelopenextaction) | no | The next slice of the saved whole's next actions, in a leading part after a fallback |
 | `artifacts` | array of [`Artifact`](../provider/protocol.md#artifact) | no | The next slice of the saved whole's artifacts, in a leading part after a fallback |
 | `stamp` | [`provenance.schema.json`](../tool/provenance.md) | no | The saved whole's provenance stamp, whole, in a leading part after a fallback. The retrieve envelope's own provenance stamps the retrieve call. A stamp too large for an empty part is absent, and an envelope.part_unshowable stand-in with the subject /stamp takes its place |
-| `metadata_continues` | `true` | no | More of the saved metadata follows in the next part. Only ever true |
+| `metadata_continues` | `true` | no | More of the saved metadata follows in the next part. Only ever true. A part that carries it carries no payload slice |
 
 No other properties are allowed.
 
@@ -65,6 +65,27 @@ Condition:
     "not": {
       "required": [
         "whole_verdict"
+      ]
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "whole_status": {
+        "const": "refused"
+      }
+    }
+  },
+  "else": {
+    "not": {
+      "required": [
+        "reason"
       ]
     }
   }

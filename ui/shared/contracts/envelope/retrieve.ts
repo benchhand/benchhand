@@ -79,7 +79,7 @@ export interface RetrievedPart {
    */
   guidance?: string;
   /**
-   * The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result
+   * The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result. Only on a whole result whose status is refused
    */
   reason?: string;
   /**
@@ -92,7 +92,7 @@ export interface RetrievedPart {
   artifacts?: Artifact[];
   stamp?: BenchhandProvenanceStampProvisional;
   /**
-   * More of the saved metadata follows in the next part. Only ever true
+   * More of the saved metadata follows in the next part. Only ever true. A part that carries it carries no payload slice
    */
   metadata_continues?: true;
 }

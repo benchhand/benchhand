@@ -65,7 +65,7 @@ class RetrievedPart(ContractModel):
     """
     reason: Annotated[str | None, Field(min_length=1)] = None
     """
-    The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result
+    The saved whole's reason at its full length, or its next piece, in a leading part after a fallback of a refused result. Only on a whole result whose status is refused
     """
     next_actions: list[envelope_schema.EnvelopeNextAction] | None = None
     """
@@ -135,5 +135,5 @@ class RetrievedPart(ContractModel):
     """
     metadata_continues: Literal[True] | None = None
     """
-    More of the saved metadata follows in the next part. Only ever true
+    More of the saved metadata follows in the next part. Only ever true. A part that carries it carries no payload slice
     """

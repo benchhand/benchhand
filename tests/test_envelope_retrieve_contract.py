@@ -10,17 +10,31 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
+import subprocess
+from collections.abc import Callable
 from importlib.resources import files
-from typing import Any
+from pathlib import Path
+from typing import Any, ClassVar
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import ContractRefusal, SchemaCheckedModel, violations
+from benchhand_contracts.models.envelope.retrieve_schema import (
+    BenchhandRetrieveRequestProvisional,
+    RetrievedPart,
+)
+from pydantic import BaseModel, ValidationError
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 REQUEST_ID = f"{BASE}/envelope/retrieve.schema.json"
 PART_ID = f"{REQUEST_ID}#/$defs/RetrievedPart"
 STAMP_ID = f"{BASE}/tool/provenance.schema.json"
 HANDLE = "5d41402abc4b2a76b9719d911017c592"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "envelope" / "retrieve.validate.js"
+AJV_READY = (
+    shutil.which("node") is not None and (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir()
+)
 
 
 def _schema() -> dict[str, Any]:
@@ -121,6 +135,178 @@ def test_a_part_refuses_a_value_outside_its_field(field: str, value: Any, pointe
     part = _part("lossy")
     del part["whole_verdict"]
     assert _pointers(PART_ID, {**part, field: value}) == [pointer]
+
+
+@pytest.mark.parametrize("status", ["ok", "pending", "error"])
+def test_a_reason_belongs_only_to_a_refused_whole(status: str) -> None:
+    part = {
+        "tool": "version.seal",
+        "whole_status": status,
+        "part": 2,
+        "reason": "the staged build is still running",
+    }
+    assert _pointers(PART_ID, part) == [""]
+    assert violations(PART_ID, {**part, "whole_status": "refused"}) == []
+
+
+def test_a_part_that_continues_the_metadata_carries_no_payload() -> None:
+    part = {"tool": "version.seal", "whole_status": "refused", "part": 2, "metadata_continues": True}
+    assert violations(PART_ID, part) == []
+    assert _pointers(PART_ID, {**part, "payload": {"pairs": 30}}) == [""]
+    del part["metadata_continues"]
+    assert violations(PART_ID, {**part, "payload": {"pairs": 30}}) == []
+
+
+# The three validators judge the same literal documents, written here rather than taken from the schema's
+# examples, so a wrong example can't make them agree. The pydantic validator builds the generated model through a
+# SchemaCheckedModel wrapper, as a boundary would. A wrapper runs the published schema first, so a refused document
+# never reaches the model; the generated models' own model_validate is held to each case separately below.
+
+STAMP: dict[str, Any] = {
+    "tool": "version.seal",
+    "benchhand_version": "0.3.0",
+    "contracts": {
+        "input": {"id": f"{BASE}/version/seal.schema.json", "version": "0.3.0"},
+        "payload": {"id": f"{BASE}/version/seal.schema.json#/$defs/VersionSealPayload", "version": "0.3.0"},
+    },
+    "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+    "inputs": [
+        {
+            "path": "design/product.yaml",
+            "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+        }
+    ],
+    "providers": [],
+    "cached": False,
+}
+OK_PART: dict[str, Any] = {
+    "tool": "collision.check",
+    "whole_status": "ok",
+    "whole_verdict": "pass",
+    "part": 3,
+    "payload": {"pairs": 30},
+    "lossy": True,
+}
+LEADING_PART: dict[str, Any] = {
+    "tool": "version.seal",
+    "whole_status": "refused",
+    "part": 2,
+    "reason": "version.seal needs a completed staged build",
+    "metadata_continues": True,
+}
+LAST_LEADING_PART: dict[str, Any] = {
+    "tool": "version.seal",
+    "whole_status": "refused",
+    "part": 3,
+    "stamp": STAMP,
+    "payload": {"sealed": False},
+}
+
+ACCEPTED_REQUESTS: list[Any] = [{"handle": HANDLE}]
+# Each refused document, and whether the generated model refuses it by itself.
+REFUSED_REQUESTS: list[tuple[Any, bool]] = [
+    ({"handle": "5D41402ABC4B2A76B9719D911017C592"}, True),
+    ({"handle": "5d41402abc4b2a76b9719d911017c59"}, True),
+    ({"handle": HANDLE, "tool": "flow.guide"}, True),
+    ({}, True),
+]
+ACCEPTED_PARTS: list[Any] = [OK_PART, LEADING_PART, LAST_LEADING_PART]
+REFUSED_PARTS: list[tuple[Any, bool]] = [
+    # A flag set to false.
+    ({**OK_PART, "lossy": False}, True),
+    ({**LEADING_PART, "metadata_continues": False}, True),
+    # A stamp that isn't a provenance stamp: a digest in capitals, and a known tool marked unknown.
+    (
+        {**LAST_LEADING_PART, "stamp": {**STAMP, "inputs": [{**STAMP["inputs"][0], "sha256": "C4E7" * 16}]}},
+        True,
+    ),
+    ({**LAST_LEADING_PART, "stamp": {**STAMP, "unknown_tool": True}}, False),
+    # Contradictory metadata: a verdict or a reason on the wrong whole, and a payload before the metadata ends.
+    ({**OK_PART, "whole_status": "error"}, False),
+    ({**OK_PART, "reason": "the staged build is still running"}, False),
+    ({**LEADING_PART, "whole_status": "pending"}, False),
+    ({**LEADING_PART, "payload": {"sealed": False}}, False),
+]
+
+
+class _CheckedRequest(SchemaCheckedModel, BenchhandRetrieveRequestProvisional):
+    published_schema_id: ClassVar[str] = REQUEST_ID
+
+
+class _CheckedPart(SchemaCheckedModel, RetrievedPart):
+    published_schema_id: ClassVar[str] = PART_ID
+
+
+def _schema_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
+    return [violations(schema_id, document) == [] for document in documents]
+
+
+def _model_accepts(model: type[BaseModel], documents: list[Any]) -> list[bool]:
+    accepted = []
+    for document in documents:
+        try:
+            model.model_validate(document)
+        except (ValidationError, ContractRefusal):
+            accepted.append(False)
+        else:
+            accepted.append(True)
+    return accepted
+
+
+def _pydantic_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
+    return _model_accepts(_CheckedRequest if schema_id == REQUEST_ID else _CheckedPart, documents)
+
+
+def _ajv_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
+    if not AJV_READY:
+        pytest.skip("needs node and `pnpm install` in ui/")
+    module = json.dumps(AJV_VALIDATOR.as_uri())
+    name = "validate" if schema_id == REQUEST_ID else "validateRetrievedPart"
+    script = (
+        f"const {{ {name}: validate }} = await import({module});\n"
+        f"console.log(JSON.stringify({json.dumps(documents)}.map((document) => validate(document))));\n"
+    )
+    command = ["node", "--input-type=module", "-e", script]
+    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+
+VALIDATORS: dict[str, Callable[[str, list[Any]], list[bool]]] = {
+    "json schema": _schema_accepts,
+    "pydantic": _pydantic_accepts,
+    "ajv": _ajv_accepts,
+}
+CASES = [
+    pytest.param(REQUEST_ID, ACCEPTED_REQUESTS, REFUSED_REQUESTS, id="request"),
+    pytest.param(PART_ID, ACCEPTED_PARTS, REFUSED_PARTS, id="part"),
+]
+
+
+@pytest.mark.parametrize("validator", VALIDATORS.keys())
+@pytest.mark.parametrize(("schema_id", "accepted", "refused"), CASES)
+def test_every_validator_holds_the_request_and_the_part(
+    validator: str, schema_id: str, accepted: list[Any], refused: list[tuple[Any, bool]]
+) -> None:
+    accepts = VALIDATORS[validator]
+    assert accepts(schema_id, accepted) == [True] * len(accepted)
+    assert accepts(schema_id, [document for document, _ in refused]) == [False] * len(refused)
+
+
+@pytest.mark.parametrize(
+    ("model", "accepted", "refused"),
+    [
+        pytest.param(BenchhandRetrieveRequestProvisional, ACCEPTED_REQUESTS, REFUSED_REQUESTS, id="request"),
+        pytest.param(RetrievedPart, ACCEPTED_PARTS, REFUSED_PARTS, id="part"),
+    ],
+)
+def test_the_generated_model_alone_refuses_each_break_it_can_express(
+    model: type[BaseModel], accepted: list[Any], refused: list[tuple[Any, bool]]
+) -> None:
+    # datamodel-codegen drops the schema's allOf, its conditionals and its not, and the stamp's rule that tool and
+    # unknown_tool exclude each other. The model accepts those breaks, which is why a boundary wraps it.
+    assert _model_accepts(model, accepted) == [True] * len(accepted)
+    assert _model_accepts(model, [document for document, _ in refused]) == [
+        not enforced for _, enforced in refused
+    ]
 
 
 def _registry_entry(name: str) -> dict[str, Any]:

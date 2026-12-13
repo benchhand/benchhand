@@ -98,6 +98,12 @@ def test_an_ok_result_can_be_not_assessed() -> None:
     assert violations(ENVELOPE_ID, {**_example("ok"), "verdict": "not_assessed"}) == []
 
 
+def test_an_invalid_verdict_reports_the_named_verdict_rule() -> None:
+    # docs/contract/versioning.md, envelope 0.5.0: the rule moved from the inline enum to the named Verdict.
+    [violation] = violations(ENVELOPE_ID, {**_example("ok"), "verdict": "passed"})
+    assert (violation.pointer, violation.schema_path) == ("/verdict", f"{ENVELOPE_ID}#/$defs/Verdict/enum")
+
+
 @pytest.mark.parametrize("status", ["refused", "pending", "error"])
 def test_not_assessed_belongs_only_to_an_ok_result(status: str) -> None:
     assert violations(ENVELOPE_ID, {**_example(status), "verdict": "not_assessed"})
