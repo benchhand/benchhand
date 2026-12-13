@@ -11,6 +11,7 @@ rotation size, so a raise and a lowering take effect where the limit is used."""
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -21,16 +22,24 @@ import typer.main
 from benchhand import cli as cli_package
 from benchhand.cli import main
 from benchhand.cli.app import app as real_app
-from benchhand.cli.edge import APP_NAME, CONFIG_FILE, LIMIT_OPTION, LIMIT_USAGE, Edge, LimitOption
+from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge, LimitOption
 from benchhand_contracts import Envelope
-from benchhand_core.config.limits import REGISTRY, SETTINGS_LIMIT_OUT_OF_RANGE, SETTINGS_LIMIT_UNKNOWN
+from benchhand_core.config.limits import REGISTRY
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
+from typer.testing import CliRunner
 
 MakeEdge = Callable[..., Edge]
 
+LIMIT_OPTION = "--limit"
+LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
+SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
+SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
+"""The contract's own spelling, written out here so a change of it fails these tests."""
+LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
 BYTES = "chain.max_arguments_bytes"
 DEPTH = "chain.max_arguments_depth"
 READ_TOOL = "selection.assess"
@@ -175,6 +184,26 @@ BAD_LIMITS = {
         SETTINGS_LIMIT_OUT_OF_RANGE,
         f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
     ),
+    "nineteen-digits": (
+        f"{BYTES}=1000000000000000000",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "very-long": (
+        f"{BYTES}={'9' * 400}",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "very-long-negative": (
+        f"{BYTES}=-{'9' * 400}",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "padded-zero": (
+        f"{BYTES}={'0' * 30}",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
     "negative": (
         f"{DEPTH}=-3",
         SETTINGS_LIMIT_OUT_OF_RANGE,
@@ -197,6 +226,7 @@ def test_an_unknown_or_out_of_range_limit_is_a_usage_error_with_no_call(
     assert out == ""
     assert err.startswith("error "), err
     assert f"  {code}: {text}" in err
+    assert argument.partition("=")[2] not in err
     assert probe.runs == []
     assert probe.chain_calls == []
     assert _tree(project) == before
@@ -214,8 +244,22 @@ def test_a_malformed_limit_is_a_usage_error_that_quotes_no_value(
     assert status == 2, err
     assert out == ""
     assert err == f"error {LIMIT_USAGE}\n"
+    assert argument not in err
+    assert argument.partition("=")[2] not in err or argument.partition("=")[2] == ""
     assert probe.runs == []
     assert probe.chain_calls == []
+
+
+@pytest.mark.parametrize(
+    "padded", ["0000000000000000000000000000100", "+0000000000000000000000000000100", "100"]
+)
+def test_a_value_padded_with_leading_zeros_is_read_by_its_number(
+    padded: str, project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}={padded}"], capsys)
+
+    assert (status, out, err) == (0, "probe ran\n", "")
+    assert probe.runs[-1][BYTES] == (100, "cli")
 
 
 def test_a_limit_given_twice_by_name_is_a_usage_error(
@@ -234,7 +278,8 @@ def test_a_bad_limit_is_a_usage_error_on_the_real_commands_too(
 
     assert status == 2
     assert out == ""
-    assert f"  {SETTINGS_LIMIT_UNKNOWN}: --limit: chain.no_such_limit is not a limit" in err
+    assert "  settings.limit_unknown: --limit: chain.no_such_limit is not a limit" in err
+    assert "5" not in err.replace("chain.no_such_limit", "")
 
 
 def test_a_file_value_out_of_range_is_printed_on_stderr_with_its_file_and_key(
@@ -357,3 +402,47 @@ def _property_names(node: object) -> list[str]:
         for item in node:
             found.extend(_property_names(item))
     return found
+
+
+def test_a_bad_limit_never_echoes_its_raw_value_on_stderr(
+    project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No diagnostic holds the raw value of a ``--limit``, not as one finding nor as another line."""
+    for raw in ("424242424", "7" * 40, "notanumber", "-31337"):
+        status, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}={raw}"], capsys)
+        assert status == 2, err
+        assert out == ""
+        assert raw not in err
+        assert f"{BYTES}={raw}" not in err
+    assert probe.runs == []
+
+
+def test_record_migrate_validates_its_copy_with_the_run_limits(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--limit assembly.max_depth=1`` reaches the copy validation of ``record migrate``: a two-level assembly is
+    refused with ``assembly.too_large``, and accepted with the default."""
+    shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
+    assembly = tmp_path / "hw" / "assembly.yaml"
+    assembly.write_text(
+        assembly.read_text(encoding="utf-8").replace(
+            "  - id: arm_sub\n", "  - id: arm_sub\n    parent: base_sub\n"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    provider = InMemoryProvider({"record-migration": InMemoryFlag("on", {"on": True, "off": False})})
+
+    def invoke(args: list[str]) -> tuple[int, str]:
+        edge = make_edge(args, provider=lambda: provider)
+        result = CliRunner().invoke(real_app, args, obj=edge)
+        return result.exit_code, result.output
+
+    code, output = invoke(["record", "migrate", "hw"])
+    assert "assembly.too_large" not in output, output
+    assert code == 0, output
+
+    code, output = invoke(["record", "migrate", "hw", "--limit", "assembly.max_depth=1"])
+    assert code == 1, output
+    assert "error assembly.too_large" in output
+    assert "past the limit of 1 (assembly.max_depth)" in output

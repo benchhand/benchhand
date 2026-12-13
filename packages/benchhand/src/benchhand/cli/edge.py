@@ -96,7 +96,11 @@ check tells a reporter by ``reports_config``, the one rule."""
 LIMIT_OPTION = "--limit"
 LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
 """Fixed text of the usage error of a malformed ``--limit`` (FR-064, FR-073); it never quotes the value given."""
-_LIMIT_VALUE = re.compile(r"[+-]?[0-9]{1,18}")
+_LIMIT_VALUE = re.compile(r"([+-]?)([0-9]+)")
+_LIMIT_DIGITS = 18
+_LIMIT_BEYOND = 10**_LIMIT_DIGITS
+"""A whole number of more digits than this (zeros before the first other digit not counted) is read as ±this bound, far
+past every limit's ceiling, so it is out of range with no unbounded integer conversion (FR-073)."""
 
 ProjectOption = Annotated[
     Path | None,
@@ -305,15 +309,23 @@ def _limits_of(contexts: Iterable[Context]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _limit_number(sign: str, digits: str) -> int:
+    """The whole number of `sign` and `digits`, without converting a digit string past the bound."""
+    stripped = digits.lstrip("0") or "0"
+    magnitude = _LIMIT_BEYOND if len(stripped) > _LIMIT_DIGITS else int(stripped)
+    return -magnitude if sign == "-" else magnitude
+
+
 def parse_limit_options(given: Sequence[str]) -> dict[str, int]:
     """The ``--limit NAME=VALUE`` values of ``given`` by name. Raises ``EdgeFailed``, a usage error by FR-064, for a
     value with no name or no whole number, and for a name given twice. The text never quotes a value."""
     limits: dict[str, int] = {}
     for item in given:
         name, _, number = item.partition("=")
-        if not name or not _LIMIT_VALUE.fullmatch(number) or name in limits:
+        match = _LIMIT_VALUE.fullmatch(number)
+        if not name or match is None or name in limits:
             raise EdgeFailed([], LIMIT_USAGE)
-        limits[name] = int(number)
+        limits[name] = _limit_number(match.group(1), match.group(2))
     return limits
 
 
