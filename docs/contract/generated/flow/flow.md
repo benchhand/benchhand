@@ -142,7 +142,7 @@ Example:
       "gate": "layout_freeze"
     }
   ],
-  "void_scope": "stage.index > voided.stage.index && stage.built_on == voided.version",
+  "void_scope": "stage.index > voided.stage.index && has(stage.built_on) && stage.built_on == voided.version",
   "reapproval_scope": "change.items.exists(c, c.kind == item.kind && c.id == item.id)",
   "stage_checks": {
     "seal": "stage.index >= 4",

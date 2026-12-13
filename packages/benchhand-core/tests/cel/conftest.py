@@ -30,6 +30,7 @@ SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
 TEST_SCOPE_FILE = REPO_ROOT / "tests" / "fixtures" / "cel" / "test-scopes.yaml"
 TEST_PART = "test.part"
 TEST_VERIFICATION = "test.verification"
+PRESENCE_DIR = REPO_ROOT / "tests" / "fixtures" / "cel" / "presence"
 
 
 @pytest.fixture

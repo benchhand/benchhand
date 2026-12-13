@@ -3,7 +3,7 @@
   "name": "flow.stage_check",
   "descriptor_set": {
     "file": "flow.stage_check.binpb",
-    "sha256": "c30e21e6f97c0b277ed3dfc80ffb9533fd5ab7ff0432c4c086c1837c46a00b7a"
+    "sha256": "cbaeb78944ce0b07ebaf9f4e4965995bf871a32abfef6c9c15f9529298dcfddd"
   },
   "variables": [
     {

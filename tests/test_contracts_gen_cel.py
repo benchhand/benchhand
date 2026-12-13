@@ -69,12 +69,14 @@ from contracts_gen.cel_profile import (
 from contracts_gen.cel_proto import (
     BUF_COMMAND,
     BUF_VERSION,
+    CEL_EXPR_DESCRIPTOR,
     DESCRIPTOR_SET_SUFFIX,
     EMPTY_DESCRIPTOR_SET,
     PROTO_DIR,
     WRAPPERS_PROTO,
     BufVersionError,
     check_buf_version,
+    write_cel_expr_descriptor,
     write_descriptor_sets,
 )
 from contracts_gen.cel_scopes import (
@@ -1102,11 +1104,11 @@ def _proto_fields(message: dict[str, Any]) -> dict[str, tuple[str, bool]]:
 
 
 def _expected_fields(fields: tuple[MessageField, ...]) -> dict[str, tuple[str, bool]]:
-    """ADR-0020: only an optional scalar that isn't nullable is a proto3 ``optional`` field."""
+    """ADR-0020: an optional scalar that isn't nullable and an optional message are proto3 ``optional`` fields."""
     return {
         field.name: (
             field.type.cel_name,
-            field.type.kind == "scalar" and not field.type.nullable and not field.required,
+            field.type.kind in ("scalar", "message") and not field.type.nullable and not field.required,
         )
         for field in fields
     }
@@ -1128,12 +1130,28 @@ def test_descriptor_set_types_each_field_by_the_adr_0020_table(
         "req_boolean": ("bool", False),
         "opt_string": ("string", True),
         "nullable_string": ("wrapper(string)", False),
-        "sealed": (f"{PACKAGE}.Leaf", False),
+        "sealed": (f"{PACKAGE}.Leaf", True),
         "map": ("map(string, int)", False),
         "array": ("list(string)", False),
         "enum": ("string", True),
     }
     assert [f["number"] for f in messages[f"{PACKAGE}.Table"]["field"]] == list(range(1, 11))
+
+
+@needs_buf
+def test_the_vendored_cel_expr_protos_build_the_committed_descriptor_set_of_the_checked_expression(
+    tmp_path: Path,
+) -> None:
+    write_cel_expr_descriptor(tmp_path)
+
+    built = tmp_path / "cel-expr.binpb"
+    assert built.read_bytes() == (REPO_ROOT / CEL_OUT / "cel-expr.binpb").read_bytes(), "run just contracts"
+    names = {
+        message.name
+        for file in descriptor_pb2.FileDescriptorSet.FromString(built.read_bytes()).file
+        for message in file.message_type
+    }
+    assert {"CheckedExpr", "Expr", "SourceInfo", "Type"} <= names
 
 
 @needs_buf
@@ -1258,7 +1276,9 @@ def _well_known_types(path: Path, root: Path) -> list[str]:
     is or imports."""
     if path.suffix == DESCRIPTOR_SET_SUFFIX:
         files = descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes()).file
-        names = [name for file in files for name in (file.name, *file.dependency)]
+        # cel-expr.binpb names its imports of protobuf's runtime and holds none of them
+        keeps_imports = path.name != CEL_EXPR_DESCRIPTOR
+        names = [name for file in files for name in (file.name, *(file.dependency if keeps_imports else ()))]
     else:
         names = [path.relative_to(root).as_posix(), *_PROTO_IMPORT.findall(path.read_text(encoding="utf-8"))]
     return sorted(name for name in names if "google/protobuf/" in name)
@@ -1266,7 +1286,8 @@ def _well_known_types(path: Path, root: Path) -> list[str]:
 
 def test_no_packaged_descriptor_set_or_proto_holds_a_protobuf_well_known_type() -> None:
     """No shipped scope reaches a nullable scalar, so no descriptor set and no ``.proto`` anywhere in the packaged
-    tree holds or imports any ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE)."""
+    tree holds or imports any ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE).
+    ``cel-expr.binpb`` names the imports of the vendored cel-spec protos but holds none of those files."""
     package = (REPO_ROOT / CEL_OUT).parent
     scanned = sorted(
         path
@@ -1398,7 +1419,7 @@ def test_descriptor_set_of_a_cycle_broken_by_an_omission_builds(
     assert {name: _proto_fields(message) for name, message in messages.items()} == {
         "benchhand.contracts.test.cycle_0.Node": {
             "label": ("string", True),
-            "next": ("benchhand.contracts.test.cycle_1.Node", False),
+            "next": ("benchhand.contracts.test.cycle_1.Node", True),
         },
         "benchhand.contracts.test.cycle_1.Node": {"label": ("string", True)},
     }
