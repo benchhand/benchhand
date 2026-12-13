@@ -24,7 +24,9 @@ def _section(text: str, heading: str) -> str:
 
 
 def test_the_adr_is_accepted_and_indexed() -> None:
-    assert ADR.split("\n\n# ")[1].startswith("ADR-0028: Kernel providers stay resident and fork a worker per job")
+    assert ADR.split("\n\n# ")[1].startswith(
+        "ADR-0028: Kernel providers stay resident and fork a worker per job"
+    )
     assert re.search(r"^Status: accepted 2026-\d\d-\d\d\.", ADR, re.MULTILINE)
     assert "(0028-resident-kernels-fork-a-worker-per-job.md)" in INDEX
 
@@ -33,7 +35,9 @@ def test_the_adr_records_the_windows_cold_path_and_the_spawn_pool_spike() -> Non
     decision = _section(ADR, "Decision")
     assert "Windows takes the cold path (owner decision Q1)" in decision
     assert "The result says `warm: false` with the reason `no fork on the platform`." in decision
-    assert "Spawn-based worker pools, which would keep a pool of started interpreters, stay a spike." in decision
+    assert (
+        "Spawn-based worker pools, which would keep a pool of started interpreters, stay a spike." in decision
+    )
 
 
 def test_protocol_section_2_separates_a_worker_crash_from_a_provider_crash() -> None:
@@ -41,7 +45,9 @@ def test_protocol_section_2_separates_a_worker_crash_from_a_provider_crash() -> 
     assert "A worker crash is not a provider crash." in lifecycle
     assert "the crash doesn't count against the restart above" in lifecycle
     assert "`warm: {warm, reason?}`" in lifecycle
-    assert "takes the cold path and reports `warm: false` with the reason `no fork on the platform`" in lifecycle
+    assert (
+        "takes the cold path and reports `warm: false` with the reason `no fork on the platform`" in lifecycle
+    )
     assert "Spawn-based worker pools stay a spike" in lifecycle
 
 
@@ -54,4 +60,7 @@ def test_protocol_section_7_example_is_a_resident_kernel() -> None:
 
 def test_protocol_section_8_counts_workers_in_max_in_flight() -> None:
     flight = _section(PROTOCOL, "8. Requests in flight, cancellation and timeouts")
-    assert "For a `kernel` provider the limit counts workers: each request in flight is one forked worker" in flight
+    assert (
+        "For a `kernel` provider the limit counts workers: each request in flight is one forked worker"
+        in flight
+    )
