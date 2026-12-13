@@ -233,6 +233,29 @@ def test_go_types_put_a_def_of_another_contract_in_that_contract_s_file() -> Non
     )
 
 
+def test_go_schemas_hold_every_schema_a_typed_contract_refers_to() -> None:
+    # flow/rules refers to common/cel and has no Go type of it; the validator can't compile flow/rules without it
+    contracts = [
+        *_widget(
+            _sealed({"name": {"type": "string"}}),
+            {"Unused": {"$ref": "../z/expr.schema.json#/$defs/Expr"}},
+        ),
+        Contract(
+            "z/expr.schema.json",
+            {"$id": f"{BASE}z/expr.schema.json", "$defs": {"Expr": {"$ref": "../w/deep.schema.json#/$defs/D"}}},
+        ),
+        Contract("w/deep.schema.json", {"$id": f"{BASE}w/deep.schema.json", "$defs": {"D": {"type": "string"}}}),
+        Contract("v/unreferenced.schema.json", {"$id": f"{BASE}v/unreferenced.schema.json"}),
+    ]
+    files = render_go_types(contracts, ROOTS)
+    schemas = sorted(name for name in files if name.startswith("schemas/"))
+    assert schemas == [
+        "schemas/w/deep.schema.json",
+        "schemas/x/widget.schema.json",
+        "schemas/z/expr.schema.json",
+    ]
+
+
 REFUSALS = {
     "open-object": (
         {"type": "object", "properties": {"a": {"type": "string"}}},

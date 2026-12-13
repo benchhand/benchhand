@@ -83,9 +83,11 @@ func (r reporter) refuse(findings ...contracts.Finding) *profile.Refusal {
 }
 
 // Compile compiles the list's bytes in env, the environment of the list's scope, for a list of the kind. path is
-// the list's path as the caller gave it, for the findings. A list the tool refuses gives a *profile.Refusal; any
-// other error is the tool's own, and no caller may take it for a pass.
-func Compile(env *cel.Env, scope, path string, source []byte, kind contracts.RuleListKind) (*Compiled, error) {
+// the list's path as the caller gave it, for the findings. name is the list's name in the checked expressions,
+// whose source information records it: the list's path relative to its origin's root, so that one list gives the
+// same expressions wherever it was compiled. A list the tool refuses gives a *profile.Refusal; any other error is
+// the tool's own, and no caller may take it for a pass.
+func Compile(env *cel.Env, scope, path, name string, source []byte, kind contracts.RuleListKind) (*Compiled, error) {
 	want, known := profile.KindOutputType(kind)
 	if !known {
 		return nil, fmt.Errorf("the tool knows no rule-list kind %q", kind)
@@ -98,19 +100,19 @@ func Compile(env *cel.Env, scope, path string, source []byte, kind contracts.Rul
 	if findings := check(r, &doc); len(findings) > 0 {
 		return nil, r.refuse(findings...)
 	}
-	parsed, err := parse(r, source)
+	parsed, err := parse(r, name, source)
 	if err != nil {
 		return nil, err
 	}
 	return compile(env, r, parsed, want, ruleLocation(&doc))
 }
 
-func parse(r reporter, source []byte) (*celpolicy.Policy, error) {
+func parse(r reporter, name string, source []byte) (*celpolicy.Policy, error) {
 	parser, err := celpolicy.NewParser()
 	if err != nil {
 		return nil, err
 	}
-	parsed, issues := parser.Parse(celpolicy.ByteSource(source, r.path))
+	parsed, issues := parser.Parse(celpolicy.ByteSource(source, name))
 	if issues != nil && issues.Err() != nil {
 		return nil, r.refuse(issueFindings(r, codeFailed, issues)...)
 	}
