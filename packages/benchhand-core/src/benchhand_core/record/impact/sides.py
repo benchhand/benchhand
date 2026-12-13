@@ -63,6 +63,7 @@ from benchhand_core.record.store import RecordRead
 from benchhand_core.storage.baseline import NOT_SEALED, Baseline, BaselineRefusedError, resolve_baseline
 from benchhand_core.storage.bundles import MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.labels import check_label_collisions
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
 
@@ -449,9 +450,16 @@ def _published(root: Path, version: str) -> Baseline | NoSide | None:
     try:
         return resolve_baseline(ProjectLayout(root), version).baseline
     except BaselineRefusedError as refused:
-        if all(found.code == NOT_SEALED for found in refused.findings):
-            return None
-        return NoSide(tuple(refused.findings))
+        if not all(found.code == NOT_SEALED for found in refused.findings):
+            return NoSide(tuple(refused.findings))
+    return _surviving_claim(root, version)
+
+
+def _surviving_claim(root: Path, version: str) -> NoSide | None:
+    """No side, with the collision findings, when a claim of `version` survives though its published folder is gone:
+    the label is taken, so the prototype's folder of that label is no fallback. None when no claim survives."""
+    held = [found for found in check_label_collisions(ProjectLayout(root)) if found.subject == version]
+    return NoSide(tuple(held)) if held else None
 
 
 def _published_manifest(root: Path, baseline: Baseline) -> tuple[str, Mapping[str, Any]]:
@@ -490,11 +498,13 @@ def _legacy_side(root: Path, current: Record, version: str) -> Side | NoSide:
             message = f"{SEALED_ROOT}/ cannot be opened: {tree.unopened.strerror or tree.unopened}"
             return NoSide((error(UNREADABLE, SEALED_ROOT, message),))
         files = WorkingTree(root, tree)
-        if files.kind(f"{sealed}/{MANIFEST}") != "file":
-            return _version_unknown(version)
-        return _guarded(
-            sealed, lambda: _snapshot_side(files, sealed, _legacy_manifest(tree, version), current)
-        )
+
+        def read() -> Side | NoSide:
+            if files.kind(f"{sealed}/{MANIFEST}") != "file":
+                return _version_unknown(version)
+            return _snapshot_side(files, sealed, _legacy_manifest(tree, version), current)
+
+        return _guarded(sealed, read)
 
 
 def version_side(root: Path, current: Record, version: str, *, legacy_record: bool = False) -> Side | NoSide:
@@ -506,7 +516,10 @@ def version_side(root: Path, current: Record, version: str, *, legacy_record: bo
     A `version` that is no version label is unknown, and nothing is opened for it."""
     if not is_version_label(version):
         return _not_a_label(version)
-    published = _published(root, version)
+    try:
+        published = _published(root, version)
+    except (OSError, ValueError, RecursionError):
+        return NoSide((error(UNREADABLE, PUBLISHED, f"{PUBLISHED} does not read"),))
     if isinstance(published, NoSide):
         return published
     if published is not None:

@@ -18,10 +18,12 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_core.record.impact.sides import VERSION_UNKNOWN, NoSide, Since, current_side, version_side
+from benchhand_core.record.finding import error
+from benchhand_core.record.impact.sides import NoSide, Since, current_side, record_input, version_side
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publish_bundle
 from benchhand_core.storage.hashing import snapshot as record_snapshot
+from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.staging import BuildWriter
@@ -87,6 +89,15 @@ def test_a_version_published_only_under_the_sealed_versions_folder_is_a_side(lam
     assert found.geometry == now.geometry
     assert found.fingerprints() == now.fingerprints()
 
+    for source in (found, now):
+        path = source.located(error("record.invalid", "design/product.yaml", "x")).path
+        assert path is not None
+        assert record_input(path) == ("product.yaml",)
+    assert (
+        found.located(error("record.invalid", "design/product.yaml", "x")).path
+        == f"{PUBLISHED}/record/product.yaml"
+    )
+
 
 def test_a_staged_only_version_is_refused_with_version_unknown(lamp_arm: Path) -> None:
     stage_only(lamp_arm)
@@ -103,7 +114,7 @@ def test_a_staged_only_version_is_refused_with_version_unknown(lamp_arm: Path) -
             )
         )
         assert found.refused
-        assert codes(found) == [(VERSION_UNKNOWN, "hw/versions/v1/manifest.json")]
+        assert codes(found) == [("impact.version_unknown", "hw/versions/v1/manifest.json")]
         assert "none is published under .benchhand/sealed/versions/" in found.findings[0].message
 
 
@@ -153,4 +164,38 @@ def test_a_label_published_nowhere_is_unknown(lamp_arm: Path, version: str) -> N
 
     assert isinstance(found, NoSide)
     assert found.refused
-    assert found.findings[0].code == VERSION_UNKNOWN
+    assert found.findings[0].code == "impact.version_unknown"
+
+
+@pytest.mark.parametrize("legacy_record", [False, True])
+def test_a_surviving_claim_of_a_lost_published_folder_hides_no_collision_behind_hw(
+    lamp_arm: Path, legacy_record: bool
+) -> None:
+    build(lamp_arm)
+    publish(lamp_arm)
+    write_label_claim(ProjectLayout(lamp_arm.resolve()), "v1")
+    shutil.rmtree(lamp_arm / PUBLISHED)
+
+    found = no_side(
+        read_only(
+            lambda root, current: version_side(root, current, "v1", legacy_record=legacy_record),
+            lamp_arm,
+            load_record(lamp_arm),
+        )
+    )
+
+    assert found.findings
+    assert found.findings[0].code == "version.label_collision"
+    assert found.findings[0].subject == "v1"
+
+
+def test_a_regular_file_where_the_prototype_version_folder_belongs_is_no_side(lamp_arm: Path) -> None:
+    build(lamp_arm)
+    legacy = lamp_arm / "hw/versions/v1"
+    shutil.rmtree(legacy)
+    legacy.write_text("not a folder", encoding="utf-8")
+
+    found = version_side(lamp_arm, load_record(lamp_arm), "v1", legacy_record=True)
+
+    assert isinstance(found, NoSide)
+    assert found.findings
