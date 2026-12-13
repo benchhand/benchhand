@@ -38,6 +38,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `hooks` job |
 | Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `go` job |
 | Both checkers of record on every standalone expression of the flow (FR-036) | `cel-crosscheck` | | | Yes | `go` job |
+| The CEL specification's simple tests on cel-go and cel-expr-python, against the baselines in `tests/fixtures/cel/spec-simple/` | `cel-spec` | | | Yes | `check` job |
 | Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `reuse` job (`fsfe/reuse-action`) |
 | Spelling | `spell` | Yes | | Yes | `hooks` job |
 | TOML format | `lint-toml` | A `.toml` file | | Yes | `hooks` job |
