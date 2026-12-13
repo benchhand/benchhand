@@ -30932,8 +30932,8 @@
         "file": "docs/design-plan.md",
         "line": 623,
         "ref": "bullet 14",
-        "text_sha256": "0b5ffb5dd5bce48aeeb5f60175afe3ec8e722dc4b9eae77c6ec010a4a49ce052",
-        "text": "`flow.yaml`, the policies and the rule lists validate against their schemas. Every standalone CEL expression compiles and type-checks at load, and a rule list whose bundle entry is missing or stale is refused at load."
+        "text_sha256": "5378d097e8fa8c8cca34dc62b70fdb6ba7f9848b23831d43347d67e4b15f7a70",
+        "text": "`flow.yaml`, the policies and the rule lists validate against their schemas. Every standalone CEL expression compiles and type-checks at load, and a rule list whose bundle is missing or stale is refused at load."
       },
       "report_only": false
     },
