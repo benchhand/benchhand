@@ -2,13 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The standalone slots the prototype's flow (tests/fixtures/flow/prototype-412b5d9/flow.yaml) leaves empty, one
-# expression each, so that `just cel-crosscheck` runs both checkers of record on every standalone slot that has a
-# scope (spec 002, FR-036). The cross-check reads only the expressions; this file is no complete flow. The
-# expressions are the contract's examples (contracts/flow/flow.tsp). Delete the file when spec 001's shipped
-# flow.yaml holds an expression in each slot.
+# The standalone slot the shipped flow.yaml leaves empty, one expression, so that `just cel-crosscheck` runs both
+# checkers of record on every standalone slot that has a scope (spec 002, FR-036). The loader refuses a
+# reapproval_scope until the approvals spec delivers its scope, so the shipped flow can't hold one. The cross-check
+# reads only the expressions; this file is no complete flow. The expression is the contract's example
+# (contracts/flow/flow.tsp). Delete the file when the shipped flow.yaml holds an expression in this slot.
 reapproval_scope: change.items.exists(c, c.kind == item.kind && c.id == item.id)
-stage_checks:
-  seal: stage.index >= 4
-  freeze: stage.id == "design_freeze"
-  release: stage.id == "release" && gates.items.exists(g, g.id == "release" && g.approved)
