@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel test-go contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel test-go cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -78,6 +78,17 @@ cel-tool out=(justfile_directory() / "build" / "celcheck" / "benchhand-celcheck"
 # The Go tests of the compile tool.
 test-go: (_need "go")
     cd {{celcheck}} && GOTOOLCHAIN=local go test ./...
+
+# The CEL specification's simple tests on both engines, against the failure baselines beside the suite
+# (tests/fixtures/cel/spec-simple/; spec 002, FR-037). It builds the compile tool first. It fails when an engine
+# is missing from the run, when a test outside an engine's baseline fails and when a baseline test passes.
+cel-spec: (_need "go")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tool="${TMPDIR:-/tmp}/benchhand-cel-spec-$$"
+    trap 'rm -f "$tool"' EXIT
+    "{{just_executable()}}" cel-tool "$tool"
+    PYTHONPATH=tools/cel_spec uv run python -m cel_spec "$tool"
 
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).
