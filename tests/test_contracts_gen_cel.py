@@ -69,6 +69,7 @@ from contracts_gen.cel_profile import (
 from contracts_gen.cel_proto import (
     BUF_COMMAND,
     BUF_VERSION,
+    CEL_EXPR_DESCRIPTOR,
     DESCRIPTOR_SET_SUFFIX,
     EMPTY_DESCRIPTOR_SET,
     PROTO_DIR,
@@ -1275,7 +1276,9 @@ def _well_known_types(path: Path, root: Path) -> list[str]:
     is or imports."""
     if path.suffix == DESCRIPTOR_SET_SUFFIX:
         files = descriptor_pb2.FileDescriptorSet.FromString(path.read_bytes()).file
-        names = [name for file in files for name in (file.name, *file.dependency)]
+        # cel-expr.binpb names its imports of protobuf's runtime and holds none of them
+        keeps_imports = path.name != CEL_EXPR_DESCRIPTOR
+        names = [name for file in files for name in (file.name, *(file.dependency if keeps_imports else ()))]
     else:
         names = [path.relative_to(root).as_posix(), *_PROTO_IMPORT.findall(path.read_text(encoding="utf-8"))]
     return sorted(name for name in names if "google/protobuf/" in name)
@@ -1283,7 +1286,8 @@ def _well_known_types(path: Path, root: Path) -> list[str]:
 
 def test_no_packaged_descriptor_set_or_proto_holds_a_protobuf_well_known_type() -> None:
     """No shipped scope reaches a nullable scalar, so no descriptor set and no ``.proto`` anywhere in the packaged
-    tree holds or imports any ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE)."""
+    tree holds or imports any ``google/protobuf/*`` file, and the package carries no protobuf licence (NOTICE).
+    ``cel-expr.binpb`` names the imports of the vendored cel-spec protos but holds none of those files."""
     package = (REPO_ROOT / CEL_OUT).parent
     scanned = sorted(
         path

@@ -72,8 +72,9 @@ PROTO_DIR = "proto"
 CEL_EXPR_DIR = Path(__file__).parent / "cel_expr"
 """cel-spec's ``cel/expr/checked.proto`` and ``syntax.proto``, vendored from the tag and commit REUSE.toml names."""
 CEL_EXPR_DESCRIPTOR = "cel-expr.binpb"
-"""The descriptor set of the vendored protos, with their imports, written beside the scopes' descriptor sets. The
-host's presence lint decodes a ``CheckedExpr`` against it (spec 002, research R10)."""
+"""The descriptor set of the vendored protos, without the ``google/protobuf`` files they import (the packaged tree
+holds none; a test fixes that), written beside the scopes' descriptor sets. The host's presence lint decodes a
+``CheckedExpr`` against it, taking those files from protobuf's runtime (spec 002, research R10)."""
 DESCRIPTOR_SET_SUFFIX = ".binpb"
 WRAPPERS_PROTO = "google/protobuf/wrappers.proto"
 EMPTY_DESCRIPTOR_SET = b""
@@ -141,7 +142,7 @@ def write_cel_expr_descriptor(out_dir: Path) -> None:
     """Write ``cel-expr.binpb``, the descriptor set of the vendored ``cel.expr`` protos, below ``out_dir``."""
     check_buf_version()
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / CEL_EXPR_DESCRIPTOR).write_bytes(build_descriptor_set(CEL_EXPR_DIR))
+    (out_dir / CEL_EXPR_DESCRIPTOR).write_bytes(build_descriptor_set(CEL_EXPR_DIR, exclude_imports=True))
 
 
 def _too_large(index: int, scope: TypedScope, size: int, bound: int) -> Finding:
@@ -187,10 +188,12 @@ def check_buf_version(output: str | None = None) -> None:
         )
 
 
-def build_descriptor_set(tree: Path) -> bytes:
-    """The FileDescriptorSet of the ``.proto`` files in ``tree``, without source info, with their imports.
-    buf runs in ``tree``, so the tree is the one module of the build wherever it lies."""
+def build_descriptor_set(tree: Path, *, exclude_imports: bool = False) -> bytes:
+    """The FileDescriptorSet of the ``.proto`` files in ``tree``, without source info, with their imports unless
+    ``exclude_imports``. buf runs in ``tree``, so the tree is the one module of the build wherever it lies."""
     command = [BUF_COMMAND, "build", ".", "--config", BUF_CONFIG, "--exclude-source-info", "-o", "-"]
+    if exclude_imports:
+        command.insert(-2, "--exclude-imports")
     result = subprocess.run(command, capture_output=True, timeout=BUF_TIMEOUT_SECONDS, check=False, cwd=tree)
     if result.returncode:
         stderr = result.stderr.decode("utf-8", errors="replace")

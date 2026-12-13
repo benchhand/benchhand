@@ -40,7 +40,16 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool, message_factory
+from google.protobuf import (
+    any_pb2,
+    descriptor_pb2,
+    descriptor_pool,
+    duration_pb2,
+    empty_pb2,
+    message_factory,
+    struct_pb2,
+    timestamp_pb2,
+)
 from google.protobuf.message import DecodeError
 
 from benchhand_core.cel.findings import (
@@ -61,6 +70,17 @@ Expr = Any
 _Guards = frozenset[Path]
 _EXPR_DESCRIPTOR = ("cel", "cel-expr.binpb")
 _CHECKED_EXPR_NAME = "cel.expr.CheckedExpr"
+_RUNTIME = "google/protobuf/"
+_RUNTIME_FILES = {
+    file.name: file
+    for file in (
+        duration_pb2.DESCRIPTOR,
+        empty_pb2.DESCRIPTOR,
+        struct_pb2.DESCRIPTOR,
+        timestamp_pb2.DESCRIPTOR,
+    )
+}
+"""The imports the descriptor set leaves out, which protobuf's runtime holds."""
 
 
 class UnreadableExpression(ValueError):
@@ -74,10 +94,15 @@ def _checked_expr_class() -> Any:
     try:
         data = files("benchhand_contracts").joinpath(*_EXPR_DESCRIPTOR).read_bytes()
         pool = descriptor_pool.DescriptorPool()
-        for proto in descriptor_pb2.FileDescriptorSet.FromString(data).file:
+        files_of_set = descriptor_pb2.FileDescriptorSet.FromString(data).file
+        for dependency in sorted(
+            {d for proto in files_of_set for d in proto.dependency if d.startswith(_RUNTIME)}
+        ):
+            pool.AddSerializedFile(_RUNTIME_FILES[dependency].serialized_pb)
+        for proto in files_of_set:
             pool.AddSerializedFile(proto.SerializeToString())
         return message_factory.GetMessageClass(pool.FindMessageTypeByName(_CHECKED_EXPR_NAME))
-    except (OSError, DecodeError, KeyError, TypeError):
+    except (OSError, DecodeError, KeyError, TypeError, ValueError):
         raise UnreadableExpression from None
 
 
