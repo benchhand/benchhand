@@ -8,32 +8,33 @@
 `read_version_parts` reads one version's `manifest.json` and returns the `VersionPartsPayload` of
 `contracts/version/parts.tsp` with the files it read. A sealed version is `.benchhand/sealed/versions/<V>`. With
 `legacy_record` a prototype version is read where it lies, `hw/versions/<V>` (FR-005). No `version` reads the
-latest label of the two, and a sealed folder wins over a prototype folder of the same label.
+highest taken label (a version folder, a claim or a prototype folder), and a sealed folder wins over a prototype folder of the same label.
 
 Each part lists the outputs its manifest entry names: `parts.<PN>.outputs` holds paths below `build/`, and each is
 the `files` key `build/<output>`. A `build/` file that no part lists goes to `assembly_outputs`, which a `pn`
 filter leaves out. A prototype version has no `outputs` field, so its parts list none.
 
 An output is `present` when its bytes hash to the manifest's sha256, and not `present` when the storage choice
-keeps them out of this clone (a `version.bytes_absent` finding of `verify_bundle`). The version's other files are
-verified by `verify_bundle`, not here.
+keeps them out of this clone (a `version.bytes_absent` finding of `verify_bundle_hashing`). The verification runs
+only when an output is listed, and it must run against the manifest that was read.
 
 The read refuses with `PartsRefusedError`, which carries the findings, and no payload when:
-- the label is collided (`version.label_collision`, the findings of `check_label_collisions`);
+- the label is collided (`version.label_collision`, the findings of `check_label_collisions_reading`), including a
+  highest label whose folder is gone and whose claim stands: the read never falls back to an older version;
 - no such version is sealed (`version.not_sealed`);
 - its manifest is missing (`version.file_missing`), or doesn't read as a version's, or lists an output that isn't
   a `files` key (`version.file_changed`);
-- a listed output is missing or changed (the findings of `verify_bundle`);
+- a listed output is missing or changed, or a verification finding names the manifest or no path (the findings of
+  `verify_bundle_hashing`), or the manifest verified isn't the one read (`version.file_changed`);
 - a named `pn` isn't a part of the version (`version.part_unknown`).
 
-`files_read` maps each project-relative file the read hashed to its sha256: the manifest and each present output.
+`files_read` maps each project-relative file the read took in to its sha256 (FR-051): the manifest, each file the
+verification hashed, and each claim file and version manifest the collision check read.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import os
 from dataclasses import dataclass
 
 from benchhand_contracts import Finding
@@ -41,18 +42,17 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
     BenchhandSealedBundleManifestManifestJson as BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_contracts.models.version.parts_schema import PartOutput, SealedPart, VersionPartsPayload
 from pydantic import ValidationError
 
 from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
-from benchhand_core.storage.labels import check_label_collisions
+from benchhand_core.storage.labels import check_label_collisions_reading, taken_labels
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
 from benchhand_core.storage.objects import escaped
-from benchhand_core.storage.verify import BYTES_ABSENT, FILE_CHANGED, FILE_MISSING, verify_bundle
+from benchhand_core.storage.verify import BYTES_ABSENT, FILE_CHANGED, FILE_MISSING, verify_bundle_hashing
 
 NOT_SEALED = "version.not_sealed"
 PART_UNKNOWN = "version.part_unknown"
@@ -110,23 +110,11 @@ def _unreadable(label: str, path: str, why: str) -> PartsRefusedError:
     )
 
 
-def _is_label(layout: ProjectLayout, name: str) -> bool:
-    try:
-        layout.sealed_version(name)
-    except ValueError:
-        return False
-    return True
-
-
 def _latest_label(layout: ProjectLayout) -> str:
-    """The highest label among the version folders of `sealed/versions/` and, with `legacy_record`, `hw/versions/`."""
-    names: list[str] = []
-    with contextlib.suppress(FileNotFoundError):
-        names += os.listdir(layout.sealed(BundleKind.versions))
-    with legacy_tree(layout) as tree, contextlib.suppress(FileNotFoundError):
-        if tree is not None and tree.unopened is None:
-            names += tree.names(_LEGACY_VERSIONS)
-    labels = [name for name in names if _is_label(layout, name)]
+    """The highest taken label (`taken_labels`: version folders and claims of `sealed/versions/`, and with
+    `legacy_record` `hw/versions/`). It is the label that the read opens, even when its folder is gone; the read
+    never falls back to an older one."""
+    labels = list(taken_labels(layout))
     if not labels:
         raise _refusal(
             NOT_SEALED,
@@ -209,29 +197,51 @@ def _part_outputs(label: str, located: _Located, manifest: BundleManifest) -> di
     return listed
 
 
-def _collided(layout: ProjectLayout, label: str) -> None:
-    if found := [finding for finding in check_label_collisions(layout) if finding.subject == label]:
+@dataclass(frozen=True)
+class _Version:
+    """One version read: its label, where it lies, its parsed manifest and its version digest."""
+
+    label: str
+    located: _Located
+    manifest: BundleManifest
+    digest: str
+
+
+def _collided(layout: ProjectLayout, label: str) -> dict[str, str]:
+    """The files the collision check read; a collision of `label` refuses the read."""
+    check = check_label_collisions_reading(layout)
+    if found := [finding for finding in check.findings if finding.subject == label]:
         raise PartsRefusedError(*found)
+    return check.reads
 
 
-def _output_findings(
-    layout: ProjectLayout, path: str, keys: set[str], choice: SealedBinaries | None
-) -> set[str]:
-    """The keys of `keys` whose bytes this clone doesn't hold. A listed output that is missing or changed refuses the
-    read with the finding of `verify_bundle`."""
-    wanted = {f"{path}/{key}": key for key in keys}
+def _verified(
+    layout: ProjectLayout, read: _Version, keys: set[str], choice: SealedBinaries | None
+) -> tuple[set[str], dict[str, str]]:
+    """The keys of `keys` whose bytes this clone doesn't hold, and each file the verification hashed. Nothing is
+    verified, and nothing hashed, when `keys` is empty. The read refuses on any finding that names no path or the
+    manifest, on an output that is missing or changed, and when the manifest that was verified isn't the manifest
+    that was read."""
+    if not keys:
+        return set(), {}
+    version = read.located
+    manifest_path = f"{version.path}/{MANIFEST}"
+    wanted = {f"{version.path}/{key}": key for key in keys}
+    verified = verify_bundle_hashing(layout, version.path, choice)
     absent: set[str] = set()
     refused: list[Finding] = []
-    for finding in verify_bundle(layout, path, choice) if keys else ():
-        if finding.path not in wanted:
-            continue
-        if finding.code == BYTES_ABSENT:
-            absent.add(wanted[finding.path])
-        elif finding.severity is Severity.error:
+    for finding in verified.findings:
+        if finding.path is None or finding.path == manifest_path:
             refused.append(finding)
+        elif finding.path in wanted and finding.code == BYTES_ABSENT:
+            absent.add(wanted[finding.path])
+        elif finding.path in wanted and finding.severity is Severity.error:
+            refused.append(finding)
+    if not refused and verified.hashed.get(manifest_path) != read.digest:
+        refused.append(_unreadable(read.label, version.path, "changed while it was read").findings[0])
     if refused:
         raise PartsRefusedError(*refused)
-    return absent
+    return absent, verified.hashed
 
 
 def _selected(
@@ -249,16 +259,6 @@ def _selected(
             "Name a part of the version, or leave the part out to read them all.",
         )
     return {pn: listed[pn]}, None
-
-
-@dataclass(frozen=True)
-class _Version:
-    """One version read: its label, where it lies, its parsed manifest and its version digest."""
-
-    label: str
-    located: _Located
-    manifest: BundleManifest
-    digest: str
 
 
 def _payload(
@@ -304,14 +304,13 @@ def read_version_parts(
     storage choice `sealed_binaries` (`None` is the default, `ignored`). Nothing is written. A refusal raises
     `PartsRefusedError`; the module docstring lists them."""
     label = version or _latest_label(layout)
-    _collided(layout, label)
+    reads = _collided(layout, label)
     located = _locate(layout, label)
     manifest = _manifest(label, located)
     shown = _selected(label, _part_outputs(label, located, manifest), manifest, pn)
     keys = {key for kept in shown[0].values() for key in kept} | set(shown[1] or ())
-    absent = _output_findings(layout, located.path, keys, sealed_binaries)
-    version_read = _Version(label, located, manifest, hashlib.sha256(located.raw).hexdigest())
-    payload = _payload(version_read, shown, absent)
-    read = {f"{located.path}/{MANIFEST}": payload.manifest_sha256}
-    read |= {f"{located.path}/{key}": manifest.files[key] for key in sorted(keys - absent)}
-    return VersionParts(payload, read)
+    digest = hashlib.sha256(located.raw).hexdigest()
+    read = _Version(label, located, manifest, digest)
+    absent, hashed = _verified(layout, read, keys, sealed_binaries)
+    payload = _payload(read, shown, absent)
+    return VersionParts(payload, {**reads, f"{located.path}/{MANIFEST}": digest, **hashed})

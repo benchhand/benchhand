@@ -18,6 +18,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
+from benchhand_core.storage import parts as parts_module
 from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publish_bundle
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
@@ -241,10 +242,11 @@ def test_the_latest_version_refuses_while_its_label_is_collided(
     assert read_version_parts(layout, version="v1").payload.version == "v1"
 
 
-def test_the_files_read_are_returned_with_their_sha256(
+def test_the_files_read_are_every_input_the_read_took_in_with_their_sha256(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
     folder = seal_version(layout, store)
+    claim = write_label_claim(layout, "v4")
     (folder / "build/parts/LMP-0001.glb").unlink()
 
     parts = read_version_parts(layout, version="v4")
@@ -252,10 +254,81 @@ def test_the_files_read_are_returned_with_their_sha256(
     base = ".benchhand/sealed/versions/v4"
     assert parts.files_read == {
         f"{base}/manifest.json": sha((folder / "manifest.json").read_bytes()),
+        f"{base}.{sha((folder / 'manifest.json').read_bytes())[:12]}.claim.json": sha(claim.read_bytes()),
+        f"{base}/record/product.yaml": sha(b"id: lamp\n"),
         f"{base}/build/assembly.step": sha(STEP + b"assembly"),
         f"{base}/build/metrics.json": sha(METRICS),
         f"{base}/build/parts/LMP-0001.step": sha(STEP),
     }
+
+
+def test_a_missing_text_output_refuses_with_file_missing_and_its_path(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    folder = seal_version(layout, store)
+    (folder / "build/metrics.json").unlink()
+
+    with pytest.raises(PartsRefusedError) as refused:
+        read_version_parts(layout, version="v4")
+
+    assert [(f.code, f.path) for f in refused.value.findings] == [
+        ("version.file_missing", ".benchhand/sealed/versions/v4/build/metrics.json")
+    ]
+
+
+def test_the_latest_version_is_the_highest_claim_even_when_its_folder_is_gone(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store, "v6")
+    folder = seal_version(layout, store, "v7")
+    write_label_claim(layout, "v7")
+    shutil.rmtree(folder)
+
+    with pytest.raises(PartsRefusedError) as refused:
+        read_version_parts(layout)
+
+    assert [(f.code, f.subject) for f in refused.value.findings] == [("version.label_collision", "v7")]
+
+
+def _change_manifest_before_verification(monkeypatch: pytest.MonkeyPatch, folder: Path, change: Any) -> None:
+    """Make the manifest change between the read of it and the verification of the version."""
+    real = parts_module.verify_bundle_hashing
+
+    def verify(*args: Any, **kwargs: Any) -> Any:
+        change(folder / "manifest.json")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(parts_module, "verify_bundle_hashing", verify)
+
+
+def test_a_manifest_that_is_missing_at_verification_refuses_instead_of_reading_present(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _change_manifest_before_verification(monkeypatch, seal_version(layout, store), Path.unlink)
+
+    with pytest.raises(PartsRefusedError) as refused:
+        read_version_parts(layout, version="v4")
+
+    assert [(f.code, f.path) for f in refused.value.findings] == [
+        ("version.file_missing", ".benchhand/sealed/versions/v4/manifest.json")
+    ]
+
+
+def test_a_manifest_that_changed_at_verification_refuses_instead_of_reading_present(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reformat(path: Path) -> None:
+        path.chmod(0o644)
+        path.write_text(json.dumps(json.loads(path.read_text()), indent=1), encoding="utf-8")
+
+    _change_manifest_before_verification(monkeypatch, seal_version(layout, store), reformat)
+
+    with pytest.raises(PartsRefusedError) as refused:
+        read_version_parts(layout, version="v4")
+
+    assert [(f.code, f.path) for f in refused.value.findings] == [
+        ("version.file_changed", ".benchhand/sealed/versions/v4/manifest.json")
+    ]
 
 
 def test_a_pn_reads_that_one_part_and_leaves_the_assembly_outputs_out(
