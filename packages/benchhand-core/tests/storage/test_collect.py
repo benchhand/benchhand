@@ -23,12 +23,14 @@ from pathlib import Path
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_core import storage
+from benchhand_core.storage import collection
 from benchhand_core.storage.bundles import assemble_bundle, publish_bundle
-from benchhand_core.storage.collection import MANIFEST_UNREADABLE, collect
+from benchhand_core.storage.collection import collect
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.staging import BuildWriter
+from benchhand_core.storage.state import StateUnavailable, storage_registry
 
 STEP = b"ISO-10303-21;\n"
 STEP_SHA = hashlib.sha256(STEP).hexdigest()
@@ -155,13 +157,17 @@ def test_a_collection_keeps_what_any_manifest_names_and_removes_the_rest(
     assert objects_in(layout) == sorted([STEP_SHA, STL_SHA])
 
 
+@pytest.mark.parametrize("results", ["staged", "taken"])
 def test_a_staged_build_and_a_staged_result_name_their_objects(
-    layout: ProjectLayout, store: FilesystemObjectStore, work: Path
+    layout: ProjectLayout, store: FilesystemObjectStore, work: Path, results: str
 ) -> None:
     built = put_aged(store, layout, work, STL)
     stage_build(layout, "job-1", built, keep_binary=False)
-    taken = put_aged(store, layout, work, STEP)
-    result_folder = layout.staged_results("job-1") / "checks" / "LMP-0001"
+    taken = put_aged(
+        store, layout, work, STEP
+    )  # a copy-backed object: nothing links it, only the manifest names it
+    folder = layout.staged_results("job-1") if results == "staged" else layout.taken_results("job-1")
+    result_folder = folder / "checks" / "LMP-0001"
     result_folder.mkdir(parents=True)
     (result_folder / "manifest.json").write_text(json.dumps({"files": {"result.json": taken}}))
     put_aged(store, layout, work, ORPHAN)
@@ -217,7 +223,7 @@ def test_an_unreadable_manifest_stops_the_collection_and_removes_nothing(
     result = collect(layout)
 
     assert result.removed == ()
-    assert [(f.code, f.path) for f in result.findings] == [(MANIFEST_UNREADABLE, relative)]
+    assert [(f.code, f.path) for f in result.findings] == [("objects.manifest_unreadable", relative)]
     assert objects_in(layout) == [ORPHAN_SHA]
 
 
@@ -239,8 +245,8 @@ def test_a_manifest_over_its_cap_or_linking_out_of_the_project_is_unreadable(
     large = collect(layout)
 
     assert [(r.removed, [f.code for f in r.findings]) for r in (linked, large)] == [
-        ((), [MANIFEST_UNREADABLE]),
-        ((), [MANIFEST_UNREADABLE]),
+        ((), ["objects.manifest_unreadable"]),
+        ((), ["objects.manifest_unreadable"]),
     ]
     assert objects_in(layout) == [ORPHAN_SHA]
 
@@ -258,7 +264,7 @@ def test_a_sealed_folder_that_cannot_be_listed_stops_the_collection(
     finally:
         closed.chmod(0o755)
 
-    assert (result.removed, [f.code for f in result.findings]) == ((), [MANIFEST_UNREADABLE])
+    assert (result.removed, [f.code for f in result.findings]) == ((), ["objects.manifest_unreadable"])
     assert objects_in(layout) == [ORPHAN_SHA]
 
 
@@ -415,20 +421,32 @@ def _bundle_steps(
     ]
 
 
+def _make_state_database_unavailable(layout: ProjectLayout) -> None:
+    """A folder where `state.sqlite` belongs, so that the database can't open; the opening is checked to say so."""
+    layout.state_database.mkdir(parents=True)
+    opening = storage_registry().open(layout)
+    assert isinstance(opening.state, StateUnavailable)
+
+
 @pytest.mark.parametrize("publisher", [_build_steps, _bundle_steps], ids=["staged build", "sealed bundle"])
 @pytest.mark.parametrize("scan_before_step", [0, 1, 2, 3])
 @pytest.mark.parametrize("mode", ["link", "copy", "link, aged after the link"])
-def test_no_interleaving_of_a_publisher_and_a_collection_loses_an_object(
+@pytest.mark.parametrize("existing", [False, True], ids=["new digest", "aged existing digest"])
+def test_no_interleaving_of_a_publisher_and_a_collection_loses_an_object(  # noqa: PLR0913 - each axis of the matrix
     scene: tuple[ProjectLayout, FilesystemObjectStore, Path],
     monkeypatch: pytest.MonkeyPatch,
     publisher: Callable[..., list[Callable[[], object]]],
     scan_before_step: int,
     mode: str,
+    existing: bool,
 ) -> None:
     layout, store, work = scene
     live = put_aged(store, layout, work, OTHER)
     stage_build(layout, "job-1", live, keep_binary=False)
     put_aged(store, layout, work, ORPHAN)
+    if existing:  # the publisher's digest is stored already, old and named by nothing
+        put_aged(store, layout, work, STL)
+    _make_state_database_unavailable(layout)
     if mode == "copy":
         _link_across_file_systems(monkeypatch, layout)
     steps = publisher(layout, store, work)
@@ -443,10 +461,86 @@ def test_no_interleaving_of_a_publisher_and_a_collection_loses_an_object(
             age(layout, STL_SHA)
 
     scans.append(collect(layout))
-    assert [removed for scan in scans for removed in scan.removed].count(STL_SHA) == 0
-    assert [scan.removed for scan in scans] == [(ORPHAN_SHA,), ()]
+    # Before the put the old, unnamed STL is an orphan like any other. After it, the put renewed it.
+    first = (ORPHAN_SHA, STL_SHA) if existing and scan_before_step == 0 else (ORPHAN_SHA,)
+    assert [scan.removed for scan in scans] == [first, ()]
+    assert [f.code for scan in scans for f in scan.findings] == ["state.unavailable"] * 2
     assert (store.verify(STL_SHA), store.verify(OTHER_SHA), objects_in(layout)) == (
         True,
         True,
         sorted([STL_SHA, OTHER_SHA]),
     )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any folder")
+def test_a_staged_build_folder_that_cannot_be_searched_stops_the_collection(
+    layout: ProjectLayout, store: FilesystemObjectStore, work: Path
+) -> None:
+    stage_build(layout, "job-1", put_aged(store, layout, work, STL), keep_binary=False)
+    folder = layout.staged_build("job-1")
+    put_aged(store, layout, work, ORPHAN)
+    folder.chmod(0o600)  # no search permission: nothing inside it can be looked up
+    try:
+        result = collect(layout)
+    finally:
+        folder.chmod(0o755)
+
+    assert result.removed == ()
+    assert [f.code for f in result.findings] == ["objects.manifest_unreadable"]
+    assert objects_in(layout) == sorted([ORPHAN_SHA, STL_SHA])
+
+
+def test_a_directory_named_manifest_json_is_refused_not_skipped(
+    layout: ProjectLayout, store: FilesystemObjectStore, work: Path
+) -> None:
+    put_aged(store, layout, work, ORPHAN)
+    (layout.root / RENDER_PATH / "manifest.json").mkdir(parents=True)
+
+    result = collect(layout)
+
+    assert result.removed == ()
+    assert [(f.code, f.path) for f in result.findings] == [
+        ("objects.manifest_unreadable", f"{RENDER_PATH}/manifest.json")
+    ]
+    assert objects_in(layout) == [ORPHAN_SHA]
+
+
+def test_a_complete_bundle_assembly_roots_its_objects_until_it_is_published_or_discarded(
+    layout: ProjectLayout, store: FilesystemObjectStore, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_aged(store, layout, work, STL)
+    _link_across_file_systems(
+        monkeypatch, layout
+    )  # the assembly holds a copy, so no link count keeps the object
+    staged = assemble_bundle(
+        layout, store, path=RENDER_PATH, kind=BundleKind.renders, files={}, binaries={"arm.stl": STL_SHA}
+    )
+    assert layout.object_file(STL_SHA).stat().st_nlink == 1
+
+    before = collect(layout)
+    publish_bundle(layout, staged)
+    published = collect(layout)
+    shutil.rmtree(layout.root / RENDER_PATH)
+    discarded = collect(layout)
+
+    assert [r.removed for r in (before, published, discarded)] == [(), (), (STL_SHA,)]
+
+
+def test_an_object_that_a_put_or_a_link_touches_after_the_scan_is_not_removed(
+    layout: ProjectLayout, store: FilesystemObjectStore, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_aged(store, layout, work, ORPHAN)
+    put_aged(store, layout, work, STL)
+    real = collection._stored_objects
+
+    def scanned_then_touched(scanned: ProjectLayout) -> dict[str, os.stat_result]:
+        stored = real(scanned)
+        store.put(work / ORPHAN_SHA)  # a publisher's put of the same bytes, after the scan
+        os.link(scanned.object_file(STL_SHA), work / "second-name")  # and a link
+        return stored
+
+    monkeypatch.setattr(collection, "_stored_objects", scanned_then_touched)
+
+    result = collect(layout)
+
+    assert (result.removed, objects_in(layout)) == ((), sorted([ORPHAN_SHA, STL_SHA]))

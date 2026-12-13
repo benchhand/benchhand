@@ -11,8 +11,10 @@ name:
 
 - every `manifest.json` under `sealed/`, a bundle's own manifest, and no manifest.json inside a bundle;
 - every staged `build.json`, and every staged result manifest below a staged build's `results/` and
-  `results.taken/`. Only a folder named by a `JobId` is a staged build, so a leftover `.removing-*`, `.bundle-*`
-  or `.seal-*` folder, and a staged build that never wrote `build.json`, name nothing and block nothing;
+  `results.taken/`. Only a folder named by a `JobId` is a staged build, so a leftover `.removing-*` or `.seal-*`
+  folder, and a staged build that never wrote `build.json`, name nothing and block nothing;
+- every `.bundle-*` assembly in `staging/` whose `manifest.json` is a bundle manifest, until it is published or
+  discarded; one with no manifest, or an invalid one, is an incomplete leftover and names nothing;
 - the borrowed parts of the record, an empty set until part sourcing lands.
 
 An object goes only if no root names it, its link count is 1 and it is at least 24 hours old. A bundle's hard link
@@ -45,7 +47,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
     BenchhandSealedBundleManifestManifestJson as BundleManifest,
 )
 
-from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
+from benchhand_core.storage.bundles import ASSEMBLY_PREFIX, MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.inside import inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
@@ -132,36 +134,57 @@ def _read(layout: ProjectLayout, path: Path, cap: int) -> bytes:
 
 
 def _sealing_folders(layout: ProjectLayout, top: Path) -> Iterator[Path]:
-    """Each folder at or below `top` that holds a `manifest.json`; the walk goes no deeper into one, so a file named
-    `manifest.json` inside a bundle is no manifest. A `top` that isn't there holds none; a folder that can't be
-    listed raises `ManifestUnreadableError`."""
+    """Each folder at or below `top` that holds an entry named `manifest.json`, whatever it is; the walk goes no
+    deeper into one, so a file named `manifest.json` inside a bundle is no manifest. A `top` that isn't there holds
+    none; any other failure to list a folder raises `ManifestUnreadableError`."""
 
     def walk_failed(error: OSError) -> None:
+        if isinstance(error, FileNotFoundError) and Path(str(error.filename)) == top:
+            return
         shown = _shown(layout, Path(str(error.filename)))
         raise ManifestUnreadableError(shown, error.strerror or "can't be listed") from error
 
-    if not os.path.lexists(top):
-        return
     for folder, names, files in os.walk(top, onerror=walk_failed):
-        if MANIFEST in files:
+        if MANIFEST in files or MANIFEST in names:
             names.clear()
             yield Path(folder)
 
 
-def _bundle_names(layout: ProjectLayout, folder: Path) -> set[str]:
-    path = folder / MANIFEST
-    raw = _read(layout, path, MANIFEST_CAP)
+def _parse_bundle(layout: ProjectLayout, path: Path, raw: bytes) -> set[str]:
     try:
         return set(BundleManifest.model_validate_json(raw).files.values())
     except ValueError as error:  # a ValidationError is a ValueError
         raise ManifestUnreadableError(_shown(layout, path), "isn't a bundle manifest") from error
 
 
+def _bundle_names(layout: ProjectLayout, folder: Path) -> set[str]:
+    path = folder / MANIFEST
+    return _parse_bundle(layout, path, _read(layout, path, MANIFEST_CAP))
+
+
+def _assembly_names(layout: ProjectLayout, folder: Path) -> set[str]:
+    """The sha256 values a bundle assembly's manifest names. An assembly with no manifest, or one that isn't a
+    bundle manifest, is an incomplete leftover and names nothing; one that can't be read for any other reason raises
+    `ManifestUnreadableError`."""
+    path = folder / MANIFEST
+    try:
+        raw = _read(layout, path, MANIFEST_CAP)
+        return _parse_bundle(layout, path, raw)
+    except ManifestUnreadableError as unreadable:
+        if isinstance(unreadable.__cause__, FileNotFoundError) or unreadable.why == "isn't a bundle manifest":
+            return set()
+        raise
+
+
 def _build_names(layout: ProjectLayout, job_id: str) -> set[str]:
     """The sha256 of each output of the staged build `job_id`; none for a folder with no `build.json`."""
     path = layout.staged_build_manifest(job_id)
-    if not os.path.lexists(path):
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
         return set()
+    except OSError as error:  # a folder with no search permission is unreadable, not empty
+        raise ManifestUnreadableError(_shown(layout, path), error.strerror or "can't be read") from error
     raw = _read(layout, path, MANIFEST_CAP)
     try:
         return set(judge_manifest(json.loads(raw), len(raw), job_id).outputs.values())
@@ -169,8 +192,8 @@ def _build_names(layout: ProjectLayout, job_id: str) -> set[str]:
         raise ManifestUnreadableError(_shown(layout, path), "isn't a staged build manifest") from error
 
 
-def _staged_job_ids(layout: ProjectLayout) -> list[str]:
-    """The names of the staged build folders: those a `JobId` names."""
+def _staging_folders(layout: ProjectLayout) -> list[os.DirEntry[str]]:
+    """The folders directly under `staging/`, by name; none when `staging/` isn't there."""
     try:
         entries = sorted(os.scandir(layout.staging), key=lambda entry: entry.name)
     except FileNotFoundError:
@@ -179,20 +202,20 @@ def _staged_job_ids(layout: ProjectLayout) -> list[str]:
         raise ManifestUnreadableError(
             _shown(layout, layout.staging), error.strerror or "can't be listed"
         ) from error
-    names = []
-    for entry in entries:
-        try:
-            layout.staged_build(entry.name)
-        except ValueError:
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            names.append(entry.name)
-    return names
+    return [entry for entry in entries if entry.is_dir(follow_symlinks=False)]
+
+
+def _is_job_id(layout: ProjectLayout, name: str) -> bool:
+    try:
+        layout.staged_build(name)
+    except ValueError:
+        return False
+    return True
 
 
 def _named_objects(layout: ProjectLayout) -> dict[str, set[str]]:
-    """The root set: each sha256 a manifest names, with the project paths of the bundles and staged builds that
-    name it. An unreadable manifest raises `ManifestUnreadableError`."""
+    """The root set: each sha256 a manifest names, with the project paths of the bundles, assemblies and staged
+    builds that name it. An unreadable manifest raises `ManifestUnreadableError`."""
     uses: dict[str, set[str]] = {}
 
     def add(names: set[str], folder: Path) -> None:
@@ -201,11 +224,15 @@ def _named_objects(layout: ProjectLayout) -> dict[str, set[str]]:
 
     for folder in _sealing_folders(layout, layout.sealed_root):
         add(_bundle_names(layout, folder), folder)
-    for job_id in _staged_job_ids(layout):
-        add(_build_names(layout, job_id), layout.staged_build(job_id))
-        for results in _RESULT_FOLDERS:
-            for folder in _sealing_folders(layout, layout.staged_build(job_id) / results):
-                add(_bundle_names(layout, folder), folder)
+    for entry in _staging_folders(layout):
+        folder = Path(entry.path)
+        if entry.name.startswith(ASSEMBLY_PREFIX):
+            add(_assembly_names(layout, folder), folder)
+        elif _is_job_id(layout, entry.name):
+            add(_build_names(layout, entry.name), folder)
+            for results in _RESULT_FOLDERS:
+                for sealed in _sealing_folders(layout, folder / results):
+                    add(_bundle_names(layout, sealed), sealed)
     for sha256 in _borrowed_part_roots():
         uses.setdefault(sha256, set())
     return uses
@@ -231,19 +258,33 @@ def _stored_objects(layout: ProjectLayout) -> dict[str, os.stat_result]:
     return stored
 
 
+def _unchanged_since(path: Path, status: os.stat_result) -> bool:
+    """Whether the object at `path` still has the modification time and link count of `status`; False when it is
+    gone. A `put` of the same bytes or a new link since the scan changes one of them."""
+    try:
+        now = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return (now.st_mtime_ns, now.st_nlink) == (status.st_mtime_ns, status.st_nlink)
+
+
 def _remove_unneeded(
     layout: ProjectLayout, stored: dict[str, os.stat_result], named: Container[str]
 ) -> set[str]:
     """Remove each stored object that no root names, with link count 1 and at least `MIN_AGE_SECONDS` old; the
-    sha256 of each one removed."""
+    sha256 of each one removed. `put` takes no lock, so each object is looked at again just before its removal, and
+    one that a put or a link touched since the scan stays. A put that lands between that look and the removal
+    isn't caught: the window is two system calls wide."""
     now = time.time()
     removed = set()
     for sha256, status in stored.items():
         if sha256 in named or status.st_nlink != 1 or now - status.st_mtime < MIN_AGE_SECONDS:
             continue
-        with contextlib.suppress(FileNotFoundError):
-            layout.object_file(sha256).unlink()
-        removed.add(sha256)
+        path = layout.object_file(sha256)
+        if _unchanged_since(path, status):
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+            removed.add(sha256)
     return removed
 
 
