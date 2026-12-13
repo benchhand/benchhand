@@ -45,14 +45,12 @@ from benchhand_core.record.finding import error
 from benchhand_core.record.model import Record
 
 __all__ = [
-    "EVIDENCE_CHANGED",
     "BindingState",
     "EvidenceBinding",
     "current_evidence_binding",
     "evidence_binding",
 ]
 
-EVIDENCE_CHANGED = "approval.evidence_changed"
 _CHANGED = (
     "the evidence of the approved version is no longer the evidence the approval recorded, so the approval no longer "
     "authorises the advance"
@@ -90,7 +88,7 @@ class EvidenceBinding:
 
 def _changed(front: GateDecision, stored: str, current: str | None) -> EvidenceBinding:
     finding = error(
-        EVIDENCE_CHANGED,
+        "approval.evidence_changed",
         documents.DECISIONS_DIR,
         _CHANGED if current else _UNFORMED,
         pointer="/evidence_sha256",
