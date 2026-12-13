@@ -54,7 +54,7 @@ flowchart LR
   subgraph workspace["uv workspace: packages/*"]
     benchhand["benchhand<br/>CLI: version, record migrate (flag off)<br/>requires-python >=3.12"]:::impl
     core["benchhand-core<br/>record and job services<br/>requires-python >=3.12"]:::impl
-    contracts["benchhand-contracts<br/>generated models and validators<br/>requires-python >=3.12"]:::impl
+    contracts["benchhand-contracts<br/>generated models and validators<br/>requires-python >=3.11"]:::impl
     provider["benchhand-provider<br/>empty stub<br/>requires-python >=3.11"]:::impl
     sdk["benchhand-sdk<br/>empty stub, no dependencies<br/>requires-python >=3.11"]:::impl
   end

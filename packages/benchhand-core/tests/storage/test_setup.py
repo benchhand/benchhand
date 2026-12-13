@@ -20,6 +20,9 @@ import yaml
 from benchhand_contracts import validate
 from benchhand_core import storage
 from benchhand_core.storage import ProjectLayout, SetupRefused, SetupResult
+from benchhand_core.storage.project_setup import SetupIntent
+
+_MANAGED = (".gitignore", ".gitattributes")
 
 _PRODUCT_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
@@ -283,3 +286,45 @@ def test_a_malformed_product_record_is_refused_with_the_reader_s_finding_and_not
     assert (project / "design/product.yaml").read_bytes() == product_before
     assert not (project / ".benchhand/.gitignore").exists()
     assert not (project / ".benchhand/.gitattributes").exists()
+
+
+# --- bhn-lrtf fix round 1: a setup held to what a reviewed plan consented to ---------------------------------
+
+
+def test_setup_with_an_intent_for_another_branch_refuses_before_it_writes(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+    refusal = _refusal(storage.setup(ProjectLayout(project), SetupIntent("release", _MANAGED)))
+
+    assert [finding.code for finding in refusal.findings] == ["storage.setup_changed"]
+    assert _stored(project).get("storage") is None
+    assert not (project / ".benchhand/.gitignore").exists()
+
+
+def test_setup_with_an_intent_for_no_main_line_never_records_one(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+
+    refusal = _refusal(storage.setup(ProjectLayout(project), SetupIntent(None, _MANAGED)))
+
+    assert [finding.code for finding in refusal.findings] == ["storage.setup_changed"]
+    assert _stored(project).get("storage") is None
+
+
+def test_setup_with_the_intent_it_was_planned_with_does_what_it_names(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+
+    result = _result(storage.setup(ProjectLayout(project), SetupIntent("trunk", _MANAGED)))
+
+    assert (result.main_line, result.restored) == ("trunk", _MANAGED)
+
+
+def test_setup_refuses_a_record_with_a_journal_before_it_restores_anything(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+    journal = project / ".benchhand/record-txn/journal"
+    journal.parent.mkdir(parents=True)
+    journal.write_bytes(b"{}")
+
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [finding.code for finding in refusal.findings] == ["record.transaction_open"]
+    assert journal.read_bytes() == b"{}"
+    assert _stored(project).get("storage") is None
