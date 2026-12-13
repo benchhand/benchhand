@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.write_decision_schema import RecordWriteDecisionPayload
+from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.middleware import (
     CallContext,
     ChainSlots,
@@ -29,7 +31,8 @@ from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.record import store
 from benchhand_core.record.formats import join_front_matter
 from benchhand_core.record.model import as_json
-from benchhand_core.tools.record_write_decision import NOT_DESIGN, TOOL, record_write_decision_body
+from benchhand_core.tools import record_write_decision
+from benchhand_core.tools.record_write_decision import TOOL, record_write_decision_body
 from flow.conftest import lamp_arm as lamp_arm  # a migrated lamp-arm project root
 
 FLAGS_FILE = (
@@ -106,6 +109,28 @@ def test_a_new_decision_takes_the_next_number_and_is_read_back(lamp_arm: Path) -
     }
     assert read.body == "# Use brass inserts\n\nThey hold.\n"
     assert "[DR-011](DR-011-use-brass-inserts.md)" in (lamp_arm / INDEX).read_text(encoding="utf-8")
+
+
+def test_the_payload_is_built_with_the_generated_model(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0017: the output is the contract's payload model, which checks each field, not a mapping built by hand."""
+    built: list[dict[str, Any]] = []
+
+    class Spy(RecordWriteDecisionPayload):
+        def __init__(self, **fields: Any) -> None:
+            super().__init__(**fields)
+            built.append(fields)
+
+    monkeypatch.setattr(record_write_decision, "RecordWriteDecisionPayload", Spy)
+
+    shown = call(lamp_arm, {"decision_id": "DR-002", "status": "superseded", "superseded_by": ["DR-004"]})
+
+    assert shown.status is EnvelopeStatus.ok, shown.findings
+    assert [fields["decision"] for fields in built] == ["DR-002"]
+    assert payload_of(shown) == RecordWriteDecisionPayload(**built[0]).model_dump(
+        mode="json", exclude_none=True
+    )
 
 
 def test_a_retitle_renames_the_file_rewrites_the_links_and_reads_back(lamp_arm: Path) -> None:
@@ -208,9 +233,44 @@ def test_an_update_of_a_gate_decision_is_refused_because_flow_transition_writes_
 
     assert shown.status is EnvelopeStatus.refused
     assert [(finding.code, finding.path) for finding in shown.findings] == [
-        (NOT_DESIGN, f"{DECISIONS}/DR-011-provisional-layout-freeze-of-v3.md")
+        ("decision.not_design", f"{DECISIONS}/DR-011-provisional-layout-freeze-of-v3.md")
     ]
+    assert [action.tool for action in shown.next_actions or []] == ["flow.transition"]
     assert files_under(lamp_arm) == before
+
+
+def test_a_decision_that_becomes_a_gate_decision_before_the_lock_is_refused_on_the_locked_read(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kind is judged on the decision as the update reads it under the lock, not on an earlier look: a file that
+    is a design decision when the call starts and a gate decision when the boundary takes its lock is refused."""
+    gate = {
+        "id": "DR-003",
+        "kind": "gate",
+        "title": "Press-fit pivot pins",
+        "date": "2026-11-22",
+        "status": "provisional",
+        "gate": "layout_freeze",
+        "stage": "layout",
+        "approval": {"channel": "auto"},
+    }
+    swapped: dict[str, bytes] = {}
+
+    class SwapsBeforeTheLock(WriteBoundary):
+        def write(self, *args: Any, **kwargs: Any) -> Any:
+            (lamp_arm / DECISIONS / PINS).write_text(join_front_matter(gate, "# Gate\n"), encoding="utf-8")
+            swapped.update(files_under(lamp_arm))
+            return super().write(*args, **kwargs)
+
+    monkeypatch.setattr(record_write_decision, "WriteBoundary", SwapsBeforeTheLock)
+
+    shown = call(lamp_arm, {"decision_id": "DR-003", "title": "Press-fit pivot pins, retitled"})
+
+    assert shown.status is EnvelopeStatus.refused
+    assert [(finding.code, finding.path) for finding in shown.findings] == [
+        ("decision.not_design", f"{DECISIONS}/{PINS}")
+    ]
+    assert swapped and files_under(lamp_arm) == swapped
 
 
 @pytest.mark.parametrize(

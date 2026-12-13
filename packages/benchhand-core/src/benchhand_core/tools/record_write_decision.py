@@ -20,15 +20,20 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.record.common_schema import Decision as CommonDecision
 from benchhand_contracts.models.record.write_decision_schema import (
     BenchhandRecordWriteDecisionArgumentsProvisional as Arguments,
+)
+from benchhand_contracts.models.record.write_decision_schema import (
+    DesignDecisionStatus,
+    RecordWriteDecisionPayload,
 )
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.flow.decisions import DecisionUpdate, UpdateOutcome, slug_of, update_decision
-from benchhand_core.flow.files import FlowFileError, decision_files
+from benchhand_core.flow.files import FlowFileError
 from benchhand_core.flow.findings import NO_PROJECT, READ_BACK
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.record import documents
@@ -39,7 +44,6 @@ from benchhand_core.record.model import Decision, as_json
 from benchhand_core.record.store import (
     COMMIT_UNCONFIRMED,
     decision_from_text,
-    decoded_text,
     read_decision,
 )
 
@@ -82,46 +86,32 @@ def _fail(findings: tuple[Finding, ...]) -> Envelope:
 
 
 def _payload(decision: Decision, *, created: bool, rewritten: tuple[str, ...]) -> dict[str, Any]:
+    """The payload of the contract's model, which checks every field of it, as the wire carries it."""
     front = as_json(decision.front)
-    payload: dict[str, Any] = {
-        "decision": decision.id,
-        "path": documents.decision_path(decision.file_name),
-        "title": front["title"],
-        "status": front["status"],
-        "created": created,
-        "rewritten": sorted(rewritten),
-    }
-    if "superseded_by" in front:
-        payload["superseded_by"] = front["superseded_by"]
-    return payload
+    replaced = front.get("superseded_by")
+    payload = RecordWriteDecisionPayload(
+        decision=decision.id,
+        path=documents.decision_path(decision.file_name),
+        title=front["title"],
+        status=DesignDecisionStatus(front["status"]),
+        superseded_by=None if replaced is None else [CommonDecision(root=found) for found in replaced],
+        created=created,
+        rewritten=sorted(rewritten),
+    )
+    return payload.model_dump(mode="json", exclude_none=True)
 
 
-def _gate_refusal(root: Path, decision_id: str) -> Finding | None:
-    """The refusal of an update of a gate decision, or None for any other decision, one that doesn't read, and
-    one that doesn't exist: the update gives its own finding for those."""
-    try:
-        paths = [
-            path for path in decision_files(root) if path.rpartition("/")[2].startswith(f"{decision_id}-")
-        ]
-        if len(paths) != 1:
-            return None
-        name = paths[0].rpartition("/")[2]
-        data = (root / paths[0]).read_bytes()
-        found = decision_from_text(name, decoded_text(paths[0], data))
-    except (FlowFileError, RecordError, OSError):
+def _gate_refusal(decision: Decision) -> Finding | None:
+    """The refusal of an update of a gate decision, which the update reads under the lock; None for any other."""
+    if as_json(decision.front)["kind"] != "gate":
         return None
-    if as_json(found.front)["kind"] == "gate":
-        return error(NOT_DESIGN, paths[0], _NOT_DESIGN)
-    return None
+    return error(NOT_DESIGN, documents.decision_path(decision.file_name), _NOT_DESIGN)
 
 
-def _update(boundary: WriteBoundary, root: Path, arguments: Arguments) -> Envelope:
+def _update(boundary: WriteBoundary, arguments: Arguments) -> Envelope:
     decision_id = arguments.decision_id
     if decision_id is None:
         raise TypeError("an update names the decision it changes")
-    gate = _gate_refusal(root, decision_id)
-    if gate is not None:
-        return _fail((gate,))
     update = DecisionUpdate(
         decision_id,
         title=arguments.title,
@@ -132,7 +122,7 @@ def _update(boundary: WriteBoundary, root: Path, arguments: Arguments) -> Envelo
         slug=arguments.slug,
         body=arguments.body,
     )
-    return _answered(update_decision(boundary, update), created=False)
+    return _answered(update_decision(boundary, update, refuse=_gate_refusal), created=False)
 
 
 def _answered(outcome: UpdateOutcome, *, created: bool) -> Envelope:
@@ -191,7 +181,7 @@ def record_write_decision_body(today: Callable[[], datetime.date] = datetime.dat
             return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
         boundary = WriteBoundary(root, FlowDecisionWriter())
         if arguments.decision_id is not None:
-            return _update(boundary, root, arguments)
+            return _update(boundary, arguments)
         return _new(boundary, root, arguments, today())
 
     return body

@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.record.model import as_json
+from benchhand_core.record.store import decision_from_text
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_eval import concurrent_edits
@@ -38,6 +40,7 @@ from release_eval.concurrent_edits import (
     SCRIPTED,
     WINDOW_SHARE,
     EditCell,
+    EditExample,
     EditorSave,
     Ordering,
     TwoSessionCell,
@@ -179,6 +182,116 @@ def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
         == (stamp_copies.seed / seed.save_path).read_bytes()
         + b"# saved by the editor during the release eval (F8)\n"
     )
+
+
+DECISION = "design/decisions/DR-002-rebaseline-part-mass-targets-from-f3-references.md"
+CONFLICT = "flow.write.conflict"
+EDITED = "# saved by the editor during the release eval (F8)\n"
+
+
+def conflicts_or_builds(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    status = None if envelope is None else envelope.get("status")
+    codes = [finding.get("code") for finding in (envelope or {}).get("findings", [])]
+    if status == "ok" or (status, codes) == ("refused", [CONFLICT]):
+        return None
+    return f"record.write_decision gave {status} {codes}, neither ok nor {CONFLICT}"
+
+
+DECISION_UPDATE = WriteToolSeed(
+    tool="record.write_decision",
+    arguments={"decision_id": "DR-002", "status": "rejected"},
+    save_path=DECISION,
+    conflict_codes=frozenset({CONFLICT}),
+    intended={ordering: conflicts_or_builds for ordering in Ordering},
+)
+"""An update of a decision the editor saves: the same file the update reads and replaces (spec 017, R10)."""
+
+
+def project_files(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not {".git", ".benchhand"} & set(path.relative_to(root).parts)
+    }
+
+
+@pytest.fixture
+def decision_copies(tmp_path: Path, seed_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, seed_project)
+
+
+def run_update(
+    ordering: Ordering, worker: DebugWorker, offered: list[str], copies: ProjectCopies
+) -> tuple[EditExample, bytes]:
+    """The update of ``DR-002`` with the editor's save of the same file at ``ordering``, and the save's bytes."""
+    require_seed("record.write_decision", offered)
+    saved = (copies.seed / DECISION).read_bytes() + EDITED.encode()
+    cell = edit_cell(f"F8/record.write_decision/update-{ordering}", DECISION_UPDATE, worker, copies)
+    return cell.run_example({"ordering": ordering.value}, 1), saved
+
+
+def codes_of(example: EditExample) -> list[str]:
+    assert example.envelope is not None
+    return [finding["code"] for finding in example.envelope.get("findings", [])]
+
+
+def test_a_save_of_the_decision_before_its_update_reads_it_is_built_on(
+    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
+) -> None:
+    """R10 ``before``: the update is built on the save, so the file is neither the save nor its earlier bytes, and
+    the harness's own whole-version check, which reads that as a mix, doesn't apply."""
+    example, saved = run_update(Ordering.before, debug_worker, f08_offered, decision_copies)
+
+    assert example.envelope is not None
+    assert (example.envelope["status"], codes_of(example)) == ("ok", [])
+    assert example.landed["at"] == "before"
+    assert example.final is not None
+    built = decision_from_text(Path(DECISION).name, example.final.decode())
+    assert as_json(built.front)["status"] == "rejected"
+    assert built.body == decision_from_text(Path(DECISION).name, saved.decode()).body
+    assert built.body.endswith(EDITED)
+
+
+def test_a_save_of_the_decision_during_its_update_is_a_conflict_and_the_tool_writes_nothing(
+    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
+) -> None:
+    """R10 ``during``, on the same file the update reads: the save lands after the update's reads and just before
+    the boundary re-checks them. The result is ``flow.write.conflict``, the editor's bytes stay whole, the tool
+    writes no file, and nothing else in the project changes."""
+    example, saved = run_update(Ordering.recheck, debug_worker, f08_offered, decision_copies)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.envelope is not None
+    assert (example.envelope["status"], codes_of(example)) == ("refused", [CONFLICT])
+    assert example.landed["at"] == "recheck"
+    assert example.landed["written"] == {}
+    assert example.final == saved
+    assert project_files(decision_copies.work) == {**project_files(decision_copies.seed), DECISION: saved}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="accepted gap (security cut S11, flow/boundary.py): a save between the re-check and the journal write "
+    "is overwritten with no finding; a fix of the publication race turns this into a pass",
+)
+def test_a_save_of_the_decision_just_before_the_transaction_writes_is_lost_today(
+    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
+) -> None:
+    example, saved = run_update(Ordering.during, debug_worker, f08_offered, decision_copies)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.final == saved
+
+
+def test_a_save_of_the_decision_after_its_update_is_the_editor_s(
+    debug_worker: DebugWorker, f08_offered: list[str], decision_copies: ProjectCopies
+) -> None:
+    example, saved = run_update(Ordering.after, debug_worker, f08_offered, decision_copies)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.envelope is not None
+    assert (example.envelope["status"], codes_of(example)) == ("ok", [])
+    assert example.final == saved
 
 
 class DropsTheSave:
