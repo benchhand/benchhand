@@ -52,6 +52,7 @@ from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
 from benchhand_core.record.rules.visibility import check as visibility_check
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
+from benchhand_core.storage.labels import check_label_collisions
 from benchhand_core.storage.layout import ProjectLayout
 
 CHECK_SKIPPED = "record.check_skipped"
@@ -195,4 +196,5 @@ def _validated(
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions
         findings.extend(trials.check(read.trials, trials.UNSERVED_SEALS, known))
+    findings.extend(check_label_collisions(ProjectLayout(root, legacy_record=legacy_record)))
     return findings
