@@ -83,6 +83,8 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
+        "evidence.digest": _not_built("evidence.digest"),  # STUB(bhn-f9nh)
         "flow.impact": _not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
         "jobs.cancel": _not_built("jobs.cancel"),  # STUB(bhn-3ca0.1)
@@ -91,6 +93,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
         "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
+        "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
