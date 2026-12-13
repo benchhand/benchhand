@@ -81,10 +81,10 @@ test-go: (_need "go")
 
 # Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
 # ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks
-# or on its type, when both refuse it, and when both accept a type other than the slot's. It runs on the prototype's
-# fixture flow and on the slots that flow leaves empty, until spec 001's shipped flow.yaml lands. Exit 1 is a failed
-# expression, 2 a check that couldn't run.
-cel-crosscheck flows="tests/fixtures/flow/prototype-412b5d9/flow.yaml tests/fixtures/cel/slot-expressions.yaml": cel-tool
+# or on its type, when both refuse it, and when both accept a type other than the slot's. It runs on spec 001's
+# shipped flow.yaml and on the slot that flow leaves empty (reapproval_scope, refused by the loader until the
+# approvals spec). Exit 1 is a failed expression, 2 a check that couldn't run.
+cel-crosscheck flows="packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml tests/fixtures/cel/slot-expressions.yaml": cel-tool
     PYTHONPATH=tools/cel_crosscheck uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck {{flows}}
 
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint

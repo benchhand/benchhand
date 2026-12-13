@@ -5,7 +5,8 @@
 """The cross-check of the two checkers of record on every standalone expression of a flow (spec 002, FR-036;
 critique C2), run on the built compile tool and the host through ``python -m cel_crosscheck``'s own entry points.
 
-The fixture flow is the prototype's, until spec 001's shipped flow.yaml lands (critique C5)."""
+The flow is spec 001's shipped flow.yaml. The one slot it leaves empty, ``reapproval_scope`` (the loader refuses it
+until the approvals spec), is read from tests/fixtures/cel/slot-expressions.yaml."""
 
 from __future__ import annotations
 
@@ -20,10 +21,10 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.profile import read_scope_declaration
 from cel_crosscheck.cli import main
-from cel_crosscheck.run import Case, Verdict, cases, cross_check, host_checker, problems, tool_checker
+from cel_crosscheck.run import Case, Verdict, cases, cross_check, host_checker, problems, scope_names, tool_checker
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FLOW = REPO_ROOT / "tests/fixtures/flow/prototype-412b5d9/flow.yaml"
+FLOW = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml"
 SLOTS_FILE = REPO_ROOT / "tests/fixtures/cel/slot-expressions.yaml"
 
 pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mise install)")
@@ -46,7 +47,7 @@ def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _flow_with(tmp_path: Path, edit: dict[str, object]) -> Path:
-    """A copy of the fixture flow with the top-level fields in ``edit`` replaced."""
+    """A copy of the shipped flow with the top-level fields in ``edit`` replaced."""
     data = yaml.safe_load(FLOW.read_text(encoding="utf-8"))
     data.update(edit)
     copy = tmp_path / "flow.yaml"
@@ -59,13 +60,33 @@ def _run(celcheck: Path, flows: list[Path], capsys: pytest.CaptureFixture[str]) 
     return code, capsys.readouterr().out
 
 
-# --- the acceptance: exit 0 on the fixture flow ---------------------------------------------------------------
+# --- the acceptance: the shipped flow, both checkers accept every expression ---------------------------------------------------------------
 
 
-def test_the_cross_check_exits_zero_on_the_fixture_flow(
+def test_the_cross_check_exits_zero_on_the_shipped_flow(
     celcheck: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _run(celcheck, [FLOW, SLOTS_FILE], capsys) == (0, "52 expressions, 0 failed\n")
+    assert _run(celcheck, [FLOW, SLOTS_FILE], capsys) == (0, "63 expressions, 0 failed\n")
+
+
+def test_the_step_reads_the_shipped_flow_and_no_fixture_flow() -> None:
+    recipe = next(
+        line for line in (REPO_ROOT / "justfile").read_text(encoding="utf-8").splitlines()
+        if line.startswith("cel-crosscheck flows=")
+    )
+    assert recipe == (
+        'cel-crosscheck flows="packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml '
+        'tests/fixtures/cel/slot-expressions.yaml": cel-tool'
+    )
+
+
+def test_both_checkers_accept_every_expression_of_the_shipped_flow_with_its_slots_type(celcheck: Path) -> None:
+    found = cases(FLOW)
+    scopes = {slot: scope for slot, scope in scope_names().items()}
+    outcomes = cross_check(found, tool_checker(celcheck, scopes), host_checker(scopes))
+    assert len(outcomes) == 62
+    assert [outcome.case.pointer for outcome in outcomes if outcome.problems] == []
+    assert {(o.tool, o.host) for o in outcomes} == {(Verdict(True, "bool"), Verdict(True, "bool"))}
 
 
 def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:
@@ -85,7 +106,7 @@ def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:
 
 
 def test_the_slot_file_passes_both_checkers(celcheck: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _run(celcheck, [SLOTS_FILE], capsys) == (0, "4 expressions, 0 failed\n")
+    assert _run(celcheck, [SLOTS_FILE], capsys) == (0, "1 expressions, 0 failed\n")
 
 
 # --- FR-036: each way to fail ---------------------------------------------------------------------------------
@@ -97,7 +118,7 @@ def test_it_exits_nonzero_when_both_checkers_refuse_an_expression(
     flow = _flow_with(tmp_path, {"void_scope": "stage.nope > 1"})
     assert _run(celcheck, [flow], capsys) == (
         1,
-        "/void_scope (void_scope): both checkers refuse it\n48 expressions, 1 failed\n",
+        "/void_scope (void_scope): both checkers refuse it\n62 expressions, 1 failed\n",
     )
 
 
@@ -107,7 +128,7 @@ def test_it_exits_nonzero_when_both_checkers_refuse_an_expression_of_the_wrong_t
     flow = _flow_with(tmp_path, {"void_scope": "stage.id"})
     assert _run(celcheck, [flow], capsys) == (
         1,
-        "/void_scope (void_scope): both checkers refuse it\n48 expressions, 1 failed\n",
+        "/void_scope (void_scope): both checkers refuse it\n62 expressions, 1 failed\n",
     )
 
 
@@ -165,7 +186,7 @@ def test_a_flow_with_no_expression_is_refused(
 
 
 def _flow_with_line(tmp_path: Path, line: str) -> Path:
-    """A copy of the fixture flow whose top-level ``void_scope`` line is ``line``, written as it is."""
+    """A copy of the shipped flow whose top-level ``void_scope`` line is ``line``, written as it is."""
     lines = FLOW.read_text(encoding="utf-8").splitlines()
     index = next(at for at, text in enumerate(lines) if text.startswith("void_scope:"))
     end = index + 1
