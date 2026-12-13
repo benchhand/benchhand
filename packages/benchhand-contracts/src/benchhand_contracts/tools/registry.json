@@ -411,6 +411,33 @@
     },
     {
       "descriptor": {
+        "name": "record.write_decision",
+        "title": "Write or update a design decision",
+        "description": "Writes a new design decision as the next DR-###, or updates the decision decision_id names: a retitle, a status change, a supersede, a slug rename or a new body. A retitle or slug rename moves the decision's file and rewrites every link to its old file name in the record's documents and the decision index, and the decision keeps its id. A superseded decision names the existing decisions that replace it. Reads the decision back from disk and returns it. Refuses, and writes nothing, for an unknown id, a decision file edited by hand into a shape the decision contract refuses, a replacement that names no readable decision or the decision itself, and a file that changed meanwhile. Writes design decisions only; flow.transition writes gate decisions.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.write_decision.input.schema.json",
+      "output_schema": "record.write_decision.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "rules.compile",
         "title": "Compile rule lists",
         "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",
