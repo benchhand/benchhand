@@ -81,7 +81,7 @@ decision that rests on a probe made for this plan says so, with the command's re
 
 ## R5. The first profile's extension versions
 
-- **Decision**: the scope file enables `math` 2, `optional` 2, `lists` 2 and `sets` 0, in cel-go's numbering.
+- **Decision**: the scope file enables `math` 2, `optional` 1, `lists` 2 and `sets` 0, in cel-go's numbering.
   B4 confirms that the pinned cel-go implements each version, and the conformance run proves each on both engines
   (FR-042).
 - **Facts** (probe on `cel-expr-python` 0.1.4 for this plan, building an environment from env YAML that enables

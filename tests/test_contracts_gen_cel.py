@@ -1495,7 +1495,7 @@ def test_scope_json_name_matches_what_buf_refuses(tmp_path: Path, first: str, se
 
 _R5_EXTENSIONS = [
     {"name": "math", "version": 2},
-    {"name": "optional", "version": 2},
+    {"name": "optional", "version": 1},
     {"name": "lists", "version": 2},
     {"name": "sets", "version": 0},
 ]

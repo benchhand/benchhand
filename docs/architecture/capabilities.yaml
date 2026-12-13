@@ -728,7 +728,7 @@ capabilities:
       (docs/phases/phase-0-1.md:133,
       docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on
       2026-11-28 how the confirmation is recorded, and that freeze and
-      release are refused until then (docs/specs/approvals.md REQ-17 and
+      release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
       REQ-18, docs/contract/flow.md:88-89).
   - id: result-envelope
     title: Result envelope and next actions

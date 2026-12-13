@@ -251,6 +251,23 @@ def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_un
 
 
 @pytest.mark.parametrize("surface", list(Surface))
+def test_result_retrieve_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its descriptor ships before its body (spec 008, bhn-nhlq), so the shipped registry neither lists nor runs it."""
+    assert isinstance(wiring.BODIES["result.retrieve"](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas("result.retrieve").input.id.endswith("/contracts/envelope/retrieve.schema.json")
+    assert "result.retrieve" not in registry.view(surface)
+    result = chain.call(
+        "result.retrieve", b'{"handle": "5d41402abc4b2a76b9719d911017c592"}', _context(tmp_path, surface)
+    )
+    assert result.status.value == "error"
+    assert result.payload is None
+    assert result.findings[0].code == "chain.dispatch.unknown_tool"
+
+
+@pytest.mark.parametrize("surface", list(Surface))
 def test_flow_guide_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
     surface: Surface, tmp_path: Path
 ) -> None:

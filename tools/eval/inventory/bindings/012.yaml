@@ -540,9 +540,9 @@
     requirement: 'The envelope contract''s example that names `flow.record_provisional`
       MUST name `flow.transition`, and the catalogue''s `flow.transition`
       entry MUST name FR-001''s request as its input. `flow.record_decision`
-      and `flow.record_provisional` MUST stay dropped. Source: `docs/specs/approvals.md`
+      and `flow.record_provisional` MUST stay dropped. Source: `docs/specs/decisions-approvals.md`
       Interfaces, owner 2026-11-27.'
-  bound_sha256: b47ed3b88ff3bfb482cf021706ac477017c795a563d00228db30212a4913e11b
+  bound_sha256: 04c61d4c69dc869a7816693524db52ada4a2a44a33ec34eefcead3ddd382a7b5
 
 - id: S012-FR-004
   kind: simple
@@ -811,8 +811,8 @@
   expected:
     requirement: 'A service MUST list the unconfirmed items, so
       `release-packaging` can refuse a release in Phase 4. Source:
-      REQ-15, `docs/specs/approvals.md` Non-goals.'
-  bound_sha256: 6037cd1b1694c5647355bcd3a022f1ae83fd936824aa5ad7eaf2f459346ca1da
+      REQ-15, `docs/specs/decisions-approvals.md` Non-goals.'
+  bound_sha256: cc76a7a333342e5b2b3144d7a592e6b25061d8c1e22fae9dc741b00301799ea8
 
 - id: S012-FR-038
   kind: simple
@@ -1403,8 +1403,8 @@
   surface: internal
   expected:
     requirement: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests
-      named in `docs/specs/approvals.md` pass.
-  bound_sha256: e32a01201e89a8b9bad54168d51fb93501eb549c5062b4f22dcfb90b1ce0bb66
+      named in `docs/specs/decisions-approvals.md` pass.
+  bound_sha256: 57b266a53dd95f939f9d1fd3ba8dc321e36ebcb95fc5d66f87358cb80b27f538
 
 - id: S012-SC-009
   kind: simple

@@ -76,3 +76,12 @@ func firstPointer(refused *jsonschema.ValidationError) string {
 	}
 	return pointer(refused.InstanceLocation)
 }
+
+// BundleSchema is the published schema of a rules bundle.
+const BundleSchema = schemaBase + "cel/bundle.schema.json"
+
+// ValidateSchema checks the JSON document data against the published schema at ref (see validateSchema). It
+// returns the JSON Pointer of the first instance the schema refuses, and whether data passed.
+func ValidateSchema(ref string, data []byte) (pointer string, ok bool, err error) {
+	return validateSchema(ref, data)
+}
