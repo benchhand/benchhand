@@ -269,9 +269,9 @@ def _truncated() -> dict[str, Any]:
     return copy.deepcopy(next(example for example in schema["examples"] if "truncated" in example))
 
 
-def test_the_envelope_is_at_0_5_0_provisional() -> None:
+def test_the_envelope_is_at_0_6_0_provisional() -> None:
     schema = json.loads((files("benchhand_contracts") / "schemas/envelope/envelope.schema.json").read_text())
-    assert (schema["x-version"], schema["x-status"]) == ("0.5.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.6.0", "provisional")
 
 
 def test_the_truncated_example_validates_with_its_counts_and_handle() -> None:
