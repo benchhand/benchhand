@@ -31,6 +31,29 @@ class EnvelopeStatus(Enum):
     error = "error"
 
 
+class EnvelopeSettings(ContractModel):
+    """
+    The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    store_max_result_bytes: Annotated[int, Field(ge=1)] = 16777216
+    """
+    The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+    """
+    store_max_session_bytes: Annotated[int, Field(ge=1)] = 67108864
+    """
+    The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+    """
+    store_max_session_results: Annotated[int, Field(ge=1)] = 256
+    """
+    The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+    """
+
+
 class EnvelopeLeftOutFindings(ContractModel):
     """
     How many findings of each severity the part shown leaves out

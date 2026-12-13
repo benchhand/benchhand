@@ -471,3 +471,20 @@ export interface EnvelopeTruncation1 {
    */
   handle: string;
 }
+/**
+ * The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19)
+ */
+export interface EnvelopeSettings {
+  /**
+   * The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+   */
+  store_max_result_bytes?: number;
+  /**
+   * The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+   */
+  store_max_session_bytes?: number;
+  /**
+   * The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+   */
+  store_max_session_results?: number;
+}

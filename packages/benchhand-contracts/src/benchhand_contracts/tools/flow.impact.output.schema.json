@@ -4,7 +4,7 @@
   "x-version": "0.1.0",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
