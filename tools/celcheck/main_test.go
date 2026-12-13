@@ -280,7 +280,7 @@ func TestCompileWithTheWrongKindOrAMissingListIsAnInfrastructureError(t *testing
 
 func TestCheckAcceptsAnExpressionOfTheScope(t *testing.T) {
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
-	code, stdout, stderr := runTool("check", "--scope", path, "gate.stage == 'x' || optional.of(3).optMap(x, x + 1).value() == 4")
+	code, stdout, stderr := runTool("check", "--scope", path, "gate.stage == 'x' || optional.of(3).optFlatMap(x, optional.of(x + 1)).value() == 4")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want a silent 0", code, stdout, stderr)
 	}
