@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost
 from benchhand_core.cel.findings import (
@@ -32,8 +31,9 @@ from benchhand_core.cel.findings import (
 )
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import read_scope_declaration
-from benchhand_core.flow.expressions import standalone_expressions
+from benchhand_core.flow.expressions import NotAnExpression, standalone_expressions
 from benchhand_core.flow.loader import FLOW_SCHEMA, SLOTS
+from benchhand_core.record.formats import FormatError, parse_yaml
 
 TOOL_TIMEOUT_SECONDS = 60
 """How long one run of the compile tool may take. A tool that hangs is an infrastructure failure, not a verdict."""
@@ -44,6 +44,11 @@ _TOOL_TYPE = re.compile(r"the expression gives (.+?), not ")
 
 class CrossCheckError(RuntimeError):
     """The cross-check can't run: no tool, an unreadable flow, a tool that fails other than by refusing."""
+
+
+class ExpressionRefused(CrossCheckError):
+    """A node of the flow that takes an expression holds a value that isn't text: a failed expression (exit 1),
+    not a check that couldn't run."""
 
 
 @dataclass(frozen=True)
@@ -82,13 +87,17 @@ def cases(flow: Path) -> list[Case]:
     its slot. Raises ``CrossCheckError`` for a flow that isn't a YAML mapping, an expression the loader has no
     slot for, and a flow with no expression, which would pass with nothing checked."""
     try:
-        data: Any = yaml.safe_load(flow.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
+        data: Any = parse_yaml(flow.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, FormatError) as error:
         raise CrossCheckError(f"{flow} can't be read as YAML: {error}") from error
     if not isinstance(data, dict):
         raise CrossCheckError(f"{flow} isn't a mapping")
     found: list[Case] = []
-    for expression in standalone_expressions(FLOW_SCHEMA, data):
+    try:
+        expressions = standalone_expressions(FLOW_SCHEMA, data, strict=True)
+    except NotAnExpression as error:
+        raise ExpressionRefused(f"{flow}: {error}") from error
+    for expression in expressions:
         slot = SLOTS.get(expression.pointer.split("/")[1])
         if slot is None:
             raise CrossCheckError(f"{expression.pointer}: no slot of the flow takes an expression here")

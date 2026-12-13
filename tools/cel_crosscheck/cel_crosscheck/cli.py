@@ -15,7 +15,15 @@ from pathlib import Path
 
 from benchhand_core.cel import ScopeRefused
 
-from .run import CrossCheckError, cases, cross_check, host_checker, scope_names, tool_checker
+from .run import (
+    CrossCheckError,
+    ExpressionRefused,
+    cases,
+    cross_check,
+    host_checker,
+    scope_names,
+    tool_checker,
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -32,6 +40,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             tool_checker(arguments.tool, scopes),
             host_checker(scopes),
         )
+    except ExpressionRefused as error:
+        print(f"cel_crosscheck: {error}")
+        return 1
     except (CrossCheckError, ScopeRefused) as error:
         print(f"cel_crosscheck: {error}", file=sys.stderr)
         return 2

@@ -85,7 +85,7 @@ test-go: (_need "go")
 # fixture flow and on the slots that flow leaves empty, until spec 001's shipped flow.yaml lands. Exit 1 is a failed
 # expression, 2 a check that couldn't run.
 cel-crosscheck flows="tests/fixtures/flow/prototype-412b5d9/flow.yaml tests/fixtures/cel/slot-expressions.yaml": cel-tool
-    PYTHONPATH=tools/cel_crosscheck uv run python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck {{flows}}
+    PYTHONPATH=tools/cel_crosscheck uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck {{flows}}
 
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).

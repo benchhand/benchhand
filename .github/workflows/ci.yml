@@ -209,6 +209,7 @@ jobs:
         run: just test-go
       - name: The compile tool builds
         run: just cel-tool
+      - run: uv sync --all-packages --locked
       - name: Both checkers of record agree on every standalone expression of the flow
         run: just cel-crosscheck
 

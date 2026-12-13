@@ -159,3 +159,43 @@ def test_a_flow_with_no_expression_is_refused(
     empty.write_text("stages: []\n", encoding="utf-8")
     assert main(["--tool", str(celcheck), str(empty)]) == 2
     assert "nothing would be checked" in capsys.readouterr().err
+
+
+# --- the flow is read as the product reads it -----------------------------------------------------------------
+
+
+def _flow_with_line(tmp_path: Path, line: str) -> Path:
+    """A copy of the fixture flow whose top-level ``void_scope`` line is ``line``, written as it is."""
+    lines = FLOW.read_text(encoding="utf-8").splitlines()
+    index = next(at for at, text in enumerate(lines) if text.startswith("void_scope:"))
+    end = index + 1
+    while lines[end].startswith(" "):  # the folded scalar's own lines
+        end += 1
+    lines[index:end] = [line]
+    copy = tmp_path / "flow.yaml"
+    copy.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return copy
+
+
+def test_an_unquoted_date_is_checked_as_the_text_the_product_sees(
+    celcheck: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flow = _flow_with_line(tmp_path, "void_scope: 2026-12-13")
+    (case,) = [case for case in cases(flow) if case.pointer == "/void_scope"]
+    assert case.text == "2026-12-13"
+    scopes = {ScopeSlot.void_scope: "flow.void_scope"}
+    (outcome,) = cross_check([case], tool_checker(celcheck, scopes), host_checker(scopes))
+    assert (outcome.tool.accepted, outcome.host.accepted) == (False, False)
+    assert outcome.tool.output_type == outcome.host.output_type == "int"
+    code, out = _run(celcheck, [flow], capsys)
+    assert code == 1
+    assert "/void_scope (void_scope): both checkers refuse it" in out
+
+
+def test_a_value_that_is_not_text_fails_the_cross_check(
+    celcheck: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flow = _flow_with_line(tmp_path, "void_scope: 5")
+    code, out = _run(celcheck, [flow], capsys)
+    assert code == 1
+    assert "/void_scope: an expression is text, not int" in out
