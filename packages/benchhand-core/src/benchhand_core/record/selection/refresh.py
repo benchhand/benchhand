@@ -237,12 +237,12 @@ class SelectionRefresh:
             return Confirmation(read.findings[:1])
         report = assess_record(read.record)
         carried = tuple(f for f in report.findings if f.code == CHOICE_ELIMINATED)
+        # the stale and named-candidate refusals come before the reread of selection.yaml, which may be gone
+        refused = _stale(report, reviewed_sha256) or _ineligible(report, part, candidate)
+        if refused is not None:
+            return Confirmation((refused, *carried))
         data = parse_yaml(read_text(self.root, SELECTION.path))
-        refused = (
-            _stale(report, reviewed_sha256)
-            or _ineligible(report, part, candidate)
-            or _roles_ineligible(report, data, candidate)
-        )
+        refused = _roles_ineligible(report, data, candidate)
         if refused is not None:
             return Confirmation((refused, *carried))
         # the id the write boundary allocates next, under the lock this call holds; the commit refuses another
