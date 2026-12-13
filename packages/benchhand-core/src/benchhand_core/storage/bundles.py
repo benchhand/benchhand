@@ -248,7 +248,11 @@ def _link_binaries(
 
 
 def _manifest_bytes(
-    path: str, kind: BundleKind, hashes: Mapping[str, str], binaries: Sequence[str], fields: Mapping[str, Any]
+    path: str | None,
+    kind: BundleKind,
+    hashes: Mapping[str, str],
+    binaries: Sequence[str],
+    fields: Mapping[str, Any],
 ) -> bytes:
     manifest = BundleManifest.model_validate(
         {
@@ -296,27 +300,59 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     `MANIFEST_CAP` bytes `storage.budget_exceeded`. Any failure removes the staging folder."""
     _destination(layout, path, kind)
     kind = BundleKind(kind)
-    binaries = binaries or {}
+    folder = _assemble(layout, objects, path, kind, files, binaries or {}, fields or {}, cancelled)
+    return StagedBundle(folder, path, kind)
+
+
+def assemble_unsealed_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own argument
+    layout: ProjectLayout,
+    objects: ObjectStore,
+    *,
+    kind: BundleKind,
+    files: Mapping[str, bytes],
+    binaries: Mapping[str, str] | None = None,
+    fields: Mapping[str, Any] | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> Path:
+    """Assemble a bundle whose manifest names no path, as `assemble_bundle` does otherwise, and return its folder
+    under `.benchhand/staging/`. A staged check result is one (FR-055): the caller renames the folder into place,
+    and `publish_bundle` never sees it."""
+    kind = BundleKind(kind)
+    return _assemble(layout, objects, None, kind, files, binaries or {}, fields or {}, cancelled)
+
+
+def _assemble(  # noqa: PLR0913 - one assembly, each argument its own input
+    layout: ProjectLayout,
+    objects: ObjectStore,
+    path: str | None,
+    kind: BundleKind,
+    files: Mapping[str, bytes],
+    binaries: Mapping[str, str],
+    fields: Mapping[str, Any],
+    cancelled: Callable[[], bool],
+) -> Path:
+    """The folder of a bundle assembled under `.benchhand/staging/`; `path` is None for a bundle that names none."""
+    where = path or f"a staged {kind.value} result"
     if overlap := sorted(files.keys() & binaries.keys()):
         raise _path_refused(overlap[0], "is both a file and a binary")
     folder = layout.staging / f"{ASSEMBLY_PREFIX}{secrets.token_hex(8)}"
-    with _disk_full_refused(path):
+    with _disk_full_refused(where):
         make_dirs(layout.staging)
         folder.mkdir()
         try:
             sync_folder(layout.staging)
-            hashes = _write_files(folder, files, cancelled, path)
-            hashes |= _link_binaries(folder, objects, binaries, cancelled, path)
-            _check_cancelled(cancelled, path)
+            hashes = _write_files(folder, files, cancelled, where)
+            hashes |= _link_binaries(folder, objects, binaries, cancelled, where)
+            _check_cancelled(cancelled, where)
             sync_folder(folder)
             manifest = _manifest_bytes(path, kind, hashes, list(binaries), fields or {})
-            _check_manifest_size(manifest, path)
+            _check_manifest_size(manifest, where)
             write_new(folder / MANIFEST, manifest)
-            _check_cancelled(cancelled, path)
+            _check_cancelled(cancelled, where)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
-    return StagedBundle(folder, path, kind)
+    return folder
 
 
 def _exists(staged: StagedBundle) -> BundleRefusedError:

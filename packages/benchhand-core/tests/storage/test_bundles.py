@@ -550,3 +550,16 @@ def test_objects_changed_names_the_bundles_from_the_real_naming(
         store.link_into(sha256, tmp_path / "again.png")
     assert raised.value.finding.code == "objects.changed"
     assert RENDER_PATH in raised.value.finding.message
+
+
+def test_an_unsealed_bundle_names_no_path_and_sits_in_its_assembly_folder(tmp_path: Path) -> None:
+    layout = ProjectLayout(tmp_path.resolve())
+    folder = bundles.assemble_unsealed_bundle(
+        layout, FilesystemObjectStore(layout), kind=BundleKind.checks, files={"a.txt": b"a"}
+    )
+
+    assert folder.parent == layout.staging
+    assert json.loads((folder / "manifest.json").read_bytes()) == {
+        "files": {"a.txt": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"},
+        "kind": "checks",
+    }
