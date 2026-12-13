@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A change-impact side reads a sealed version through spec 003's sealed-version reader (spec 013, B4 swap,
+bhn-bhx6m; spec 003 FR-016, FR-059).
+
+A version is published the way the seal publishes one, through `assemble_bundle` and `publish_bundle`, under
+`.benchhand/sealed/versions/<V>/`. A staged build under `.benchhand/staging/` is no version.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.record.impact.sides import VERSION_UNKNOWN, NoSide, Since, current_side, version_side
+from benchhand_core.record.store import load_record
+from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publish_bundle
+from benchhand_core.storage.hashing import snapshot as record_snapshot
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.staging import BuildWriter
+
+from ..evidence.conftest import build
+from ..evidence.conftest import snapshot as copy_snapshot
+from .test_sides import RING, codes, no_side, read_only, side, tree
+
+BUILD_DIGEST = "c" * 64
+PUBLISHED = ".benchhand/sealed/versions/v1"
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def publish(root: Path, version: str = "v1") -> str:
+    """Publish `version` of the lamp-arm record at `root` under `.benchhand/sealed/versions/`, as the seal does:
+    the record snapshot under `record/`, each part's model hash in `parts`. Returns the version digest."""
+    design = root / "design"
+    scratch = root.parent / "scratch"
+    record = copy_snapshot(design, scratch, version)
+    files = {
+        f"record/{path.relative_to(record).as_posix()}": path.read_bytes()
+        for path in sorted(record.rglob("*"))
+        if path.is_file()
+    }
+    parts = {
+        path.parent.name: {"source_sha256": sha256(path)} for path in sorted(design.glob("parts/*/model.py"))
+    }
+    layout = ProjectLayout(root.resolve())
+    staged = assemble_bundle(
+        layout,
+        FilesystemObjectStore(layout, bundles_naming(layout)),
+        path=f".benchhand/sealed/versions/{version}",
+        kind=BundleKind.versions,
+        files=files,
+        fields={"version": version, "build_digest": BUILD_DIGEST, "parts": parts},
+    )
+    shutil.rmtree(scratch)
+    return sha256(publish_bundle(layout, staged) / "manifest.json")
+
+
+def stage_only(root: Path) -> None:
+    """A completed staged build and nothing sealed, as a build leaves it before the seal."""
+    layout = ProjectLayout(root.resolve())
+    writer = BuildWriter.start(layout, "job-1")
+    writer.write_output("metrics/report.json", b"{}\n")
+    writer.complete(record_snapshot(root))
+
+
+def test_a_version_published_only_under_the_sealed_versions_folder_is_a_side(lamp_arm: Path) -> None:
+    digest = publish(lamp_arm)
+    assert not (lamp_arm / "hw").exists()
+    record = load_record(lamp_arm)
+
+    found = side(read_only(lambda root, current: version_side(root, current, "v1"), lamp_arm, record))
+    now = side(current_side(lamp_arm, record))
+
+    assert found.since == Since("v1", digest)
+    assert found.snapshot == f"{PUBLISHED}/record"
+    assert set(found.geometry) >= {"LMP-0001", RING}
+    assert found.geometry == now.geometry
+    assert found.fingerprints() == now.fingerprints()
+
+
+def test_a_staged_only_version_is_refused_with_version_unknown(lamp_arm: Path) -> None:
+    stage_only(lamp_arm)
+    record = load_record(lamp_arm)
+
+    for legacy_record in (False, True):
+        found = no_side(
+            read_only(
+                lambda root, current, flag=legacy_record: version_side(
+                    root, current, "v1", legacy_record=flag
+                ),
+                lamp_arm,
+                record,
+            )
+        )
+        assert found.refused
+        assert codes(found) == [(VERSION_UNKNOWN, "hw/versions/v1/manifest.json")]
+        assert "none is published under .benchhand/sealed/versions/" in found.findings[0].message
+
+
+def test_a_published_version_wins_over_the_prototype_folder_of_its_label(lamp_arm: Path) -> None:
+    build(lamp_arm)
+    digest = publish(lamp_arm)
+    legacy_digest = sha256(lamp_arm / "hw/versions/v1/manifest.json")
+    assert legacy_digest != digest
+
+    found = side(version_side(lamp_arm, load_record(lamp_arm), "v1", legacy_record=True))
+
+    assert found.since == Since("v1", digest)
+
+
+def test_a_published_manifest_that_is_no_version_manifest_is_no_side_and_no_refusal(lamp_arm: Path) -> None:
+    publish(lamp_arm)
+    manifest = lamp_arm / PUBLISHED / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["version"] = "v2"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    before = tree(lamp_arm)
+
+    found = version_side(lamp_arm, load_record(lamp_arm), "v1", legacy_record=True)
+
+    assert isinstance(found, NoSide)
+    assert not found.refused
+    assert codes(found) == [("version.file_changed", f"{PUBLISHED}/manifest.json")]
+    assert tree(lamp_arm) == before
+
+
+def test_a_published_version_without_its_record_snapshot_names_the_version(lamp_arm: Path) -> None:
+    digest = publish(lamp_arm)
+    shutil.rmtree(lamp_arm / PUBLISHED / "record")
+
+    found = version_side(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert isinstance(found, NoSide)
+    assert found.since == Since("v1", digest)
+    assert codes(found) == [("record.missing", f"{PUBLISHED}/record")]
+
+
+@pytest.mark.parametrize("version", ["v2", "v1.0"])
+def test_a_label_published_nowhere_is_unknown(lamp_arm: Path, version: str) -> None:
+    publish(lamp_arm)
+
+    found = version_side(lamp_arm, load_record(lamp_arm), version)
+
+    assert isinstance(found, NoSide)
+    assert found.refused
+    assert found.findings[0].code == VERSION_UNKNOWN
