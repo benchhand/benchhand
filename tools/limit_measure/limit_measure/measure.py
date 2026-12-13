@@ -70,7 +70,9 @@ def _yaml_shape(text: str) -> tuple[int, int] | None:
 
 def scan_record(root: Path) -> RecordScan:
     """Walk `root` without following a link, and measure each regular file."""
-    counts = dict.fromkeys(("files", "bytes", "largest", "yaml", "unparsed", "depth", "aliases", "line", "csv", "folder"), 0)
+    counts: dict[str, int] = dict.fromkeys(
+        ("files", "bytes", "largest", "yaml", "unparsed", "depth", "aliases", "line", "csv", "folder"), 0
+    )
     for folder, names, filenames in os.walk(root):
         counts["folder"] = max(counts["folder"], len(names) + len(filenames))
         for name in filenames:
@@ -123,10 +125,14 @@ def flow_bounds() -> dict[str, float]:
     line = LoadIssue("flow.load.example", "flow.yaml", "", 1, 500_000, "x" * 1_000_000, "", "an issue")
     return {
         "file_bound, a file of 4 MiB (the cap)": best_ms(lambda: file_bound("flow.yaml", at_cap)),
-        "file_bound, a file of 1 MiB (spec 001's earlier cap)": best_ms(lambda: file_bound("flow.yaml", one_mib)),
+        "file_bound, a file of 1 MiB (spec 001's earlier cap)": best_ms(
+            lambda: file_bound("flow.yaml", one_mib)
+        ),
         "file_bound, 64 levels (the depth bound)": best_ms(lambda: file_bound("flow.yaml", nested)),
         "capped, 10,000 issues to 100": best_ms(lambda: capped(many, "flow.yaml", DEFAULT_LIMITS)),
-        "bounded_excerpt, a 1 MB line to 200 characters": best_ms(lambda: bounded_excerpt(line, DEFAULT_LIMITS)),
+        "bounded_excerpt, a 1 MB line to 200 characters": best_ms(
+            lambda: bounded_excerpt(line, DEFAULT_LIMITS)
+        ),
     }
 
 
@@ -139,7 +145,9 @@ def chain_arguments() -> dict[str, float]:
         f"parse_arguments, {len(flat):,} bytes (the byte bound is {MAX_ARGUMENTS_BYTES:,})": best_ms(
             lambda: parse_arguments(flat)
         ),
-        f"parse_arguments, {MAX_ARGUMENTS_DEPTH} levels (the depth bound)": best_ms(lambda: parse_arguments(deep)),
+        f"parse_arguments, {MAX_ARGUMENTS_DEPTH} levels (the depth bound)": best_ms(
+            lambda: parse_arguments(deep)
+        ),
     }
 
 

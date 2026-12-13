@@ -78,3 +78,18 @@ def test_the_summary_gives_the_median_the_95th_percentile_and_the_largest() -> N
 def test_a_record_copy_without_an_hw_folder_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="no hw/ folder"):
         cli.main(["--record-copy", str(tmp_path)])
+
+
+def test_the_report_lists_the_record_scan_in_its_own_section(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "hw").mkdir()
+    (tmp_path / "hw" / "product.yaml").write_text("a: [1]\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "flow_bounds", dict)
+    monkeypatch.setattr(cli, "journal_start_ms", lambda: [1.0, 2.0, 3.0])
+
+    report = cli.render(tmp_path)
+
+    assert "- files: 1; total bytes: 7; largest file: 7" in report
+    assert "- deepest YAML nesting: 2; most aliases in one file: 0" in report
+    assert report.endswith("- median 2.00 ms, p95 3.00 ms, max 3.00 ms over 3")

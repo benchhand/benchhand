@@ -23,7 +23,11 @@ def render(record_copy: Path) -> str:
         fixed_table(),
         "",
         f"## Record copy ({record_copy.name})",
-        *(f"- {name}: {value:,}" for name, value in vars(scan).items()),
+        f"- files: {scan.files:,}; total bytes: {scan.total_bytes:,}; largest file: {scan.largest_file_bytes:,}",
+        f"- YAML files: {scan.yaml_files:,}, of which don't parse: {scan.unparsed_yaml_files:,}",
+        f"- deepest YAML nesting: {scan.max_yaml_depth}; most aliases in one file: {scan.max_aliases}",
+        f"- longest line: {scan.max_line_chars:,}; most CSV lines: {scan.max_csv_lines:,}",
+        f"- most entries in one folder: {scan.max_folder_entries:,}",
         "",
         "## Bounds met at their limit",
         *(f"- {name}: {ms:.2f} ms" for name, ms in {**flow_bounds(), **chain_arguments()}.items()),
@@ -36,7 +40,9 @@ def render(record_copy: Path) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="limit_measure", description=__doc__)
-    parser.add_argument("--record-copy", type=Path, required=True, help="a copy of a project folder with an hw/ record")
+    parser.add_argument(
+        "--record-copy", type=Path, required=True, help="a copy of a project folder with an hw/ record"
+    )
     arguments = parser.parse_args(argv)
     if not (arguments.record_copy / "hw").is_dir():
         raise SystemExit("the record copy has no hw/ folder")

@@ -66,7 +66,9 @@ def registry_table() -> str:
     ]
     for entry in sorted(REGISTRY.entries(), key=lambda item: item.name):
         cells = (entry.name, entry.owner, entry.default, entry.minimum, entry.ceiling, entry.unit.value)
-        lines.append("| " + " | ".join(f"{cell:,}" if isinstance(cell, int) else str(cell) for cell in cells) + " |")
+        lines.append(
+            "| " + " | ".join(f"{cell:,}" if isinstance(cell, int) else str(cell) for cell in cells) + " |"
+        )
     return "\n".join(lines)
 
 
