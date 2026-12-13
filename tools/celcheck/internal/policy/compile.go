@@ -10,6 +10,8 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 
 	"cel.dev/cel-go/cel"
 	celpolicy "cel.dev/cel-go/policy"
@@ -43,16 +45,37 @@ type reporter struct {
 }
 
 func (r reporter) finding(code string, line, column int, message string) contracts.Finding {
+	finding := r.unplaced(code, message)
 	line64, column64 := int64(line), int64(column)
+	finding.Line, finding.Column = &line64, &column64
+	return finding
+}
+
+// unplaced is a finding about the list with no line or column, for a refusal whose position isn't known.
+func (r reporter) unplaced(code, message string) contracts.Finding {
 	return contracts.Finding{
 		Code:     contracts.FindingCode(code),
 		Severity: contracts.FindingSeverityError,
 		HostPath: &r.path,
-		Line:     &line64,
-		Column:   &column64,
 		Message:  message,
 		Subject:  &r.scope,
 	}
+}
+
+// yamlErrorLine finds the line a YAML error names. The parser gives a line only in its message, as
+// "yaml: line N: ...", only for some errors, and never a column.
+var yamlErrorLine = regexp.MustCompile(`^yaml: line ([1-9][0-9]{0,8}): `)
+
+// notYAML refuses a list the YAML parser can't read, at the parser's line when it names one. The parser's own
+// message can quote the list, so the text is fixed (FR-049).
+func (r reporter) notYAML(err error) contracts.Finding {
+	finding := r.unplaced(codeFailed, "the list isn't valid YAML")
+	if match := yamlErrorLine.FindStringSubmatch(err.Error()); match != nil {
+		if line, parseErr := strconv.ParseInt(match[1], 10, 64); parseErr == nil {
+			finding.Line = &line
+		}
+	}
+	return finding
 }
 
 func (r reporter) refuse(findings ...contracts.Finding) *profile.Refusal {
@@ -70,7 +93,7 @@ func Compile(env *cel.Env, scope, path string, source []byte, kind contracts.Rul
 	r := reporter{path: path, scope: scope}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(source, &doc); err != nil {
-		return nil, r.refuse(r.finding(codeFailed, 1, 1, "the list isn't valid YAML"))
+		return nil, r.refuse(r.notYAML(err))
 	}
 	if findings := check(r, &doc); len(findings) > 0 {
 		return nil, r.refuse(findings...)

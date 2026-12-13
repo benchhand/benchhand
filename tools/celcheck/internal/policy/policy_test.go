@@ -22,6 +22,7 @@ const (
 	celPackageData   = "../../../../packages/benchhand-contracts/src/benchhand_contracts/cel"
 	refusalFixtures  = "../../../../tests/fixtures/cel/policy-refusals"
 	explanationCases = "../../../../tests/fixtures/cel/explanations"
+	yamlRefusals     = "../../../../tests/fixtures/cel/yaml-refusals"
 )
 
 type position struct {
@@ -286,6 +287,35 @@ func TestAListThatIsNotYAMLIsRefused(t *testing.T) {
 		}
 		_ = refusalOf(t, err)
 	}
+}
+
+// A list the YAML parser can't read is refused at the line the parser names, with no column, which it never
+// names; and with no line at all when the parser names none, never at an invented 1:1.
+func TestAListThatIsNotYAMLIsRefusedAtTheParsersLineOnly(t *testing.T) {
+	for _, c := range loadCases(t, yamlRefusals) {
+		t.Run(c.File, func(t *testing.T) {
+			_, path, err := compileFixture(t, yamlRefusals, c)
+			refusal := refusalOf(t, err)
+			if len(refusal.Findings) != 1 {
+				t.Fatalf("findings %+v, want exactly one", refusal.Findings)
+			}
+			finding := refusal.Findings[0]
+			if string(finding.Code) != c.Code || finding.HostPath == nil || *finding.HostPath != path {
+				t.Errorf("finding %s at %v, want %s at %s", finding.Code, finding.HostPath, c.Code, path)
+			}
+			if !atLine(finding, c.Line) || finding.Column != nil {
+				t.Errorf("position %v:%v, want line %d (0 for none) and no column", finding.Line, finding.Column, c.Line)
+			}
+		})
+	}
+}
+
+// atLine reports whether the finding names the 1-based line, or no line when line is 0.
+func atLine(finding contracts.Finding, line int) bool {
+	if line == 0 {
+		return finding.Line == nil
+	}
+	return finding.Line != nil && int(*finding.Line) == line
 }
 
 func TestAKindTheToolDoesNotKnowIsAnErrorNotARefusal(t *testing.T) {

@@ -168,6 +168,7 @@ func TestVerifyOfAGoodProfileIsAnInfrastructureErrorUntilBuilt(t *testing.T) {
 const (
 	refusalFixtures  = "../../tests/fixtures/cel/policy-refusals"
 	explanationCases = "../../tests/fixtures/cel/explanations"
+	yamlRefusals     = "../../tests/fixtures/cel/yaml-refusals"
 )
 
 type fixtureCase struct {
@@ -206,6 +207,28 @@ func TestCompileExitsOneForEachRefusalFixtureWithItsCodeFileLineAndColumn(t *tes
 			findings := findingLines(t, stdout)
 			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || !atPosition(findings[0], c.Line, c.Column) {
 				t.Fatalf("findings %s; want one %s at %s:%d:%d", stdout, c.Code, list, c.Line, c.Column)
+			}
+		})
+	}
+}
+
+// A list that isn't YAML exits 1 with one finding at the parser's line, or at no line when it names none, and
+// never a column.
+func TestCompileExitsOneForAListThatIsNotYAMLAtTheParsersLineOnly(t *testing.T) {
+	for _, c := range fixtureCases(t, yamlRefusals) {
+		t.Run(c.File, func(t *testing.T) {
+			scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
+			list := filepath.Join(yamlRefusals, c.File+".celpolicy")
+			code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
+			}
+			findings := findingLines(t, stdout)
+			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || findings[0].Column != nil {
+				t.Fatalf("findings %s; want one %s at %s with no column", stdout, c.Code, list)
+			}
+			if line := findings[0].Line; (c.Line == 0) != (line == nil) || (line != nil && int(*line) != c.Line) {
+				t.Fatalf("line %v, want %d (0 for none)", line, c.Line)
 			}
 		})
 	}
