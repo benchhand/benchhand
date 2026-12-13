@@ -283,7 +283,12 @@ class TestBundle:
         setup = setup_for(tmp_path, Origin.provider)
         _list_without_explanations(setup)
         hashed = _hash_of_list(setup)
-        setup.publish_edited(lambda document: (hashed(document), document.pop("explanation")))
+
+        def edit(document: dict[str, Any]) -> None:
+            hashed(document)
+            document.pop("explanation")
+
+        setup.publish_edited(edit)
         loaded = load_bundle(host, setup.source)
         assert (loaded.explanation, loaded.compiled) == (None, None)
 
@@ -305,9 +310,12 @@ class TestBundle:
         self, tmp_path: Path, host: CelHost, program_spy: list[str]
     ) -> None:
         setup = setup_for(tmp_path, Origin.provider)
-        setup.publish_edited(
-            lambda document: (_drop("explanation")(document), _set(("output", "sha256"), "c" * 64)(document))
-        )
+
+        def edit(document: dict[str, Any]) -> None:
+            _drop("explanation")(document)
+            _set(("output", "sha256"), "c" * 64)(document)
+
+        setup.publish_edited(edit)
         found = only(refusal(host, setup))
         assert (found.code, "reason source_changed" in found.message, program_spy) == (
             "cel.bundle.stale",
