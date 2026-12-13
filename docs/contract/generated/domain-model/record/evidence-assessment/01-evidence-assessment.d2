@@ -18,6 +18,7 @@ direction: right
     "critical": "critical_finding[]" { constraint: "req" }
     "complete": "boolean" { constraint: "req" }
     "acceptance": "acceptance_formed or acceptance_refused" { constraint: "req" }
+    "accepted_not_verified": "accepted_row[]"
   }
   "record_evidence_assessment__obligation_status": {
     class: owned
@@ -78,6 +79,13 @@ direction: right
     "status": "const refused" { constraint: "req" }
     "reason": "text" { constraint: "req" }
   }
+  "record_evidence_assessment__accepted_row": {
+    class: owned
+    label: "accepted_row  «type»"
+    shape: sql_table
+    "bundle": "sealed_bundle_path or project_path" { constraint: "req" }
+    "obligation": "obligation_id" { constraint: "req" }
+  }
 }
 "stub__common_finding": {
   class: stub
@@ -105,3 +113,4 @@ direction: right
 "aggregate__record_evidence_assessment"."record_evidence_assessment"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }
 "aggregate__record_evidence_assessment"."record_evidence_assessment"."critical" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__critical_finding": "critical [0..*]" { class: composition }
 "aggregate__record_evidence_assessment"."record_evidence_assessment"."acceptance" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__acceptance": "acceptance [1]" { class: composition }
+"aggregate__record_evidence_assessment"."record_evidence_assessment"."accepted_not_verified" -> "aggregate__record_evidence_assessment"."record_evidence_assessment__accepted_row": "accepted_not_verified [0..*]" { class: composition }

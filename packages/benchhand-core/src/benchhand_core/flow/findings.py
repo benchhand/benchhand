@@ -117,6 +117,16 @@ CHECK_INCOMPLETE = "flow.invariant.check_incomplete"
 RESULT_NOT_PASSED = "flow.invariant.result_not_passed"
 OUTPUT_UNSEALED = "flow.invariant.output_unsealed"
 
+# flow/obligations.py
+OBLIGATION_FAILED = "flow.obligation.failed"
+OBLIGATION_UNRESOLVED = "flow.obligation.unresolved"
+OBLIGATION_NOT_ASSESSED = "flow.obligation.not_assessed"
+OBLIGATION_ACCEPTED_NOT_VERIFIED = "flow.obligation.accepted_not_verified"
+OBLIGATION_OUT_OF_SCOPE = "flow.obligation.out_of_scope"
+OBLIGATION_NOT_DUE = "flow.obligation.not_due"
+OBLIGATION_CONCEPT_OVERLAY = "flow.obligation.concept_overlay"
+OBLIGATION_ACCEPTANCE_REFUSED = "flow.obligation.acceptance_refused"
+
 # flow/activation.py
 PROFILE_CHECK_UNAVAILABLE = "flow.profile.unavailable"
 
@@ -195,6 +205,14 @@ SUMMARIES: Mapping[str, str] = {
     CHECK_INCOMPLETE: "a bundle of an expected check lacks an outcome for an expected obligation",
     RESULT_NOT_PASSED: "an applicable result of an expected check isn't a pass or an accepted unknown",
     OUTPUT_UNSEALED: "an applicable output isn't sealed in the version",
+    OBLIGATION_FAILED: "an obligation failed, so the gate doesn't pass",
+    OBLIGATION_UNRESOLVED: "an obligation is unknown, stale or planned, so the gate doesn't pass",
+    OBLIGATION_NOT_ASSESSED: "an obligation is not assessed; it is open and never a pass",
+    OBLIGATION_ACCEPTED_NOT_VERIFIED: "an unknown obligation is accepted, not verified; it still reads unknown",
+    OBLIGATION_OUT_OF_SCOPE: "an obligation is out of scope for the service class, so it blocks no gate",
+    OBLIGATION_NOT_DUE: "an obligation isn't due at this gate's stage, so this gate doesn't judge it",
+    OBLIGATION_CONCEPT_OVERLAY: "an obligation rests on a concept overlay, which is no record geometry",
+    OBLIGATION_ACCEPTANCE_REFUSED: "an accepted-not-verified row covers an obligation that doesn't read unknown",
     PROFILE_CHECK_UNAVAILABLE: "the profile check isn't available yet, so its findings are unknown",
 }
 

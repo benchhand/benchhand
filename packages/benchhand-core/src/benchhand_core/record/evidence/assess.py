@@ -26,8 +26,8 @@ from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.common_schema import Obligation
 
 from benchhand_core.record import documents
+from benchhand_core.record.evidence import acceptance, scope
 from benchhand_core.record.evidence import fingerprints as fp
-from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
 from benchhand_core.record.evidence.digest import acceptance_digest, acceptance_inventory, expected_digest
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
@@ -119,6 +119,10 @@ class _State:
     critical: list[dict[str, Any]] = field(default_factory=list)
     accepted: list[Packet] = field(default_factory=list)
     complete: bool = True
+    # obligation id -> the bundles whose unknown row an accepted_not_verified disposition covers (FR-071)
+    not_verified: dict[str, set[str]] = field(default_factory=dict)
+    # the rows that let an unknown obligation through, for the assessment's accepted_not_verified
+    let_through: list[dict[str, str]] = field(default_factory=list)
 
 
 def _record_sources(state: _State) -> None:
@@ -227,7 +231,7 @@ def _path_refusals(state: _State) -> None:
     the acceptance inventory (evidence.py:1292-1294)."""
     for index, disposition in enumerate(state.record.dispositions):
         for problem in disposition_problems(state.built.path_verdicts, disposition):
-            message = f"finding {disposition.get('finding')}: {problem.message}"
+            message = f"{acceptance.label(disposition)}: {problem.message}"
             pointer = f"/dispositions/{index}"
             state.findings.append(_finding(problem.code, "error", FINDINGS, message, pointer=pointer))
 
@@ -397,6 +401,39 @@ def _dispositions(state: _State) -> None:
                 state.critical.append(entry)
 
 
+def _acceptances(state: _State) -> None:
+    """The accepted_not_verified dispositions (FR-071): each that counts covers one unknown row of one bundle, and
+    each that doesn't is refused with a finding that names its bundle and obligation. The row reads unknown
+    either way."""
+    for index, disposition in enumerate(state.record.dispositions):
+        if disposition.get("status") != acceptance.ACCEPTED_NOT_VERIFIED:
+            continue
+        reason = acceptance.refusal(disposition, state.accepted, state.record.acceptances, state.built.label)
+        obligation = str(disposition.get("obligation"))
+        if reason is None:
+            bundle = str(mapping(disposition.get("producer")).get("bundle"))
+            state.not_verified.setdefault(obligation, set()).add(bundle)
+            continue
+        message = f"{acceptance.label(disposition)}: {reason}"
+        pointer = f"/dispositions/{index}"
+        finding = _finding(
+            acceptance.REFUSED, "error", FINDINGS, message, pointer=pointer, subject=obligation
+        )
+        state.findings.append(finding)
+
+
+def _let_through(
+    state: _State, obligation: Obligation, found: list[Candidate], forced: str | None
+) -> list[str]:
+    """The bundles whose accepted unknown row lets the obligation through: it reads unknown, nothing forces it
+    unknown, and every row that makes it unknown is the accepted row of a bundle (FR-071)."""
+    covered = state.not_verified.get(obligation.id, set())
+    unknown = {source for result, source, _ in found if result == "unknown"}
+    if forced is not None or not unknown or not unknown <= covered:
+        return []
+    return sorted(unknown)
+
+
 def _forced_unknown(state: _State, obligation: Obligation) -> str | None:
     """Why `obligation` stays unknown whatever its evidence shows (a pass, a waiver, a planned entry), None
     when its evidence decides it."""
@@ -444,6 +481,9 @@ def _statuses(state: _State) -> list[dict[str, Any]]:
         if forced is not None and result != "unknown":
             reasons.append(forced)
             result = "unknown"
+        if result == "unknown":
+            rows = _let_through(state, obligation, found, forced)
+            state.let_through.extend({"bundle": bundle, "obligation": obligation.id} for bundle in rows)
         status: dict[str, Any] = {
             "obligation": as_json(obligation),
             "result": result,
@@ -563,6 +603,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _ledger_sources(state)
     _path_refusals(state)
     _dispositions(state)
+    _acceptances(state)
     statuses = _statuses(state)
     table = _facets(state, statuses)
     _verification(state, table, record.decisions)
@@ -578,5 +619,6 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
             "critical": state.critical,
             "complete": state.complete,
             "acceptance": _acceptance(state),
+            **({"accepted_not_verified": state.let_through} if state.let_through else {}),
         }
     )

@@ -217,7 +217,9 @@ class SealedBundle:
     and ``operation``, ``options`` and ``case`` its recipe's. ``check`` is the check id its run names, which
     decides between checks whose pinned identities it matches, such as ``fea.all_cases`` and ``fea.stale_cases``.
     ``expected_when_run`` is its manifest's record of whether that check was expected for the version when it ran,
-    and None when the manifest doesn't record it.
+    and None when the manifest doesn't record it. ``result`` is the status its result.json claims for the bundle
+    (``pass``, ``fail``, ``unknown`` or ``not_assessed``), and None when the reader didn't give it. A bundle whose
+    status contradicts its rows is refused as inconsistent (``inconsistent``).
     ``seal_verified`` is whether its seal verifies over every file it lists, and ``complete`` whether it has an
     outcome for every expected obligation. The options and rows are copied in."""
 
@@ -234,6 +236,7 @@ class SealedBundle:
     case: str | None = None
     check: str | None = None
     expected_when_run: bool | None = None
+    result: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rows", tuple(self.rows))
@@ -295,12 +298,36 @@ class _Matched:
     missing_cases: tuple[MissingCase, ...]
 
 
+def _shown(bundle: SealedBundle) -> str:
+    """The status the rows of ``bundle`` show: fail, else unknown for an unknown or missing row or an incomplete
+    bundle, else pass (the order of FR-021, where a not_assessed row reads unknown, FR-072)."""
+    outcomes = {row.outcome for row in bundle.rows}
+    if ResultOutcome.fail in outcomes:
+        return "fail"
+    if outcomes & {ResultOutcome.unknown, ResultOutcome.missing} or not bundle.complete:
+        return "unknown"
+    return "pass"
+
+
+def inconsistent(bundle: SealedBundle) -> bool:
+    """Whether the status ``bundle`` claims contradicts its rows: it says fail while the rows pass, or pass while a
+    row fails, or any other status than the rows show. A bundle that claims no status isn't judged. A claimed
+    ``not_assessed`` reads unknown, as a not_assessed row does."""
+    if bundle.result is None:
+        return False
+    claimed = "unknown" if bundle.result == "not_assessed" else bundle.result
+    return claimed != _shown(bundle)
+
+
 def _counts_for(check: str, bundle: SealedBundle) -> bool:
     """Whether ``bundle`` is evidence of ``check``: it has the check's pinned identity, and the check its manifest
     records, when it records one, is ``check``. A bundle never counts for a check other than the one it ran as,
     and one that records a check whose identity it lacks counts for none. Without a recorded check, every check
-    whose identity it has may count it."""
-    return matches(pinned_evidence(check), bundle) and bundle.check in (None, check)
+    whose identity it has may count it. An inconsistent bundle counts for none: it is refused, and its fail still
+    counts in ``failed_checks``."""
+    return (
+        matches(pinned_evidence(check), bundle) and bundle.check in (None, check) and not inconsistent(bundle)
+    )
 
 
 def _matched(
@@ -380,6 +407,10 @@ def producing_check(bundle: SealedBundle) -> str | None:
 
 
 def _applicable_fail(bundle: SealedBundle) -> bool:
+    """Whether ``bundle`` has a failed applicable result. A bundle that claims fail against rows that don't show one
+    is inconsistent, and its fail counts: which of its rows are applicable can't be told, so it fails closed."""
+    if inconsistent(bundle) and bundle.result == "fail":
+        return True
     return any(row.outcome is ResultOutcome.fail and row.due and row.in_scope for row in bundle.rows)
 
 
