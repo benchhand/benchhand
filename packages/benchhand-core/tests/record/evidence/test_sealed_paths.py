@@ -56,8 +56,9 @@ def test_a_check_bundle_sealed_under_benchhand_sealed_is_verified_and_credited(
     assert citation["path"] == ".benchhand/sealed/checks/v1/route"
     assert statuses(result)[READBACK]["result"] == "pass"
     assert result["acceptance"]["status"] == "formed"
-    assert result["acceptance"]["inventory"][".benchhand/sealed/checks/v1/route/manifest.json"] == (
-        citation["manifest_sha256"]
+    assert (
+        result["acceptance"]["inventory"][".benchhand/sealed/checks/v1/route/manifest.json"]
+        == (citation["manifest_sha256"])
     )
 
 
@@ -70,6 +71,7 @@ def test_the_acceptance_digest_keys_are_project_relative_paths(built: tuple[Path
     assert sorted(inventory) == [
         ".benchhand/sealed/checks/v1/route/manifest.json",
         "design/manufacturing/evidence.yaml",
+        "design/parts/LMP-0010/sources/lampholder-insert-requirement.md",
         "design/verification.csv",
     ]
 
