@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (117)
+### Missing interfaces (116)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (95)
+#### Tools with no contract (94)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
