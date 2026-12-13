@@ -237,7 +237,9 @@ class SelectionRefresh:
             return Confirmation(read.findings[:1])
         report = assess_record(read.record)
         carried = tuple(
-            Finding.model_validate(f.model_dump()) for f in report.findings if f.code == CHOICE_ELIMINATED
+            Finding.model_validate(f.model_dump(mode="json", exclude_none=True))
+            for f in report.findings
+            if f.code == CHOICE_ELIMINATED
         )
         # the stale and named-candidate refusals come before the reread of selection.yaml, which may be gone
         refused = _stale(report, reviewed_sha256) or _ineligible(report, part, candidate)
