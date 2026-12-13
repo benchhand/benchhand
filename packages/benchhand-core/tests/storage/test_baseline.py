@@ -25,8 +25,10 @@ from benchhand_core.storage.baseline import (
     resolve_baseline,
 )
 from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publish_bundle
+from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.staging import BuildWriter, latest_staged_build
 
 STEP = b"ISO-10303-21;\n"
 BUILD_A = "a" * 64
@@ -84,6 +86,16 @@ def seal_version(
     return sha((folder / "manifest.json").read_bytes())
 
 
+def stage_build(layout: ProjectLayout, job_id: str = "job-1") -> None:
+    """A completed staged build, as the build writer leaves it; the test asserts the staging reader finds it."""
+    writer = BuildWriter.start(layout, job_id)
+    writer.write_output("metrics/report.json", b"{}\n")
+    writer.complete(snapshot(layout.root))
+    found = latest_staged_build(layout)
+    assert found is not None
+    assert found.job_id == job_id
+
+
 def test_a_product_record_whose_frozen_names_v2_gives_the_baseline_v2(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
@@ -107,6 +119,7 @@ def test_with_no_frozen_the_comparison_gives_no_freeze_and_no_baseline_even_with
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
     seal_version(layout, store, "v1")
+    stage_build(layout)
 
     resolution = resolve_baseline(layout)
 
@@ -134,8 +147,7 @@ def test_since_version_refuses_a_label_that_is_not_sealed_even_when_a_staged_bui
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
     seal_version(layout, store, "v1")
-    (layout.staging / "job-1").mkdir(parents=True)
-    (layout.staging / "job-1" / "build.json").write_text("{}", encoding="utf-8")
+    stage_build(layout)
 
     with pytest.raises(BaselineRefusedError) as refused:
         resolve_baseline(layout, "v2")
@@ -157,6 +169,37 @@ def test_a_freeze_whose_digest_is_not_the_sealed_manifests_is_refused_not_compar
     assert finding.code == "version.file_changed"
     assert finding.path == ".benchhand/sealed/versions/v1/manifest.json"
     assert digest in finding.message
+
+
+def rewrite_manifest(layout: ProjectLayout, label: str, **changes: object) -> None:
+    manifest = layout.sealed_version(label) / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps({**data, **changes}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"kind": "checks", "path": ".benchhand/sealed/checks/v2/LMP-0001"},
+        {"kind": "checks"},
+        {"kind": "versions", "path": ".benchhand/sealed/versions/v1"},
+    ],
+    ids=["a check bundle", "a check kind", "another version's path"],
+)
+def test_a_bundle_placed_as_a_version_is_refused_as_a_baseline(
+    layout: ProjectLayout, store: FilesystemObjectStore, changes: dict[str, str]
+) -> None:
+    seal_version(layout, store, "v2")
+    rewrite_manifest(layout, "v2", **changes)
+
+    with pytest.raises(BaselineRefusedError) as refused:
+        resolve_baseline(layout, "v2")
+
+    [finding] = refused.value.findings
+    assert (finding.code, finding.path) == (
+        "version.file_changed",
+        ".benchhand/sealed/versions/v2/manifest.json",
+    )
 
 
 def test_a_product_record_that_cannot_be_read_refuses_instead_of_giving_no_freeze(
@@ -235,3 +278,68 @@ def test_the_freeze_precondition_refuses_a_collided_label(
     assert (finding.code, finding.subject) == ("version.label_collision", "v4")
     assert "c" * 64 in finding.message
     assert BUILD_B in finding.message
+
+
+def test_a_pointer_to_another_oid_refuses_the_freeze_as_file_changed_under_lfs(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    write_product(layout, lfs=True)
+    seal_version(layout, store, "v1")
+    binary = layout.sealed_version("v1") / "build/part.step"
+    binary.unlink()
+    binary.write_text(f"version https://git-lfs.github.com/spec/v1\noid sha256:{'0' * 64}\nsize 18\n")
+
+    [finding] = check_freeze_precondition(layout, "v1")
+
+    assert (finding.code, finding.path) == (
+        "version.file_changed",
+        ".benchhand/sealed/versions/v1/build/part.step",
+    )
+
+
+def test_a_changed_binary_refuses_the_freeze_with_the_verification_finding(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store, "v1")
+    binary = layout.sealed_version("v1") / "build/part.step"
+    binary.unlink()
+    binary.write_bytes(b"other bytes")
+
+    [finding] = check_freeze_precondition(layout, "v1")
+
+    assert (finding.code, finding.path) == (
+        "version.file_changed",
+        ".benchhand/sealed/versions/v1/build/part.step",
+    )
+
+
+def test_an_unlisted_file_and_a_link_each_refuse_the_freeze(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store, "v1")
+    folder = layout.sealed_version("v1")
+    (folder / "stray.txt").write_text("x", encoding="utf-8")
+    (folder / "link").symlink_to("stray.txt")
+
+    findings = check_freeze_precondition(layout, "v1")
+
+    assert sorted((finding.code, finding.path) for finding in findings) == [
+        ("version.file_unlisted", ".benchhand/sealed/versions/v1/stray.txt"),
+        ("version.symlink", ".benchhand/sealed/versions/v1/link"),
+    ]
+
+
+def test_a_manifest_that_does_not_read_refuses_the_freeze_and_the_presence_check(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store, "v1")
+    (layout.sealed_version("v1") / "manifest.json").write_text("{", encoding="utf-8")
+
+    [finding] = check_freeze_precondition(layout, "v1")
+
+    assert (finding.code, finding.path) == (
+        "version.file_changed",
+        ".benchhand/sealed/versions/v1/manifest.json",
+    )
+    with pytest.raises(BaselineRefusedError):
+        check_presence(layout, "v1")

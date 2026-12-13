@@ -10,11 +10,14 @@
 the freeze names. A comparison reads only a sealed version, `.benchhand/sealed/versions/<V>`: a label with no
 sealed folder, or a latest build, is never a baseline. With no `since_version` and no freeze the resolution holds no
 baseline and one `version.no_freeze` finding (info), and the caller reports no drift: it never compares with the
-latest build. The freeze's own manifest digest must be the sealed manifest's digest.
+latest build. A sealed version's manifest has the kind `versions`, and where it names a path, the version's own. The freeze's own
+manifest digest must be the sealed manifest's digest.
 
-`check_presence` returns one `objects.absent` finding (error) for each file of a sealed version that the manifest
-cites and whose bytes aren't here: a binary that the storage choice keeps out (`version.bytes_absent` of
-`verify_bundle`) and a listed file that is missing (`version.file_missing`). The storage choice is the product
+`check_presence` verifies the sealed version and returns its findings. A file that the manifest cites and whose
+bytes aren't here, a binary that the storage choice keeps out (`version.bytes_absent`) or a listed file that is
+missing (`version.file_missing`), is one `objects.absent` finding (error) naming it. Every other finding of
+`verify_bundle` (`version.file_changed`, including a wrong LFS pointer and `manifest.json` itself,
+`version.file_unlisted`, `version.symlink`) is returned unchanged: none is dropped. The storage choice is the product
 record's. `check_freeze_precondition` is what spec 001's freeze and Phase 4's release package call: its findings are
 every unresolved label collision (`version.label_collision`, any label, FR-024), or else the absent artifacts of the
 version.
@@ -35,6 +38,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
     BenchhandSealedBundleManifestManifestJson as BundleManifest,
 )
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import (
     BenchhandProductRecordDesignProductYaml as Product,
 )
@@ -124,6 +128,17 @@ def _read_manifest(folder: Path) -> tuple[str, BundleManifest] | None:
         return None
 
 
+def _is_version_manifest(manifest: BundleManifest, label: str, path: str) -> bool:
+    """Whether `manifest` is a sealed version's: its kind is `versions`, its version is `label`, it has a build digest,
+    and it names no path but the version's own."""
+    return (
+        manifest.kind is BundleKind.versions
+        and manifest.version == label
+        and manifest.build_digest is not None
+        and manifest.path in (None, path)
+    )
+
+
 def _sealed(layout: ProjectLayout, label: str) -> Baseline:
     """The sealed version `label`, refused when it is collided, not sealed or has a manifest that doesn't read."""
     try:
@@ -141,11 +156,12 @@ def _sealed(layout: ProjectLayout, label: str) -> Baseline:
         raise BaselineRefusedError(*collided)
     path = f"{_SEALED_VERSIONS}/{label}"
     read = _read_manifest(folder)
-    if read is None or read[1].version != label or read[1].build_digest is None:
+    if read is None or not _is_version_manifest(read[1], label, path):
         raise _refusal(
             FILE_CHANGED,
             label,
-            f"{path}/{MANIFEST} is missing or doesn't read as the manifest of {label}, so {label} is no baseline.",
+            f"{path}/{MANIFEST} is missing or isn't the manifest of the sealed version {label}, so {label} is "
+            "no baseline.",
             "Restore the version from a copy or a Git checkout.",
             f"{path}/{MANIFEST}",
         )
@@ -200,18 +216,23 @@ def _absent(label: str, finding: Finding) -> Finding:
 
 
 def check_presence(layout: ProjectLayout, label: str) -> tuple[Finding, ...]:
-    """One `objects.absent` finding for each file of the sealed version `label` whose bytes aren't here, in path
-    order; empty when every cited file is present. A version that isn't sealed raises `BaselineRefusedError`."""
+    """The findings that refuse a freeze or release of the sealed version `label`, empty when it verifies in full.
+    A cited file whose bytes aren't here (`version.bytes_absent`, `version.file_missing`) is one `objects.absent`
+    finding naming it. Every other `verify_bundle` finding, `version.file_changed` on a member or on `manifest.json`
+    included, is kept as it is: none is dropped. A version that isn't sealed raises `BaselineRefusedError`."""
     baseline = _sealed(layout, label)
     storage = _product(layout).storage
     choice: SealedBinaries | None = None if storage is None else storage.sealed_binaries
     found = verify_bundle(layout, baseline.path, choice)
-    return tuple(_absent(label, finding) for finding in found if finding.code in (BYTES_ABSENT, FILE_MISSING))
+    return tuple(
+        _absent(label, finding) if finding.code in (BYTES_ABSENT, FILE_MISSING) else finding
+        for finding in found
+    )
 
 
 def check_freeze_precondition(layout: ProjectLayout, label: str) -> tuple[Finding, ...]:
-    """The findings that refuse a freeze or a release of `label`: every unresolved label collision, else each absent
-    artifact of `label`, else a refusal to name why `label` can't be checked. Empty when the freeze may go on."""
+    """The findings that refuse a freeze or a release of `label`: every unresolved label collision, else the findings of
+    `check_presence`, else a refusal to name why `label` can't be checked. Empty when the freeze may go on."""
     if collisions := check_label_collisions(layout):
         return tuple(collisions)
     try:
