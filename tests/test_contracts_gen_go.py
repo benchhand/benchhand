@@ -373,6 +373,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "schemas/cel/bundle.schema.json",
         "schemas/cel/profile.schema.json",
         "schemas/cel/scope.schema.json",
+        "schemas/common/cel.schema.json",
         "schemas/common/finding.schema.json",
         "schemas/common/quantity.schema.json",
         "schemas/flow/rules.schema.json",
