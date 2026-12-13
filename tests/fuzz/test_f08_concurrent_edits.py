@@ -69,7 +69,25 @@ def stamped_or_moved(_value: Any, envelope: Mapping[str, Any] | None) -> str | N
     return stamped(_value, envelope)
 
 
+def decided(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    if envelope is not None and envelope.get("status") != "ok":
+        return f"record.write_decision gave {envelope.get('status')}, not ok: {envelope.get('findings')}"
+    return None
+
+
 SEEDS = {
+    "record.write_decision": WriteToolSeed(
+        tool="record.write_decision",
+        arguments={"title": "Use press-fit pivot pins", "status": "accepted"},
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset(),
+        intended={
+            Ordering.before: decided,
+            Ordering.during: decided,
+            Ordering.after: decided,
+            Ordering.random: decided,
+        },
+    ),
     "recheck.stamp": WriteToolSeed(
         tool="recheck.stamp",
         arguments=seed_arguments("recheck.stamp"),
@@ -85,7 +103,18 @@ SEEDS = {
 }
 """Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
 result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
-its conflict finding when the snapshot moved under it."""
+its conflict finding when the snapshot moved under it. A new decision reads no record file, so the editor's save
+of another one never conflicts with it: the decision is written, and the save stays whole."""
+WRITTEN = {
+    "record.write_decision": [
+        ".benchhand/record-txn/generation",
+        ".benchhand/record-txn/journal",
+        "design/decisions/index.md",
+    ],
+    "recheck.stamp": [".benchhand/recheck.json"],
+}
+"""The files each write tool writes through ``write_atomic`` on its seed, which the scripted orderings observe. A
+record transaction creates a new decision file by a link that replaces nothing, so that file is not among them."""
 LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
 """Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
 
@@ -144,7 +173,7 @@ def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
     assert example.envelope is not None
     assert example.envelope["status"] == "ok", example.envelope
     assert example.landed["at"] == LANDED[ordering]
-    assert sorted(example.landed["written"]) == [".benchhand/recheck.json"]
+    assert sorted(example.landed["written"]) == WRITTEN[tool]
     assert (
         example.final
         == (stamp_copies.seed / seed.save_path).read_bytes()

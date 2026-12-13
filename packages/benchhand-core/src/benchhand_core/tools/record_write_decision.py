@@ -100,7 +100,9 @@ def _gate_refusal(root: Path, decision_id: str) -> Finding | None:
     """The refusal of an update of a gate decision, or None for any other decision, one that doesn't read, and
     one that doesn't exist: the update gives its own finding for those."""
     try:
-        paths = [path for path in decision_files(root) if path.rpartition("/")[2].startswith(f"{decision_id}-")]
+        paths = [
+            path for path in decision_files(root) if path.rpartition("/")[2].startswith(f"{decision_id}-")
+        ]
         if len(paths) != 1:
             return None
         name = paths[0].rpartition("/")[2]
@@ -124,7 +126,9 @@ def _update(boundary: WriteBoundary, root: Path, arguments: Arguments) -> Envelo
         decision_id,
         title=arguments.title,
         status=None if arguments.status is None else arguments.status.value,
-        superseded_by=None if arguments.superseded_by is None else tuple(i.root for i in arguments.superseded_by),
+        superseded_by=None
+        if arguments.superseded_by is None
+        else tuple(i.root for i in arguments.superseded_by),
         slug=arguments.slug,
         body=arguments.body,
     )

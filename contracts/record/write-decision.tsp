@@ -38,10 +38,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
-@extension(
-  "if",
-  #{ required: #["decision_id"] }
-)
+@extension("if", #{ required: #["decision_id"] })
 @extension(
   "then",
   #{
@@ -59,7 +56,9 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   #{
     required: #["title", "status"],
     properties: #{ status: #{ `enum`: #["proposed", "accepted", "rejected"] } },
-    not: #{ anyOf: #[#{ required: #["slug"] }, #{ required: #["superseded_by"] }] },
+    not: #{
+      anyOf: #[#{ required: #["slug"] }, #{ required: #["superseded_by"] }],
+    },
   }
 )
 model RecordWriteDecisionArguments {
@@ -105,7 +104,10 @@ model RecordWriteDecisionPayload {
   rewritten: Records.Common.project_path[];
 }
 
-@@example(RecordWriteDecisionArguments, #{ title: "Use press-fit pivot pins", status: "accepted" });
+@@example(
+  RecordWriteDecisionArguments,
+  #{ title: "Use press-fit pivot pins", status: "accepted" }
+);
 @@example(
   RecordWriteDecisionArguments,
   #{ decision_id: "DR-003", title: "Press-fit pivot pins, with a shoulder" }

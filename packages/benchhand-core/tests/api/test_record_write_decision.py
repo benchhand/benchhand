@@ -44,7 +44,9 @@ PINS = "DR-003-press-fit-pivot-pins.md"
 def files_under(root: Path) -> dict[str, bytes]:
     """Every file of the project but the state folder and the chain's audit log, by relative path."""
     audit = f"{AUDIT_PATH.as_posix()}/"
-    found = {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    found = {
+        path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
+    }
     return {path: data for path, data in found.items() if not path.startswith((".benchhand/", audit))}
 
 
@@ -223,7 +225,9 @@ def test_an_update_of_a_gate_decision_is_refused_because_flow_transition_writes_
         ),
         pytest.param({"decision_id": "DR-003"}, "/then/anyOf", id="an update that changes nothing"),
         pytest.param(
-            {"title": "Use brass", "status": "accepted", "slug": "brass"}, "/else/not", id="a new decision's slug"
+            {"title": "Use brass", "status": "accepted", "slug": "brass"},
+            "/else/not",
+            id="a new decision's slug",
         ),
     ],
 )
@@ -237,6 +241,7 @@ def test_arguments_the_contract_refuses_never_reach_the_writer(
     assert shown.status is EnvelopeStatus.error
     [finding] = shown.findings
     assert finding.code == "chain.validation.argument_invalid"
+    assert finding.argument is not None
     assert finding.argument.schema_path.endswith(f"write-decision.schema.json#{schema_path}")
     assert files_under(lamp_arm) == before
 
