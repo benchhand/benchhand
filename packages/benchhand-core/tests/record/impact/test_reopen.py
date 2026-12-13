@@ -241,7 +241,9 @@ def test_a_requirement_reading_the_optional_select_form_counts_as_reading_the_se
             for step in type(requires).model_fields:
                 if getattr(requires, step) is not None:
                     root = texts.get(gate.id, "true")
-                    setattr(requires, step, [e.model_copy(update={"root": root}) for e in getattr(requires, step)])
+                    setattr(
+                        requires, step, [e.model_copy(update={"root": root}) for e in getattr(requires, step)]
+                    )
             gates.append(gate.model_copy(update={"requires": requires}))
         return stage_table(flow.model_copy(update={"gates": gates}))
 
@@ -369,8 +371,8 @@ def test_an_unread_input_a_finding_cannot_hold_widens_and_is_reported_at_design(
 @pytest.mark.parametrize(
     ("unread", "window"),
     [
-        (f"design/{SELECTION}", (Stage.layout,)),
-        (f"{SNAPSHOT}/{SELECTION}", (Stage.layout,)),
+        (f"design/{SELECTION}", (Stage.intent, Stage.layout)),
+        (f"{SNAPSHOT}/{SELECTION}", (Stage.intent, Stage.layout)),
         (f"design/parts/LMP-0001/{SELECTION}", UP_TO_LAYOUT),
         (f"elsewhere/{SELECTION}", UP_TO_LAYOUT),
         (f"{SNAPSHOT}/parts/{SELECTION}", UP_TO_LAYOUT),
@@ -638,7 +640,7 @@ def test_an_unreadable_earlier_selection_with_a_purpose_change_keeps_intent_in_t
 
 def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_window(lamp_arm: Path) -> None:
     """The grade change is proved and reopens parts, which is later than flow.stage layout; the unread selection
-    still opens layout."""
+    still opens intent and layout."""
     record_assessment(lamp_arm)
     build(lamp_arm)
     other_grade(lamp_arm)
@@ -649,7 +651,7 @@ def test_an_unreadable_current_selection_side_puts_the_selection_stages_in_the_w
     impact = compared(lamp_arm, earlier, current)
     found = reopened(lamp_arm, impact, earlier, current)
     assert found.proposed_recheck_from == Stage.layout
-    assert_emitted_window(payload(impact, found), (Stage.layout,), f"design/{SELECTION}")
+    assert_emitted_window(payload(impact, found), (Stage.intent, Stage.layout), f"design/{SELECTION}")
 
 
 def test_an_unread_input_other_than_the_selection_opens_every_stage_at_or_before_flow_stage(
