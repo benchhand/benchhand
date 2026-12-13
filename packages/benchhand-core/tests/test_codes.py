@@ -27,7 +27,10 @@ def test_the_registry_holds_the_decision_codes_with_their_summaries() -> None:
 
 
 def test_the_registry_holds_the_migrate_codes_with_their_summaries() -> None:
-    assert codes.CODES["migrate.cleanup_failed"] == "the migration is done, but a file it replaced couldn't be removed"
+    assert (
+        codes.CODES["migrate.cleanup_failed"]
+        == "the migration is done, but a file it replaced couldn't be removed"
+    )
     assert codes.CODES["migrate.current"] == (
         "the record is already at the current record version, so there is nothing to migrate"
     )
@@ -40,7 +43,9 @@ def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
 
 @pytest.mark.parametrize("code", sorted(codes.CODES))
 def test_every_registered_code_is_a_finding_code_of_the_contract(code: str) -> None:
-    finding = BenchhandFinding.model_validate({"code": code, "severity": "info", "message": "m", "subject": "s"})
+    finding = BenchhandFinding.model_validate(
+        {"code": code, "severity": "info", "message": "m", "subject": "s"}
+    )
     assert finding.code == code
     assert codes.CODES[code].strip() == codes.CODES[code] != ""
 

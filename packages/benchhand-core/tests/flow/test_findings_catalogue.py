@@ -63,6 +63,7 @@ SOURCE = Path(benchhand_core.__file__).parent
 PACKAGES = SOURCE.parents[2]
 CATALOGUE = SOURCE / "flow" / "findings.py"
 CATALOGUE_MODULE = "benchhand_core.flow.findings"
+REGISTRY = "benchhand-core/src/benchhand_core/codes.py"
 FLOW_MODULES = "benchhand_core.flow"
 FINDING_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
 
@@ -488,10 +489,12 @@ CITATION_CODES = {
 
 
 def _literal_sites(code: str) -> set[str]:
-    """The source files that hold `code` as a whole string literal."""
+    """The source files that hold `code` as a whole string literal, except the code registry (`codes.py`), which
+    lists every code by name and emits none."""
     return {
         name
         for name, tree in _trees().items()
+        if name != REGISTRY
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and node.value == code
     }

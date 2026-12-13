@@ -155,6 +155,9 @@ NOT_CODES: Mapping[str, str] = {
     "record.main_line": "the name of a setup step",
     "record.storage": "the name of a setup step",
     "record.selection": "the name of a fact of an impact comparison",
+    "record.storage.call": "a key of a setup run's state",
+    "record.storage.planned": "a key of a setup run's state",
+    "record.validate": "the name of a tool",
 }
 
 _SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
@@ -169,7 +172,9 @@ def _strings(tree: ast.Module) -> Iterator[tuple[str, bool]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.keyword) and node.arg == "code":
             stands.add(id(node.value))
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "code" for t in node.targets):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "code" for t in node.targets
+        ):
             stands.add(id(node.value))
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
