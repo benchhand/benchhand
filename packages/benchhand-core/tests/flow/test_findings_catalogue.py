@@ -240,6 +240,12 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_voided": {
         "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
+    "flow/decision_request.py:_scope": {
+        "'approval.scope_incomplete'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_unreadable": {
+        "'approval.item_unreadable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
     "flow/transition.py:_unavailable": {
         "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },

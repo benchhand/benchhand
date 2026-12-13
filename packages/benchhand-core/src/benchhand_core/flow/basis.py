@@ -18,7 +18,8 @@ holds it, `<kind>:<id>` with the scope item's fingerprint:
 Each item's fingerprint is the one shared `digest` of record evidence (`record.evidence.fingerprints`, spec 012
 FR-025) over the value as its file states it, so key order and formatting are no change. An absent value, such as
 a selection with no recommendation, hashes as JSON null, so a value added later is a change. An interface hashes
-its entry; spec 012 B6 owns the interface's per-domain fingerprint.
+its entry here, for the basis of an unscoped approval; a gate decision's approval scope gives it the evidence
+service's per-domain fingerprint (spec 012 FR-025, `flow.approval_scope`), which `basis_from_scope` takes.
 
 `changed_items` is spec 001's staleness rule for a brief or approach (FR-069): it judges every version since the
 commitment, so a later byte restore doesn't clear a change. Spec 012's approval item state compares only the current

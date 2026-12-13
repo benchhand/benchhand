@@ -52,6 +52,13 @@ with `decision.target_ambiguous`, with one `next_actions` entry per candidate st
 step and no edge is refused with `decision.transition_undeclared`. An edge that passes through no gate has no
 decision to record, so a request that resolves to it is refused the same way.
 
+An approval of a gate's human step and the release step also record `scope`, the approval scope the caller gives
+(`RequestContext.scope`, from `approval_scope.item_scope`): every item of the nine approved-item kinds the record
+holds, each with its fingerprint; the request names none (FR-024). An empty scope is recorded as `scope` with no
+items (FR-057). While an item can't be fingerprinted, or when the caller gives no scope, the approval is refused
+with `approval.scope_incomplete`, naming each item, and nothing is written (FR-069). A VOID and the provisional
+step record no scope.
+
 An approval that reaches the writer, an approval, a user VOID or the release step alike, is checked before anything
 is rendered. A channel that is not `app` or `chat` is refused with `decision.request_channel` (`auto` is only the
 engine's, and `form` is not used), and a `by` or `quote` empty after `strip()` with `decision.request_blank`. Spec
@@ -65,13 +72,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.activation_schema import Kind, VersionFacts
-from benchhand_contracts.models.flow.flow_schema import GateTransition, TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import (
+    ApprovedItemKind,
+    GateTransition,
+    GateViewIncompleteItem,
+    TransitionRequest,
+)
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import Approval, Channel, GateDecision, Status
 from benchhand_contracts.models.record.policy_schema import Mode
 
+from benchhand_core.flow.approval_scope import ItemScope
 from benchhand_core.flow.decision_writer import RELEASE, GateDecisionError
 from benchhand_core.flow.decisions import slug_of
 from benchhand_core.flow.definition import Flow
@@ -101,6 +115,13 @@ _CHANNEL_ACTION = "Repeat the call with the user's approval through channel app 
 _BLANK = "the approval's `by` and `quote` must each hold a character that is not whitespace"
 _BLANK_ACTION = "Ask the user, then repeat the call with who decided and their words."
 _HUMAN_CHANNELS = frozenset({"app", "chat"})
+_SCOPE_UNKNOWN = "the approval scope was not computed, so the approval can't record the items it covers"
+_SCOPE_INCOMPLETE = "the approval can't fingerprint every item it covers; each item that can't be fingerprinted has its own finding"
+_ITEM_UNREADABLE = "the item's fingerprint can't be computed, because a file it relies on doesn't read"
+_SCOPE_ACTION = (
+    "Make each named file read again, then repeat the call; nothing was written. Don't leave the item out or "
+    "edit the decision by hand; ask the user when the file can't be restored."
+)
 _REMOVED_ACTION = "Change the flow back to declare the edge, or record a new step on an edge it declares."
 _NO_GATE = "the edge passes through no gate, so no decision records it"
 _NO_GATE_ACTION = "Repeat the call with a `to` whose edge passes through a gate."
@@ -159,7 +180,8 @@ class RequestContext:
     the full-check packet among them, which an approval carries unchanged. `intervals` is None when the caller has
     no interval facts, which cites no acceptance (fail closed). `version` holds the facts of the request's sealed
     version that the provisional step reads (`activation.sealed_version`); None, as for a version not built, leaves
-    its required fast checks unknown (fail closed).
+    its required fast checks unknown (fail closed). `scope` holds the items an approval covers (`item_scope`); None,
+    as for a caller that computed none, refuses every approval (fail closed).
 
     STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
     fact once a decision field says it, as `activation._decision_facts` does for the activation."""
@@ -173,6 +195,7 @@ class RequestContext:
     evidence: Sequence[str] = ()
     intervals: IntervalFacts | None = None
     version: VersionFacts | None = None
+    scope: ItemScope | None = None
 
 
 @dataclass(frozen=True)
@@ -416,6 +439,44 @@ def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> s
     return max(same, key=lambda found: int(found.id.removeprefix("DR-"))).id if same else None
 
 
+_ITEM_DOCUMENTS = {
+    ApprovedItemKind.concept: documents.manufacturing("selection").path,
+    ApprovedItemKind.envelope: documents.ASSEMBLY.path,
+    ApprovedItemKind.interface: documents.INTERFACES.path,
+    ApprovedItemKind.joint: documents.ASSEMBLY.path,
+}
+
+
+def _unreadable(entry: GateViewIncompleteItem) -> Finding:
+    """The finding on an item the approval scope can't fingerprint, at the file that doesn't read, or else at the
+    document that holds the item, with the item as its subject (FR-069)."""
+    where = entry.path or _ITEM_DOCUMENTS.get(entry.kind) or f"{documents.DESIGN}/parts/{entry.id}/part.yaml"
+    return error(
+        "approval.item_unreadable",
+        where,
+        _ITEM_UNREADABLE,
+        subject=f"{entry.kind.value}:{entry.id}",
+        action=_SCOPE_ACTION,
+    )
+
+
+def _scope(context: RequestContext) -> dict[str, Any]:
+    """The `scope` an approval records, or the refusal that names each item it can't fingerprint (FR-069)."""
+    found = context.scope
+    if found is None:
+        raise _refuse("approval.scope_incomplete", _SCOPE_UNKNOWN, "/approval", _SCOPE_ACTION)
+    if found.incomplete:
+        finding = error(
+            "approval.scope_incomplete",
+            documents.DECISIONS_DIR,
+            _SCOPE_INCOMPLETE,
+            pointer="/approval",
+            action=_SCOPE_ACTION,
+        )
+        raise GateDecisionError(finding, related=[_unreadable(entry) for entry in found.incomplete])
+    return found.scope().model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
 def _approved(context: RequestContext, request: TransitionRequest, step: _Step) -> Decision:
     gate = step.gate or ""
     title = _titled(gate, "approved", request.version)
@@ -433,10 +494,10 @@ def _approved(context: RequestContext, request: TransitionRequest, step: _Step) 
     supplied = _human(request)  # a supplied approval is checked even on a step that needs none (fail closed)
     if not _needs_approval(context, gate):
         approval, cited = _auto(context, gate)
-        return _front(context, **common, approval=approval, body=cited)
+        return _front(context, **common, scope=_scope(context), approval=approval, body=cited)
     if supplied is None:
         raise _approval_missing(request, step, _APPROVAL_MISSING)
-    return _front(context, **common, approval=supplied, body="Approved by the user.")
+    return _front(context, **common, scope=_scope(context), approval=supplied, body="Approved by the user.")
 
 
 def _release(context: RequestContext, request: TransitionRequest) -> Decision:
@@ -452,6 +513,7 @@ def _release(context: RequestContext, request: TransitionRequest) -> Decision:
         version=request.version,
         evidence=list(context.evidence) or None,
         relaxation=_relaxation(context, RELEASE),
+        scope=_scope(context),
         approval=approval,
         body="Approved by the user.",
     )
