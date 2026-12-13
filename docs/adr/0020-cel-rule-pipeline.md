@@ -124,7 +124,7 @@ The profile has no `variables`, no `aggregate` and no nested `rule`. Every other
 - In the copy, a choice without an explanation has neither an output nor a rule, and the compiler drops it without an error (`policy/compiler.go:373-397`). The copy's first match would then answer for another choice. An explanation on the final choice alone would explain every output.
 - cel-go doesn't check the type of the explanation's result.
 
-The owner decided to admit `explanation`. The supervisor proposed the three rules below, from the cel-go behaviour above, and the owner confirmed them on 2026-11-27. Every choice of a list has an explanation, or none does; the rule-list schema checks this. The pinned cel-go tool compiles the explanation copy of a list that has explanations into a second CheckedExpr of the list's bundle entry. It refuses a result type other than `string`, as it checks the output's slot type. The host evaluates the explanation's CheckedExpr on the same activation as the output's and uses its text as the finding's.
+The owner decided to admit `explanation`. The supervisor proposed the three rules below, from the cel-go behaviour above, and the owner confirmed them on 2026-11-27. Every choice of a list has an explanation, or none does; the rule-list schema checks this. The pinned cel-go tool compiles the explanation copy of a list that has explanations into a second CheckedExpr of the list's bundle. It refuses a result type other than `string`, as it checks the output's slot type. The host evaluates the explanation's CheckedExpr on the same activation as the output's and uses its text as the finding's.
 
 The final choice keeps "no match means UNKNOWN". A dispatch list ends with `- output: '"unknown"'`. The rule-list schema reserves the value `unknown`, and the host records it as UNKNOWN coverage, never PASS. Every other list's final choice outputs an explicit default of the same type as its other outputs, so the compiler's output-type check still holds. How the lists that policy providers contribute combine with the flow's own was open for the owner, who decided it on 2026-11-27 (see "Open items").
 
@@ -132,19 +132,19 @@ The policy compiler checks output-type assignability between the choices, a lite
 
 ### Compilation and the rules bundle
 
-The pinned cel-go tool lives in `tools/celcheck/`, a Go module pinned to one `cel.dev/cel-go` version and its matching `policy` module. It verifies the descriptor-set bytes against the manifest, then builds its environment from the manifest with explicit options and appends nothing. It compiles each rule list into a bundle entry and writes the rules bundle. An entry has one output expression, a CheckedExpr in a `google.protobuf.Any`. When the list has explanations, the entry has a second CheckedExpr, the explanation expression, in the same form; its checked type must be `string`.
+The pinned cel-go tool lives in `tools/celcheck/`, a Go module pinned to one `cel.dev/cel-go` version and its matching `policy` module. It verifies the descriptor-set bytes against the manifest, then builds its environment from the manifest with explicit options and appends nothing. It compiles each rule list into its own bundle. A bundle has one output expression, a CheckedExpr in a `google.protobuf.Any`. When the list has explanations, the bundle has a second CheckedExpr, the explanation expression, in the same form; its checked type must be `string`.
 
 A bundle's identity is three things:
 
 - the profile digest;
 - the checker: the cel-go version and the tool's version, which must be a checker of record in the manifest;
-- the SHA-256 of the exact payload bytes of each entry's expressions, the output's and, when there is one, the explanation's, taken when the tool writes them.
+- the SHA-256 of the exact payload bytes of each of the bundle's expressions, the output's and, when there is one, the explanation's, taken when the tool writes them.
 
-Each entry also carries the rule list's path, its output type and the SHA-256 of its exact source bytes. A recompile writes new bytes and a new bundle together, and nothing compares two encodings. The profile manifest and the rules bundle are contracts in `contracts/` (ADR-0017), like every other shape.
+Each bundle also carries the rule list's path, its output type and the SHA-256 of its exact source bytes. A recompile writes new bytes and a new bundle together, and nothing compares two encodings. The profile manifest and the rules bundle are contracts in `contracts/` (ADR-0017), like every other shape.
 
 Who compiles what:
 
-- **benchhand's own rule lists** are compiled in CI. CI fails when a shipped bundle entry is stale.
+- **benchhand's own rule lists** are compiled in CI. CI fails when a shipped bundle is stale.
 - **A project's own rule lists** are compiled by the host when their bundle is missing or stale, and **a policy provider's** by its author with `benchhand rules compile`. Both run the same tool at the same version (amended 2026-11-28).
 
 At load the host:
@@ -153,14 +153,14 @@ At load the host:
 2. builds its environment from the manifest and computes the profile digest;
 3. refuses a bundle whose profile digest differs;
 4. refuses a bundle whose checker isn't of record in the manifest;
-5. refuses an entry with a payload whose SHA-256 differs;
-6. hashes each rule-list source and refuses a list with no entry, or with an entry whose source SHA-256 differs.
+5. refuses a bundle with a payload whose SHA-256 differs;
+6. hashes each rule-list source and refuses a list with no bundle, or with a bundle whose source SHA-256 differs.
 
 A refusal stops the load. It names the file and the command to run, `benchhand rules compile`. After the checks, the host evaluates each CheckedExpr with cel-expr-python without checking it again.
 
 **Amended 2026-11-28: one bundle per rule list, and the host compiles a project's own lists.** The owner decided both at the clarify step of spec 002, and they replace the text above where it differs:
 
-- Each rule list has its own bundle, next to its `.celpolicy` file, in benchhand and in a provider package. A project's bundle is under `.benchhand/rules/` ("Open items", where a user's bundle lives). The bundle holds that list's compiled expressions with the identity and the fields above, so a bundle is what the text above calls an entry. The bundle contract names the bundle's file name.
+- Each rule list has its own bundle, next to its `.celpolicy` file, in benchhand and in a provider package. A project's bundle is under `.benchhand/rules/` ("Open items", where a user's bundle lives). The bundle holds that list's compiled expressions with the identity and the fields above, so what the text above calls an entry is a bundle. The bundle contract names the bundle's file name.
 - When the host loads a project's own list whose bundle is missing or stale, it compiles the list with the pinned tool, writes the bundle under `.benchhand/rules/` and reports that it did. A bundle whose payload SHA-256 differs is compiled again the same way, because the list's source is the record and the bundle is derived from it. A list that doesn't compile stops the load with the compiler's findings.
 - A provider package ships compiled bundles. The host refuses a provider's missing or stale bundle with the refusal above, and writes nothing into the provider's package. benchhand's own bundles are compiled in CI and are refused the same way.
 - `benchhand rules compile` stays, for authors and CI, and runs the same compile as the host. Spec 009 owns the command, and distribution ships the `benchhand-celcheck` wheel.
@@ -176,7 +176,7 @@ This puts the tool on the host's load path for a project's lists, which the firs
 
 ### Standalone expressions
 
-A standalone CEL expression is checked at load by cel-expr-python, against the manifest of its scope. These are the gate `requires`, the edge guards, `void_scope`, the stage checks and the approval-scope selector (ADR-0019). The loader returns all issues at once, each with the expression's path in its file (for example `flow.yaml#/gates/PROVISIONAL/requires/0`), the line, the column and a caret. It also checks each slot's output type: `requires`, guards and the stage-check conditions are `bool`. Standalone expressions don't enter the rules bundle.
+A standalone CEL expression is checked at load by cel-expr-python, against the manifest of its scope. These are the gate `requires`, the edge guards, `void_scope`, the stage-check conditions and the approval-scope selector (ADR-0019). Each stage check is a `bool` condition in the stage-check slot, which has its own scope. The loader returns all issues at once, each with the expression's path in its file (for example `flow.yaml#/gates/PROVISIONAL/requires/0`), the line, the column and a caret. It also checks each slot's output type: `requires`, guards and the stage-check conditions are `bool`. Standalone expressions don't enter the rules bundle.
 
 ### Engine roles
 
@@ -193,12 +193,12 @@ In CI, each engine passes the supported-profile cases of its role, for every pro
   - reject cases for a wrong field, a wrong operand type, a read of an omitted field and an undeclared variable;
   - profile cases in which an enabled feature checks and an excluded one fails;
   - a refusal fixture for each excluded cel-policy feature, and for a list whose result type differs from its slot type;
-  - explanation cases: a list with explanations compiles to an entry with a second CheckedExpr, and a list whose explanation has a result type other than `string` is refused at compile time;
+  - explanation cases: a list with explanations compiles to a bundle with a second CheckedExpr, and a list whose explanation has a result type other than `string` is refused at compile time;
   - stale-bundle cases on its bundles, all refused: an edited source, another profile's digest and a checker not of record.
 - **cel-expr-python:**
   - the same accept, reject, profile and presence cases, with the presence cases run through the activation path (parse a record, then evaluate);
   - the stale-bundle cases, refused by the host's verifier;
-  - every CheckedExpr the cel-go tool shipped, evaluated to its expected value, including the second CheckedExpr of each entry that has explanations.
+  - every CheckedExpr the cel-go tool shipped, evaluated to its expected value, including the second CheckedExpr of each bundle that has explanations.
 - **Both checkers of record** check every standalone expression that benchhand ships. CI fails when they disagree on whether it checks, or on its output type.
 - **The cel-spec simple tests**, in protobuf JSON, run on both engines against a committed failure baseline. The suite starts as the research's subset, 1,640 of cel-spec's 2,344 simple tests. A missing engine, a new failure or a new pass fails the run. The scores are diagnostic data about that subset.
 - **Each adapter** has a test that an unknown extension version is refused at load, and a refusal fixture: a descriptor set whose bytes differ from the manifest's SHA-256, refused before any environment is built.
@@ -248,8 +248,9 @@ The Phase 2 conformance suite must cover both explanation requirements. The Phas
   - rigor is the union of every list's messages, each once, and no list can waive a message.
 
   `contracts/policy/contribution.tsp` and `docs/contract/policy.md` state it as decided. Phase 2 builds the merge.
-- **Where a user's bundle lives.** It sits next to the sources it covers, but its path and file name in a project and in a provider package aren't chosen. Phase 2 picks them with the bundle contract. **Decided 2026-11-28:** one bundle per rule list (owner), and where each sits (lead decision 002-Q1, spec 002 FR-013). A bundle of benchhand's own list or a provider's is `<stem>.celbundle.json` next to its `<stem>.celpolicy` file. A project's own lists live in `design/rules/`, and the host writes each one's bundle under `.benchhand/rules/`, at the list's path relative to `design/rules/`, with its MAC `<stem>.celbundle.mac` beside it. No generated output goes into `design/`. The bundle contract, `contracts/cel/bundle.tsp`, names the file name.
+- **Where a user's bundle lives.** It sits next to the sources it covers, but its path and file name in a project and in a provider package aren't chosen. Phase 2 picks them with the bundle contract. **Decided 2026-11-28:** one bundle per rule list (owner), and where each sits (lead decision 002-Q1, spec 002 FR-013). A bundle of benchhand's own list or a provider's is `<stem>.celbundle.json` next to its `<stem>.celpolicy` file. A project's own lists live in `design/rules/`, and the host writes each one's bundle under `.benchhand/rules/`, at the list's path relative to `design/rules/`, No generated output goes into `design/`. The bundle contract, `contracts/cel/bundle.tsp`, names the file name.
 - **How a scope is declared.** It could be a marker in TypeSpec (Kubernetes adopt item 1) or a scope file beside the contracts, as in the research (`scopes.yaml`). Phase 2 picks. **Decided 2026-11-28:** a scope file beside the contracts, which points each variable at a schema node and lists the fields the scope leaves out.
+- **The evaluation cost budget** (open question `cel-evaluation-cost`) is **deferred** (spec 002 FR-048). The pipeline bounds what it reads and compiles with fixed constants, and sets no limit on what a rule costs to evaluate. A trusted rule can still stall a load. The budget waits for the spec that first admits a less-trusted rule or activation, and no phase of the design plan holds one yet.
 - **The first profile's extensions.** The research's gate-guard profile enabled `strings` only. The list is chosen with the first rule lists. **Decided 2026-11-28:** `math`, `optional`, `lists` and `sets` ("The environment profile manifest").
 - **An enum lint.** The research recommends a load-time lint that compares string literals with the enum of the field they are compared to. It isn't decided.
 - **The presence lint** is specified here, and no code exists for it yet. **Decided 2026-11-28:** a flag refuses. A flagged standalone expression stops the load, and a flagged rule list fails its compile.
