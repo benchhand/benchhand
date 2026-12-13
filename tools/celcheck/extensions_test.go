@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -141,22 +142,88 @@ func reportFindings(findings []contracts.Finding) string {
 	return strings.Join(lines, "\n")
 }
 
-func TestExtensionsEachFunctionOfTheFourHasACase(t *testing.T) {
-	counts := map[string]int{"math": 18, "optional": 15, "lists": 7, "sets": 3}
-	files := loadExtensionFiles(t)
-	if len(files) != len(counts) {
-		t.Fatalf("%d case files, want %d", len(files), len(counts))
-	}
-	for name, want := range counts {
-		file := files[name]
-		if len(file.Functions) != want {
-			t.Errorf("%s: %d functions, want %d", name, len(file.Functions), want)
+// caseLabels renames the functions of the environment that the case files list under another name: the
+// operators of the optional syntax and the helpers behind the math and lists macros. Every other function is
+// listed under its own name. The inventory itself comes from the environment, never from this table.
+var caseLabels = map[string]string{
+	"_?._":                  "select ?.",
+	"_[?_]":                 "index [?]",
+	"_[_]":                  "index [?]",
+	"math.@max":             "math.greatest",
+	"math.@min":             "math.least",
+	"@sortByAssociatedKeys": "sortBy",
+}
+
+// overloadIDs gives the overload ids of each function of built.
+func overloadIDs(built *cel.Env) map[string]map[string]bool {
+	ids := map[string]map[string]bool{}
+	for name, function := range built.Functions() {
+		ids[name] = map[string]bool{}
+		for _, overload := range function.OverloadDecls() {
+			ids[name][overload.ID()] = true
 		}
-		for _, function := range file.Functions {
-			if !slices.ContainsFunc(file.Cases, func(c extensionCase) bool { return c.Function == function }) {
-				t.Errorf("%s: %s has no case", name, function)
+	}
+	return ids
+}
+
+// extensionInventory gives, for each enabled extension, the functions that the gate environment has because
+// of it: those with an overload that the environment loses when only that extension is left out.
+func extensionInventory(t *testing.T, verified *profile.Verified, built *cel.Env) map[string][]string {
+	t.Helper()
+	full := overloadIDs(built)
+	inventory := map[string][]string{}
+	for _, extension := range verified.Manifest.Extensions {
+		reduced := *verified
+		reduced.Manifest.Extensions = slices.DeleteFunc(slices.Clone(verified.Manifest.Extensions), func(e contracts.Extension) bool {
+			return e.Name == extension.Name
+		})
+		without, err := profile.NewEnv(&reduced)
+		if err != nil {
+			t.Fatalf("the environment without %s didn't build: %v", extension.Name, err)
+		}
+		left := overloadIDs(without)
+		for name, ids := range full {
+			if slices.ContainsFunc(slices.Collect(maps.Keys(ids)), func(id string) bool { return !left[name][id] }) {
+				label := name
+				if renamed, ok := caseLabels[name]; ok {
+					label = renamed
+				}
+				inventory[string(extension.Name)] = append(inventory[string(extension.Name)], label)
 			}
 		}
+		slices.Sort(inventory[string(extension.Name)])
+		inventory[string(extension.Name)] = slices.Compact(inventory[string(extension.Name)])
+	}
+	return inventory
+}
+
+// STUB(owner FR-042): optional.unwrap and unwrapOpt, enabled at optional version 2 (cel-go v0.33.4,
+// cel/library.go:652-696), have no case. cel-expr-python refuses both: "the scope declares no variable or
+// function optional" for optional.unwrap([optional.of(1), optional.none()]) == [1], and "the scope declares no
+// variable or function unwrapOpt" for [optional.of(1), optional.none()].unwrapOpt() == [1]. The case file is
+// shared with the host's half, so a case would break it. This test stays red on the two until the owner decides.
+func TestExtensionsEachFunctionTheEnvironmentExposesHasACase(t *testing.T) {
+	verified, built := gateEnvironment(t)
+	files := loadExtensionFiles(t)
+	inventory := extensionInventory(t, verified, built)
+	if len(inventory) != len(verified.Manifest.Extensions) {
+		t.Fatalf("inventory for %d extensions, the manifest enables %d", len(inventory), len(verified.Manifest.Extensions))
+	}
+	for name, functions := range inventory {
+		t.Logf("%s: %d functions %v, %d cases", name, len(functions), functions, len(files[name].Cases))
+		if len(functions) == 0 {
+			t.Errorf("%s: the environment exposes no function because of it", name)
+		}
+		for _, function := range functions {
+			if !slices.ContainsFunc(files[name].Cases, func(c extensionCase) bool { return c.Function == function }) {
+				t.Errorf("%s: the environment exposes %s, which has no case", name, function)
+			}
+		}
+	}
+}
+
+func TestExtensionsEveryCaseNamesAListedFunction(t *testing.T) {
+	for name, file := range loadExtensionFiles(t) {
 		for _, c := range file.Cases {
 			if !slices.Contains(file.Functions, c.Function) {
 				t.Errorf("%s: a case names %s, which the file doesn't list", name, c.Function)
