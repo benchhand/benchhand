@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A synthetic provider for the host connection's tests: `python synthetic_provider.py '<json config>'`.
+
+It speaks the protocol by hand over the runtime's framing, so a test can make it commit one fault at a time.
+Every body it reads is appended to the file `log` of the config, one per line. The config's keys:
+
+- `reply`: top-level keys that replace those of the default `initialize` reply;
+- `reply_extra`: keys added to the reply, to its `provider` object and to its envelope;
+- `error`: an error object that answers `initialize` instead of a result;
+- `fault`: `stray` (one byte on standard output before any frame), `huge-header` (a header line of 2000 bytes),
+  `big-frame` (a header that declares a body of 1 MiB + 1 in answer to `initialize`), `no-kind` (a message that is no request, notification or response), `batch` (a top-level array), `hang` (never answers
+  `initialize`), `exit` (writes `boom` to standard error and exits on `initialize`), `stray-on-hook` (one byte before the answer
+  to a hook request), `exit-on-hook` (writes `boom` to standard error and exits on a hook request),
+  `result-wrong-type` and `result-extra` (a result whose `coverage.status` is an integer, or that carries
+  properties the schema doesn't define), `hook-error` (answers a hook with `external-missing`), `ask` (sends a
+  request of its own after `initialized`), `stray-response` (answers an id nobody asked about after `initialized`);
+- `child`: a file; a child that sleeps is started and its pid written there.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from benchhand_provider import framing
+
+CONFIG = json.loads(sys.argv[1])
+FAULT = CONFIG.get("fault")
+OUT = sys.stdout.buffer
+LOG = Path(CONFIG["log"])
+
+
+def send(message: dict[str, Any] | list[Any]) -> None:
+    OUT.write(framing.encode_frame(framing.dumps(message)))
+    OUT.flush()
+
+
+def reply_result() -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "protocolVersion": 1,
+        "provider": {"name": "synthetic", "version": "1.0.0"},
+        "hooks": [{"kind": "kernel", "id": "build"}],
+        "features": {"required": [], "optional": []},
+        "limits": {"maxMessageBytes": 1048576, "maxInFlight": 4},
+        "needs": {"freecad": False, "chromium": False, "network": False},
+    }
+    result.update(CONFIG.get("reply", {}))
+    if "reply_extra" in CONFIG:
+        result.update(CONFIG["reply_extra"])
+        result["provider"] = {**result["provider"], **CONFIG["reply_extra"]}
+    return result
+
+
+def hook_result(params: dict[str, Any]) -> dict[str, Any]:
+    coverage: dict[str, Any] = {"status": "pass"}
+    result: dict[str, Any] = {"coverage": coverage, "artifacts": [], "output": {"received": params}}
+    if FAULT == "result-wrong-type":
+        coverage["status"] = 7
+    if FAULT == "result-extra":
+        coverage["note"] = "dropped"
+        result["unknown"] = 1
+    return result
+
+
+def hang() -> None:
+    while True:
+        time.sleep(60)
+
+
+def on_initialize(message: dict[str, Any]) -> None:
+    if FAULT == "hang":
+        hang()
+    if FAULT == "exit":
+        sys.stderr.write("boom\n")
+        sys.stderr.flush()
+        sys.exit(3)
+    if FAULT == "big-frame":
+        OUT.write(b"Content-Length: %d\r\n\r\n" % (framing.PRE_INITIALIZE_LIMIT + 1))
+        OUT.flush()
+        hang()
+    if FAULT == "no-kind":
+        send({"jsonrpc": "2.0"})
+        return
+    if FAULT == "batch":
+        send([{"jsonrpc": "2.0", "id": message["id"], "result": reply_result()}])
+        return
+    if "error" in CONFIG:
+        send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["error"]})
+        return
+    envelope = {"jsonrpc": "2.0", "id": message["id"], "result": reply_result()}
+    envelope.update(CONFIG.get("envelope_extra", {}))
+    send(envelope)
+
+
+def on_hook(message: dict[str, Any]) -> None:
+    if FAULT == "stray-on-hook":
+        OUT.write(b"x")
+        OUT.flush()
+    if FAULT == "exit-on-hook":
+        sys.stderr.write("boom\n")
+        sys.stderr.flush()
+        sys.exit(4)
+    if FAULT == "hook-error":
+        error = {
+            "code": -32007,
+            "message": "FreeCAD is missing",
+            "data": {"code": "external-missing", "fix": "install it"},
+        }
+        send({"jsonrpc": "2.0", "id": message["id"], "error": error})
+        return
+    send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
+
+
+def on_initialized() -> None:
+    if FAULT == "ask":
+        send({"jsonrpc": "2.0", "id": 7, "method": "kernel/build", "params": {}})
+    if FAULT == "stray-response":
+        send({"jsonrpc": "2.0", "id": 99, "result": {}})
+
+
+def main() -> None:
+    if "child" in CONFIG:
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        Path(CONFIG["child"]).write_text(str(child.pid))
+    if FAULT == "stray":
+        OUT.write(b"x")
+        OUT.flush()
+    if FAULT == "huge-header":
+        OUT.write(b"X-Pad: " + b"a" * 2000 + b"\r\n\r\n")
+        OUT.flush()
+    stdin = sys.stdin.buffer
+    while True:
+        body = framing.read_frame(stdin, lambda: 1 << 25)
+        if body is None:
+            return
+        with LOG.open("ab") as log:
+            log.write(body + b"\n")
+        message = json.loads(body)
+        method = message.get("method")
+        if method == "initialize":
+            on_initialize(message)
+        elif method == "initialized":
+            on_initialized()
+        elif method is not None and "id" in message:
+            on_hook(message)
+
+
+main()
