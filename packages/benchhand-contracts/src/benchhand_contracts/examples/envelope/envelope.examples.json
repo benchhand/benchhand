@@ -36,6 +36,47 @@
           ]
         },
         {
+          "status": "ok",
+          "verdict": "fail",
+          "warm": true,
+          "warm_reason": "no provider ran",
+          "payload": {
+            "pairs": 30,
+            "interferences": 412
+          },
+          "findings": [
+            {
+              "code": "collision.interference",
+              "severity": "error",
+              "path": "design/parts/LMP-0001/part.yaml",
+              "message": "LMP-0001 and LMP-0002 overlap by 0.4 mm",
+              "action": "Move LMP-0002 clear of LMP-0001, then check v3 again."
+            }
+          ],
+          "next_actions": [
+            {
+              "tool": "result.retrieve",
+              "arguments": {
+                "handle": "5d41402abc4b2a76b9719d911017c592"
+              },
+              "reason": "the result was cut short; the next part holds the findings left out",
+              "needs_user": false
+            }
+          ],
+          "guidance": "The check failed: LMP-0001 and LMP-0002 overlap by 0.4 mm (design/parts/LMP-0001/part.yaml). This part shows 1 finding and leaves out 411 errors; call result.retrieve for the rest.",
+          "truncated": {
+            "left_out": {
+              "findings": {
+                "error": 411,
+                "warning": 3,
+                "info": 0
+              },
+              "payload_bytes": 0
+            },
+            "handle": "5d41402abc4b2a76b9719d911017c592"
+          }
+        },
+        {
           "status": "refused",
           "warm": true,
           "warm_reason": "no provider ran",
@@ -224,6 +265,144 @@
           "mutation": "remove-property",
           "pointer": "/status",
           "instance": {
+            "verdict": "fail",
+            "warm": true,
+            "warm_reason": "no provider ran",
+            "payload": {
+              "pairs": 30,
+              "interferences": 412
+            },
+            "findings": [
+              {
+                "code": "collision.interference",
+                "severity": "error",
+                "path": "design/parts/LMP-0001/part.yaml",
+                "message": "LMP-0001 and LMP-0002 overlap by 0.4 mm",
+                "action": "Move LMP-0002 clear of LMP-0001, then check v3 again."
+              }
+            ],
+            "next_actions": [
+              {
+                "tool": "result.retrieve",
+                "arguments": {
+                  "handle": "5d41402abc4b2a76b9719d911017c592"
+                },
+                "reason": "the result was cut short; the next part holds the findings left out",
+                "needs_user": false
+              }
+            ],
+            "guidance": "The check failed: LMP-0001 and LMP-0002 overlap by 0.4 mm (design/parts/LMP-0001/part.yaml). This part shows 1 finding and leaves out 411 errors; call result.retrieve for the rest.",
+            "truncated": {
+              "left_out": {
+                "findings": {
+                  "error": 411,
+                  "warning": 3,
+                  "info": 0
+                },
+                "payload_bytes": 0
+              },
+              "handle": "5d41402abc4b2a76b9719d911017c592"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "status": "ok",
+            "verdict": "fail",
+            "warm": true,
+            "warm_reason": "no provider ran",
+            "payload": {
+              "pairs": 30,
+              "interferences": 412
+            },
+            "findings": [
+              {
+                "code": "collision.interference",
+                "severity": "error",
+                "path": "design/parts/LMP-0001/part.yaml",
+                "message": "LMP-0001 and LMP-0002 overlap by 0.4 mm",
+                "action": "Move LMP-0002 clear of LMP-0001, then check v3 again."
+              }
+            ],
+            "next_actions": [
+              {
+                "tool": "result.retrieve",
+                "arguments": {
+                  "handle": "5d41402abc4b2a76b9719d911017c592"
+                },
+                "reason": "the result was cut short; the next part holds the findings left out",
+                "needs_user": false
+              }
+            ],
+            "guidance": "The check failed: LMP-0001 and LMP-0002 overlap by 0.4 mm (design/parts/LMP-0001/part.yaml). This part shows 1 finding and leaves out 411 errors; call result.retrieve for the rest.",
+            "truncated": {
+              "left_out": {
+                "findings": {
+                  "error": 411,
+                  "warning": 3,
+                  "info": 0
+                },
+                "payload_bytes": 0
+              },
+              "handle": "5d41402abc4b2a76b9719d911017c592"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/status",
+          "instance": {
+            "status": 12345,
+            "verdict": "fail",
+            "warm": true,
+            "warm_reason": "no provider ran",
+            "payload": {
+              "pairs": 30,
+              "interferences": 412
+            },
+            "findings": [
+              {
+                "code": "collision.interference",
+                "severity": "error",
+                "path": "design/parts/LMP-0001/part.yaml",
+                "message": "LMP-0001 and LMP-0002 overlap by 0.4 mm",
+                "action": "Move LMP-0002 clear of LMP-0001, then check v3 again."
+              }
+            ],
+            "next_actions": [
+              {
+                "tool": "result.retrieve",
+                "arguments": {
+                  "handle": "5d41402abc4b2a76b9719d911017c592"
+                },
+                "reason": "the result was cut short; the next part holds the findings left out",
+                "needs_user": false
+              }
+            ],
+            "guidance": "The check failed: LMP-0001 and LMP-0002 overlap by 0.4 mm (design/parts/LMP-0001/part.yaml). This part shows 1 finding and leaves out 411 errors; call result.retrieve for the rest.",
+            "truncated": {
+              "left_out": {
+                "findings": {
+                  "error": 411,
+                  "warning": 3,
+                  "info": 0
+                },
+                "payload_bytes": 0
+              },
+              "handle": "5d41402abc4b2a76b9719d911017c592"
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/status",
+          "instance": {
             "warm": true,
             "warm_reason": "no provider ran",
             "reason": "the layout_freeze human gate opens only after the full check of v3 passed",
@@ -242,7 +421,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -266,7 +445,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/status",
           "instance": {
@@ -289,7 +468,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "remove-property",
           "pointer": "/status",
           "instance": {
@@ -327,7 +506,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -367,7 +546,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/status",
           "instance": {
@@ -406,7 +585,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "remove-property",
           "pointer": "/status",
           "instance": {
@@ -432,7 +611,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -460,7 +639,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/status",
           "instance": {

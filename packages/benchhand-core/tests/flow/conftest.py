@@ -33,6 +33,7 @@ _SLOT_MODELS = {
     ScopeSlot.edge_guard: "EdgeActivation",
     ScopeSlot.void_scope: "VoidScopeActivation",
     ScopeSlot.stage_check: "StageCheckActivation",
+    ScopeSlot.approval_scope_selector: "ReapprovalScopeActivation",
 }
 _ERROR = re.compile(r"ERROR: <input>:(\d+):(\d+): ")
 
