@@ -118,7 +118,7 @@ flowchart TD
     SI_5["SI-5 (M): What a change reopens"]
     SI_6["SI-6 (L): The recheck stamp and verify"]
     SI_7["SI-7 (S): The tool descriptors and payload contracts"]
-    SI_8["SI-8 (M): A multi-material part judged per component"]
+    SI_8["SI-8 (M): A multi-material part judged per component (needs owner approval of REQ-22 before it starts)"]
   end
   question_user_bundle_location{{"question: user-bundle-location"}}
   question_envelope_phase{{"question: envelope-phase"}}
@@ -191,7 +191,6 @@ flowchart TD
   SI_1 --> SI_4
   capability_version_snapshots --> SI_4
   SI_4 --> SI_5
-  FE_2 --> SI_5
   SI_4 --> SI_6
   AP_2 --> SI_6
   SI_2 --> SI_7
@@ -238,7 +237,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **CP-5** (M, cel-pipeline): The profile manifest and the env YAML for each scope. After CP-3, CP-4.
 - **AP-5** (M, approvals): The approval scope in the decision contract. After AP-1. Waits on capability `evidence-assessment`.
 - **SI-3** (M, selection-change-impact): The refresh and the confirmation. After SI-2.
-- **SI-8** (M, selection-change-impact): A multi-material part judged per component. After SI-2.
+- **SI-5** (M, selection-change-impact): What a change reopens. After SI-4.
+- **SI-8** (M, selection-change-impact): A multi-material part judged per component (needs owner approval of REQ-22 before it starts). After SI-2.
 
 ### Wave 4
 
@@ -273,7 +273,6 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 
 - **CP-12** (M, cel-pipeline): Both checkers of record on every shipped expression in CI. After CP-11, FE-2.
 - **FE-4** (L, flow-engine): The interpreter, its transitions and refusals. After FE-2, FE-3, AP-1.
-- **SI-5** (M, selection-change-impact): What a change reopens. After SI-4, FE-2.
 - **SI-6** (L, selection-change-impact): The recheck stamp and verify. After SI-4, AP-2.
 
 ### Wave 11

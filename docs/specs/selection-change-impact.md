@@ -33,10 +33,10 @@ issues:
       test: test_a_requirement_covered_only_by_a_rejected_alternative_is_open
     - id: IR-075
       block: SI-8
-      test: test_a_polymer_housing_with_metal_pins_is_judged_per_component
+      test: 'pending, no test yet: test_a_polymer_housing_with_metal_pins_is_judged_per_component'
     - id: IR-077
       block: SI-3
-      test: test_an_empty_project_goes_from_intent_to_layout_with_no_placeholder_selection_record_or_digest
+      test: 'pending, no test yet: test_an_empty_project_goes_from_intent_to_layout_with_no_placeholder_selection_record_or_digest'
     - id: IR-080
       block: SI-2
       test: test_a_value_of_the_wrong_shape_gives_one_schema_finding_and_no_report
@@ -85,7 +85,7 @@ blocks:
     title: What a change reopens
     size: M
     requirements: [REQ-15, REQ-16, REQ-17]
-    depends_on: [SI-4, FE-2]
+    depends_on: [SI-4]
   - id: SI-6
     title: The recheck stamp and verify
     size: L
@@ -97,7 +97,7 @@ blocks:
     requirements: [REQ-21]
     depends_on: [SI-2, SI-4, SI-6]
   - id: SI-8
-    title: A multi-material part judged per component
+    title: A multi-material part judged per component (needs owner approval of REQ-22 before it starts)
     size: M
     requirements: [REQ-22]
     depends_on: [SI-2]
@@ -134,7 +134,7 @@ Each requirement below condenses the FRs of the Spec Kit spec that its source li
 - **REQ-6.** A result or approval matches a candidate on its full identity: provider, operation, capability, thickness, dimension state and test conditions, and an unknown stock coating stays unknown. A proposed candidate with no part record is judged on its own declared evidence. Only a see-through optical requirement rules out an additive route. Coverage counts only the chosen alternative's evidence. Source: IR-065, IR-066, IR-067, IR-070, `specs/013-selection-change-impact/spec.md:285` (FR-010 to FR-013).
 - **REQ-7.** Typical values and family guidance never pass a production requirement, a value measured at another temperature never passes at the operating temperature, and an authored pass never overrides a computed failure, a computed unknown or a stricter criterion. Bounds follow the criterion: a strict limit fails the limit itself, and an interval that straddles it is unknown. When no candidate is feasible, the assessment names the route families not yet considered, from one closed list. Source: IR-069, `specs/013-selection-change-impact/spec.md:295` (FR-015 to FR-017, FR-066).
 - **REQ-8.** An occurrence reference resolves to its part in one resolver that selection and impact both read, through spec 006's assembly inventory, so no requirement or fingerprint is dropped. A reference that resolves to no occurrence gives one `selection.occurrence_unresolved` finding that names it. Source: IR-068, `specs/013-selection-change-impact/spec.md:335` (FR-025).
-- **REQ-9.** The refresh re-runs the assessment on the current record at each stage advance and records it with the digest of the inputs it read, with no placeholder record or digest. A confirmed choice whose inputs changed is reported reopened and is never restamped. The refresh writes through the record store under the project lock, runs after the advance is committed, and gives `absent` with no write when there is no `manufacturing/selection.yaml`. A refused refresh writes nothing. Source: IR-077, IR-083, `specs/013-selection-change-impact/spec.md:255` (FR-002 to FR-004, FR-055, FR-069).
+- **REQ-9.** The flow engine calls the refresh at each stage advance. The refresh compares the recorded digest with the digest of the current inputs, and writes nothing when they match. Only when the inputs changed does it re-run the assessment on the current record and record it with the digest of the inputs it read, with no placeholder record or digest. A confirmed choice whose inputs changed is reported reopened and is never restamped. The refresh writes through the record store under the project lock, runs after the advance is committed, and gives `absent` with no write when there is no `manufacturing/selection.yaml`. A refused refresh writes nothing. Source: IR-077, IR-083, `specs/013-selection-change-impact/spec.md:255` (FR-002 to FR-004, FR-055, FR-069).
 - **REQ-10.** A reopened selection is confirmed by a design decision the user makes in chat after reviewing a fresh report. The confirmation takes the digest of that report, re-runs the assessment under the project lock, and refuses with `selection.confirm_stale` or `selection.confirm_ineligible` when the digest differs or the chosen candidate isn't `final` in a non-conditional recommendation. The decision and the selection write publish together or not at all. Source: `specs/013-selection-change-impact/spec.md:425` (FR-046, FR-049, FR-051, FR-054, FR-068).
 - **REQ-11.** Change impact compares two states of the record, the current one against a sealed version or an earlier state, over the domain fingerprints of spec 007's evidence assessment, and defines no second set. It lists, per subject, the changed domains, each stale obligation and stale evidence entry with the domains that made it stale, and evidence with no dependency metadata as stale `unrecorded`. An opt-in domain stales only the check families that declare it. Obligations derived from the record are recomputed, never stale. A broken assembly inventory gives a named problem. Source: ADR-0019, `specs/013-selection-change-impact/spec.md:308` (FR-019, FR-020, FR-023, FR-024, FR-031).
 - **REQ-12.** Evidence whose inputs did not change is a carry-forward candidate only, and impact never accepts a carry-forward. The result says whether the selection inputs changed by `input_digest()` of each side's own inputs, and reports "not compared" when a side has no selection record. Source: IR-053, `specs/013-selection-change-impact/spec.md:318` (FR-021, FR-022).
@@ -172,12 +172,12 @@ Each requirement below condenses the FRs of the Spec Kit spec that its source li
 | IR-068 | design-input | SI-2 | `test_a_requirement_on_an_occurrence_keeps_its_requirement` |
 | IR-069 | port-fix | SI-2 | `test_authored_passes_do_not_override_computed_failures_or_weaker_criteria` |
 | IR-070 | port-fix | SI-2 | `test_a_requirement_covered_only_by_a_rejected_alternative_is_open` |
-| IR-075 | contract | SI-8 | `test_a_polymer_housing_with_metal_pins_is_judged_per_component` |
-| IR-077 | design-input | SI-3 | `test_an_empty_project_goes_from_intent_to_layout_with_no_placeholder_selection_record_or_digest` |
+| IR-075 | contract, pending | SI-8 | pending, no test yet: `test_a_polymer_housing_with_metal_pins_is_judged_per_component` |
+| IR-077 | design-input, pending | SI-3 | pending, no test yet: `test_an_empty_project_goes_from_intent_to_layout_with_no_placeholder_selection_record_or_digest` |
 | IR-080 | port-fix | SI-2 | `test_a_value_of_the_wrong_shape_gives_one_schema_finding_and_no_report` |
 | IR-087 | port-fix | SI-6 | `test_a_stamp_made_before_midnight_verifies_after_it` |
 
-IR-068's acceptance runs through every reader. SI-2 covers the selection side, and `test_an_interface_named_by_occurrence_keeps_the_fingerprint_of_its_part` in `tests/record/impact/test_compare.py` covers impact's. The process-check and drawing readers of the register entry are those capabilities' own. IR-077 closes with SI-3's refresh, and the validate half is RV-6's (REQ-6 of the [record validation spec](record-validation.md)).
+IR-068's acceptance runs through every reader. SI-2 covers the selection side, and `test_an_interface_named_by_occurrence_keeps_the_fingerprint_of_its_part` in `tests/record/impact/test_compare.py` covers impact's. The process-check and drawing readers of the register entry are those capabilities' own. IR-077 stays pending until SI-3's refresh and its test land, so it isn't closed yet, and the validate half is RV-6's (REQ-6 of the [record validation spec](record-validation.md)).
 
 | Entry | Deferred to | Why |
 |---|---|---|
@@ -186,7 +186,7 @@ IR-068's acceptance runs through every reader. SI-2 covers the selection side, a
 | IR-073 | `units-model` | The unit vocabulary is the quantity contract's. |
 | IR-083 | `flow-engine` | Its test is the flow end to end (FE-13), which calls SI-3's refresh in place of the stub. |
 
-IR-075 isn't in the Spec Kit spec's register list. No capability owns it, so SI-8 closes it as a proposal for the owner to approve (REQ-22). The [flow engine spec](flow-engine.md) now defers IR-173, the use-case questions, to `evidence-assessment` in place of this spec's capability: this spec builds no question rules, and spec 007's `record/evidence/use_case.py` holds the use-case assessment.
+IR-075 isn't in the Spec Kit spec's register list. No capability owns it, so SI-8 would close it as a proposal, and it stays pending until the owner approves REQ-22 and SI-8's test lands. The [flow engine spec](flow-engine.md) now defers IR-173, the use-case questions, to `evidence-assessment` in place of this spec's capability: this spec builds no question rules, and spec 007's `record/evidence/use_case.py` holds the use-case assessment.
 
 ## Prototype behaviour replaced
 
@@ -230,7 +230,7 @@ Size L. After SI-1.
 
 **Scope.** The typed-record reader, the shared occurrence resolver over spec 006's inventory, the rules of REQ-4 to REQ-7 (one module per rule group, under the ruff complexity limit) and the deterministic report, with the `record/selection-assessment` payload contract.
 
-**Acceptance.** The 37 ported cases of `test_selection.py` and the register tests of IR-065, IR-066, IR-067, IR-068, IR-069, IR-070 and IR-080 in the table above. A test that the record is byte-identical after the assessment, and one that the report is deterministic and sorted.
+**Acceptance.** The 36 ported selection cases of `test_selection.py` (B1 owns the digest case) and the register tests of IR-065, IR-066, IR-067, IR-068, IR-069, IR-070 and IR-080 in the table above. A test that the record is byte-identical after the assessment, and one that the report is deterministic and sorted.
 
 ### SI-3: The refresh and the confirmation
 
@@ -238,7 +238,7 @@ Size M. After SI-2. Needs bead `bhn-zu8y` (the lock span of spec 001's write bou
 
 **Scope.** `SelectionRefresh.plan()` and `apply()`, which give `unchanged`, `assessed`, `reopened` or `absent`, and write through the record store under the project lock. `confirm(decision, reviewed_sha256)`, which validates under the lock and publishes the decision and the selection write together. Bead `bhn-58gb` swaps spec 001's stub hook for this service. The call of `confirm()` from the design-decision tool stays `STUB(bhn-qnui)` until that task lands.
 
-**Acceptance.** The IR-077 test in the table above, which takes an empty synthetic project from `intent` to `layout` with no placeholder record or digest. Ported tests: `a_changed_selection_input_reopens_the_confirmed_choice`, `a_colour_change_keeps_a_confirmed_selection_current` and `confirming_the_choice_is_no_selection_input`. Confirmation tests: a stale reviewed digest, an ineligible candidate and a conditional recommendation each refuse and leave neither the decision nor the selection write behind, and `report_sha256` from `selection.assess` equals the one `confirm()` recomputes. A refused refresh leaves the record as it was.
+**Acceptance.** The IR-077 test, still pending, in the table above, which takes an empty synthetic project from `intent` to `layout` with no placeholder record or digest. Ported tests: `a_changed_selection_input_reopens_the_confirmed_choice`, `a_colour_change_keeps_a_confirmed_selection_current` and `confirming_the_choice_is_no_selection_input`. Confirmation tests: a stale reviewed digest, an ineligible candidate and a conditional recommendation each refuse and leave neither the decision nor the selection write behind, and `report_sha256` from `selection.assess` equals the one `confirm()` recomputes. A refused refresh leaves the record as it was.
 
 ### SI-4: Change impact over two record states
 
@@ -250,7 +250,7 @@ Size L. After SI-1. Needs `version-snapshots` for the sealed-version reader.
 
 ### SI-5: What a change reopens
 
-Size M. After SI-4 and FE-2.
+Size M. After SI-4. Waits on spec 001's contract task that adds `recheck_domains` to `FlowStage` and on its new profile revision that fills it in (spec 013 FR-074, FR-078; plan D1). No block of the [flow engine spec](flow-engine.md) owns either yet, and the checker has no capability to name, so until they land SI-5 reads `recheck_domains` from a test flow. The prototype-derived `flow.yaml` of FE-2 is not the prerequisite: it stays pinned and unchanged.
 
 **Scope.** The proposed recheck threshold from each stage's `recheck_domains`, the change set with additions and removals, the `recheck` window of an incomplete comparison, and the affected parts after freeze. Impact writes neither `recheck_from` nor `flow.stage`.
 
@@ -260,9 +260,9 @@ Size M. After SI-4 and FE-2.
 
 Size L. After SI-4 and AP-2.
 
-**Scope.** `recheck/git.py` reads one snapshot by object id, `stamp()` and `verify(mode)` follow REQ-18 to REQ-20, and the stamp binds the transition that AP-2 records. The `record/recheck-stamp` contract and the manifest of `blob` and `sha256` entries.
+**Scope.** `recheck/git.py` reads one snapshot by object id, `stamp()` and `verify(mode)` follow REQ-18 to REQ-20, and the stamp binds the transition that AP-2 records. The `record/recheck-stamp` contract and the manifest of `blob` and `sha256` entries. The block also needs spec 003 to list `recheck.json` in FR-003 as tool state (requested on `bhn-zmoz`).
 
-**Acceptance.** The IR-087 test in the table above, and the 61 ported cases of `test_recheck.py` with the `verify-project` fixture rebuilt. New tests: two successive stamps, where the second replaces the first whole. A stamp refused before the decision and the advance are both staged. An added, an edited and a deleted record file, each listed by verify. A SHA-1 and a SHA-256 repository (skipped when the installed Git can't make one). A branch switch during capture, a first commit in each mode, an unborn HEAD in committed mode and a broken ref.
+**Acceptance.** The IR-087 test in the table above, and the 61 ported cases of `test_recheck.py` with the `verify-project` fixture rebuilt. A test that `recheck.json` is listed as tool state in spec 003's list of `.benchhand/` places (B6: spec 003 FR-003, requested on `bhn-zmoz`). New tests: two successive stamps, where the second replaces the first whole. A stamp refused before the decision and the advance are both staged. An added, an edited and a deleted record file, each listed by verify. A SHA-1 and a SHA-256 repository (skipped when the installed Git can't make one). A branch switch during capture, a first commit in each mode, an unborn HEAD in committed mode and a broken ref.
 
 ### SI-7: The tool descriptors and payload contracts
 
@@ -278,4 +278,4 @@ Size M. After SI-2. A proposal: the owner approves REQ-22 before this block star
 
 **Scope.** A component criterion reads the component's own `material_profile`, and a part-level criterion holds only when every component passes. A part with no component material profile is judged as before on its part-level material.
 
-**Acceptance.** The IR-075 test in the table above: a polymer housing with metal pins gives each component its own result, and a part-level criterion fails while one component fails.
+**Acceptance.** The IR-075 test, still pending, in the table above: a polymer housing with metal pins gives each component its own result, and a part-level criterion fails while one component fails.
