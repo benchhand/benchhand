@@ -68,6 +68,7 @@ slopvac lints them, with the repository's `slopvac.toml`.
 | | `public/contracts/` and `reference/contracts/schemas.md` | the published schemas in `packages/benchhand-contracts/src/benchhand_contracts/schemas/` |
 | `scripts/python-api.mjs` | `src/content/docs/reference/python-api/` | griffe's dump of `benchhand_contracts`, `benchhand_provider` and `benchhand_sdk` |
 | `scripts/cli-reference.mjs` | `src/content/docs/reference/cli.md` | Typer's `utils docs` on `benchhand.cli` |
+| `scripts/codes-reference.mjs` | `src/content/docs/reference/codes.md` | the finding code registry, `benchhand_core/codes.py` |
 
 Edit the sources, not the copies. Each synced page's edit link points at its source, and a generated page has none.
 The design plan, the decision records and the architecture pages stay in the repository: a synced page that links to one links to it on GitHub.
@@ -91,6 +92,17 @@ The links validator then fails the build on any broken page link or anchor, and 
 
 `scripts/cli-reference.mjs` runs `uv run --locked typer benchhand.cli utils docs` in the workspace environment and writes the result as the CLI page.
 Change a command's help in `packages/benchhand/src/benchhand/cli/app.py`; the build needs `uv` on `PATH` and the workspace synced.
+
+## The finding codes
+
+`scripts/codes-reference.mjs` runs `uv run --locked python -m benchhand_core.codes`, which prints the registry in `packages/benchhand-core/src/benchhand_core/codes.py` and the codes the package uses that it doesn't hold. The page lists the registry by family.
+
+**A code used but not registered fails the build**, and no page is written. Add the code to the registry with its summary. `benchhand_core.codes` documents what counts as used:
+
+- every string of a covered family (`decision`, `flow`, `migrate`, `part`, `record`) that fits the contract's `FindingCode` grammar, except the names in `NOT_CODES`;
+- a string passed as `code=` or assigned to `code`, in any family.
+
+The registry does not yet cover the other families (`assembly`, `settings`, `storage` and the rest): their codes are held to the registry only where they are passed as `code=` or assigned to `code`. Moving a family in means adding its codes and its name to `COVERED`.
 
 ## The Python API
 
