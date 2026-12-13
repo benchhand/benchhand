@@ -550,3 +550,16 @@ def test_objects_changed_names_the_bundles_from_the_real_naming(
         store.link_into(sha256, tmp_path / "again.png")
     assert raised.value.finding.code == "objects.changed"
     assert RENDER_PATH in raised.value.finding.message
+
+
+def test_a_bundle_assembled_with_no_path_names_none_and_is_not_published(tmp_path: Path) -> None:
+    layout = ProjectLayout(tmp_path.resolve())
+    staged = assemble_bundle(
+        layout, FilesystemObjectStore(layout), path=None, kind=BundleKind.checks, files={"a.txt": b"a"}
+    )
+
+    assert "path" not in json.loads((staged.folder / "manifest.json").read_bytes())
+    with pytest.raises(BundleRefusedError) as error:
+        publish_bundle(layout, staged)
+    assert error.value.code == "storage.path_refused"
+    assert staged.folder.is_dir()

@@ -15,18 +15,23 @@ import json
 import os
 import re
 import selectors
+import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_core.middleware.digest import canonical_sha256
-from benchhand_core.storage import atomic, lock, staging
+from benchhand_core.storage import atomic, lock, staged_results, staging
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock, StorageBusyError
+from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import (
     BuildWriter,
     StagingError,
@@ -806,3 +811,257 @@ def test_order_hand_back_restores_results_byte_for_byte(layout: ProjectLayout) -
     assert not layout.taken_results("job-1").exists()
     assert (layout.staged_results("job-1") / "lint" / "r.json").read_bytes() == b'{"ok": true}'
     assert (layout.staged_results("job-1") / "top.bin").read_bytes() == b"\x00\x01"
+
+
+# Staged check results (B6, FR-055, FR-061, FR-062).
+
+CHECK_INPUT = hashlib.sha256(b"design/product.yaml").hexdigest()
+CHECK_REPORT = b'{"pass": true}'
+CHECK_REPORT_SHA = hashlib.sha256(CHECK_REPORT).hexdigest()
+
+
+def built(layout: ProjectLayout, job_id: str = "job-1") -> str:
+    """A completed build; its build digest."""
+    return complete(finished(layout, job_id))
+
+
+def write_result(layout: ProjectLayout, digest: str, job_id: str = "job-1", subject: str = "LMP-0001"):
+    return write_staged_result(
+        layout,
+        FilesystemObjectStore(layout),
+        job_id=job_id,
+        build_digest=digest,
+        kind=BundleKind.checks,
+        subject=subject,
+        files={"report.json": CHECK_REPORT},
+        inputs={"design/product.yaml": CHECK_INPUT},
+    )
+
+
+def rows(layout: ProjectLayout) -> list[tuple]:
+    connection = sqlite3.connect(layout.state_database)
+    try:
+        return connection.execute(
+            "SELECT build_digest, kind, subject, manifest_sha256, job_id FROM staged_results ORDER BY subject"
+        ).fetchall()
+    finally:
+        connection.close()
+
+
+def test_result_lands_beside_its_build_with_its_staged_results_row(layout: ProjectLayout) -> None:
+    digest = built(layout)
+
+    result = write_result(layout, digest)
+
+    folder = layout.staged_results("job-1") / "checks" / "LMP-0001"
+    assert result.folder == folder
+    assert result.carried is True
+    assert result.findings == ()
+    assert listing(folder) == ["manifest.json", "report.json"]
+    manifest_bytes = (folder / "manifest.json").read_bytes()
+    assert json.loads(manifest_bytes) == {
+        "files": {"report.json": CHECK_REPORT_SHA},
+        "kind": "checks",
+        "build_digest": digest,
+        "inputs": {"design/product.yaml": CHECK_INPUT},
+    }
+    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+    assert result.manifest_sha256 == manifest_sha256
+    assert rows(layout) == [(digest, "checks", "LMP-0001", manifest_sha256, "job-1")]
+    assert listing(layout.staging) == ["job-1"]  # the assembly folder is gone
+
+
+def test_result_manifest_names_no_staging_path(layout: ProjectLayout) -> None:
+    digest = built(layout)
+
+    write_result(layout, digest)
+
+    text = (layout.staged_results("job-1") / "checks" / "LMP-0001" / "manifest.json").read_text()
+    assert "staging" not in text
+    assert "path" not in json.loads(text)
+
+
+def test_result_row_is_inserted_before_the_result_is_renamed_in(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = built(layout)
+    seen: list[tuple[list[tuple], bool]] = []
+    real = staged_results.rename_noreplace
+
+    def spy(*arguments):
+        seen.append((rows(layout), (layout.staged_results("job-1") / "checks" / "LMP-0001").exists()))
+        real(*arguments)
+
+    monkeypatch.setattr(staged_results, "rename_noreplace", spy)
+    write_result(layout, digest)
+
+    assert len(seen) == 1
+    assert [row[:3] for row in seen[0][0]] == [(digest, "checks", "LMP-0001")]
+    assert seen[0][1] is False
+
+
+def test_result_row_survives_the_writer_process_and_a_new_one_opens_the_database(
+    layout: ProjectLayout,
+) -> None:
+    digest = built(layout)
+    script = """
+import sys
+from pathlib import Path
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.staged_results import write_staged_result
+
+layout = ProjectLayout(Path(sys.argv[1]))
+write_staged_result(layout, FilesystemObjectStore(layout), job_id="job-1", build_digest=sys.argv[2],
+    kind=BundleKind.checks, subject="LMP-0001", files={"report.json": b"{}"}, inputs={})
+"""
+    subprocess.run([sys.executable, "-c", script, str(layout.root), digest], check=True, timeout=120)
+
+    assert [row[:3] for row in rows(layout)] == [(digest, "checks", "LMP-0001")]
+    write_result(layout, digest, subject="LMP-0002")  # a new process opens the same database
+    assert [row[2] for row in rows(layout)] == ["LMP-0001", "LMP-0002"]
+
+
+def test_result_writer_killed_between_row_and_rename_leaves_a_row_and_no_result(
+    layout: ProjectLayout,
+) -> None:
+    digest = built(layout)
+    script = """
+import os, signal, sys
+from pathlib import Path
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.storage import staged_results
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.objects import FilesystemObjectStore
+
+def killed(*arguments):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+staged_results.rename_noreplace = killed
+layout = ProjectLayout(Path(sys.argv[1]))
+staged_results.write_staged_result(layout, FilesystemObjectStore(layout), job_id="job-1",
+    build_digest=sys.argv[2], kind=BundleKind.checks, subject="LMP-0001",
+    files={"report.json": b"{}"}, inputs={})
+"""
+    child = subprocess.run([sys.executable, "-c", script, str(layout.root), digest], timeout=120)
+
+    assert child.returncode == -signal.SIGKILL
+    assert [row[:3] for row in rows(layout)] == [(digest, "checks", "LMP-0001")]
+    assert not (layout.staged_results("job-1") / "checks" / "LMP-0001").exists()
+    with ProjectLock.hold(layout.root):  # the next seal's take lists nothing and raises nothing
+        take_results(completed_builds(layout)[0])
+    assert list(layout.taken_results("job-1").rglob("manifest.json")) == []
+
+
+def test_result_take_never_lists_a_result_whose_row_is_missing(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = built(layout)
+    monkeypatch.setattr(lock, "LOCK_WAIT_SECONDS", 30.0)
+    inserted = threading.Event()
+    release = threading.Event()
+    real = staged_results.rename_noreplace
+
+    def paused(*arguments):
+        inserted.set()  # the row is in, the result isn't
+        assert release.wait(timeout=30)
+        real(*arguments)
+
+    monkeypatch.setattr(staged_results, "rename_noreplace", paused)
+    writer = threading.Thread(target=write_result, args=(layout, digest))
+    listed: list[bool] = []
+
+    def take() -> None:
+        with ProjectLock.hold(layout.root):
+            take_results(completed_builds(layout)[0])
+            listed.append((layout.taken_results("job-1") / "checks" / "LMP-0001").is_dir())
+
+    writer.start()
+    assert inserted.wait(timeout=30)
+    seal = threading.Thread(target=take)
+    seal.start()
+    seal.join(timeout=0.5)
+    assert seal.is_alive(), "the take ran between the row and the rename"
+    release.set()
+    writer.join(timeout=30)
+    seal.join(timeout=30)
+
+    assert listed == [True]  # the result the take lists is the one whose row is there
+    assert [row[:3] for row in rows(layout)] == [(digest, "checks", "LMP-0001")]
+
+
+def test_result_for_a_removed_build_is_build_gone_and_names_the_build(layout: ProjectLayout) -> None:
+    digest = built(layout)
+    shutil.rmtree(layout.staged_build("job-1"))
+
+    with pytest.raises(StagingError) as error:
+        write_result(layout, digest)
+
+    assert error.value.code == "staging.build_gone"
+    assert error.value.path == ".benchhand/staging/job-1"
+    assert "job-1" in error.value.message
+    assert not layout.staged_build("job-1").exists()  # the writer recreates nothing
+    assert listing(layout.staging) == []
+
+
+def test_result_after_a_take_is_build_taken_and_names_the_build(layout: ProjectLayout) -> None:
+    digest = built(layout)
+    take_results(completed_builds(layout)[0])
+
+    with pytest.raises(StagingError) as error:
+        write_result(layout, digest)
+
+    assert error.value.code == "staging.build_taken"
+    assert error.value.path == ".benchhand/staging/job-1"
+    assert "job-1" in error.value.message
+    assert not layout.staged_results("job-1").exists()  # results/ is never made again
+    assert listing(layout.taken_results("job-1")) == []
+    assert not layout.state_database.exists() or rows(layout) == []
+
+
+def test_result_after_a_seal_removed_the_build_is_build_taken_when_a_claim_names_its_digest(
+    layout: ProjectLayout,
+) -> None:
+    digest = built(layout)
+    shutil.rmtree(layout.staged_build("job-1"))
+    claims = layout.sealed(BundleKind.versions)
+    claims.mkdir(parents=True)
+    claim = {"version": "v1", "manifest_sha256": "a" * 64, "build_digest": digest}
+    (claims / f"v1.{'a' * 12}.claim.json").write_text(json.dumps(claim))
+
+    with pytest.raises(StagingError) as error:
+        write_result(layout, digest)
+
+    assert error.value.code == "staging.build_taken"
+
+
+def test_result_under_a_seal_intent_is_build_taken(layout: ProjectLayout) -> None:
+    digest = built(layout)
+    intent = {"version": "v1", "manifest_sha256": "a" * 64, "build_digest": digest, "carried": []}
+    layout.seal_intent("job-1").write_text(json.dumps(intent))
+
+    with pytest.raises(StagingError) as error:
+        write_result(layout, digest)
+
+    assert error.value.code == "staging.build_taken"
+    assert listing(layout.staged_results("job-1")) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+def test_result_is_published_and_not_carried_when_the_database_is_unavailable(layout: ProjectLayout) -> None:
+    digest = built(layout)
+    write_result(layout, digest, subject="LMP-0001")  # creates the database
+    layout.state_database.chmod(0o400)
+    try:
+        result = write_result(layout, digest, subject="LMP-0002")
+    finally:
+        layout.state_database.chmod(0o600)
+
+    assert result.carried is False
+    assert (result.folder / "manifest.json").is_file()
+    assert [(finding.code, finding.severity.value) for finding in result.findings] == [
+        ("state.unavailable", "info"),
+        ("staging.result_not_carried", "warning"),
+    ]
+    assert [row[2] for row in rows(layout)] == ["LMP-0001"]

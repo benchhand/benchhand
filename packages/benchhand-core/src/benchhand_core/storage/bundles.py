@@ -139,10 +139,10 @@ def rename_noreplace(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> No
 @dataclass(frozen=True)
 class StagedBundle:
     """A bundle assembled in staging and ready to publish: its `folder`, and the project-relative `path` and
-    `kind` its manifest names."""
+    `kind` its manifest names. A staged check result names no path, so its `path` is None."""
 
     folder: Path
-    path: str
+    path: str | None
     kind: BundleKind
 
 
@@ -246,7 +246,11 @@ def _link_binaries(
 
 
 def _manifest_bytes(
-    path: str, kind: BundleKind, hashes: Mapping[str, str], binaries: Sequence[str], fields: Mapping[str, Any]
+    path: str | None,
+    kind: BundleKind,
+    hashes: Mapping[str, str],
+    binaries: Sequence[str],
+    fields: Mapping[str, Any],
 ) -> bytes:
     manifest = BundleManifest.model_validate(
         {
@@ -264,7 +268,7 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     layout: ProjectLayout,
     objects: ObjectStore,
     *,
-    path: str,
+    path: str | None,
     kind: BundleKind,
     files: Mapping[str, bytes],
     binaries: Mapping[str, str] | None = None,
@@ -273,69 +277,74 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
 ) -> StagedBundle:
     """Assemble a bundle in a new folder under `.benchhand/staging/`, ready for `publish_bundle`.
 
-    `path` is the bundle's project-relative path, `.benchhand/sealed/<kind>/...`. `files` maps each file's path in
+    `path` is the bundle's project-relative path, `.benchhand/sealed/<kind>/...`, or None for a staged check result,
+    whose manifest names no path (FR-055) and which `publish_bundle` refuses. `files` maps each file's path in
     the bundle to its bytes; `binaries` maps each one's path to the sha256 of an object that is linked in from
     `objects`. `fields` are the manifest's other fields (`version`, `build_digest`, `inputs`, `parts`,
     `version_manifest_sha256` and so on); `files`, `path`, `kind` and `binaries` are written by this call. Every file
     and folder is synced, then `manifest.json` is written last. `cancelled` is asked before each file and after the manifest, and a True
     removes the folder and raises `storage.cancelled`. A full disk raises `storage.disk_full`. Any failure
     removes the staging folder."""
-    _destination(layout, path, kind)
     kind = BundleKind(kind)
+    if path is not None:
+        _destination(layout, path, kind)
+    where = path or f"a staged {kind.value} result"
     binaries = binaries or {}
     if overlap := sorted(files.keys() & binaries.keys()):
         raise _path_refused(overlap[0], "is both a file and a binary")
     folder = layout.staging / f"{ASSEMBLY_PREFIX}{secrets.token_hex(8)}"
-    with _disk_full_refused(path):
+    with _disk_full_refused(where):
         make_dirs(layout.staging)
         folder.mkdir()
         try:
             sync_folder(layout.staging)
-            hashes = _write_files(folder, files, cancelled, path)
-            hashes |= _link_binaries(folder, objects, binaries, cancelled, path)
-            _check_cancelled(cancelled, path)
+            hashes = _write_files(folder, files, cancelled, where)
+            hashes |= _link_binaries(folder, objects, binaries, cancelled, where)
+            _check_cancelled(cancelled, where)
             sync_folder(folder)
             write_new(folder / MANIFEST, _manifest_bytes(path, kind, hashes, list(binaries), fields or {}))
-            _check_cancelled(cancelled, path)
+            _check_cancelled(cancelled, where)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
     return StagedBundle(folder, path, kind)
 
 
-def _exists(staged: StagedBundle) -> BundleRefusedError:
+def _exists(staged: StagedBundle, path: str) -> BundleRefusedError:
     code = LABEL_TAKEN if staged.kind is BundleKind.versions else BUNDLE_EXISTS
     return _refusal(
         code,
-        staged.path,
-        f"Something already stands at {staged.path}, so the bundle wasn't published.",
+        path,
+        f"Something already stands at {path}, so the bundle wasn't published.",
         "Leave it as it is. A leftover empty folder is removed by hand, see the bundles module.",
     )
 
 
-def _unsupported(staged: StagedBundle) -> BundleRefusedError:
+def _unsupported(path: str) -> BundleRefusedError:
     return _refusal(
         PUBLISH_UNSUPPORTED,
-        staged.path,
+        path,
         "This file system has no no-replace rename, so the bundle wasn't published.",
         "Keep the project on a file system that has one, such as APFS, ext4 or xfs.",
     )
 
 
 def _rename_into_place(
-    layout: ProjectLayout, staged: StagedBundle, parent: Path, name: str, cancelled: Callable[[], bool]
+    layout: ProjectLayout, staged: StagedBundle, target: tuple[str, Path, str], cancelled: Callable[[], bool]
 ) -> None:
+    """Rename `staged` to `name` in `parent`; `target` is the bundle's `(path, parent, name)`."""
+    path, parent, name = target
     make_dirs(parent)
     source_fd = os.open(layout.staging, _FOLDER)
     try:
         target_fd = os.open(parent, _FOLDER)
         try:
-            _check_cancelled(cancelled, staged.path)
+            _check_cancelled(cancelled, path)
             rename_noreplace(source_fd, staged.folder.name, target_fd, name)
         except FileExistsError:
-            raise _exists(staged) from None
+            raise _exists(staged, path) from None
         except PublishUnsupportedError:
-            raise _unsupported(staged) from None
+            raise _unsupported(path) from None
         finally:
             os.close(target_fd)
     finally:
@@ -354,10 +363,13 @@ def publish_bundle(
     staged folder where it is. Returns the published folder."""
     if staged.folder.parent != layout.staging:
         raise _path_refused(staged.folder.name, "isn't a folder directly under .benchhand/staging/")
-    parent, name = _destination(layout, staged.path, staged.kind)
+    path = staged.path
+    if path is None:
+        raise _path_refused(staged.folder.name, "is a staged check result, which names no sealed path")
+    parent, name = _destination(layout, path, staged.kind)
     try:
-        with _disk_full_refused(staged.path):
-            _rename_into_place(layout, staged, parent, name, cancelled)
+        with _disk_full_refused(path):
+            _rename_into_place(layout, staged, (path, parent, name), cancelled)
     except BundleRefusedError as refused:
         if refused.code in {CANCELLED, DISK_FULL}:
             shutil.rmtree(staged.folder, ignore_errors=True)
