@@ -147,7 +147,7 @@ func runCheck(verified *profile.Verified, built *cel.Env, expression string, std
 	if err != nil {
 		return loadFailure(err, stdout, stderr)
 	}
-	return checkExpression(built, string(verified.Manifest.Name), want, expression, stdout, stderr)
+	return checkExpression(verified, built, string(verified.Manifest.Name), want, expression, stdout, stderr)
 }
 
 func loadFailure(err error, stdout, stderr io.Writer) int {
