@@ -23,7 +23,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import pytest
 from benchhand_contracts import Finding as ContractFinding
@@ -76,11 +76,13 @@ from contracts_gen.normalise import LiftedTool
 from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
 from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError, create_model
+from pydantic import AwareDatetime, BaseModel, ConfigDict, RootModel, ValidationError, create_model
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from .conftest import CONTRACTS, assert_findings_match_contract, encoded, no_argument_schemas, tool_descriptor
+
+T = TypeVar("T")
 
 
 def json_pointer(parts: Sequence[str | int]) -> str:
@@ -1337,3 +1339,22 @@ def test_a_timestamp_of_a_generated_model_passes() -> None:
 
     assert step.check(instance | {"createdAt": "2026-03-02T09:14:07.412Z"}, call) is None
     assert call.input is not None
+
+
+def test_models_of_skips_the_synthetic_root_model_binding_but_keeps_a_named_generic_specialisation() -> None:
+    name = "benchhand_contracts.models.tool.generic_schema"
+    module = types.ModuleType(name)
+
+    class Box(BaseModel, Generic[T]):
+        item: T
+
+    named = Box[int]
+    named.__module__ = name
+    binding = RootModel[int]
+    binding.__module__ = name
+    vars(module).update(Named=named, Binding=binding, Box=Box)
+
+    kept = validation._models_of(module)  # noqa: SLF001
+
+    assert named in kept
+    assert binding not in kept

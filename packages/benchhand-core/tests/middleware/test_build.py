@@ -257,9 +257,9 @@ def test_flow_guide_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unkn
     assert registry.schemas("flow.guide").input.id
     assert "flow.guide" not in registry.view(surface)
     result = chain.call("flow.guide", b'{"role": "lead"}', _context(tmp_path, surface))
-    assert result.status == EnvelopeStatus.error
+    assert result.status.value == "error"
     assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert result.findings[0].code == "chain.dispatch.unknown_tool"
     assert "tool.not_built" not in [finding.code for finding in result.findings]
 
 
