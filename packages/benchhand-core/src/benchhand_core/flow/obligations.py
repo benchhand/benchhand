@@ -32,7 +32,7 @@ from enum import Enum
 
 from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_contracts.models.record.common_schema import Obligation, ServiceClass, Stage
+from benchhand_contracts.models.record.common_schema import Obligation, Stage
 from benchhand_contracts.models.record.evidence_assessment_schema import ObligationStatus
 
 from benchhand_core.flow.findings import (
@@ -119,8 +119,8 @@ def aggregate(results: Iterable[str]) -> str:
 # STUB(bhn-bwew): spec 007's `scope.in_scope()` over its service-class table replaces this body (research R12;
 # 007, FR-032 and FR-033). Until then every obligation is in scope, which can block a fit-only prototype wrongly and
 # never passes an unproved one. The gates keep no class list of their own.
-def in_scope(obligation: Obligation, service_class: ServiceClass) -> bool:
-    """Whether a gate of a design of ``service_class`` must resolve ``obligation``."""
+def in_scope(obligation: Obligation, service_class: str | None) -> bool:
+    """Whether a gate of a design of ``service_class`` must resolve ``obligation``; None when the design has none."""
     return True
 
 
@@ -132,11 +132,12 @@ def _path(assessment: EvidenceAssessment) -> str:
     return f"{SEALED_VERSIONS}/{assessment.version}/manifest.json"
 
 
-def _out_of_scope(path: str, obligation: Obligation, service_class: ServiceClass) -> Finding:
+def _out_of_scope(path: str, obligation: Obligation, service_class: str | None) -> Finding:
+    known = service_class or "unknown"
     return info(
         OBLIGATION_OUT_OF_SCOPE,
         path,
-        f"an obligation is out of scope for the service class {service_class.value}, so it blocks no gate",
+        f"an obligation is out of scope for the service class {known}, so it blocks no gate",
         subject=obligation.id,
     )
 
@@ -190,7 +191,7 @@ def _judge_one(
 
 
 def judge(assessment: EvidenceAssessment, stage: Stage, service_class: str | None = None) -> GateJudgement:
-    """The gate at ``stage`` over ``assessment``, for a design of ``service_class`` (None when it has none).
+    """The gate at ``stage`` over ``assessment``, for a design of ``service_class``; None when it has none.
 
     An obligation due after ``stage``, or out of scope for the class, is not judged and gets an information finding
     that names it. Every other obligation is judged and is in ``outcomes``."""

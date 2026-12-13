@@ -53,7 +53,7 @@ from record.evidence.conftest import build, seal, sha256, write_yaml
 from record.evidence.test_evidence import APPROVED, READBACK, ROUTE, TODAY, packet, waiver
 
 READY = Stage.release
-CLASSES = tuple(ServiceClass)
+CLASSES = (None, *(member.value for member in ServiceClass))
 SHA = "a" * 64
 SECOND = "cad.readback@LMP-0002"
 SEALED_BUNDLE = ".benchhand/sealed/checks/v1/route"
@@ -317,7 +317,7 @@ def test_an_unknown_service_class_blocks_the_release(lamp_arm: Path) -> None:
     007's research R2.)"""
     build(lamp_arm)
     assessment = _assess(lamp_arm)
-    judgement = judge(assessment, Stage.release, ServiceClass.unknown)
+    judgement = judge(assessment, Stage.release, None)
     assert len(judgement.outcomes) == len(assessment.statuses)
     assert OBLIGATION_OUT_OF_SCOPE not in {f.code for f in judgement.findings}
     assert _outcome(judgement, READBACK).blocks
@@ -332,7 +332,7 @@ def test_an_out_of_scope_obligation_gives_an_information_finding_and_blocks_noth
     _failed_route(lamp_arm, build(lamp_arm))
     assessment = _assess(lamp_arm)
     monkeypatch.setattr(obligations, "in_scope", lambda obligation, service_class: obligation.id != ROUTE)
-    judgement = judge(assessment, READY, ServiceClass.fit_assembly)
+    judgement = judge(assessment, READY, "fit_assembly")
     (found,) = [f for f in judgement.findings if f.code == OBLIGATION_OUT_OF_SCOPE]
     assert (found.subject, found.severity.value) == (ROUTE, "info")
     assert "fit_assembly" in found.message
@@ -349,7 +349,7 @@ def test_every_omitted_obligation_has_a_finding(lamp_arm: Path, monkeypatch: pyt
     build(lamp_arm)
     assessment = _assess(lamp_arm)
     monkeypatch.setattr(obligations, "in_scope", lambda obligation, service_class: obligation.id != ROUTE)
-    judgement = judge(assessment, Stage.parts, ServiceClass.fit_assembly)
+    judgement = judge(assessment, Stage.parts, "fit_assembly")
     every = {s.obligation.id for s in assessment.statuses}
     judged = {o.obligation for o in judgement.outcomes}
     omitted = every - judged
@@ -571,7 +571,6 @@ def test_an_accepted_not_verified_disposition_is_never_named_by_a_finding_id_of_
 # --- the engine regression from the replay review: a bundle whose status contradicts its rows --------------------
 
 CASE = "validate"
-BUNDLE_PATH = ".benchhand/sealed/checks/v1/validate"
 
 
 def _row(outcome: ResultOutcome) -> BundleRow:
