@@ -1459,6 +1459,26 @@ def test_a_commitment_gate_of_another_kind_is_refused(hybrid_folder: Path, old: 
     assert "provisional" not in issue.message.split("than")[0]
 
 
+_LAYOUT_FREEZE_SWEEP = (
+    "        - >-\n"
+    "          full_check.sweep.unproved_intervals.size() == 0\n"
+    "          || decisions.items.exists(d, d.id in answer.cites\n"
+    "          && d.accepts_unproved_intervals && d.version == version.label)\n"
+    "  - id: parts\n"
+)
+
+
+def test_a_staged_gate_whose_human_step_reads_no_sweep_is_refused(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT_FREEZE_SWEEP, "  - id: parts\n")
+
+    issue = _only(_load(flow_folder), loader.SWEEP_RULE_MISSING)
+
+    assert (issue.file, issue.pointer) == ("flow.yaml", "/gates/4/requires/human")
+    assert issue.message == (
+        "a staged gate's human step reads full_check.sweep.unproved_intervals, and this one doesn't"
+    )
+
+
 def test_an_edge_through_the_issue_gate_is_refused_in_either_direction(hybrid_folder: Path) -> None:
     old = "  - {from: design_freeze, to: release, gate: design_freeze}\n"
     text = _seed(
