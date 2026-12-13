@@ -33,6 +33,10 @@ export interface BenchhandProviderSettingsProvisional {
    */
   select?: string[];
   /**
+   * The names of host environment variables that a provider also gets (letters, digits and underscores, not starting with a digit), beside the fixed default set and `BENCHHAND_*` (spec 010, FR-002). A name is passed when the host's own environment sets it. No value is replaced or masked
+   */
+  env_passthrough?: string[];
+  /**
    * Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve)
    */
   timeouts?: {

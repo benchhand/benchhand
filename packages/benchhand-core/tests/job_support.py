@@ -110,7 +110,9 @@ SERVICE_CHILD = textwrap.dedent("""
 
 def running(pid: int) -> bool:
     """Whether `pid` runs: a zombie waiting to be reaped has ended."""
-    ps = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    ps = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False, timeout=10
+    )
     state = ps.stdout.strip()
     return bool(state) and not state.startswith("Z")
 
@@ -188,6 +190,36 @@ def read_only_write(connection: sqlite3.Connection, columns: Any) -> None:
 
 def python(code: str, *args: str) -> list[str]:
     return [sys.executable, "-c", code, *args]
+
+
+class Pids:
+    """Process ids a test learned of, killed at the end whatever the test did."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.known: list[int] = []
+
+    def family(self, path: Path, timeout: float = STARTUP_SECONDS) -> tuple[int, int]:
+        assert wait_until(path.exists, timeout), f"the job did not write its pids to {path} within {timeout}s"
+        child, grandchild = (int(pid) for pid in path.read_text().split())
+        self.known += [child, grandchild]
+        return child, grandchild
+
+    def sleeper(self) -> subprocess.Popen[bytes]:
+        """A live session leader that is no job."""
+        sleep = [sys.executable, "-c", "import time; time.sleep(600)"]
+        process = subprocess.Popen(sleep, start_new_session=True)
+        self.known.append(process.pid)
+        return process
+
+    def ended_pid(self) -> int:
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()
+        return process.pid
+
+    def assert_gone(self, *pids: int) -> None:
+        for pid in pids:
+            assert wait_until(lambda pid=pid: not running(pid)), f"process {pid} survived"
 
 
 @dataclass

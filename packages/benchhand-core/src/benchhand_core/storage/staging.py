@@ -9,6 +9,9 @@ the object store, or verified copies where the file system can't link. `build.js
 rename, and is the complete mark: a folder without it is incomplete, and spec 004's start removes it once its job
 has ended. The job id is the caller's argument; the writer makes none.
 
+`start` hashes the record (`design/`) and `complete` hashes it again before it publishes: a changed, added or
+removed path fails the build with `version.record_changed` (FR-019) and writes no `build.json`.
+
 The build digest is the RFC 8785 sha256 of `build.json`, computed by `middleware.digest`, the one canonical JSON
 function.
 
@@ -50,9 +53,11 @@ from benchhand_contracts.models.record.staged_build_schema import (
 
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_atomic
+from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.inside import NotRegularFileError, inside, read_regular, sha256_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.storage.record_changes import check_record_unchanged
 
 BUILD_GONE = "staging.build_gone"
 BUILD_EXISTS = "staging.build_exists"
@@ -126,6 +131,7 @@ class BuildWriter:
         self.build_dir = self.folder / BUILD_FOLDER
         self._binaries: set[str] = set()
         self._outputs: set[str] = set()
+        self._record: dict[str, str] = {}  # `design/` as `start` hashed it; empty fails `complete` closed
 
     @classmethod
     def start(cls, layout: ProjectLayout, job_id: str, lock: ProjectLock | None = None) -> Self:
@@ -133,6 +139,7 @@ class BuildWriter:
         complete or not, is refused with `staging.build_exists` and left as it is. An invalid job id raises
         `ValueError`."""
         writer = cls(layout, job_id)
+        writer._record = snapshot(layout.root)  # before the folder exists, so a refused tree leaves none
         with writer._guard(gone=False), _locked(layout, lock):
             make_dirs(layout.staging)
             try:
@@ -321,7 +328,8 @@ class BuildWriter:
         """Hash `build/`, then, under the project lock, create `results/` and write `build.json` last, by an
         atomic rename. Returns the build digest. `inputs` maps each record file the build read to its sha256.
         A folder that is gone gives `staging.build_gone`, with no `build.json` and nothing recreated; a full disk
-        gives `storage.disk_full`, with no `build.json`."""
+        gives `storage.disk_full`, with no `build.json`. A record that changed since `start` raises
+        `RecordChangedError` (`version.record_changed`), with no `build.json`."""
         with self._guard():
             self._require_open()
             manifest = StagedBuildManifest(
@@ -343,6 +351,7 @@ class BuildWriter:
                     f"build.json would be {len(data)} bytes, over the {MANIFEST_CAP} byte limit",
                     "build fewer outputs per job",
                 ) from None
+            check_record_unchanged(self._record, snapshot(self.layout.root))
             with _locked(self.layout, lock):
                 self._require_open()  # by name again, under the lock spec 004's removal holds
                 self._publish(data)
