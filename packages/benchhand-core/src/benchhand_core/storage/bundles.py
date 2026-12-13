@@ -54,7 +54,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
-from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import ObjectStore
 
@@ -178,7 +178,7 @@ def _disk_full_refused(path: str) -> Iterator[None]:
 
 def _destination(layout: ProjectLayout, path: str, kind: BundleKind) -> tuple[Path, str]:
     """The folder that holds the bundle `path` and its name there. The bundle is `.benchhand/sealed/<kind>/...`; a
-    path that isn't is refused with `storage.path_refused`."""
+    path that isn't, or whose folder resolves through a link outside `sealed/`, is refused with `storage.path_refused`."""
     relative = Path(path)
     if (
         relative.is_absolute()
@@ -189,7 +189,13 @@ def _destination(layout: ProjectLayout, path: str, kind: BundleKind) -> tuple[Pa
         raise _path_refused(path, "isn't a bundle path below .benchhand/sealed/<kind>/")
     if relative.parts[:3] != (layout.machine.name, layout.sealed_root.name, kind.value):
         raise _path_refused(path, f"isn't below .benchhand/sealed/{kind.value}/")
-    return layout.root / relative.parent, relative.name
+    try:
+        parent = inside(layout.root, relative.parent)
+    except PathOutsideRootError:
+        raise _path_refused(path, "resolves outside the project") from None
+    if not parent.is_relative_to(layout.sealed_root.resolve()):
+        raise _path_refused(path, "resolves outside .benchhand/sealed/")
+    return parent, relative.name
 
 
 def _member(folder: Path, name: str) -> Path:

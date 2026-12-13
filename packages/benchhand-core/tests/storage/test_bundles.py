@@ -335,6 +335,19 @@ def test_a_target_outside_sealed_or_a_staged_folder_outside_staging_is_refused(
     assert not (layout.root / RENDER_PATH).exists()
 
 
+def test_a_destination_linked_to_a_folder_outside_the_project_is_refused_and_nothing_is_written_there(
+    layout: ProjectLayout, store: FilesystemObjectStore, tmp_path: Path
+) -> None:
+    """FR-063: a renders folder linked to a shared folder outside the project is refused by name."""
+    outside = tmp_path.parent / f"{tmp_path.name}-shared"
+    outside.mkdir()
+    layout.sealed_root.mkdir(parents=True)
+    (layout.sealed_root / "renders").symlink_to(outside)
+    assert refusal(lambda: stage(layout, store)) == "storage.path_refused"
+    assert list(outside.iterdir()) == []
+    assert not layout.staging.exists()
+
+
 def test_assembly_writes_the_manifest_last(
     layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
