@@ -1434,7 +1434,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [decision-records](#decision-records), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0019
-- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md:133, docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/approvals.md REQ-17 and REQ-18, docs/contract/flow.md:88-89).
+- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md:133, docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md:88-89).
 - Source: plan: `docs/design-plan.md:563`
 
 ### result-envelope

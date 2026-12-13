@@ -1,7 +1,7 @@
 ---
-spec: approvals
-title: Decision records and scoped re-approval
-status: draft
+spec: decisions-approvals
+title: Decisions and approvals
+status: in-progress
 capabilities:
   - decision-records
   - scoped-reapproval
@@ -86,9 +86,11 @@ blocks:
     depends_on: [AP-7]
 ---
 
-# Decision records and scoped re-approval
+# Decisions and approvals
 
-Baseline: pointers checked against `main` at `58dea29e`.
+Baseline: pointers checked against `main` at `0bb7f36a`.
+
+This is the capability page of Spec Kit spec `specs/012-decisions-approvals`. Where the two differ, the Spec Kit spec holds the decision. Its blocks B1 to B11 and this page's blocks AP-1 to AP-9 are mapped in `specs/012-decisions-approvals/plan.md`.
 
 ## Capabilities
 

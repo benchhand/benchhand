@@ -221,6 +221,16 @@ def test_the_specs_in_the_repository_hold_together_and_their_page_is_current() -
     assert run(REPO_ROOT, write=False).startswith("specs: ")
 
 
+def test_the_decisions_and_approvals_spec_is_listed_and_its_capabilities_are_specced() -> None:
+    index = load_index(REPO_ROOT)
+    assert (REPO_ROOT / SPECS_DIR / "decisions-approvals.md").is_file()
+    assert "decisions-approvals" in index.specs
+    assert "approvals" not in index.specs
+    assert {"decision-records", "scoped-reapproval"}.isdisjoint(index.not_yet_specced)
+    spec = next(item for item in load_specs(REPO_ROOT, index) if item.id == "decisions-approvals")
+    assert spec.front["capabilities"] == ["decision-records", "scoped-reapproval"]
+
+
 def test_the_index_and_the_page_are_where_the_justfile_expects() -> None:
     assert (REPO_ROOT / INDEX_FILE).is_file()
     assert (REPO_ROOT / PAGE_FILE).is_file()

@@ -181,7 +181,7 @@ In the prototype the process lives in prose. The agent writes `hw/decisions/` an
 
 ## Interfaces
 
-- **MCP tools**, all Phase 3: `flow.transition` (planned), whose request the [approvals spec](approvals.md) changes in AP-9, and `policy.get` (proposed) and no MCP tool that changes the policy (spec 011, FR-018: `benchhand policy set` changes it). Phase 2 builds the services they call. `flow.advance`, `flow.record_decision` and `flow.record_provisional` are dropped.
+- **MCP tools**, all Phase 3: `flow.transition` (planned), whose request the [decisions and approvals spec](decisions-approvals.md) changes in AP-9, and `policy.get` (proposed) and no MCP tool that changes the policy (spec 011, FR-018: `benchhand policy set` changes it). Phase 2 builds the services they call. `flow.advance`, `flow.record_decision` and `flow.record_provisional` are dropped.
 - **CLI**, Phase 3: `benchhand policy get` and `benchhand policy set`.
 - **Contracts:** `flow/flow`, `record/policy`, `policy/contribution`, `envelope/envelope` and `common/finding`, all read as they are on `main`. No contract changes here. `flow/flow`'s `reapproval_scope` belongs to the approvals spec.
 - **Provider methods:** none. A policy provider's contribution is data.
@@ -225,7 +225,7 @@ The prototype's `emit.py` output modes (`--json`, `CAD_OUTPUT`, a terminal again
 
 - The MCP tools and CLI commands that return the envelope: Phase 3.
 - The stage guides (`flow/guides/*.md`) and `flow.guide`: the `guide-service` capability, not yet specced. FE-2 keeps the fixture's fragment names.
-- Decision records, approval scopes and `changed_since_approval`: the [approvals spec](approvals.md).
+- Decision records, approval scopes and `changed_since_approval`: the [decisions and approvals spec](decisions-approvals.md).
 - Running the checks that a gate reads: check orchestration, Phase 4.
 - The bounded envelope with `truncated` and a retrieve handle: `bounded-results`.
 

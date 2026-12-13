@@ -12,8 +12,8 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [cel-rule-pipeline](../architecture/capabilities.md#cel-rule-pipeline) | CEL rule pipeline | planned | [cel-pipeline](cel-pipeline.md) |
 | [rule-lists](../architecture/capabilities.md#rule-lists) | Rule lists | planned | [cel-pipeline](cel-pipeline.md) |
 | [gate-policy](../architecture/capabilities.md#gate-policy) | Gate policy | planned | [flow-engine](flow-engine.md) |
-| [decision-records](../architecture/capabilities.md#decision-records) | Gate decisions and decision records | planned | [approvals](approvals.md) |
-| [scoped-reapproval](../architecture/capabilities.md#scoped-reapproval) | Scoped approvals and changed-since-approval | planned | [approvals](approvals.md) |
+| [decision-records](../architecture/capabilities.md#decision-records) | Gate decisions and decision records | planned | [decisions-approvals](decisions-approvals.md) |
+| [scoped-reapproval](../architecture/capabilities.md#scoped-reapproval) | Scoped approvals and changed-since-approval | planned | [decisions-approvals](decisions-approvals.md) |
 | [result-envelope](../architecture/capabilities.md#result-envelope) | Result envelope and next actions | partial | [flow-engine](flow-engine.md) |
 | [guide-service](../architecture/capabilities.md#guide-service) | Guidance from the server | planned | not yet specced |
 | [version-snapshots](../architecture/capabilities.md#version-snapshots) | Version snapshots, seal and verify | planned | not yet specced |
@@ -46,7 +46,7 @@ The specs also cover capabilities of other phases: `record-validate` (record-val
 |---|---|---|---|---|---|
 | [cel-pipeline](cel-pipeline.md) | The CEL pipeline and the flow's rule lists | draft | `cel-rule-pipeline`, `rule-lists` | 13 | 3 S, 9 M, 1 L |
 | [flow-engine](flow-engine.md) | The flow engine, gate policy and next actions | draft | `flow-engine`, `gate-policy`, `result-envelope` | 14 | 4 S, 9 M, 1 L |
-| [approvals](approvals.md) | Decision records and scoped re-approval | draft | `decision-records`, `scoped-reapproval` | 9 | 3 S, 6 M |
+| [decisions-approvals](decisions-approvals.md) | Decisions and approvals | in-progress | `decision-records`, `scoped-reapproval` | 9 | 3 S, 6 M |
 | [record-validation](record-validation.md) | Record validation and migration in Phase 2 | draft | `record-validate`, `record-migrate` | 10 | 7 S, 3 M |
 
 ## Block graph
@@ -86,7 +86,7 @@ flowchart TD
     FE_13["FE-13 (M): The flow end to end through the services"]
     FE_14["FE-14 (S): A version frozen through a provisional and VOID cycle"]
   end
-  subgraph spec_approvals["approvals"]
+  subgraph spec_decisions_approvals["decisions-approvals"]
     AP_9["AP-9 (S): The transition request in the flow contract"]
     AP_1["AP-1 (M): The decision writer"]
     AP_2["AP-2 (S): Decisions for undeclared transitions"]
@@ -189,8 +189,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **CP-1** (M, cel-pipeline): Rule scopes and the structural-scope check. Waits on `user-bundle-location` (non-blocking).
 - **CP-2** (S, cel-pipeline): The profile-manifest and rules-bundle contracts, and where a bundle lives. Waits on `user-bundle-location` (non-blocking).
 - **FE-3** (S, flow-engine): The result envelope in core. Waits on `envelope-phase` (non-blocking).
-- **AP-9** (S, approvals): The transition request in the flow contract.
-- **AP-3** (M, approvals): Several chosen options and a carry-forward disposition.
+- **AP-9** (S, decisions-approvals): The transition request in the flow contract.
+- **AP-3** (M, decisions-approvals): Several chosen options and a carry-forward disposition.
 - **RV-1** (S, record-validation): Verification rows by header name.
 - **RV-2** (M, record-validation): A not_applicable verification result.
 - **RV-3** (S, record-validation): Evidence paths that name a current file.
@@ -204,14 +204,14 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 
 - **CP-3** (M, cel-pipeline): The descriptor set for each scope. After CP-1.
 - **CP-4** (S, cel-pipeline): The JCS digest and its test vector. After CP-2.
-- **AP-1** (M, approvals): The decision writer. After AP-9.
+- **AP-1** (M, decisions-approvals): The decision writer. After AP-9.
 - **RV-5** (S, record-validation): Welded, brazed and soldered torque paths. After RV-4.
 - **RV-10** (S, record-validation): Clearance margins read from a version snapshot. After RV-8. Waits on capability `version-snapshots`.
 
 ### Wave 3
 
 - **CP-5** (M, cel-pipeline): The profile manifest and the env YAML for each scope. After CP-3, CP-4.
-- **AP-5** (M, approvals): The approval scope in the decision contract. After AP-1. Waits on capability `evidence-assessment`.
+- **AP-5** (M, decisions-approvals): The approval scope in the decision contract. After AP-1. Waits on capability `evidence-assessment`.
 
 ### Wave 4
 
@@ -240,7 +240,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **CP-13** (L, cel-pipeline): The supported-profile conformance gate in CI. After CP-9, CP-10.
 - **FE-2** (M, flow-engine): The real flow/flow.yaml. After FE-1, CP-11.
 - **FE-8** (M, flow-engine): Merging contributed rule lists and gate requirements. After FE-1, CP-11.
-- **AP-2** (S, approvals): Decisions for undeclared transitions. After AP-1, FE-1.
+- **AP-2** (S, decisions-approvals): Decisions for undeclared transitions. After AP-1, FE-1.
 
 ### Wave 10
 
@@ -254,8 +254,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **FE-7** (M, flow-engine): Gate modes, rigor and policy changes. After FE-4, FE-8, AP-1.
 - **FE-10** (M, flow-engine): Next actions from the gate state. After FE-4.
 - **FE-11** (S, flow-engine): Tool calls against flow.stage. After FE-4.
-- **AP-4** (S, approvals): Recording a provisional approval. After AP-1, FE-4.
-- **AP-6** (M, approvals): Changed since approval. After AP-5, FE-1, FE-4.
+- **AP-4** (S, decisions-approvals): Recording a provisional approval. After AP-1, FE-4.
+- **AP-6** (M, decisions-approvals): Changed since approval. After AP-5, FE-1, FE-4.
 
 ### Wave 12
 
@@ -266,11 +266,11 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 ### Wave 13
 
 - **FE-14** (S, flow-engine): A version frozen through a provisional and VOID cycle. After FE-6, FE-12.
-- **AP-7** (M, approvals): Confirmation at the next human gate. After AP-6, FE-4, FE-12.
+- **AP-7** (M, decisions-approvals): Confirmation at the next human gate. After AP-6, FE-4, FE-12.
 
 ### Wave 14
 
-- **AP-8** (M, approvals): Migrated decisions without a scope. After AP-7.
+- **AP-8** (M, decisions-approvals): Migrated decisions without a scope. After AP-7.
 
 ## Open questions that hold blocks
 
