@@ -39,3 +39,20 @@ scopes:
         pointer: ""
     omit:
       - {variable: row, path: evidence}
+
+  # The presence lint's cases (tests/fixtures/cel/presence/cases.yaml) over a
+  # whole part record, which has each kind of field the lint tells apart:
+  # required scalars (PN, title), optional scalars (model_frame), nullable
+  # scalars (supplier, mass_target) and optional messages that nest
+  # (manufacture, manufacture.mesh).
+  - name: test.part_presence
+    slot: gate_requirement
+    variables:
+      - name: part
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          record/part.schema.json"
+        pointer: ""
+    omit:
+      - {variable: part, path: intent}
+      - {variable: part, path: drawing}
+      - {variable: part, path: existing}

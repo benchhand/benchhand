@@ -1,0 +1,117 @@
+---
+# The presence cases of spec 002, FR-031 and FR-035. Every engine's lint runs
+# each case and must give its verdict: the host through CelHost.check, and,
+# where the case has an activation, through CelHost.eval too; the compile tool
+# runs the same file (spec 016). A case gives the expression, the findings it
+# is refused with (code, line, column; empty when it passes), and, for a
+# passing case, an activation and the value the expression gives on it.
+#
+# The scope test.part_presence (tests/fixtures/cel/test-scopes.yaml) types
+# `part` from record/part.schema.json: PN and title are required scalars,
+# model_frame an optional scalar, supplier and mass_target nullable scalars,
+# and manufacture an optional message with an optional message, mesh, inside
+# it.
+#
+# `part` is the activation's base part; a case adds to it with a merge key.
+part: &part
+  PN: LMP-0001
+  rev: A
+  title: Bracket
+  material: PLA
+  process: fdm
+  finish: none
+  mass_target: null
+  make_buy: make
+scope: test.part_presence
+slot: gate_requirement
+cases:
+  - name: bare_optional
+    expression: 'part.model_frame == "part_local"'
+    refused: [[cel.presence.unguarded, 1, 1]]
+  - name: bare_nullable
+    expression: 'part.supplier == "x"'
+    refused: [[cel.presence.unguarded, 1, 1]]
+  - name: bare_optional_message
+    expression: 'part.manufacture.relationship == "same"'
+    refused: [[cel.presence.unguarded, 1, 1]]
+  - name: and_guard
+    expression: 'has(part.model_frame) && part.model_frame == "part_local"'
+    activation: {part: {<<: *part, model_frame: part_local}}
+    value: true
+  - name: and_guard_absent
+    expression: 'has(part.model_frame) && part.model_frame == "part_local"'
+    activation: {part: *part}
+    value: false
+  - name: and_guard_nullable
+    expression: 'has(part.mass_target) && part.mass_target > 1.0'
+    activation: {part: {<<: *part, mass_target: 2.5}}
+    value: true
+  - name: and_guard_nullable_null
+    expression: 'has(part.mass_target) && part.mass_target > 1.0'
+    activation: {part: *part}
+    value: false
+  - name: or_negated_guard
+    expression: '!has(part.model_frame) || part.model_frame == "part_local"'
+    activation: {part: *part}
+    value: true
+  - name: ternary_guard
+    expression: >-
+      has(part.model_frame)
+      ? part.model_frame == "part_local"
+      : false
+    activation: {part: {<<: *part, model_frame: part_local}}
+    value: true
+  - name: negated_ternary_guard
+    expression: >-
+      !has(part.model_frame)
+      ? false
+      : part.model_frame == "part_local"
+    activation: {part: {<<: *part, model_frame: part_local}}
+    value: true
+  - name: optional_with_orvalue
+    expression: 'part.?model_frame.orValue("assembly_zero") == "part_local"'
+    activation: {part: {<<: *part, model_frame: part_local}}
+    value: true
+  - name: optional_chain_through_optional_ancestors
+    expression: >-
+      part.?manufacture.?mesh.?linear_deflection_mm.orValue(0.1) > 0.05
+    activation: {part: *part}
+    value: true
+  - name: negated_guard_wrong_branch
+    expression: '!has(part.model_frame) && part.model_frame == "part_local"'
+    refused: [[cel.presence.unguarded, 1, 27]]
+  - name: or_with_positive_guard
+    expression: 'has(part.model_frame) || part.model_frame == "part_local"'
+    refused: [[cel.presence.unguarded, 1, 26]]
+  - name: guard_on_another_path
+    expression: 'has(part.model_frame) && part.supplier == "x"'
+    refused: [[cel.presence.unguarded, 1, 26]]
+  - name: leaf_guard_optional_ancestor
+    expression: >-
+      has(part.manufacture.state)
+      && part.manufacture.state == "flat"
+    refused: [[cel.presence.unguarded, 1, 5], [cel.presence.unguarded, 1, 32]]
+  - name: optional_ancestor_guarded
+    expression: >-
+      has(part.manufacture) && has(part.manufacture.state)
+      && part.manufacture.state == "flat"
+    activation:
+      part:
+        <<: *part
+        manufacture:
+          relationship: different
+          state: flat
+          reason: bending
+          decision: DR-001
+          volume_rel_tolerance: 0.001
+    value: true
+  - name: has_on_required
+    expression: "has(part.PN)"
+    refused: [[cel.presence.has_on_required, 1, 5]]
+  - name: has_on_required_in_a_guard
+    expression: 'has(part.title) && part.title == "Bracket"'
+    refused: [[cel.presence.has_on_required, 1, 5]]
+  - name: required_reads
+    expression: 'part.title == "Bracket" && part.make_buy == "make"'
+    activation: {part: *part}
+    value: true

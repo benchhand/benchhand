@@ -2,17 +2,27 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The presence lint of CelHost.check (spec 002, FR-031), in the narrow form that spec 013's selection-currency fact
-needs: `presence.LINTED_FIELDS`. A typed read of the absent optional fact gives false, so an unguarded negated read
-would pass; the lint refuses each read no has() of its own path decides."""
+"""The presence lint of CelHost.check (spec 002, FR-031). A typed read of an absent optional fact gives its zero,
+so an unguarded negated read would pass; the lint refuses each read of an optional or nullable field that no has()
+of its own path decides, and each has() of a required scalar.
+
+The first cases read spec 013's selection-currency fact on the shipped flow scopes. The shared case file,
+``tests/fixtures/cel/presence/cases.yaml``, covers every kind of field on a generated test scope, and runs through
+``CelHost.check`` and, where a case has an activation, ``CelHost.eval`` (FR-035)."""
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import pytest
+import yaml
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
-from benchhand_core.cel import CelHost, CheckIssue
-from benchhand_core.cel.findings import PRESENCE_UNGUARDED
-from benchhand_core.cel.host import PRESENCE_MESSAGE
+from benchhand_core.cel import CelHost, CheckIssue, Evaluation
+from benchhand_core.cel.findings import PRESENCE_HAS_ON_REQUIRED, PRESENCE_UNGUARDED
+from benchhand_core.cel.host import HAS_ON_REQUIRED_MESSAGE, PRESENCE_MESSAGE
+
+from .conftest import PRESENCE_DIR, generated_host
 
 P = "record.selection.current"
 
@@ -77,3 +87,33 @@ def test_each_unguarded_read_is_refused_at_its_line_and_column(host: CelHost) ->
         (PRESENCE_UNGUARDED, 2, 7),
         (PRESENCE_UNGUARDED, 3, 6),
     ]
+
+
+def _cases() -> list[Any]:
+    document = yaml.safe_load((PRESENCE_DIR / "cases.yaml").read_text(encoding="utf-8"))
+    return [
+        pytest.param(document["scope"], ScopeSlot(document["slot"]), case, id=case["name"])
+        for case in document["cases"]
+    ]
+
+
+_MESSAGES = {PRESENCE_UNGUARDED: PRESENCE_MESSAGE, PRESENCE_HAS_ON_REQUIRED: HAS_ON_REQUIRED_MESSAGE}
+
+
+@pytest.mark.parametrize(("scope", "slot", "case"), _cases())
+def test_a_shared_case_gives_its_verdict_on_check_and_eval(
+    generated_profiles: Path, scope: str, slot: ScopeSlot, case: dict[str, Any]
+) -> None:
+    host = generated_host(generated_profiles, {slot: scope})
+    expected = tuple(
+        CheckIssue(code, line, column, _MESSAGES[code]) for code, line, column in case.get("refused", [])
+    )
+
+    result = host.check(slot, case["expression"])
+
+    assert result.issues == expected
+    assert (result.program is None) is bool(expected)
+    if "activation" in case:
+        assert result.program is not None
+        program = host.program(scope, result.program)
+        assert host.eval(program, case["activation"]) == Evaluation(case["value"], None)
