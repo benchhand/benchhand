@@ -7,7 +7,8 @@ an assessment of the current inputs, or says why it records none.
 
 `plan` compares `input_digest` with the recorded digest first, and runs the assessment only when they differ:
 
-- `unchanged`: the recorded digest is the current one; no write and no assessment.
+- `unchanged`: the recorded digest is the current one; no write and no assessment. It still carries
+  `selection.choice_eliminated` (FR-054) when the eligibility rules eliminate the recorded final choice.
 - `assessed`: `status: assessed` and a new `assessment` (digest, method, date) are to be written.
 - `reopened`: the choice is `confirmed` and its inputs changed. It is never restamped: no write, and
   `selection.assessment_stale` is the finding, with `selection.choice_eliminated` (FR-054) when the recorded
@@ -46,6 +47,8 @@ from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.selection.assess import assess_record
 from benchhand_core.record.selection.digest import assessment_stale, input_digest
 from benchhand_core.record.selection.reader import read_typed
+from benchhand_core.record.selection.rules.context import context
+from benchhand_core.record.selection.rules.decisions import judge
 from benchhand_core.record.selection.rules.eligibility import CHOICE_ELIMINATED
 from benchhand_core.record.store import (
     COMMIT_UNCONFIRMED,
@@ -119,7 +122,7 @@ class SelectionRefresh:
             return RefreshPlan(RefreshKind.ABSENT, before=data, input_sha256=current, raw=raw)
         base = RefreshPlan(RefreshKind.UNCHANGED, before=data, input_sha256=current, raw=raw)
         if (data.get("assessment") or {}).get("input_sha256") == current:
-            return base
+            return dataclasses.replace(base, findings=_eliminated_choice(record))
         report = assess_record(record)
         blocking = tuple(f for f in report.findings if f.code == CHOICE_ELIMINATED)
         if data["status"] == CONFIRMED:
@@ -204,6 +207,14 @@ class SelectionRefresh:
             # The bytes are installed; only their durability is unknown.
             return dataclasses.replace(plan, findings=(*plan.findings, *refusal.findings()))
         return plan
+
+
+def _eliminated_choice(record: Record) -> tuple[Finding, ...]:
+    """`selection.choice_eliminated` (FR-054) for an unchanged selection. The recorded assessment holds only
+    digest, method and date, so it cannot say this. The eligibility rules say it, read-only: no assessment
+    report is built and nothing is written."""
+    judged = judge(context(record), ready=False)
+    return tuple(f for f in judged.findings if f.code == CHOICE_ELIMINATED)
 
 
 def _raw(root: Path) -> str | None:
