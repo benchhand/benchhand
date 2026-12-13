@@ -21,7 +21,16 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.profile import read_scope_declaration
 from cel_crosscheck.cli import main
-from cel_crosscheck.run import Case, Verdict, cases, cross_check, host_checker, problems, scope_names, tool_checker
+from cel_crosscheck.run import (
+    Case,
+    Verdict,
+    cases,
+    cross_check,
+    host_checker,
+    problems,
+    scope_names,
+    tool_checker,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLOW = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml"
@@ -71,7 +80,8 @@ def test_the_cross_check_exits_zero_on_the_shipped_flow(
 
 def test_the_step_reads_the_shipped_flow_and_no_fixture_flow() -> None:
     recipe = next(
-        line for line in (REPO_ROOT / "justfile").read_text(encoding="utf-8").splitlines()
+        line
+        for line in (REPO_ROOT / "justfile").read_text(encoding="utf-8").splitlines()
         if line.startswith("cel-crosscheck flows=")
     )
     assert recipe == (
@@ -80,7 +90,9 @@ def test_the_step_reads_the_shipped_flow_and_no_fixture_flow() -> None:
     )
 
 
-def test_both_checkers_accept_every_expression_of_the_shipped_flow_with_its_slots_type(celcheck: Path) -> None:
+def test_both_checkers_accept_every_expression_of_the_shipped_flow_with_its_slots_type(
+    celcheck: Path,
+) -> None:
     found = cases(FLOW)
     scopes = {slot: scope for slot, scope in scope_names().items()}
     outcomes = cross_check(found, tool_checker(celcheck, scopes), host_checker(scopes))
