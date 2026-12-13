@@ -88,6 +88,9 @@ READ_BACK = "flow.decision.read_back"
 # flow/decision_request.py
 TRANSITION_TARGET_AMBIGUOUS = "flow.transition.target_ambiguous"
 
+# flow/transition.py
+STAGE_UNAPPROVED = "flow.stage.unapproved"
+
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
 NOT_REGULAR = "flow.file.not_regular"
@@ -173,6 +176,7 @@ SUMMARIES: Mapping[str, str] = {
     READ_BACK: "a decision update was committed, but the file read back after it differs from what it wrote",
     TRANSITION_TARGET_AMBIGUOUS: "a provisional request without `to` matches a recorded step and another candidate",
     KIND_CHANGED: "a decision update changes the decision's kind",
+    STAGE_UNAPPROVED: "the stage is past a gate that no decision approves",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",
