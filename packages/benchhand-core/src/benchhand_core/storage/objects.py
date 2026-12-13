@@ -95,7 +95,7 @@ def _finding(code: str, message: str, action: str) -> Finding:
     )
 
 
-def _escaped(text: str) -> str:
+def escaped(text: str) -> str:
     return _CONTROL.sub(lambda match: f"\\x{ord(match[0]):02x}", text)
 
 
@@ -239,7 +239,7 @@ class FilesystemObjectStore:
         return True
 
     def _changed(self, digest: str) -> ObjectStoreRefusedError:
-        bundles = ", ".join(_escaped(name) for name in self._bundles_naming(digest)) or "no bundle"
+        bundles = ", ".join(escaped(name) for name in self._bundles_naming(digest)) or "no bundle"
         return ObjectStoreRefusedError(
             _finding(
                 OBJECT_CHANGED,
