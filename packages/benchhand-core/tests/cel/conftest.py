@@ -15,19 +15,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, host
 from benchhand_core.cel.host import PACKAGED_PROFILES
-from contracts_gen.cel_profile import write_declarations, write_profiles
-from contracts_gen.cel_proto import BUF_COMMAND, write_descriptor_sets
-from contracts_gen.cel_scopes import load_scope_file
-from contracts_gen.sources import SCHEMAS_OUT, load_contracts
+from contracts_gen.cel_proto import BUF_COMMAND
+from contracts_gen.fixture_scopes import write_fixture_scopes
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 GATE = "flow.gate"
-SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
-TEST_SCOPE_FILE = REPO_ROOT / "tests" / "fixtures" / "cel" / "test-scopes.yaml"
 TEST_PART = "test.part"
 TEST_VERIFICATION = "test.verification"
 PRESENCE_DIR = REPO_ROOT / "tests" / "fixtures" / "cel" / "presence"
@@ -54,19 +49,7 @@ def generated_profiles(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 "buf not installed: the generated test scopes need it, and CI installs it (mise.toml)"
             )
         pytest.skip("buf not installed: run `mise install` to generate the test scopes")
-    root = tmp_path_factory.mktemp("test-scopes")
-    document = {
-        "profile": yaml.safe_load(SCOPE_FILE.read_text(encoding="utf-8"))["profile"],
-        "scopes": yaml.safe_load(TEST_SCOPE_FILE.read_text(encoding="utf-8"))["scopes"],
-    }
-    scope_path = root / "scopes.yaml"
-    scope_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
-    scope_file = load_scope_file(scope_path, load_contracts(REPO_ROOT / SCHEMAS_OUT))
-    folder = root / "cel"
-    write_descriptor_sets(scope_file.scopes, folder)
-    write_profiles(scope_file.scopes, scope_file.profile, folder)
-    write_declarations(scope_file.declarations, folder)
-    return folder
+    return write_fixture_scopes(tmp_path_factory.mktemp("test-scopes"))
 
 
 def generated_host(folder: Path, scopes: Mapping[ScopeSlot, str]) -> CelHost:
