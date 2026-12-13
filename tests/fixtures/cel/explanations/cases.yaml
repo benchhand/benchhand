@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The explanation cases of the compile tool (spec 002, FR-019). kind is the list's kind, whose scope is
+# rule_list.<kind>. A list that compiles has explanations: true when its second checked expression, of type
+# string, is expected, and false when it has none. A refusal has the code and the 1-based line and column of each
+# finding, in the list file.
+cases:
+  - {file: dispatch-all-explained, kind: dispatch, explanations: true}
+  - {file: checks-all-explained, kind: checks_by_iteration, explanations: true}
+  - {file: dispatch-none-explained, kind: dispatch, explanations: false}
+  - file: dispatch-some-explained
+    kind: dispatch
+    code: cel.policy.explanation
+    at: [{line: 11, column: 7}]
+  - file: dispatch-final-explained
+    kind: dispatch
+    code: cel.policy.explanation
+    at: [{line: 8, column: 7}, {line: 10, column: 7}]
+  - file: dispatch-explanation-not-string
+    kind: dispatch
+    code: cel.policy.explanation
+    at: [{line: 6, column: 1}]
