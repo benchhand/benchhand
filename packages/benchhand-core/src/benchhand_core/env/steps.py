@@ -220,7 +220,7 @@ class StorageSource:
             raise PathOutsideRootError(stale.finding.code)
         now = NoBranch.RECORDED if storage and storage.main_line else _branch_now(layout)
         branch = now if isinstance(now, str) else None
-        missing = None if branch or now is NoBranch.RECORDED else _no_main_line(now)
+        missing = _no_main_line(now) if isinstance(now, NoBranch) and now is not NoBranch.RECORDED else None
         context.state[_PLANNED] = _Planned(SetupIntent(branch, tuple(stale)), None if stale else missing)
         steps: list[SetupStep] = []
         if stale:
