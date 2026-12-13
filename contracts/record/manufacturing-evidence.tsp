@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "./bundle-manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -100,7 +101,8 @@ model entry {
   artifacts?: Common.file_hash[];
 
   bundle?: {
-    path: Common.project_path;
+    /** the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path */
+    path: BundleManifest.sealed_bundle_path | Common.project_path;
     manifest_sha256: Common.sha256;
   };
   tool?: Common.text;

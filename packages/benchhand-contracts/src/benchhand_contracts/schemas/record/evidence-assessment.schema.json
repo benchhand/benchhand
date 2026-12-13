@@ -252,7 +252,15 @@
           "$ref": "common.schema.json#/$defs/finding_code"
         },
         "bundle": {
-          "$ref": "common.schema.json#/$defs/project_path"
+          "description": "the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path",
+          "anyOf": [
+            {
+              "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/project_path"
+            }
+          ]
         },
         "obligation": {
           "$ref": "common.schema.json#/$defs/obligation_id"

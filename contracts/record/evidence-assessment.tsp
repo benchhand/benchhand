@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "./bundle-manifest.tsp";
 import "../common/finding.tsp";
 
 using TypeSpec.JsonSchema;
@@ -94,7 +95,8 @@ model facets {
 model critical_finding {
   finding: Common.semantic_id;
   code?: Common.finding_code;
-  bundle: Common.project_path;
+  /** the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path */
+  bundle: BundleManifest.sealed_bundle_path | Common.project_path;
   obligation?: Common.obligation_id;
   consequence?: Common.text;
 }

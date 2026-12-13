@@ -193,7 +193,15 @@
           ],
           "properties": {
             "path": {
-              "$ref": "common.schema.json#/$defs/project_path"
+              "description": "the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path",
+              "anyOf": [
+                {
+                  "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+                },
+                {
+                  "$ref": "common.schema.json#/$defs/project_path"
+                }
+              ]
             },
             "manifest_sha256": {
               "$ref": "common.schema.json#/$defs/sha256"

@@ -48,7 +48,7 @@ from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, Recheck
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordReadError
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.evidence.reader import read_built_version_from
 from benchhand_core.record.evidence.source import FixedFiles
 from benchhand_core.record.model import Record
@@ -150,7 +150,7 @@ def stamp(
     judges the record on ``today``, by default the date of the clock."""
     lock.check(root)
     git = RecheckGit(root)
-    snapshot = git.capture_staged(documents.DESIGN, sealed_folder=SEALED_ROOT)
+    snapshot = git.capture_staged(documents.DESIGN, sealed_folders=SEALED_ROOTS)
     if isinstance(snapshot, GitRefusal):
         return snapshot.finding()
     if snapshot.stray_files:

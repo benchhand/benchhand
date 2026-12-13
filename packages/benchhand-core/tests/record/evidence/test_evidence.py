@@ -31,12 +31,12 @@ from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
+from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
-from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
-from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
+from benchhand_core.storage.inside import PathOutsideRootError
 
 from .conftest import WritePacket, build, seal, sha256, write_yaml
 
@@ -248,7 +248,7 @@ def test_a_sealed_packet_pass_counts(built: tuple[Path, str], write_packet: Writ
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
     found = statuses(run(root))
     assert found[READBACK]["result"] == "pass"
-    assert found[READBACK]["sources"] == ["hw/checks/v1/cad"]
+    assert found[READBACK]["sources"] == [".benchhand/sealed/checks/v1/cad"]
 
 
 def test_a_producer_cannot_physically_validate(built: tuple[Path, str], write_packet: WritePacket) -> None:
@@ -283,7 +283,7 @@ def test_a_packet_contradicting_itself_is_refused(built: tuple[Path, str], write
 
 @pytest.mark.parametrize(
     "measured",
-    [{"PN": "LMP-0002"}, {"PN": "LMP-0001", "feature": "bore", "region": "seal"}],
+    [{"PN": "LMP-0002"}, {"PN": "LMP-0001", "feature": "bore", "region": "gasket"}],
     ids=["another part", "a region it does not name"],
 )
 def test_a_packet_for_another_subject_is_not_credited(
@@ -300,7 +300,7 @@ def test_a_packet_for_another_subject_is_not_credited(
     assert statuses(result)[READBACK]["result"] == "unknown"
     [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
     assert f"it expects {READBACK} for another subject than the record" in finding["message"]
-    assert "LMP-0002" not in finding["message"] and "seal" not in finding["message"]  # FR-040
+    assert "LMP-0002" not in finding["message"] and "gasket" not in finding["message"]  # FR-040
     assert result["complete"] is False
 
 
@@ -427,8 +427,10 @@ def test_uncomputed_build_staleness_never_counts_as_pass(
 def test_a_snapshot_that_does_not_read_leaves_staleness_not_computed(built: tuple[Path, str]) -> None:
     """evidence.py:1695: staleness compares the built snapshot; one that does not read is not computed."""
     root, _ = built
-    (root / "hw/versions/v1/record/product.yaml").write_text("record_version: 2\n", encoding="utf-8")
-    seal(root / "hw/versions/v1", version="v1")
+    (root / ".benchhand/sealed/versions/v1/record/product.yaml").write_text(
+        "record_version: 2\n", encoding="utf-8"
+    )
+    seal(root / ".benchhand/sealed/versions/v1", version="v1")
     built_version = read_built_version(
         root, load_record(root), "v1", shipped_guidelines=None, legacy_record=True
     )
@@ -789,7 +791,7 @@ def test_a_bound_packet_refused_for_its_contract_stays_in_the_inventory(
     write_packet(root, "cad", packet(root, {READBACK: "pass"}, record_version=4), version_sha)
     result = run(root)
     assert "packet.invalid" in codes(result)
-    assert "hw/checks/v1/cad/manifest.json" in result["acceptance"]["inventory"]
+    assert ".benchhand/sealed/checks/v1/cad/manifest.json" in result["acceptance"]["inventory"]
 
 
 def test_a_sealed_bundle_that_is_no_packet_stays_out_of_the_inventory(
@@ -802,7 +804,7 @@ def test_a_sealed_bundle_that_is_no_packet_stays_out_of_the_inventory(
     result = run(root)
     [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
     assert "no expected and outcomes" in finding["message"]
-    assert "hw/checks/v1/cad/manifest.json" not in result["acceptance"]["inventory"]
+    assert ".benchhand/sealed/checks/v1/cad/manifest.json" not in result["acceptance"]["inventory"]
 
 
 def test_an_artifact_a_project_guideline_cites_is_in_the_inventory(built: tuple[Path, str]) -> None:
@@ -955,7 +957,7 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
 
 def carried_check(root: Path, version_sha: str) -> dict[str, str]:
     """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path
-    below SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/). Returns the ledger's citation of it:
+    below SEALED_ROOT, `.benchhand/sealed/`. Returns the ledger's citation of it:
     the sealed path and the sha256 of the bundle's manifest (FR-034)."""
     path = f"{SEALED_ROOT}/checks/v1/route"
     bundle = root / path
@@ -1054,19 +1056,16 @@ def test_a_manifest_read_collection_refused_is_never_read_again_for_credit(
     citation = carried_check(root, version_sha)
     manifest = f"{citation['path']}/manifest.json"
     write_ledger(root, carried_entry(root, version_sha, citation))
-    real_read = LegacyTree.read
+    real_read = WorkingTree.read
     refused: list[str] = []
 
-    def read(self: LegacyTree, rel: str, cap: int) -> bytes:
-        if rel.endswith(manifest.removeprefix(f"{SEALED_ROOT}/")) and not refused:
+    def read(self: WorkingTree, rel: str, cap: int) -> bytes:
+        if rel == manifest and not refused:
             refused.append(rel)
-            finding = Finding.model_validate(
-                {"code": "storage.path_refused", "severity": "error", "path": manifest, "message": "refused"}
-            )
-            raise LegacyPathRefusedError(finding)
+            raise PathOutsideRootError(rel)
         return real_read(self, rel, cap)
 
-    monkeypatch.setattr(LegacyTree, "read", read)
+    monkeypatch.setattr(WorkingTree, "read", read)
     result = run(root)
     assert refused
     assert statuses(result)[READBACK]["result"] == "unknown"
@@ -1158,10 +1157,12 @@ def test_a_scratch_artifact_earns_no_credit_and_refuses_the_digest(built: tuple[
 def test_a_managed_artifact_named_only_in_prose_earns_no_credit(built: tuple[Path, str]) -> None:
     """evidence_paths.py:202: prose citing a record result the entry's artifacts do not list."""
     root, version_sha = built
-    photo = root / "hw/captures/v1/bench/photo.png"
+    photo = root / ".benchhand/sealed/captures/v1/bench/photo.png"
     photo.parent.mkdir(parents=True)
     photo.write_bytes(b"png")
-    write_ledger(root, ledger_entry(root, version_sha, note="see hw/captures/v1/bench/photo.png"))
+    write_ledger(
+        root, ledger_entry(root, version_sha, note="see .benchhand/sealed/captures/v1/bench/photo.png")
+    )
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "evidence.uncited_artifact" in codes(result)
@@ -1270,7 +1271,7 @@ def test_git_that_cannot_be_read_refuses_unmanaged_citations(
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", ".benchhand"], check=True)
     if failure == "unreadable index":
         (root / ".git/index").write_bytes(b"not an index")
     else:
@@ -1291,7 +1292,7 @@ def test_a_git_that_times_out_is_unavailable_and_refuses_unmanaged_citations(
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", ".benchhand"], check=True)
     seen: list[float | None] = []
 
     def hang(argv: list[str], **kwargs: Any) -> Any:

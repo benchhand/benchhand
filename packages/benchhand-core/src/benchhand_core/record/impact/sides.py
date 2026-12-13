@@ -39,7 +39,7 @@ from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.guideline_files import Layer, ShippedGuidelines
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import LEGACY_ROOT
 from benchhand_core.record.evidence.reader import (
     MISSING,
     SNAPSHOT_MANUFACTURING,
@@ -126,7 +126,7 @@ class Side:
         the snapshot folder of a sealed version, as it is for the current or an in-process record."""
         if self.since is None:
             return found
-        return _rebased(f"{SEALED_ROOT}/versions/{self.since.version}/record", found)
+        return _rebased(f"{LEGACY_ROOT}/versions/{self.since.version}/record", found)
 
 
 @dataclass(frozen=True)
@@ -173,7 +173,7 @@ _PARTS = f"{documents.DESIGN}/parts"
 _SELECTION = documents.manufacturing("selection").path
 # The path components of the record roots: the current record's design/ and the record/ folder of a sealed version.
 _CURRENT_ROOT = PurePosixPath(documents.DESIGN).parts
-_SEALED_VERSIONS = PurePosixPath(SEALED_ROOT, "versions").parts
+_SEALED_VERSIONS = PurePosixPath(LEGACY_ROOT, "versions").parts
 # The guideline folder's path components under a record root.
 _GUIDELINE_INPUT = PurePosixPath(documents.GUIDELINES_DIR).relative_to(documents.DESIGN).parts
 
@@ -327,13 +327,13 @@ def is_version_label(version: str) -> bool:
 
 
 def _version_unknown(version: str) -> NoSide:
-    where = f"{SEALED_ROOT}/versions/{version}/{MANIFEST}"
+    where = f"{LEGACY_ROOT}/versions/{version}/{MANIFEST}"
     return NoSide((error(VERSION_UNKNOWN, where, f"{version} names no sealed version"),), refused=True)
 
 
 def _not_a_label(version: str) -> NoSide:
     """The refusal of a `version` that is no version label, at a fixed path: one built from it can break Finding."""
-    where = f"{SEALED_ROOT}/versions"
+    where = f"{LEGACY_ROOT}/versions"
     return NoSide((error(VERSION_UNKNOWN, where, f"{version!r} is not a version label"),), refused=True)
 
 
@@ -385,11 +385,11 @@ def _lost_guidelines(tree: LegacyTree, sealed: str, manifest: Mapping[str, Any])
 
 
 def _snapshot_side(root: Path, tree: LegacyTree, current: Record, version: str) -> Side | NoSide:
-    sealed = f"{SEALED_ROOT}/versions/{version}"
+    sealed = f"{LEGACY_ROOT}/versions/{version}"
     snapshot = f"{sealed}/record"
     if tree.kind(f"{sealed}/{MANIFEST}") != "file":
         return _version_unknown(version)
-    manifest = sealed_manifest(tree, version)
+    manifest = sealed_manifest(tree, LEGACY_ROOT, version)
     since = Since(version, manifest.sha256)
     if tree.kind(snapshot) != "folder":
         return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),), since=since)
@@ -412,9 +412,9 @@ def _version_side(root: Path, tree: LegacyTree | None, current: Record, version:
     if tree is None:
         return _version_unknown(version)
     if tree.unopened is not None:
-        message = f"{SEALED_ROOT}/ cannot be opened: {tree.unopened.strerror or tree.unopened}"
-        return NoSide((error(UNREADABLE, SEALED_ROOT, message),))
-    sealed = f"{SEALED_ROOT}/versions/{version}"
+        message = f"{LEGACY_ROOT}/ cannot be opened: {tree.unopened.strerror or tree.unopened}"
+        return NoSide((error(UNREADABLE, LEGACY_ROOT, message),))
+    sealed = f"{LEGACY_ROOT}/versions/{version}"
     try:
         return _snapshot_side(root, tree, current, version)
     except RecordError as failure:

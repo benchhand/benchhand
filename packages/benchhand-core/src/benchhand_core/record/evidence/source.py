@@ -4,9 +4,10 @@
 
 """The files the evidence reader reads, behind one seam (bead bhn-mol-opew.5; spec 013, FR-071).
 
-The reader (`reader.py`) names every file by its project path, `design/...` for the authored record and `hw/...`
-for the sealed history, and reads it only through a `FileSource`. `WorkingTree` is the default: the project folder
-on disk, with `hw/` read through the legacy tree. `FixedFiles` serves a fixed set of bytes, so a test, or the staged
+The reader (`reader.py`) names every file by its project path, `design/...` for the authored record,
+`.benchhand/sealed/...` for the sealed bundles and `hw/...` for the prototype's sealed history, and reads it only
+through a `FileSource`. `WorkingTree` is the default: the project folder on disk, with `hw/` read through the
+legacy tree. `FixedFiles` serves a fixed set of bytes, so a test, or the staged
 recheck over a pinned snapshot, can assess exactly those bytes whatever the working tree holds.
 
 A source reports a failure to read as the working tree does, so the reader fails closed the same way for every
@@ -30,8 +31,8 @@ from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.path_judge import cited_candidates, judge_all, managed
 from benchhand_core.record.evidence.paths import (
     HOME,
+    LEGACY_ROOT,
     OUTSIDE,
-    SEALED_ROOT,
     PathQuery,
     Verdict,
     project_location,
@@ -113,7 +114,9 @@ def _capped_sha256(tree: LegacyTree, path: str) -> str:
 
 
 def _sealed(path: str) -> bool:
-    return path == SEALED_ROOT or path.startswith(f"{SEALED_ROOT}/")
+    """Whether `path` lies in the prototype's sealed history under hw/, which only the legacy tree reads. A sealed
+    bundle under `.benchhand/sealed/` is read as any file of the project."""
+    return path == LEGACY_ROOT or path.startswith(f"{LEGACY_ROOT}/")
 
 
 class WorkingTree:
@@ -130,7 +133,7 @@ class WorkingTree:
 
     def _hw(self) -> LegacyTree:
         if self._legacy is None:
-            raise SealedNotReadError(f"{SEALED_ROOT}/ is read only with legacy_record")
+            raise SealedNotReadError(f"{LEGACY_ROOT}/ is read only with legacy_record")
         return self._legacy
 
     def _placed(self, path: str) -> str:

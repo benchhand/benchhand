@@ -109,7 +109,7 @@ Type: object
 | `fingerprints` | object | no | sha256 of each normalized dependency the evidence relied on, by domain; a changed fingerprint makes the evidence stale until an impact assessment carries it forward `minProperties: 1` |
 | `artifacts` | array of [`file_hash`](common.md#file_hash) | no | `minItems: 1` |
 | `bundle` | object | no |  |
-| `bundle.path` | [`project_path`](common.md#project_path) | yes |  |
+| `bundle.path` | [`sealed_bundle_path`](bundle-manifest.md#sealed_bundle_path) or [`project_path`](common.md#project_path) | yes | the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path |
 | `bundle.manifest_sha256` | [`sha256`](common.md#sha256) | yes |  |
 | `tool` | [`text`](common.md#text) | no |  |
 | `producer` | [`text`](common.md#text) | no |  |

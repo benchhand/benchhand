@@ -25,7 +25,8 @@ from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import (
     BUNDLE_KINDS,
     HOME,
-    SEALED_ROOT,
+    MACHINE,
+    SEALED_ROOTS,
     PathQuery,
     Verdict,
     project_location,
@@ -34,13 +35,11 @@ from benchhand_core.record.evidence.paths import (
 GIT_TIMEOUT_S = 30
 _UNAVAILABLE_ERRORS = (OSError, subprocess.TimeoutExpired)
 
-# STUB(bhn-9rr9): a record-managed result location is a sealed bundle below hw/ until that bead lands.
-_MANAGED_VERSION = re.compile(rf"^{SEALED_ROOT}/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
-# A relative citation names a file below the authored record, else a sealed bundle below SEALED_ROOT: the
-# legacy root is a fallback for recognised sealed history only, so a stale authored copy left under hw/ never
-# stands in for a file missing from design/ (FR-005).
-_RECORD_ROOTS = (f"{documents.DESIGN}/", f"{SEALED_ROOT}/")
+# A relative citation names a file below the authored record, else a sealed bundle below a sealed root: hw/ is
+# a fallback for recognised sealed history only, so a stale authored copy left under hw/ never stands in for a
+# file missing from design/ (FR-005).
+_RECORD_ROOTS = (f"{documents.DESIGN}/", *(f"{root}/" for root in SEALED_ROOTS))
 
 
 @dataclass(frozen=True)
@@ -101,16 +100,23 @@ def git_view(root: Path) -> GitView:
     return GitView()
 
 
-def managed(rel: str) -> bool:
-    """A record-managed result location: a sealed hw/versions/<V>/ or a bundle hw/<kind>/<V>/<S>/."""
+def _below_sealed_root(rel: str) -> tuple[str, ...] | None:
+    """The path components of `rel` below `.benchhand/sealed/` or the prototype's hw/, None below neither."""
     parts = PurePosixPath(rel).parts
-    if any(part.startswith(".") for part in parts):
+    for root in SEALED_ROOTS:
+        root_parts = PurePosixPath(root).parts
+        if parts[: len(root_parts)] == root_parts:
+            return parts[len(root_parts) :]
+    return None
+
+
+def managed(rel: str) -> bool:
+    """A record-managed result location: a sealed <kind>/<V>/... below `.benchhand/sealed/` (or below hw/, where the
+    prototype left its history). A folder or file whose name starts with a dot is no sealed content."""
+    below = _below_sealed_root(rel)
+    if below is None or len(below) < 3 or any(part.startswith(".") for part in below):
         return False
-    if _MANAGED_VERSION.match(rel):
-        return True
-    if len(parts) < 4 or parts[0] != SEALED_ROOT or parts[1] not in BUNDLE_KINDS:
-        return False
-    return _VERSION.fullmatch(parts[2]) is not None
+    return below[0] in BUNDLE_KINDS and _VERSION.fullmatch(below[1]) is not None
 
 
 class PathJudge:
@@ -171,10 +177,9 @@ def cited_candidates(query: PathQuery) -> list[str]:
     token of prose the same path below design/ and, when it is a managed result, below the sealed root."""
     cited = query.cited
     candidates = [cited]
-    if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
+    if not query.structured and not cited.startswith(("/", "..", ".cad-work", f"{MACHINE}/", *_RECORD_ROOTS)):
         candidates.append(f"{documents.DESIGN}/{cited}")
-        if managed(f"{SEALED_ROOT}/{cited}"):
-            candidates.append(f"{SEALED_ROOT}/{cited}")
+        candidates += [f"{root}/{cited}" for root in SEALED_ROOTS if managed(f"{root}/{cited}")]
     return candidates
 
 

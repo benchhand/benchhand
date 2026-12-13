@@ -31,7 +31,7 @@ from benchhand_core.record.evidence.obligations import (
     uncovered_route,
 )
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import BUNDLE_KINDS, SEALED_ROOTS
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
@@ -72,9 +72,10 @@ REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
         PHYSICAL: frozenset({"geometry", "criterion", "use_case"}),
     },
 }
-# STUB(bhn-9rr9): the version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
-BUNDLE_ROOTS = ("versions", "checks", "drawings", "renders", "captures", "motion", "analysis")
-_OWNER = re.compile(rf"^{SEALED_ROOT}/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
+# The version a path is sealed under: <sealed root>/<kind>/<V>/..., the kinds being the bundle folders.
+_OWNER = re.compile(
+    rf"^(?:{'|'.join(map(re.escape, SEALED_ROOTS))})/(?:{'|'.join(sorted(BUNDLE_KINDS))})/(v[1-9][0-9]*)(?:/|$)"
+)
 # The required fields of manufacturing-evidence `physical` (contracts/record/manufacturing-evidence.tsp).
 PHYSICAL_FIELDS = (
     "specimen",

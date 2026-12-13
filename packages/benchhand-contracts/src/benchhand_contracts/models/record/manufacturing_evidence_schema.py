@@ -61,9 +61,12 @@ class Bundle(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    path: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
+    path: (
+        Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+    )
     """
-    A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+    the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
     """
     manifest_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 

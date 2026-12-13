@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 
 SNAPSHOT_DOCUMENTS = (
     "product.yaml",
@@ -47,8 +48,8 @@ def seal(directory: Path, **fields: Any) -> str:
 def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = None) -> Path:
     """Copy the record documents of the authored folder `source` to `sealed`/versions/<V>/record/, as a build
     does: the project's guideline sets as they are, and each shipped set in `shipped` the project does not
-    override as shipped--<file name> (guidelines.py:343 snapshot_files). `sealed` is the prototype's hw/, where
-    the evidence reader finds sealed history until bhn-9rr9 (FR-005)."""
+    override as shipped--<file name> (guidelines.py:343 snapshot_files). `sealed` is `.benchhand/sealed/`, or the
+    prototype's hw/ for a legacy fixture (FR-005, FR-012)."""
     record = sealed / "versions" / version / "record"
     for rel in SNAPSHOT_DOCUMENTS:
         if (source / rel).is_file():
@@ -73,8 +74,8 @@ def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = No
 
 def build(root: Path, version: str = "v1", shipped: Path | None = None) -> str:
     """Snapshot and seal `version` of the project at `root`; returns the version manifest's sha256. The
-    snapshot is of design/, sealed at hw/versions/<V>/, where the prototype seals one."""
-    design, sealed = root / "design", root / "hw"
+    snapshot is of design/, sealed at .benchhand/sealed/versions/<V>/ (FR-012)."""
+    design, sealed = root / "design", root / SEALED_ROOT
     snapshot(design, sealed, version, shipped)
     models = sorted((design / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": sha256(path)} for path in models}
@@ -98,7 +99,7 @@ WritePacket = Callable[..., Path]
 @pytest.fixture
 def write_packet() -> WritePacket:
     def write(root: Path, name: str, data: dict[str, Any], version_sha: str, version: str = "v1") -> Path:
-        bundle = root / "hw" / "checks" / version / name
+        bundle = root / SEALED_ROOT / "checks" / version / name
         bundle.mkdir(parents=True, exist_ok=True)
         (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
         seal(bundle, version_manifest_sha256=version_sha)

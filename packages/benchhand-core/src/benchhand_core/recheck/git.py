@@ -18,7 +18,7 @@ captures one snapshot, and then reads its files:
   the call is refused.
 
 The record files are the files tracked under the record folder in that tree. A staged capture may also list the
-files tracked under a sealed folder, in the same listing, so its files count towards the same bounds. A file is
+files tracked under the sealed folders, in the same listing, so its files count towards the same bounds. A file is
 read as a blob by its object id, so a later ``git add`` or a branch switch never changes it, and the working tree
 is never read. The blob id is the one Git reports, in the repository's own hash algorithm (FR-079).
 
@@ -122,7 +122,7 @@ class Snapshot:
     none. ``tree`` is the index tree (staged) or HEAD's tree (committed); it is None in committed mode on an
     unborn HEAD, where the caller refuses with ``recheck.no_target``. ``stray_files`` are the untracked,
     unignored files under the record folder, and only staged mode lists them. ``sealed_files`` are the files
-    tracked under the sealed folder a staged capture was also asked to pin, listed with the record files, so the
+    tracked under the sealed folders a staged capture was also asked to pin, listed with the record files, so the
     work bounds hold over both."""
 
     commit: str | None
@@ -146,10 +146,10 @@ class RecheckGit:
         self._deadline = time.monotonic() + limits.RECHECK_DEADLINE_S
 
     def capture_staged(
-        self, record_folder: str, *, sealed_folder: str | None = None
+        self, record_folder: str, *, sealed_folders: tuple[str, ...] = ()
     ) -> Snapshot | GitRefusal:
         """Pin HEAD and the index tree, and list the record files and the stray files of ``record_folder``, a
-        path below the project folder. With ``sealed_folder``, the files tracked under it are listed in the same
+        path below the project folder. With ``sealed_folders``, the files tracked under them are listed in the same
         listing, under the same bounds, and its stray files are not looked for."""
         try:
             head = self._head()
@@ -160,8 +160,7 @@ class RecheckGit:
                         SNAPSHOT_MOVED, "HEAD moved while the index was captured, so nothing was read."
                     )
                 )
-            folders = (record_folder,) if sealed_folder is None else (record_folder, sealed_folder)
-            listed = self._tracked_files(tree, *folders)
+            listed = self._tracked_files(tree, record_folder, *sealed_folders)
             files = tuple(file for file in listed if _below(file.path, record_folder))
             sealed = tuple(file for file in listed if not _below(file.path, record_folder))
             return Snapshot(head, head, tree, files, self._stray_files(record_folder), sealed)

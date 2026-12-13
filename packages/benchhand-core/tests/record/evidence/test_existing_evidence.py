@@ -240,7 +240,10 @@ def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
     write_ledger(lamp_arm, *(rows[name] for name in ledger))
     disposition = {
         "finding": "fit_open",
-        "producer": {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")},
+        "producer": {
+            "bundle": ".benchhand/sealed/checks/v1/interface",
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+        },
         "status": "resolved",
         "reason": "TST",
         "replacement_evidence": ["EV-901"],
