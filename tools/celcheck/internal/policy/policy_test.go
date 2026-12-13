@@ -78,7 +78,7 @@ func compileFixture(t *testing.T, dir string, c fixtureCase) (*Compiled, string,
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, c.File+".celpolicy")
-	compiled, err := Compile(built, scope, path, readFile(t, path), contracts.RuleListKind(c.Kind))
+	compiled, err := Compile(built, scope, path, path, readFile(t, path), contracts.RuleListKind(c.Kind))
 	return compiled, path, err
 }
 
@@ -263,7 +263,7 @@ func TestRefusalsDoNotQuoteTheListsValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Compile(built, "rule_list."+c.Kind, "list.celpolicy", []byte(source), contracts.RuleListKindDispatch)
+	_, err = Compile(built, "rule_list."+c.Kind, "list.celpolicy", "list.celpolicy", []byte(source), contracts.RuleListKindDispatch)
 	refusal := refusalOf(t, err)
 	if len(refusal.Findings) != 1 || strings.Contains(refusal.Findings[0].Message, "secret") ||
 		refusal.Findings[0].Message != "a cel-policy field is outside the restricted profile" {
@@ -282,7 +282,7 @@ func TestAListThatIsNotYAMLIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, source := range []string{"name: [", "", "- a\n- b\n"} {
-		compiled, err := Compile(built, "rule_list.dispatch", "list.celpolicy", []byte(source), contracts.RuleListKindDispatch)
+		compiled, err := Compile(built, "rule_list.dispatch", "list.celpolicy", "list.celpolicy", []byte(source), contracts.RuleListKindDispatch)
 		if compiled != nil {
 			t.Errorf("%q compiled", source)
 		}
@@ -328,7 +328,7 @@ func shown(value *int64) string {
 }
 
 func TestAKindTheToolDoesNotKnowIsAnErrorNotARefusal(t *testing.T) {
-	_, err := Compile(nil, "x", "list.celpolicy", nil, "nonsense")
+	_, err := Compile(nil, "x", "list.celpolicy", "list.celpolicy", nil, "nonsense")
 	var refusal *profile.Refusal
 	if err == nil || errors.As(err, &refusal) {
 		t.Fatalf("err = %v, want a plain error", err)

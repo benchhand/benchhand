@@ -11,9 +11,9 @@ SPDX-License-Identifier: MPL-2.0
 
 **Status**: Clarified and signed off 2026-12-03; planned, with plan rulings D1 to D5 (lead, 2026-12-03)
 
-**Input**: The owner's spec list, item 16, "Decisions and approvals" (phase-2). It takes up `docs/specs/approvals.md`
+**Input**: The owner's spec list, item 16, "Decisions and approvals" (phase-2). It takes up `docs/specs/decisions-approvals.md`
 (blocks AP-1 to AP-9, requirements REQ-1 to REQ-22) for the capabilities `decision-records` and `scoped-reapproval`,
-and names the boundary with `decision-manifest-hash`. Where this spec and `docs/specs/approvals.md` differ, this spec
+and names the boundary with `decision-manifest-hash`. Where this spec and `docs/specs/decisions-approvals.md` differ, this spec
 holds the decision and the Clarifications section says why.
 
 ## Current state
@@ -338,7 +338,7 @@ equal, and run the migrate reference test.
   "The request MUST refuse channel `form`, and a `by` or `quote` that is empty or only `White_Space`."
 - **FR-003**: The envelope contract's example that names `flow.record_provisional` MUST name `flow.transition`, and
   the catalogue's `flow.transition` entry MUST name FR-001's request as its input. `flow.record_decision` and
-  `flow.record_provisional` MUST stay dropped. Source: `docs/specs/approvals.md`
+  `flow.record_provisional` MUST stay dropped. Source: `docs/specs/decisions-approvals.md`
   Interfaces, owner 2026-11-27.
 - **FR-004**: The request MUST have no field for the decision that accepts unproved between-sample intervals.
   Source: REQ-4, owner 2026-11-27.
@@ -509,7 +509,7 @@ equal, and run the migrate reference test.
   any approved item is `changed_since_approval` or an unconfirmed `removed`, after the removals its own decision
   confirms (this spec's FR-061), and the refusal MUST name each such item."
 - **FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4.
-  Source: REQ-15, `docs/specs/approvals.md` Non-goals.
+  Source: REQ-15, `docs/specs/decisions-approvals.md` Non-goals.
 - **FR-038**: A flow test MUST show that a change to one approved item reopens only that item's approval, and that
   the next gate shows its diff. Source: REQ-16, `docs/design-plan.md:620`.
 
@@ -922,7 +922,7 @@ equal, and run the migrate reference test.
   each unconfirmed item.
 - **SC-007**: After a retitle, 0 links in the record or the index point at the old file name, and after a rewrite the
   decision keeps its number.
-- **SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/approvals.md` pass.
+- **SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/decisions-approvals.md` pass.
 - **SC-009**: Every contract change is recorded by the contract check with the bump this spec names: minor for
   `record/decision`, and the provisional rule for `flow/flow`.
 - **SC-010**: A migrated reference record still validates after every contract change in this spec.
