@@ -26,25 +26,37 @@ are installed is not a refusal: the plan comes back `assessed` with that finding
 holds the lock from its read of the record through the write, so a second writer is serialised by it (FR-055). The
 date comes from an injected clock. The refresh runs after the advance is committed, so a refusal never undoes the
 advance.
+
+`SelectionRefresh.confirm` validates a confirmation made in chat as a design decision (FR-046, FR-049 to FR-051,
+FR-054, FR-068). It runs while the project lock is held, `lock` when the caller (spec 001's write boundary) holds
+it, and re-runs the assessment on the record as it is. It writes nothing. It gives the findings
+`selection.confirm_stale` when the new `report_sha256` isn't the reviewed one, or `selection.confirm_ineligible`
+unless the named candidate is `final` under the named part and that part's recommendation isn't conditional;
+otherwise it gives the decision, carrying the id the boundary will allocate, and the one effect, the text of
+`selection.yaml` as `confirmed` (the assessment with its input digest, method, date and `decision`, and a final
+recommendation of the candidate). The caller passes both to `WriteSession.commit` while it still holds the lock,
+so the decision and the selection write publish in one record transaction, or neither does.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+
+from benchhand_contracts.models.record.decision_schema import DesignDecision
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import ordered_like, parse_yaml, render_yaml
-from benchhand_core.record.model import Record, as_json
-from benchhand_core.record.selection.assess import assess_record
+from benchhand_core.record.model import Decision, Record, as_json
+from benchhand_core.record.selection.assess import SelectionAssessment, assess_record
 from benchhand_core.record.selection.digest import assessment_stale, input_digest
 from benchhand_core.record.selection.reader import read_typed
 from benchhand_core.record.selection.rules.context import context
@@ -54,6 +66,7 @@ from benchhand_core.record.store import (
     COMMIT_UNCONFIRMED,
     RecordTransaction,
     check_document,
+    next_decision_id,
     read_text,
     record_lock,
 )
@@ -64,6 +77,10 @@ METHOD = "benchhand selection assessment"
 CONFLICT = "selection.refresh_conflict"
 ASSESSED = "assessed"
 CONFIRMED = "confirmed"
+CONFIRM_STALE = "selection.confirm_stale"
+CONFIRM_INELIGIBLE = "selection.confirm_ineligible"
+
+_UNRECORDED = "not recorded: see the confirming decision"
 
 Clock = Callable[[], datetime.date]
 
@@ -89,6 +106,20 @@ class RefreshPlan:
     before: dict[str, Any] | None = None
     input_sha256: str | None = None
     raw: str | None = None
+
+
+@dataclass(frozen=True)
+class Confirmation:
+    """What `SelectionRefresh.confirm` gives: the findings that refused it, with nothing to write, or the
+    `decision` to write, with the `effects` that go with it, by project path."""
+
+    findings: tuple[Finding, ...] = ()
+    decision: Decision | None = None
+    effects: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def confirmed(self) -> bool:
+        return self.decision is not None
 
 
 def _refused(findings: tuple[Finding, ...] | list[Finding]) -> RefreshPlan:
@@ -168,6 +199,70 @@ class SelectionRefresh:
         except RecordError as refusal:
             return _refused(refusal.findings())
 
+    def confirm(
+        self,
+        decision: Decision,
+        reviewed_sha256: str,
+        *,
+        part: str,
+        candidate: str,
+        lock: ProjectLock | None = None,
+    ) -> Confirmation:
+        """Validate the confirmation of `candidate` under `part`'s decision by the design `decision`, which the
+        user made after reviewing the report whose `report_sha256` is `reviewed_sha256`, and give the write to
+        publish with it, or the findings that refuse it. Nothing is written here. A caller that publishes the
+        write holds the project lock from this call until its commit, and passes it as `lock`; else the lock is
+        held for this call only. A decision that isn't a design decision is a caller error (ValueError)."""
+        if not isinstance(decision.front, DesignDecision):
+            raise ValueError("a selection is confirmed by a design decision")
+        try:
+            with self._held(lock):
+                return self._confirm(decision, reviewed_sha256, part, candidate)
+        except RecordError as refusal:
+            return Confirmation(tuple(refusal.findings()))
+
+    def _confirm(self, decision: Decision, reviewed_sha256: str, part: str, candidate: str) -> Confirmation:
+        read = read_typed(self.root)
+        if read.record is None:
+            return Confirmation(read.findings[:1])
+        report = assess_record(read.record)
+        refused = _stale(report, reviewed_sha256) or _ineligible(report, part, candidate)
+        if refused is not None:
+            return Confirmation((refused,))
+        # the id the write boundary allocates next, under the lock this call holds
+        key = next_decision_id(self.root)
+        named = dataclasses.replace(decision, front=decision.front.model_copy(update={"id": key}))
+        text = self._confirmed_text(report, part, candidate, key)
+        return Confirmation(decision=named, effects={SELECTION.path: text})
+
+    def _confirmed_text(
+        self, report: SelectionAssessment, part: str, candidate: str, decision_id: str
+    ) -> str:
+        """`selection.yaml` as it is, confirmed: the recorded recommendation (reasons, limits and what would
+        change) with the chosen candidate as its final primary, or, where none is recorded, the assessment's
+        reason and a note that the decision holds the rest."""
+        text = read_text(self.root, SELECTION.path)
+        data = parse_yaml(text)
+        reason = next(d.recommendation.reason for d in report.decisions if d.part == part)
+        recorded = data.get("recommendation") or {
+            "reasons": [reason],
+            "limits": [_UNRECORDED],
+            "what_would_change": [_UNRECORDED],
+        }
+        written = {
+            **data,
+            "status": CONFIRMED,
+            "assessment": {
+                "input_sha256": report.input_sha256,
+                "method": METHOD,
+                "date": self._clock().isoformat(),
+                "decision": decision_id,
+            },
+            "recommendation": {**recorded, "status": "final", "primary": candidate},
+        }
+        check_document(SELECTION, written)
+        return render_yaml(ordered_like(written, data))
+
     @contextmanager
     def _held(self, lock: ProjectLock | None) -> Iterator[ProjectLock]:
         if lock is None:
@@ -207,6 +302,47 @@ class SelectionRefresh:
             # The bytes are installed; only their durability is unknown.
             return dataclasses.replace(plan, findings=(*plan.findings, *refusal.findings()))
         return plan
+
+
+def _stale(report: SelectionAssessment, reviewed_sha256: str) -> Finding | None:
+    """`selection.confirm_stale` when the new report isn't the one the user reviewed (FR-049, FR-069)."""
+    if report.report_sha256 == reviewed_sha256:
+        return None
+    return error(
+        CONFIRM_STALE,
+        SELECTION.path,
+        f"the reviewed report ({reviewed_sha256[:12]}) is not the report of the current record "
+        f"({report.report_sha256[:12]})",
+        action="run selection.assess, review its report, then confirm with that report's digest",
+    )
+
+
+def _ineligible(report: SelectionAssessment, part: str, candidate: str) -> Finding | None:
+    """`selection.confirm_ineligible` unless `candidate` is final under `part`'s decision and that decision's
+    recommendation isn't conditional (FR-054, FR-068)."""
+    why = _why_ineligible(report, part, candidate)
+    if why is None:
+        return None
+    return error(
+        CONFIRM_INELIGIBLE,
+        SELECTION.path,
+        f"{candidate} can't be confirmed for {part}: {why}",
+        action="choose a final candidate of that part once its recommendation is no longer conditional",
+    )
+
+
+def _why_ineligible(report: SelectionAssessment, part: str, candidate: str) -> str | None:
+    decision = next((d for d in report.decisions if d.part == part), None)
+    if decision is None:
+        return "the report has no decision for that part"
+    found = next((c for c in decision.candidates if c.id == candidate), None)
+    if found is None:
+        return "the report doesn't list it under that part"
+    if found.status.value != "final":
+        return f"its status is {found.status.value}, not final"
+    if decision.recommendation.conditional:
+        return f"the part's recommendation is conditional: {decision.recommendation.reason}"
+    return None
 
 
 def _eliminated_choice(record: Record) -> tuple[Finding, ...]:
