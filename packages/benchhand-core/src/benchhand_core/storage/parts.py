@@ -1,0 +1,317 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The parts of a sealed version, for `version.parts` (spec 003, FR-050, FR-051, FR-054; data-model.md
+"`version.parts`"; plan-review C3).
+
+`read_version_parts` reads one version's `manifest.json` and returns the `VersionPartsPayload` of
+`contracts/version/parts.tsp` with the files it read. A sealed version is `.benchhand/sealed/versions/<V>`. With
+`legacy_record` a prototype version is read where it lies, `hw/versions/<V>` (FR-005). No `version` reads the
+latest label of the two, and a sealed folder wins over a prototype folder of the same label.
+
+Each part lists the outputs its manifest entry names: `parts.<PN>.outputs` holds paths below `build/`, and each is
+the `files` key `build/<output>`. A `build/` file that no part lists goes to `assembly_outputs`, which a `pn`
+filter leaves out. A prototype version has no `outputs` field, so its parts list none.
+
+An output is `present` when its bytes hash to the manifest's sha256, and not `present` when the storage choice
+keeps them out of this clone (a `version.bytes_absent` finding of `verify_bundle`). The version's other files are
+verified by `verify_bundle`, not here.
+
+The read refuses with `PartsRefusedError`, which carries the findings, and no payload when:
+- the label is collided (`version.label_collision`, the findings of `check_label_collisions`);
+- no such version is sealed (`version.not_sealed`);
+- its manifest is missing (`version.file_missing`), or doesn't read as a version's, or lists an output that isn't
+  a `files` key (`version.file_changed`);
+- a listed output is missing or changed (the findings of `verify_bundle`);
+- a named `pn` isn't a part of the version (`version.part_unknown`).
+
+`files_read` maps each project-relative file the read hashed to its sha256: the manifest and each present output.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+from dataclasses import dataclass
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.record.bundle_manifest_schema import (
+    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+)
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.record.product_schema import SealedBinaries
+from benchhand_contracts.models.version.parts_schema import PartOutput, SealedPart, VersionPartsPayload
+from pydantic import ValidationError
+
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
+from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.labels import check_label_collisions
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
+from benchhand_core.storage.objects import escaped
+from benchhand_core.storage.verify import BYTES_ABSENT, FILE_CHANGED, FILE_MISSING, verify_bundle
+
+NOT_SEALED = "version.not_sealed"
+PART_UNKNOWN = "version.part_unknown"
+
+_BUILD = "build/"
+_SEALED_VERSIONS = ".benchhand/sealed/versions"
+_LEGACY_VERSIONS = "hw/versions"
+
+
+class PartsRefusedError(Exception):
+    """`version.parts` refused: `findings` name why and the next action."""
+
+    def __init__(self, *findings: Finding) -> None:
+        super().__init__(findings[0].message)
+        self.findings = findings
+
+
+@dataclass(frozen=True)
+class VersionParts:
+    """The payload of `version.parts`, and the files its read hashed, each by project-relative path."""
+
+    payload: VersionPartsPayload
+    files_read: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _Located:
+    """A version's folder, project-relative, and the raw bytes of its manifest."""
+
+    path: str
+    raw: bytes
+    prototype: bool
+
+
+def _refusal(code: str, label: str, message: str, action: str, path: str | None = None) -> PartsRefusedError:
+    fields: dict[str, object] = {
+        "code": code,
+        "severity": Severity.error,
+        "subject": label,
+        "message": message,
+        "action": action,
+    }
+    if path is not None:
+        fields["path"] = path
+    return PartsRefusedError(Finding.model_validate(fields))
+
+
+def _unreadable(label: str, path: str, why: str) -> PartsRefusedError:
+    return _refusal(
+        FILE_CHANGED,
+        label,
+        f"{path}/{MANIFEST} {why}, so the parts of {label} can't be read.",
+        "Restore the version from a copy or a Git checkout.",
+        f"{path}/{MANIFEST}",
+    )
+
+
+def _is_label(layout: ProjectLayout, name: str) -> bool:
+    try:
+        layout.sealed_version(name)
+    except ValueError:
+        return False
+    return True
+
+
+def _latest_label(layout: ProjectLayout) -> str:
+    """The highest label among the version folders of `sealed/versions/` and, with `legacy_record`, `hw/versions/`."""
+    names: list[str] = []
+    with contextlib.suppress(FileNotFoundError):
+        names += os.listdir(layout.sealed(BundleKind.versions))
+    with legacy_tree(layout) as tree, contextlib.suppress(FileNotFoundError):
+        if tree is not None and tree.unopened is None:
+            names += tree.names(_LEGACY_VERSIONS)
+    labels = [name for name in names if _is_label(layout, name)]
+    if not labels:
+        raise _refusal(
+            NOT_SEALED,
+            "versions",
+            "No version is sealed in this project.",
+            "Seal a version, then read its parts.",
+        )
+    return max(labels, key=lambda label: int(label[1:]))
+
+
+def _read_sealed(layout: ProjectLayout, label: str) -> _Located | None:
+    """The sealed folder's manifest bytes; None where no folder of that label stands."""
+    folder = layout.sealed_version(label)
+    path = f"{_SEALED_VERSIONS}/{label}"
+    try:
+        return _Located(path, read_regular(folder / MANIFEST, MANIFEST_CAP), prototype=False)
+    except (FileNotFoundError, NotADirectoryError):
+        if not folder.is_dir():
+            return None
+        raise _refusal(
+            FILE_MISSING,
+            label,
+            f"{path}/{MANIFEST} is missing, so the parts of {label} can't be read.",
+            "Restore the version from a copy or a Git checkout.",
+            f"{path}/{MANIFEST}",
+        ) from None
+    except OSError:
+        raise _unreadable(label, path, "can't be read as a regular file") from None
+
+
+def _read_prototype(layout: ProjectLayout, label: str) -> _Located | None:
+    """The prototype folder's manifest bytes; None with `legacy_record` off or where no such folder stands."""
+    path = f"{_LEGACY_VERSIONS}/{label}"
+    with legacy_tree(layout) as tree:
+        if tree is None or tree.unopened is not None:
+            return None
+        try:
+            return _Located(path, tree.read(f"{path}/{MANIFEST}", MANIFEST_CAP), prototype=True)
+        except FileNotFoundError:
+            return None
+        except LegacyPathRefusedError as refused:
+            raise PartsRefusedError(refused.finding) from None
+        except OSError:
+            raise _unreadable(label, path, "can't be read as a regular file") from None
+
+
+def _locate(layout: ProjectLayout, label: str) -> _Located:
+    found = _read_sealed(layout, label) or _read_prototype(layout, label)
+    if found is None:
+        raise _refusal(
+            NOT_SEALED,
+            label,
+            f"The version {label} isn't sealed in this project.",
+            "Name a sealed version, or leave the version out to read the latest.",
+        )
+    return found
+
+
+def _manifest(label: str, located: _Located) -> BundleManifest:
+    """The parsed manifest. A sealed version's must name its own label and its build digest."""
+    try:
+        manifest = BundleManifest.model_validate_json(located.raw)
+    except ValueError:
+        raise _unreadable(label, located.path, "doesn't read as a bundle manifest") from None
+    if not located.prototype and (manifest.version != label or manifest.build_digest is None):
+        raise _unreadable(label, located.path, "names another version or no build digest")
+    return manifest
+
+
+def _part_outputs(label: str, located: _Located, manifest: BundleManifest) -> dict[str, list[str]]:
+    """The `files` keys that each part lists, by PN; an output that isn't a `files` key refuses the read."""
+    listed: dict[str, list[str]] = {}
+    for pn, part in sorted((manifest.parts or {}).items()):
+        keys = [_BUILD + output for output in part.outputs or []]
+        if missing := [key for key in keys if key not in manifest.files]:
+            raise _unreadable(
+                label, located.path, f"lists {escaped(missing[0])} for {escaped(pn)} but not as a file"
+            )
+        listed[pn] = keys
+    return listed
+
+
+def _collided(layout: ProjectLayout, label: str) -> None:
+    if found := [finding for finding in check_label_collisions(layout) if finding.subject == label]:
+        raise PartsRefusedError(*found)
+
+
+def _output_findings(
+    layout: ProjectLayout, path: str, keys: set[str], choice: SealedBinaries | None
+) -> set[str]:
+    """The keys of `keys` whose bytes this clone doesn't hold. A listed output that is missing or changed refuses the
+    read with the finding of `verify_bundle`."""
+    wanted = {f"{path}/{key}": key for key in keys}
+    absent: set[str] = set()
+    refused: list[Finding] = []
+    for finding in verify_bundle(layout, path, choice) if keys else ():
+        if finding.path not in wanted:
+            continue
+        if finding.code == BYTES_ABSENT:
+            absent.add(wanted[finding.path])
+        elif finding.severity is Severity.error:
+            refused.append(finding)
+    if refused:
+        raise PartsRefusedError(*refused)
+    return absent
+
+
+def _selected(
+    label: str, listed: dict[str, list[str]], manifest: BundleManifest, pn: str | None
+) -> tuple[dict[str, list[str]], list[str] | None]:
+    """The parts to show, and the assembly-wide keys (None when `pn` names one part)."""
+    if pn is None:
+        taken = {key for keys in listed.values() for key in keys}
+        return listed, sorted(key for key in manifest.files if key.startswith(_BUILD) and key not in taken)
+    if pn not in listed:
+        raise _refusal(
+            PART_UNKNOWN,
+            label,
+            f"The version {label} has no part {escaped(pn)}.",
+            "Name a part of the version, or leave the part out to read them all.",
+        )
+    return {pn: listed[pn]}, None
+
+
+@dataclass(frozen=True)
+class _Version:
+    """One version read: its label, where it lies, its parsed manifest and its version digest."""
+
+    label: str
+    located: _Located
+    manifest: BundleManifest
+    digest: str
+
+
+def _payload(
+    version: _Version, shown: tuple[dict[str, list[str]], list[str] | None], absent: set[str]
+) -> VersionPartsPayload:
+    chosen, assembly = shown
+    manifest = version.manifest
+
+    def output(key: str) -> PartOutput:
+        return PartOutput(path=key, sha256=manifest.files[key], present=key not in absent)
+
+    try:
+        return VersionPartsPayload(
+            version=version.label,
+            path=version.located.path,
+            manifest_sha256=version.digest,
+            build_digest=None if version.located.prototype else manifest.build_digest,
+            parts=[
+                SealedPart(
+                    pn=pn,
+                    rev=(manifest.parts or {})[pn].rev,
+                    source_sha256=(manifest.parts or {})[pn].source_sha256,
+                    outputs=[output(key) for key in keys],
+                )
+                for pn, keys in chosen.items()
+            ],
+            assembly_outputs=None if assembly is None else [output(key) for key in assembly],
+        )
+    except ValidationError:
+        raise _unreadable(
+            version.label, version.located.path, "doesn't hold parts and outputs this tool can list"
+        ) from None
+
+
+def read_version_parts(
+    layout: ProjectLayout,
+    *,
+    version: str | None = None,
+    pn: str | None = None,
+    sealed_binaries: SealedBinaries | None = None,
+) -> VersionParts:
+    """The parts of the sealed version `version`, the latest when it is None, or of the one part `pn`, under the
+    storage choice `sealed_binaries` (`None` is the default, `ignored`). Nothing is written. A refusal raises
+    `PartsRefusedError`; the module docstring lists them."""
+    label = version or _latest_label(layout)
+    _collided(layout, label)
+    located = _locate(layout, label)
+    manifest = _manifest(label, located)
+    shown = _selected(label, _part_outputs(label, located, manifest), manifest, pn)
+    keys = {key for kept in shown[0].values() for key in kept} | set(shown[1] or ())
+    absent = _output_findings(layout, located.path, keys, sealed_binaries)
+    version_read = _Version(label, located, manifest, hashlib.sha256(located.raw).hexdigest())
+    payload = _payload(version_read, shown, absent)
+    read = {f"{located.path}/{MANIFEST}": payload.manifest_sha256}
+    read |= {f"{located.path}/{key}": manifest.files[key] for key in sorted(keys - absent)}
+    return VersionParts(payload, read)
