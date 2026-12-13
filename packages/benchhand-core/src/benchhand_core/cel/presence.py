@@ -23,20 +23,31 @@ needs its own guard. ``has(p) || p``, a guard on another path and a read whose o
 refused. A read through the optional syntax (``a.?b``) isn't a select, so it isn't refused. A comprehension's own
 variables shadow a guard on a path they root.
 
-The bytes are read by their protobuf wire format, with the field numbers of cel-spec's ``syntax.proto`` and
-``checked.proto``, so no ``cel.expr`` message is compiled into the host. Bytes that don't read refuse the
-expression (fail closed).
+A select whose receiver isn't a message of the scope or a map, such as ``dyn(part).model_frame`` or a variable
+of a heterogeneous list, can't be told optional from required, so ``cel.presence.dynamic_receiver`` refuses it
+(fail closed). A map receiver is safe: a map key has no presence kind.
+
+The bytes decode against ``cel-expr.binpb``, the descriptor set the generator builds from cel-spec's vendored
+``checked.proto`` and ``syntax.proto`` (``tools/gen/contracts_gen/cel_expr``). Bytes that don't decode, or a
+descriptor set that doesn't load, refuse the expression (fail closed).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from functools import cache
+from importlib.resources import files
+from typing import Any
 
-from google.protobuf import any_pb2, descriptor_pool
+from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool, message_factory
 from google.protobuf.message import DecodeError
 
-from benchhand_core.cel.findings import PRESENCE_HAS_ON_REQUIRED, PRESENCE_UNGUARDED
+from benchhand_core.cel.findings import (
+    PRESENCE_DYNAMIC_RECEIVER,
+    PRESENCE_HAS_ON_REQUIRED,
+    PRESENCE_UNGUARDED,
+)
 
 WRAPPER_TYPES = frozenset(
     f"google.protobuf.{name}Value"
@@ -44,106 +55,30 @@ WRAPPER_TYPES = frozenset(
 )
 """The messages that a nullable scalar of the contract is typed by (ADR-0020)."""
 
-_CHECKED_EXPR, _TYPE_MAP, _SOURCE_INFO = 4, 3, 5
-_POSITIONS = 4
-_MESSAGE_TYPE = 9
-_EXPR_ID = 2
-_IDENT, _SELECT, _CALL, _LIST, _STRUCT, _COMPREHENSION = 4, 5, 6, 7, 8, 9
-_ENTRY_MAP_KEY, _ENTRY_VALUE = 3, 4
-_COMPREHENSION_SCOPE = (2, 4)
-"""``iter_range`` and ``accu_init``, which run outside the loop's variables."""
-_COMPREHENSION_BODY = (5, 6, 7)
-"""``loop_condition``, ``loop_step`` and ``result``, which see ``iter_var``, ``iter_var2`` and ``accu_var``."""
-_COMPREHENSION_VARIABLES = (1, 3, 8)
-
 Path = tuple[str, ...]
-_Fields = dict[int, list[int | bytes]]
+Expr = Any
+"""One ``cel.expr.Expr``, a message built from the descriptor set of the vendored protos."""
+_Guards = frozenset[Path]
+_EXPR_DESCRIPTOR = ("cel", "cel-expr.binpb")
+_CHECKED_EXPR_NAME = "cel.expr.CheckedExpr"
 
 
 class UnreadableExpression(ValueError):
-    """The checked expression's bytes don't read as a ``CheckedExpr``."""
+    """The checked expression's bytes don't decode as a ``CheckedExpr``, or the descriptor set that decodes them
+    doesn't load."""
 
 
-def _varint(data: bytes, index: int) -> tuple[int, int]:
-    value = shift = 0
-    while True:
-        if index >= len(data) or shift > 63:
-            raise UnreadableExpression
-        byte = data[index]
-        value |= (byte & 0x7F) << shift
-        index += 1
-        shift += 7
-        if byte < 0x80:
-            return value, index
-
-
-def _fields(data: bytes) -> _Fields:
-    """Each field of one message's wire bytes, by number: a varint as an int, a length-delimited value as bytes.
-    A fixed-width value is skipped; a group or a cut value refuses."""
-    found: _Fields = {}
-    index = 0
-    while index < len(data):
-        key, index = _varint(data, index)
-        number, wire = key >> 3, key & 7
-        if wire == 0:
-            value, index = _varint(data, index)
-            found.setdefault(number, []).append(value)
-        elif wire == 2:
-            size, index = _varint(data, index)
-            if index + size > len(data):
-                raise UnreadableExpression
-            found.setdefault(number, []).append(data[index : index + size])
-            index += size
-        elif wire in (1, 5):
-            index += 8 if wire == 1 else 4
-        else:
-            raise UnreadableExpression
-    if index != len(data):
-        raise UnreadableExpression
-    return found
-
-
-def _int(fields: _Fields, number: int) -> int:
-    values = fields.get(number, [0])
-    return values[-1] if isinstance(values[-1], int) else 0
-
-
-def _bytes(fields: _Fields, number: int) -> bytes:
-    values = fields.get(number, [b""])
-    if not isinstance(values[-1], bytes):
-        raise UnreadableExpression
-    return values[-1]
-
-
-def _text(fields: _Fields, number: int) -> str:
+@cache
+def _checked_expr_class() -> Any:
+    """The ``CheckedExpr`` message class, from ``cel-expr.binpb`` in the installed ``benchhand-contracts``."""
     try:
-        return _bytes(fields, number).decode("utf-8")
-    except UnicodeDecodeError:
+        data = files("benchhand_contracts").joinpath(*_EXPR_DESCRIPTOR).read_bytes()
+        pool = descriptor_pool.DescriptorPool()
+        for proto in descriptor_pb2.FileDescriptorSet.FromString(data).file:
+            pool.AddSerializedFile(proto.SerializeToString())
+        return message_factory.GetMessageClass(pool.FindMessageTypeByName(_CHECKED_EXPR_NAME))
+    except (OSError, DecodeError, KeyError, TypeError):
         raise UnreadableExpression from None
-
-
-def _messages(fields: _Fields, number: int) -> list[bytes]:
-    values = fields.get(number, [])
-    if not all(isinstance(value, bytes) for value in values):
-        raise UnreadableExpression
-    return [value for value in values if isinstance(value, bytes)]
-
-
-@dataclass(frozen=True)
-class _Expr:
-    """One ``cel.expr.Expr``: its id, which of its kinds it is, and that kind's fields."""
-
-    id: int
-    kind: int
-    body: _Fields
-
-
-def _expr(data: bytes) -> _Expr:
-    fields = _fields(data)
-    kinds = [number for number in fields if number != _EXPR_ID]
-    kind = kinds[0] if len(kinds) == 1 else 0
-    body = _fields(_bytes(fields, kind)) if kind else {}
-    return _Expr(_int(fields, _EXPR_ID), kind, body)
 
 
 @dataclass(frozen=True)
@@ -162,10 +97,10 @@ class FieldKind(Enum):
 
 @dataclass(frozen=True)
 class _Checked:
-    """The parts of a ``CheckedExpr`` the lint reads: each expression's message type, each expression's offset in
-    code points, the scope's descriptor pool, and the refusals so far."""
+    """The parts of a ``CheckedExpr`` the lint reads: each expression's type, each expression's offset in code
+    points, the scope's descriptor pool, and the refusals so far."""
 
-    types: dict[int, str]
+    types: dict[int, Any]
     positions: dict[int, int]
     pool: descriptor_pool.DescriptorPool
     refused: list[Refusal]
@@ -189,31 +124,37 @@ def _field_kind(pool: descriptor_pool.DescriptorPool, message: str, name: str) -
     return FieldKind.other if target is not None else FieldKind.required_scalar
 
 
-def _select_path(expr: _Expr) -> Path | None:
+def _kind(expr: Expr) -> str | None:
+    return expr.WhichOneof("expr_kind")
+
+
+def _select_path(expr: Expr) -> Path | None:
     """The names of a chain of selects on one identifier, such as ``("record", "selection", "current")``; None
     for any other expression, or for a chain through ``has()``."""
     names: list[str] = []
-    while expr.kind == _SELECT and not _int(expr.body, 3):
-        names.append(_text(expr.body, 2))
-        expr = _expr(_bytes(expr.body, 1))
-    if expr.kind != _IDENT:
+    while _kind(expr) == "select_expr" and not expr.select_expr.test_only:
+        names.append(expr.select_expr.field)
+        expr = expr.select_expr.operand
+    if _kind(expr) != "ident_expr":
         return None
-    return (_text(expr.body, 1), *reversed(names))
+    return (expr.ident_expr.name, *reversed(names))
 
 
-def _call(expr: _Expr) -> tuple[str, list[_Expr]] | None:
+def _call(expr: Expr) -> tuple[str, list[Expr]] | None:
     """A global call's function and arguments; None for a member call or another kind."""
-    if expr.kind != _CALL or 1 in expr.body:
+    if _kind(expr) != "call_expr" or expr.call_expr.HasField("target"):
         return None
-    return _text(expr.body, 2), [_expr(arg) for arg in _messages(expr.body, 3)]
+    return expr.call_expr.function, list(expr.call_expr.args)
 
 
-def _holds(expr: _Expr, truth: bool) -> frozenset[Path]:
+def _holds(expr: Expr, truth: bool) -> _Guards:
     """Each path whose presence ``expr`` giving ``truth`` proves: ``has(p)`` true, ``!has(p)`` false, both operands
     of a true ``&&`` and both of a false ``||``."""
-    if expr.kind == _SELECT and _int(expr.body, 3):
-        operand = _select_path(_expr(_bytes(expr.body, 1)))
-        return frozenset({(*operand, _text(expr.body, 2))}) if truth and operand is not None else frozenset()
+    if _kind(expr) == "select_expr" and expr.select_expr.test_only:
+        operand = _select_path(expr.select_expr.operand)
+        return (
+            frozenset({(*operand, expr.select_expr.field)}) if truth and operand is not None else frozenset()
+        )
     call = _call(expr)
     if call is None:
         return frozenset()
@@ -225,7 +166,7 @@ def _holds(expr: _Expr, truth: bool) -> frozenset[Path]:
     return frozenset()
 
 
-def _guarded_operands(expr: _Expr, guarded: frozenset[Path]) -> list[tuple[_Expr, frozenset[Path]]] | None:
+def _guarded_operands(expr: Expr, guarded: _Guards) -> list[tuple[Expr, _Guards]] | None:
     """Each operand of a logical operator with the paths guarded in it; None when ``expr`` isn't one."""
     call = _call(expr)
     if call is None:
@@ -245,57 +186,61 @@ def _guarded_operands(expr: _Expr, guarded: frozenset[Path]) -> list[tuple[_Expr
     return None
 
 
-def _children(expr: _Expr, guarded: frozenset[Path]) -> list[tuple[_Expr, frozenset[Path]]]:
+def _comprehension_children(comprehension: Expr, guarded: _Guards) -> list[tuple[Expr, _Guards]]:
+    """A comprehension's range and initial value see ``guarded``; its condition, step and result see it without
+    the paths its own variables shadow."""
+    shadowed = {comprehension.iter_var, comprehension.iter_var2, comprehension.accu_var} - {""}
+    inner = frozenset(path for path in guarded if path[0] not in shadowed)
+    outer = [comprehension.iter_range, comprehension.accu_init]
+    body = [comprehension.loop_condition, comprehension.loop_step, comprehension.result]
+    return [(part, guarded) for part in outer] + [(part, inner) for part in body]
+
+
+def _children(expr: Expr, guarded: _Guards) -> list[tuple[Expr, _Guards]]:
     """Each subexpression of ``expr`` with the paths guarded in it."""
     logical = _guarded_operands(expr, guarded)
     if logical is not None:
         return logical
-    body = expr.body
-    if expr.kind == _SELECT:
-        return [(_expr(_bytes(body, 1)), guarded)]
-    if expr.kind == _CALL:
-        return [(_expr(part), guarded) for number in (1, 3) for part in _messages(body, number)]
-    if expr.kind == _LIST:
-        return [(_expr(part), guarded) for part in _messages(body, 1)]
-    if expr.kind == _STRUCT:
-        entries = [_fields(entry) for entry in _messages(body, 2)]
-        parts = [
-            part
-            for entry in entries
-            for number in (_ENTRY_MAP_KEY, _ENTRY_VALUE)
-            for part in _messages(entry, number)
-        ]
-        return [(_expr(part), guarded) for part in parts]
-    if expr.kind == _COMPREHENSION:
-        shadowed = {_text(body, number) for number in _COMPREHENSION_VARIABLES} - {""}
-        inner = frozenset(path for path in guarded if path[0] not in shadowed)
-        outer = [
-            (_expr(part), guarded) for number in _COMPREHENSION_SCOPE for part in _messages(body, number)
-        ]
-        return outer + [
-            (_expr(part), inner) for number in _COMPREHENSION_BODY for part in _messages(body, number)
-        ]
-    return []
+    kind = _kind(expr)
+    parts: list[Expr] = []
+    if kind == "select_expr":
+        parts = [expr.select_expr.operand]
+    elif kind == "call_expr":
+        target = [expr.call_expr.target] if expr.call_expr.HasField("target") else []
+        parts = [*target, *expr.call_expr.args]
+    elif kind == "list_expr":
+        parts = list(expr.list_expr.elements)
+    elif kind == "struct_expr":
+        for entry in expr.struct_expr.entries:
+            keys = [entry.map_key] if entry.WhichOneof("key_kind") == "map_key" else []
+            parts += [*keys, entry.value]
+    elif kind == "comprehension_expr":
+        return _comprehension_children(expr.comprehension_expr, guarded)
+    return [(part, guarded) for part in parts]
 
 
-def _refusal_code(expr: _Expr, guarded: frozenset[Path], checked: _Checked) -> str | None:
-    """The code that refuses ``expr``, or None: a select of an optional field no guard decides, or a ``has()`` of
-    a required scalar."""
-    if expr.kind != _SELECT:
+def _refusal_code(expr: Expr, guarded: _Guards, checked: _Checked) -> str | None:
+    """The code that refuses ``expr``, or None: a select on a receiver that is neither a message nor a map, a
+    select of an optional field no guard decides, or a ``has()`` of a required scalar."""
+    if _kind(expr) != "select_expr":
         return None
-    message = checked.types.get(_expr(_bytes(expr.body, 1)).id)
-    if message is None:
+    select = expr.select_expr
+    receiver = checked.types.get(select.operand.id)
+    receiver_kind = None if receiver is None else receiver.WhichOneof("type_kind")
+    if receiver_kind == "map_type":
         return None
-    kind = _field_kind(checked.pool, message, _text(expr.body, 2))
-    if _int(expr.body, 3):
+    if receiver is None or receiver_kind != "message_type":
+        return PRESENCE_DYNAMIC_RECEIVER
+    kind = _field_kind(checked.pool, receiver.message_type, select.field)
+    if select.test_only:
         return PRESENCE_HAS_ON_REQUIRED if kind is FieldKind.required_scalar else None
     if kind is FieldKind.optional and _select_path(expr) not in guarded:
         return PRESENCE_UNGUARDED
     return None
 
 
-def _walk(root: _Expr, checked: _Checked) -> None:
-    pending: list[tuple[_Expr, frozenset[Path]]] = [(root, frozenset())]
+def _walk(root: Expr, checked: _Checked) -> None:
+    pending: list[tuple[Expr, _Guards]] = [(root, frozenset())]
     while pending:
         expr, guarded = pending.pop()
         code = _refusal_code(expr, guarded, checked)
@@ -304,33 +249,26 @@ def _walk(root: _Expr, checked: _Checked) -> None:
         pending.extend(_children(expr, guarded))
 
 
-def _start(expr: _Expr, checked: _Checked) -> int:
+def _start(expr: Expr, checked: _Checked) -> int:
     """The offset of a read's first identifier, or of the read itself when it has none."""
-    while expr.kind == _SELECT:
-        expr = _expr(_bytes(expr.body, 1))
+    while _kind(expr) == "select_expr":
+        expr = expr.select_expr.operand
     return checked.positions.get(expr.id, 0)
 
 
-def _checked(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[_Expr, _Checked]:
+def _checked(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Expr, _Checked]:
     try:
-        wrapped = any_pb2.Any.FromString(payload)
+        decoded = _checked_expr_class().FromString(any_pb2.Any.FromString(payload).value)
     except DecodeError:
         raise UnreadableExpression from None
-    fields = _fields(wrapped.value)
-    types = {}
-    for entry in map(_fields, _messages(fields, _TYPE_MAP)):
-        kind = _fields(_bytes(entry, 2))
-        if _MESSAGE_TYPE in kind:
-            types[_int(entry, 1)] = _text(kind, _MESSAGE_TYPE)
-    source = _fields(_bytes(fields, _SOURCE_INFO))
-    positions = {_int(entry, 1): _int(entry, 2) for entry in map(_fields, _messages(source, _POSITIONS))}
-    return _expr(_bytes(fields, _CHECKED_EXPR)), _Checked(types, positions, pool, [])
+    positions = dict(decoded.source_info.positions)
+    return decoded.expr, _Checked(dict(decoded.type_map), positions, pool, [])
 
 
 def presence_refusals(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Refusal, ...]:
     """The refusals of ``payload``, the serialized ``google.protobuf.Any`` of a ``cel.expr.CheckedExpr`` whose
-    messages ``pool`` holds, in source order. Raises ``UnreadableExpression`` when the bytes don't read, or name a
-    message or field the pool doesn't hold."""
+    messages ``pool`` holds, in source order. Raises ``UnreadableExpression`` when the bytes don't decode, or name
+    a message or field the pool doesn't hold."""
     root, checked = _checked(payload, pool)
     _walk(root, checked)
     return tuple(sorted(checked.refused, key=lambda refusal: refusal.offset))

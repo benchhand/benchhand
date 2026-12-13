@@ -34,6 +34,16 @@ cases:
   - name: bare_optional_message
     expression: 'part.manufacture.relationship == "same"'
     refused: [[cel.presence.unguarded, 1, 1]]
+  - name: dynamic_receiver
+    expression: 'dyn(part).model_frame == "part_local"'
+    refused: [[cel.presence.dynamic_receiver, 1, 4]]
+  - name: dynamic_receiver_in_a_heterogeneous_list
+    expression: '[part, 1].exists(x, x.model_frame == "part_local")'
+    refused: [[cel.presence.dynamic_receiver, 1, 21]]
+  - name: map_receiver
+    expression: '{"a": part.title}.a == "Bracket"'
+    activation: {part: *part}
+    value: true
   - name: and_guard
     expression: 'has(part.model_frame) && part.model_frame == "part_local"'
     activation: {part: {<<: *part, model_frame: part_local}}

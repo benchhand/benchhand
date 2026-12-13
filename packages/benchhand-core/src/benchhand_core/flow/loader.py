@@ -30,7 +30,11 @@ from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequ
 from benchhand_contracts.models.record.common_schema import Stage
 from pydantic import BaseModel
 
-from benchhand_core.cel.findings import PRESENCE_HAS_ON_REQUIRED, PRESENCE_UNGUARDED
+from benchhand_core.cel.findings import (
+    PRESENCE_DYNAMIC_RECEIVER,
+    PRESENCE_HAS_ON_REQUIRED,
+    PRESENCE_UNGUARDED,
+)
 from benchhand_core.flow.cel import (
     CelCheck,
     CelHostUnavailable,
@@ -706,6 +710,9 @@ def _checker_issue(
     if issue.code == PRESENCE_HAS_ON_REQUIRED:
         message = f"this {slot.value} expression has() a fact that is always present"
         return document.expression_issue(PRESENCE_HAS_ON_REQUIRED, found, offset, message)
+    if issue.code == PRESENCE_DYNAMIC_RECEIVER:
+        message = f"this {slot.value} expression reads a field of a value whose presence is unknown"
+        return document.expression_issue(PRESENCE_DYNAMIC_RECEIVER, found, offset, message)
     return document.expression_issue(EXPRESSION, found, offset, f"this {slot.value} expression doesn't check")
 
 
@@ -996,6 +1003,9 @@ _CONTRIBUTED_UNGUARDED = (
 _CONTRIBUTED_HAS_ON_REQUIRED = (
     "this contributed gate_requirement expression has() a fact that is always present"
 )
+_CONTRIBUTED_DYNAMIC_RECEIVER = (
+    "this contributed gate_requirement expression reads a field of a value whose presence is unknown"
+)
 _CONTRIBUTED_NOT_BOOLEAN = "this contributed gate_requirement expression doesn't give bool"
 _CONTRIBUTED_NO_PROGRAM = (
     "the checker gave no checked program for this contributed gate_requirement expression"
@@ -1018,6 +1028,8 @@ def _contributed_issue(issue: Callable[[str, int, str], LoadIssue], text: str, g
         return issue(PRESENCE_UNGUARDED, offset, _CONTRIBUTED_UNGUARDED)
     if given.code == PRESENCE_HAS_ON_REQUIRED:
         return issue(PRESENCE_HAS_ON_REQUIRED, offset, _CONTRIBUTED_HAS_ON_REQUIRED)
+    if given.code == PRESENCE_DYNAMIC_RECEIVER:
+        return issue(PRESENCE_DYNAMIC_RECEIVER, offset, _CONTRIBUTED_DYNAMIC_RECEIVER)
     return issue(EXPRESSION, offset, _CONTRIBUTED_INVALID)
 
 

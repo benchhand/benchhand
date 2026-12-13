@@ -19,8 +19,12 @@ import pytest
 import yaml
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, CheckIssue, Evaluation
-from benchhand_core.cel.findings import PRESENCE_HAS_ON_REQUIRED, PRESENCE_UNGUARDED
-from benchhand_core.cel.host import HAS_ON_REQUIRED_MESSAGE, PRESENCE_MESSAGE
+from benchhand_core.cel.findings import (
+    PRESENCE_DYNAMIC_RECEIVER,
+    PRESENCE_HAS_ON_REQUIRED,
+    PRESENCE_UNGUARDED,
+)
+from benchhand_core.cel.host import DYNAMIC_RECEIVER_MESSAGE, HAS_ON_REQUIRED_MESSAGE, PRESENCE_MESSAGE
 
 from .conftest import PRESENCE_DIR, generated_host
 
@@ -97,7 +101,11 @@ def _cases() -> list[Any]:
     ]
 
 
-_MESSAGES = {PRESENCE_UNGUARDED: PRESENCE_MESSAGE, PRESENCE_HAS_ON_REQUIRED: HAS_ON_REQUIRED_MESSAGE}
+_MESSAGES = {
+    PRESENCE_UNGUARDED: PRESENCE_MESSAGE,
+    PRESENCE_HAS_ON_REQUIRED: HAS_ON_REQUIRED_MESSAGE,
+    PRESENCE_DYNAMIC_RECEIVER: DYNAMIC_RECEIVER_MESSAGE,
+}
 
 
 @pytest.mark.parametrize(("scope", "slot", "case"), _cases())

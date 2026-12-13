@@ -14,7 +14,8 @@ generated env YAML.
 returns every issue the checker reports, each at its 1-based line and column in code points, and the checked
 output type in CEL's notation. An expression whose output type isn't its slot's gives ``cel.check.output_type``.
 A read of an optional or nullable field that no ``has()`` guards gives ``cel.presence.unguarded``, and a ``has()``
-of a required scalar gives ``cel.presence.has_on_required``; either gives no program (FR-031).
+of a required scalar gives ``cel.presence.has_on_required``, and a field read on a value that is neither a message
+of the scope nor a map gives ``cel.presence.dynamic_receiver``; each gives no program (FR-031).
 ``check`` writes nothing and builds no bundle (FR-026).
 
 ``eval`` runs a ``Program`` of ``program`` on an activation that ``activation.typed_activation`` has validated
@@ -54,6 +55,7 @@ from benchhand_core.cel.findings import (
     LATER_ISSUE_MESSAGE,
     LIMIT_EXCEEDED,
     NESTING_MESSAGE,
+    PRESENCE_DYNAMIC_RECEIVER,
     PRESENCE_HAS_ON_REQUIRED,
     PRESENCE_UNGUARDED,
     PROFILE_INVALID,
@@ -426,8 +428,15 @@ class CelHost:
 
 PRESENCE_MESSAGE = "a read of an optional field that no has() guard protects"
 HAS_ON_REQUIRED_MESSAGE = "a has() of a required field, which says nothing about presence"
+DYNAMIC_RECEIVER_MESSAGE = (
+    "a field read on a value that isn't a message of the scope or a map, so its presence is unknown"
+)
 UNREADABLE_CHECKED_MESSAGE = "the presence lint can't read the checked expression"
-_PRESENCE_MESSAGES = {PRESENCE_UNGUARDED: PRESENCE_MESSAGE, PRESENCE_HAS_ON_REQUIRED: HAS_ON_REQUIRED_MESSAGE}
+_PRESENCE_MESSAGES = {
+    PRESENCE_UNGUARDED: PRESENCE_MESSAGE,
+    PRESENCE_HAS_ON_REQUIRED: HAS_ON_REQUIRED_MESSAGE,
+    PRESENCE_DYNAMIC_RECEIVER: DYNAMIC_RECEIVER_MESSAGE,
+}
 
 
 def presence_issues(

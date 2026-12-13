@@ -75,6 +75,7 @@ from contracts_gen.cel_proto import (
     WRAPPERS_PROTO,
     BufVersionError,
     check_buf_version,
+    write_cel_expr_descriptor,
     write_descriptor_sets,
 )
 from contracts_gen.cel_scopes import (
@@ -1134,6 +1135,22 @@ def test_descriptor_set_types_each_field_by_the_adr_0020_table(
         "enum": ("string", True),
     }
     assert [f["number"] for f in messages[f"{PACKAGE}.Table"]["field"]] == list(range(1, 11))
+
+
+@needs_buf
+def test_the_vendored_cel_expr_protos_build_the_committed_descriptor_set_of_the_checked_expression(
+    tmp_path: Path,
+) -> None:
+    write_cel_expr_descriptor(tmp_path)
+
+    built = tmp_path / "cel-expr.binpb"
+    assert built.read_bytes() == (REPO_ROOT / CEL_OUT / "cel-expr.binpb").read_bytes(), "run just contracts"
+    names = {
+        message.name
+        for file in descriptor_pb2.FileDescriptorSet.FromString(built.read_bytes()).file
+        for message in file.message_type
+    }
+    assert {"CheckedExpr", "Expr", "SourceInfo", "Type"} <= names
 
 
 @needs_buf

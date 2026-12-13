@@ -182,10 +182,12 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/loader.py:_checker_issue": {
         "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
         "PRESENCE_HAS_ON_REQUIRED": "spec 002's `cel.presence.has_on_required` (FR-031), the CEL host's code, outside the flow catalogue",
+        "PRESENCE_DYNAMIC_RECEIVER": "spec 002's `cel.presence.dynamic_receiver` (FR-031), the CEL host's code, outside the flow catalogue",
     },
     "flow/loader.py:_contributed_issue": {
         "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
         "PRESENCE_HAS_ON_REQUIRED": "spec 002's `cel.presence.has_on_required` (FR-031), the CEL host's code, outside the flow catalogue",
+        "PRESENCE_DYNAMIC_RECEIVER": "spec 002's `cel.presence.dynamic_receiver` (FR-031), the CEL host's code, outside the flow catalogue",
     },
     "flow/decision_writer.py:_digest_missing": {
         "'decision.evidence_digest_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"

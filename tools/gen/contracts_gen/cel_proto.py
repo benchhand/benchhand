@@ -69,6 +69,11 @@ BUF_COMMAND = "buf"
 BUF_TIMEOUT_SECONDS = 120
 """How long one ``buf build`` may run. A generator setting, like D2's render timeout, and not a CEL limit."""
 PROTO_DIR = "proto"
+CEL_EXPR_DIR = Path(__file__).parent / "cel_expr"
+"""cel-spec's ``cel/expr/checked.proto`` and ``syntax.proto``, vendored from the tag and commit REUSE.toml names."""
+CEL_EXPR_DESCRIPTOR = "cel-expr.binpb"
+"""The descriptor set of the vendored protos, with their imports, written beside the scopes' descriptor sets. The
+host's presence lint decodes a ``CheckedExpr`` against it (spec 002, research R10)."""
 DESCRIPTOR_SET_SUFFIX = ".binpb"
 WRAPPERS_PROTO = "google/protobuf/wrappers.proto"
 EMPTY_DESCRIPTOR_SET = b""
@@ -130,6 +135,13 @@ def write_descriptor_sets(
     out_dir.mkdir(parents=True, exist_ok=True)
     for scope, data in built:
         (out_dir / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}").write_bytes(data)
+
+
+def write_cel_expr_descriptor(out_dir: Path) -> None:
+    """Write ``cel-expr.binpb``, the descriptor set of the vendored ``cel.expr`` protos, below ``out_dir``."""
+    check_buf_version()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / CEL_EXPR_DESCRIPTOR).write_bytes(build_descriptor_set(CEL_EXPR_DIR))
 
 
 def _too_large(index: int, scope: TypedScope, size: int, bound: int) -> Finding:

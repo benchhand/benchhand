@@ -736,6 +736,17 @@ def test_the_loader_refuses_an_unguarded_read_of_the_selection_currency_fact(rul
     assert load.issues[0].pointer.endswith("/requires/provisional/3")
 
 
+def test_the_loader_refuses_a_field_read_on_a_dynamic_receiver() -> None:
+    """A field read on `dyn(...)` can't be told optional from required, so the lint refuses it and the load stops
+    (spec 002, FR-031)."""
+    load = _host_load(CelHost(_HOST_SCOPES), "dyn(record.selection).decision.present == true")
+
+    assert load.flow is None
+    assert [issue.code for issue in load.issues] == [
+        "cel.presence.dynamic_receiver"
+    ] * 2  # `.decision`, `.present`
+
+
 @pytest.mark.parametrize(
     ("rule", "holds"),
     [
