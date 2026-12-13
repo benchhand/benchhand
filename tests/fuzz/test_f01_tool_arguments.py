@@ -94,6 +94,7 @@ STUB_BEADS = {
     "jobs.status": "bhn-3ca0.1",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
+    "result.retrieve": "spec 008 T036, which binds its body",
     "rules.compile": "bhn-iby0",
     "selection.assess": "bhn-299p8",
     "version.parts": "bhn-90es",
