@@ -131,6 +131,14 @@ precedence = "override"
 SPDX-FileCopyrightText = ["Google LLC", "2024-2026 Buf Technologies, Inc."]
 SPDX-License-Identifier = "Apache-2.0"
 
+# The same suite, copied into the fixtures of the cel-spec gate (tools/cel_spec, spec 002 FR-037) with the
+# failure baselines of the two engines beside it.
+[[annotations]]
+path = "tests/fixtures/cel/spec-simple/suite.json"
+precedence = "override"
+SPDX-FileCopyrightText = ["Google LLC", "2024-2026 Buf Technologies, Inc."]
+SPDX-License-Identifier = "Apache-2.0"
+
 # Spec Kit (github/spec-kit v1.4.5): files written by `specify init --integration pi` from its MIT templates
 [[annotations]]
 path = [".specify/**", ".pi/prompts/speckit.*.md"]
