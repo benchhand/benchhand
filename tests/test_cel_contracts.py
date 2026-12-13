@@ -436,12 +436,18 @@ def test_the_scope_files_checkers_of_record_equal_the_tool_and_engine_pins() -> 
     file fails here."""
     scopes = yaml.safe_load((REPO_ROOT / "contracts/cel/scopes.yaml").read_text(encoding="utf-8"))
     tool_version = re.search(
-        r'^const toolVersion = "([^"]+)"$', (REPO_ROOT / "tools/celcheck/version.go").read_text(encoding="utf-8"), re.M
+        r'^const toolVersion = "([^"]+)"$',
+        (REPO_ROOT / "tools/celcheck/version.go").read_text(encoding="utf-8"),
+        re.M,
     )
     cel_go = re.search(
-        r"^\s*cel\.dev/cel-go (v\S+)$", (REPO_ROOT / "tools/celcheck/go.mod").read_text(encoding="utf-8"), re.M
+        r"^\s*cel\.dev/cel-go (v\S+)$",
+        (REPO_ROOT / "tools/celcheck/go.mod").read_text(encoding="utf-8"),
+        re.M,
     )
-    pyproject = tomllib.loads((REPO_ROOT / "packages/benchhand-core/pyproject.toml").read_text(encoding="utf-8"))
+    pyproject = tomllib.loads(
+        (REPO_ROOT / "packages/benchhand-core/pyproject.toml").read_text(encoding="utf-8")
+    )
     python_pins = [
         dependency.removeprefix("cel-expr-python==")
         for dependency in pyproject["project"]["dependencies"]
