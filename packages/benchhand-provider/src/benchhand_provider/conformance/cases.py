@@ -158,7 +158,7 @@ class Kit:
     def declared_hooks(self) -> list[str]:
         return [contract.hook_method(h["kind"], h["id"]) for h in self.first_result()["hooks"]]
 
-    def hook_params(self, session: Session, method: str, which: str = "call") -> dict[str, Any]:
+    def hook_params(self, session: Session, method: str, which: str = "call") -> messages.Message:
         """Params for one call, in a fresh empty ``outDir`` under the session's project root."""
         out_dir = session.project_root / "out" / f"{session.next_id()}"
         out_dir.mkdir(parents=True)

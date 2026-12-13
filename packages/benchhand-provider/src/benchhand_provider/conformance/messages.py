@@ -124,7 +124,7 @@ def failure(request_id: Any, code: int, name: str, text: str) -> Message:
 
 def initialize_params(
     *, features: tuple[str, ...], versions: tuple[int, int], limit: int, project_root: str | None
-) -> dict[str, Any]:
+) -> Message:
     """The ``InitializeParams`` example for a host that offers ``features`` and every hook kind, speaks
     ``versions`` (lowest, highest) and proposes ``limit``. ``project_root`` is left out when ``None``."""
     params = _valid("InitializeParams")
@@ -143,9 +143,7 @@ def max_in_flight() -> int:
     return int(_valid("InitializeParams")["limits"]["maxInFlight"])
 
 
-def hook_params(
-    method: str, project_root: str, out_dir: str, input_value: dict[str, Any] | None
-) -> dict[str, Any]:
+def hook_params(method: str, project_root: str, out_dir: str, input_value: dict[str, Any] | None) -> Message:
     """The ``HookParamsBase`` example moved onto ``project_root`` and ``out_dir``. Its ``input`` is
     ``input_value``, else the input of the ``Request`` example for ``method``, else empty."""
     params = _valid("HookParamsBase")
@@ -162,7 +160,7 @@ def default_input(method: str) -> dict[str, Any]:
     return {}
 
 
-def cancel_params(request_id: Any) -> dict[str, Any]:
+def cancel_params(request_id: Any) -> Message:
     """The ``CancelParams`` example for ``request_id``."""
     params = _valid("CancelParams")
     params["id"] = request_id
