@@ -64,6 +64,8 @@ class RecordView:
     # fingerprints.ABSENT (fingerprints.with_cited_files); None for a sealed snapshot, whose `source` values are
     # the sha256 it names
     cited_files: Mapping[str, str] | None = None
+    # decision id -> the `accepts` scope of each accepted design decision that has one (spec 001, FR-071)
+    acceptances: Mapping[str, JsonMap] = field(default_factory=dict)
 
     @property
     def use_case(self) -> JsonMap:
@@ -98,6 +100,15 @@ def _ledger(record: Record, name: str, key: str) -> tuple[JsonMap, ...]:
     return tuple(items(as_json(document).get(key))) if document is not None else ()
 
 
+def _acceptances(record: Record) -> dict[str, JsonMap]:
+    scopes = {}
+    for ident, decision in record.decisions.items():
+        scope = getattr(decision.front, "accepts", None)
+        if decision.approves and scope is not None:
+            scopes[ident] = scope.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return scopes
+
+
 def view(record: Record) -> RecordView:
     requirements = as_json(record.requirements)
     return RecordView(
@@ -115,4 +126,5 @@ def view(record: Record) -> RecordView:
         approved=frozenset(ident for ident, decision in record.decisions.items() if decision.approves),
         selection=as_json(record.manufacturing["selection"]) if "selection" in record.manufacturing else {},
         guidelines=tuple(as_json(record.guidelines[stem]) for stem in sorted(record.guidelines)),
+        acceptances=_acceptances(record),
     )
