@@ -67,6 +67,7 @@ PATH_REFUSED = "storage.path_refused"
 OBJECT_UNUSABLE = "storage.object_unusable"
 
 MANIFEST = "manifest.json"
+ASSEMBLY_PREFIX = ".bundle-"  # a bundle assembly folder under staging/ is ASSEMBLY_PREFIX and 16 hex digits
 MANIFEST_CAP = 16 << 20  # bytes; a manifest larger than this names no object for `bundles_naming`
 
 _RENAME_NOREPLACE = 1  # linux/fs.h
@@ -284,7 +285,7 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     binaries = binaries or {}
     if overlap := sorted(files.keys() & binaries.keys()):
         raise _path_refused(overlap[0], "is both a file and a binary")
-    folder = layout.staging / f".bundle-{secrets.token_hex(8)}"
+    folder = layout.staging / f"{ASSEMBLY_PREFIX}{secrets.token_hex(8)}"
     with _disk_full_refused(path):
         make_dirs(layout.staging)
         folder.mkdir()
