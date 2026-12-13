@@ -12,7 +12,7 @@ go 1.27.5
 require (
 	cel.dev/cel-go v0.33.4
 	cel.dev/cel-go/policy v0.33.3
-	cel.dev/expr v0.25.1
+	cel.dev/expr v0.26.0
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.yaml.in/yaml/v3 v3.0.6
