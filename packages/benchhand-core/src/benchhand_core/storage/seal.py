@@ -37,7 +37,8 @@ between (FR-060, FR-061). The steps follow research R6:
 10. `write_label_claim` writes the claim.
 11. `carry.publish_carried` publishes each carried result as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
 12. `restore_managed_files` brings both managed files to the record's storage choice, each restore reported.
-13. Cleanup and collection: bead bhn-5tze.
+13. `cleanup.clean_staging` removes the sealed staged build and every staged build before it, with their results,
+    and `cleanup.collect_garbage` runs the collection. A failure of either is a warning, never a failed seal.
 
 Before the commit point every failure removes the assembly folder and hands the results back, so staging is as it
 was; that includes a `results.taken/` that `take_results` left when it raised after its rename. A refusal keeps
@@ -83,6 +84,7 @@ from benchhand_core.storage.bundles import (
     publish_bundle,
 )
 from benchhand_core.storage.carry import Carried, CarryJudgement
+from benchhand_core.storage.cleanup import Cleanup, clean_staging, collect_garbage
 from benchhand_core.storage.git import check_main_line
 from benchhand_core.storage.hashing import TreeRefusedError, snapshot
 from benchhand_core.storage.ignores import IgnoresRefused, check_tracking, restore_managed_files
@@ -128,8 +130,9 @@ _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 class SealOutcome:
     """A published version: its label, its project-relative folder, its version digest, the build digest it sealed,
     the managed files restored (project-relative), the record files read for provenance (project-relative), the
-    staged checks carried and those not carried (FR-057), and the warnings (`ignores.restored`,
-    `storage.durability_unconfirmed`)."""
+    staged checks carried and those not carried (FR-057), the job ids of the staged builds removed, the bytes that
+    staging still holds, and the warnings (`ignores.restored`, `storage.durability_unconfirmed`,
+    `storage.cleanup_failed`, a collection failure)."""
 
     version: str
     path: str
@@ -139,6 +142,8 @@ class SealOutcome:
     inputs: tuple[str, ...]
     carried: tuple[CarriedEntry, ...]
     not_carried: tuple[NotCarriedEntry, ...]
+    staging_removed: tuple[str, ...]
+    staging_retained_bytes: int
     findings: tuple[Finding, ...]
 
 
@@ -459,15 +464,26 @@ def _seal_incomplete(label: str, left: tuple[str, ...]) -> _Refused:
     )
 
 
+@dataclass(frozen=True)
+class _Completed:
+    """What steps 10 to 13 leave: the version digest, the managed files restored, the cleanup and the findings."""
+
+    version_sha256: str
+    managed_files: tuple[str, ...]
+    cleanup: Cleanup
+    findings: tuple[Finding, ...]
+
+
 def _complete(
-    layout: ProjectLayout, label: str, choice: Any, carried: tuple[Carried, ...]
-) -> tuple[str, tuple[str, ...], tuple[Finding, ...]]:
-    """Steps 10 to 13, after the commit point: the version digest, the managed files restored and their findings.
-    Any failure is `version.seal_incomplete` with the steps left."""
+    held: _Held, build: CompletedBuild, label: str, choice: Any, carried: tuple[Carried, ...]
+) -> _Completed:
+    """Steps 10 to 13, after the commit point. A failure of steps 10 to 12 is `version.seal_incomplete` with the
+    steps left; step 13's failures are warnings."""
+    layout = held.layout
     done = 0
     try:
         manifest = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
-        write_label_claim(layout, label)  # step 10
+        claim = write_label_claim(layout, label)  # step 10
         done = 1
         version_sha256 = hashlib.sha256(manifest).hexdigest()
         carry.publish_carried(layout, label, version_sha256, carried)  # step 11
@@ -475,11 +491,13 @@ def _complete(
         restored = restore_managed_files(layout, choice)  # step 12
         if isinstance(restored, IgnoresRefused):
             raise _Refused(restored.finding, _seal_incomplete(label, _AFTER_COMMIT[done:]).findings[0])
-        # STUB(bhn-5tze): step 13 cleans staging up and runs the collection here.
     except (OSError, LabelClaimUnavailableError):
         raise _seal_incomplete(label, _AFTER_COMMIT[done:]) from None
     paths = tuple((layout.machine / name).relative_to(layout.root).as_posix() for name in restored.restored)
-    return version_sha256, paths, restored.findings
+    bundles = [layout.root / item.entry.sealed_path for item in carried]
+    cleanup = clean_staging(layout, build, claim, bundles)  # step 13
+    collection = collect_garbage(layout, held.lock)
+    return _Completed(version_sha256, paths, cleanup, restored.findings + cleanup.findings + collection)
 
 
 def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
@@ -495,17 +513,19 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     with _rolled_back(layout, build, attempt):
         staged, inputs, judgement = _assemble(held, build, label, choice, attempt)
         warnings = _commit(layout, staged, attempt, held.cancelled)
-    manifest_sha256, restored, findings = _complete(layout, label, choice, judgement.carried)
+    completed = _complete(held, build, label, choice, judgement.carried)
     return SealOutcome(
         version=label,
         path=staged.path,
-        manifest_sha256=manifest_sha256,
+        manifest_sha256=completed.version_sha256,
         build_digest=build.digest,
-        managed_files_restored=restored,
+        managed_files_restored=completed.managed_files,
         inputs=inputs,
         carried=tuple(item.entry for item in judgement.carried),
         not_carried=judgement.not_carried,
-        findings=judgement.findings + warnings + findings,
+        staging_removed=completed.cleanup.removed,
+        staging_retained_bytes=completed.cleanup.retained_bytes,
+        findings=judgement.findings + warnings + completed.findings,
     )
 
 

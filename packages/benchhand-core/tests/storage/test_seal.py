@@ -26,10 +26,11 @@ import pytest
 import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.record.product_schema import SealedBinaries
-from benchhand_core.storage import bundles, seal, staged_results, staging
+from benchhand_core.storage import bundles, cleanup, seal, staged_results, staging
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
@@ -87,14 +88,16 @@ def _build(  # noqa: PLR0913 - one build, each keyword its own variation
     note: str | None = None,
     copy: bool = False,
     result: bool = True,
+    lock: ProjectLock | None = None,
 ) -> str:
     """A completed staged build of the record as it stands: one text output, one STL from the object store, and one
     hand-made check result in `results/`. `note` pads the part's entry in `build.json`; `copy` makes the build copy the
-    STL, as it does where the file system can't link. `result` False leaves `results/` empty."""
+    STL, as it does where the file system can't link. `result` False leaves `results/` empty. `lock` is the project
+    lock of a caller that holds it."""
     source = layout.root.parent / f"{job_id}.stl"
     source.write_bytes(STL)
     sha256 = FilesystemObjectStore(layout).put(source)
-    writer = BuildWriter.start(layout, job_id)
+    writer = BuildWriter.start(layout, job_id, lock)
     writer.write_output("metrics/report.json", REPORT)
     no_link = OSError(errno.EXDEV, "Cross-device link")
     with mock.patch.object(staging.os, "link", side_effect=no_link) if copy else contextlib.nullcontext():
@@ -106,6 +109,7 @@ def _build(  # noqa: PLR0913 - one build, each keyword its own variation
         snapshot(layout.root),
         {"LMP-0001": VersionPart.model_validate(part)},
         completed_at=datetime(2026, 11, 28, 9, minute, tzinfo=UTC),
+        lock=lock,
     )
     if result:
         staged = layout.staged_build(job_id) / "results/checks/LMP-0001/result.json"
@@ -1071,7 +1075,8 @@ def test_carry_reruns_no_check_and_adds_no_staged_result(
     outcome = _sealed(seal.seal(layout))
 
     assert [entry.subject for entry in outcome.carried] == ["LMP-0001"]
-    assert _tree(layout.staged_build("job-1") / "results.taken") == before
+    sealed_result = layout.root / outcome.carried[0].sealed_path / "result.json"
+    assert sealed_result.read_bytes() == before["checks/LMP-0001/result.json"]
     assert _staged_rows(layout) == rows
 
 
@@ -1161,3 +1166,198 @@ def test_carry_refuses_a_result_whose_sealed_manifest_would_pass_the_reader_cap_
     assert [f.code for f in refused.findings] == ["storage.budget_exceeded"]
     assert _tree(layout.staging) == before
     assert _versions(layout) == []
+
+
+def _staging_bytes(layout: ProjectLayout) -> int:
+    return sum(path.stat().st_size for path in layout.staging.rglob("*") if path.is_file())
+
+
+def _codes(outcome: SealOutcome) -> list[str]:
+    return [finding.code for finding in outcome.findings]
+
+
+def _seal_with_a_build_completing_after_the_claim(layout: ProjectLayout) -> SealOutcome:
+    """Seal under one project lock, with a build `job-3` that completes right after the claim is written: the one
+    way a build sorts after the sealed one, since the seal chooses the latest build and the lock keeps others out."""
+    claim = seal.write_label_claim
+    with ProjectLock.hold(layout.root) as lock:
+
+        def claim_then_build(*arguments: Any) -> Path:
+            path = claim(*arguments)
+            _build(layout, "job-3", minute=9, lock=lock)
+            return path
+
+        with mock.patch.object(seal, "write_label_claim", claim_then_build):
+            return _sealed(seal.seal(layout, lock=lock))
+
+
+def test_cleanup_removes_the_sealed_and_earlier_builds_and_keeps_a_later_build_and_a_running_job(
+    layout: ProjectLayout,
+) -> None:
+    """SC-012, FR-058, FR-064."""
+    _build(layout, "job-0", minute=0)
+    _build(layout, "job-1", minute=1)
+    BuildWriter.start(layout, "job-running")
+
+    outcome = _seal_with_a_build_completing_after_the_claim(layout)
+
+    assert outcome.staging_removed == ("job-0", "job-1")
+    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-3", "job-running"]
+    assert "storage.cleanup_failed" not in _codes(outcome)
+
+
+def test_cleanup_reports_the_bytes_left_under_staging(layout: ProjectLayout) -> None:
+    """FR-064: `staging_retained_bytes` is what staging still holds."""
+    _build(layout, "job-1", minute=1)
+
+    outcome = _seal_with_a_build_completing_after_the_claim(layout)
+
+    assert outcome.staging_retained_bytes == _staging_bytes(layout)
+    assert outcome.staging_retained_bytes > 0
+
+
+def test_cleanup_removes_a_later_build_that_a_label_claim_names(layout: ProjectLayout) -> None:
+    """FR-060: a build a claim names is sealed already, whatever its place in the order."""
+    _build(layout, "job-1", minute=1)
+    _sealed(seal.seal(layout))
+    digest = _build(layout, "job-2", minute=2)
+    claim = layout.label_claim("v9", "0" * 12)
+    claim.parent.mkdir(parents=True, exist_ok=True)
+    claim.write_bytes(b"{}")
+    sealed = next(build for build in staging.completed_builds(layout) if build.digest == digest)
+
+    with mock.patch.object(cleanup, "claimed_build_digests", return_value=frozenset({digest})):
+        result = cleanup.clean_staging(layout, sealed, claim, [])
+
+    assert result.removed == ("job-2",)
+    assert not layout.staged_build("job-2").exists()
+
+
+def test_cleanup_keeps_the_intent_of_the_sealed_build_until_the_claim_and_bundles_are_synced(
+    layout: ProjectLayout,
+) -> None:
+    """FR-060: the claim, each carried bundle and their folders are synced before the intent goes, and the intent
+    goes before the build's results and folder."""
+    digest = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, digest, "LMP-0001")
+    intent = layout.seal_intent("job-1")
+    intent.write_bytes(b"{}")
+    events: list[str] = []
+    real_sync_file, real_sync_folder, real_rename = cleanup.sync_file, cleanup.sync_folder, cleanup.os.rename
+
+    def note(kind: str, path: Path, real: Any) -> None:
+        events.append(f"{kind} {path.relative_to(layout.root).as_posix()} intent={intent.exists()}")
+        real(path)
+
+    def renamed(source: Path, target: Path) -> None:
+        if Path(source).parent == layout.staging:
+            events.append(f"rename {Path(source).name} intent={intent.exists()}")
+        real_rename(source, target)
+
+    with (
+        mock.patch.object(cleanup, "sync_file", lambda path: note("file", path, real_sync_file)),
+        mock.patch.object(cleanup, "sync_folder", lambda path: note("folder", path, real_sync_folder)),
+        mock.patch.object(cleanup.os, "rename", renamed),
+    ):
+        outcome = _sealed(seal.seal(layout))
+
+    claim = (
+        next(layout.sealed(BundleKind.versions).glob("v1.*.claim.json")).relative_to(layout.root).as_posix()
+    )
+    bundle = outcome.carried[0].sealed_path
+    assert events == [
+        f"file {claim} intent=True",
+        "folder .benchhand/sealed/versions intent=True",
+        f"file {bundle}/manifest.json intent=True",
+        f"folder {bundle} intent=True",
+        f"folder {Path(bundle).parent.as_posix()} intent=True",
+        "folder .benchhand/staging/job-1 intent=False",
+        "rename job-1 intent=False",
+        "folder .benchhand/staging intent=False",
+    ]
+    assert not layout.staged_build("job-1").exists()
+
+
+def _warnings(outcome: SealOutcome) -> list[tuple[str, str]]:
+    return [(finding.code, "warning") for finding in outcome.findings if finding.severity.value == "warning"]
+
+
+def _objects_index(layout: ProjectLayout) -> list[str]:
+    connection = sqlite3.connect(layout.state_database)
+    try:
+        return [row[0] for row in connection.execute("SELECT sha256 FROM objects_index ORDER BY sha256")]
+    finally:
+        connection.close()
+
+
+def test_cleanup_runs_the_collection_which_removes_an_old_orphan_and_keeps_what_the_version_names(
+    layout: ProjectLayout,
+) -> None:
+    """FR-068, FR-035: the seal collects; every object the new version cites stays, and `objects_index` is refreshed."""
+    orphan = layout.root.parent / "orphan.bin"
+    orphan.write_bytes(b"orphan")
+    orphan_sha = FilesystemObjectStore(layout).put(orphan)
+    two_days_ago = datetime.now(UTC).timestamp() - 2 * 24 * 60 * 60
+    os.utime(layout.object_file(orphan_sha), (two_days_ago, two_days_ago))
+    _build(layout, "job-1")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert not layout.object_file(orphan_sha).exists()
+    assert layout.object_file(STL_SHA).is_file()
+    assert verify_bundle(layout, outcome.path) == ()
+    assert _objects_index(layout) == [STL_SHA]
+
+
+def test_cleanup_reports_a_collection_failure_as_a_warning_and_the_seal_succeeds(
+    layout: ProjectLayout,
+) -> None:
+    """FR-068: a failed collection is reported, not raised."""
+    _build(layout, "job-1")
+
+    with mock.patch.object(cleanup, "collect", side_effect=OSError(errno.EIO, "I/O error")):
+        outcome = _sealed(seal.seal(layout))
+
+    assert _warnings(outcome) == [("storage.write_failed", "warning")]
+    assert outcome.staging_removed == ("job-1",)
+    assert not layout.staged_build("job-1").exists()
+
+
+def test_cleanup_reports_a_staging_failure_as_its_own_warning_apart_from_a_collection_failure(
+    layout: ProjectLayout,
+) -> None:
+    """FR-060: `storage.cleanup_failed` and the collection's warning are two findings, and the seal succeeds."""
+    _build(layout, "job-1")
+    real_rename = os.rename
+
+    def broken_rename(source: Path, target: Path) -> None:
+        if Path(source) == layout.staged_build("job-1"):
+            raise OSError(errno.EIO, "I/O error")
+        real_rename(source, target)
+
+    with (
+        mock.patch.object(cleanup.os, "rename", broken_rename),
+        mock.patch.object(cleanup, "collect", side_effect=OSError(errno.EIO, "I/O error")),
+    ):
+        outcome = _sealed(seal.seal(layout))
+
+    assert _warnings(outcome) == [("storage.cleanup_failed", "warning"), ("storage.write_failed", "warning")]
+    assert outcome.staging_removed == ()
+    assert layout.staged_build("job-1").is_dir()
+    assert [path.name for path in layout.sealed_version("v1").iterdir() if path.name == "manifest.json"] == [
+        "manifest.json"
+    ]
+
+
+def test_cleanup_failure_leaves_the_intent_when_the_claim_cannot_be_synced(layout: ProjectLayout) -> None:
+    """FR-060: with the claim not durable, the intent stays, and so does every build."""
+    _build(layout, "job-1")
+    intent = layout.seal_intent("job-1")
+    intent.write_bytes(b"{}")
+
+    with mock.patch.object(cleanup, "sync_file", side_effect=OSError(errno.EIO, "I/O error")):
+        outcome = _sealed(seal.seal(layout))
+
+    assert _warnings(outcome) == [("storage.cleanup_failed", "warning")]
+    assert intent.read_bytes() == b"{}"
+    assert outcome.staging_removed == ()
