@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import functools
 import json
 import time
 from collections.abc import Callable, Iterator
@@ -31,7 +32,6 @@ from .. import contract, framing
 from . import messages, watch
 from .messages import ROOT, Invalid
 from .session import (
-    SENTINEL_METHOD,
     CaseFailure,
     CaseIncomplete,
     CaseNotApplicable,
@@ -335,15 +335,23 @@ def _variant(invalid: Invalid) -> str:
     return "SuccessResponse" if "result" in source else "ErrorResponse"
 
 
+def schema_fragment(path: Any) -> Any:
+    """A schema path in the protocol schema as its ``#/...`` fragment. A provider may send the absolute URI
+    or the fragment (protocol section 9), so the kit compares both forms as one. Any other value is kept."""
+    if isinstance(path, str) and path.startswith(contract.PROTOCOL_SCHEMA_ID + "#/"):
+        return path.removeprefix(contract.PROTOCOL_SCHEMA_ID)
+    return path
+
+
 def expect_refusal(reply: dict[str, Any], code: str, what: str, definition: str, sent: Any) -> None:
     """``reply`` refuses ``sent`` with ``code``, and names in ``data.detail.schemaPath`` the schema path of a
     violation of ``sent`` against ``$defs/<definition>`` (protocol section 9: a violation is a typed error
-    with the schema path). The path is absolute, in the protocol schema, as the runtime sends it."""
+    with the schema path). The path is the absolute URI or the ``#/...`` fragment of the protocol schema."""
     error = expect_error(reply, code, what)
     detail = error["data"].get("detail")
     path = detail.get("schemaPath") if isinstance(detail, dict) else None
-    paths = sorted({v.schema_path for v in contract.receive(definition, sent)[1]})
-    if path not in paths:
+    paths = sorted({schema_fragment(v.schema_path) for v in contract.receive(definition, sent)[1]})
+    if schema_fragment(path) not in paths:
         raise CaseFailure(
             f"{what} must carry the schema path of its violation in data.detail.schemaPath "
             f"({' or '.join(paths)}), not {path!r}"
@@ -470,28 +478,46 @@ def initialize_examples(kit: Kit) -> str:
     return f"{len(valid)} valid, {len(invalid)} mutations, nested unknown fields"
 
 
-def _judge_mutation(kit: Kit, session: Session, method: str, mutation: Invalid, params: Any) -> None:
-    """A tolerated mutation isn't refused; any other gets ``invalid-params`` with its schema path."""
-    reply = kit.checked_call(session, method, params, check=False)
+def _same_outcome(reply: Reply, unmutated: Reply) -> bool:
+    """Whether two calls ended alike: the same outcome, or only the same reply code when the first call's
+    result is marked nondeterministic."""
+    if _nondeterministic(unmutated):
+        return reply.code == unmutated.code
+    return _outcome(reply) == _outcome(unmutated)
+
+
+def _judge_mutation(  # noqa: PLR0913 - the call, the mutation and its unmutated params
+    kit: Kit, session: Session, method: str, mutation: Invalid, params: Any, unmutated: Any
+) -> None:
+    """A tolerated mutation ends like the same call without its unknown field (``unmutated``), since the
+    field is ignored (section 9). Any other gets ``invalid-params`` with its schema path."""
     what = f"{method} with {mutation.describe()}"
-    if mutation.tolerated and reply.code in REFUSALS:
-        raise CaseFailure(f"{what} got {reply.code}: unknown fields are ignored (section 9)")
     if not mutation.tolerated:
+        reply = kit.checked_call(session, method, params, check=False)
         expect_refusal(reply.message, "invalid-params", what, contract.params_definition(method), params)
+        return
+    expected = kit.checked_call(session, method, unmutated)
+    reply = kit.checked_call(session, method, params, check=False)
+    if not _same_outcome(reply, expected):
+        raise CaseFailure(
+            f"{what} got {_outcome(reply)}, the same params without it {_outcome(expected)}: "
+            "unknown fields are ignored (section 9)"
+        )
 
 
 def _own_examples(kit: Kit, session: Session, method: str) -> int:
     """The invalid examples of the hook's own params, moved onto scratch, and of its own input, sent as
-    the input of its params. The number sent."""
+    the input of its params. Each tolerated one is compared with its source example. The number sent."""
     sent = 0
     for position, definition in enumerate(hook_definitions(method)):
         for mutation in _live(definition):
             if position == 0:
                 params = _onto_scratch(kit, session, method, mutation.instance)
+                unmutated = _onto_scratch(kit, session, method, mutation.source)
             else:
-                params = kit.hook_params(session, method)
-                params["input"] = mutation.instance
-            _judge_mutation(kit, session, method, mutation, params)
+                params, unmutated = kit.hook_params(session, method), kit.hook_params(session, method)
+                params["input"], unmutated["input"] = mutation.instance, mutation.source
+            _judge_mutation(kit, session, method, mutation, params, unmutated)
             sent += 1
     return sent
 
@@ -511,21 +537,77 @@ def hook_examples(kit: Kit) -> str:
                 raise CaseFailure(f"{method} refused its example params with {reply.code}")
             for mutation in invalid:
                 params = _transplant(mutation, kit.hook_params(session, method))
-                _judge_mutation(kit, session, method, mutation, params)
+                _judge_mutation(kit, session, method, mutation, params, kit.hook_params(session, method))
             own.append(f"{method} {_own_examples(kit, session, method)}")
     return f"{len(hooks)} hooks, 1 valid and {len(invalid)} mutations each; their own: {', '.join(own)}"
 
 
-def _left_running(kit: Kit, session: Session, request_id: int, what: str) -> None:
-    """The provider has read ``what`` (a request sent after it is answered), and request ``request_id`` is
-    still unanswered ``probe_deadline`` later."""
-    probe = session.request(SENTINEL_METHOD, check=False)
-    reply = session.response(probe, time.monotonic() + kit.timers.cancel_grace)
-    if reply is None:
-        raise CaseFailure(f"provider-timeout: no answer to a request sent after {what}")
+def _slow_call(kit: Kit, session: Session, method: str) -> tuple[int, watch.Snapshot]:
+    """A fresh slow call, the only request in flight, still unanswered ``probe_deadline`` after it was sent.
+    Raises :class:`CaseIncomplete` when it was answered by then: it is too quick to aim a cancel at."""
+    before = watch.snapshot(session.watch_roots)
+    request_id = session.request(method, kit.hook_params(session, method, "slow"))
     if session.response(request_id, time.monotonic() + kit.probe_deadline) is not None:
+        raise CaseIncomplete(f"the slow {method} finished within the {kit.probe_deadline:g} s probe deadline")
+    return request_id, before
+
+
+def _aimed_notification(session: Session, message: Any, request_id: int) -> None:
+    message["params"] = messages.cancel_params(request_id)
+    session.send(message, check=False)
+
+
+def _unaimed_params(session: Session, params: Any, _request_id: int) -> None:
+    session.notify("$/cancelRequest", params, check=False)  # no usable id: it can name no request
+
+
+def _malformed_cancels(session: Session) -> list[tuple[str, Callable[[int], None]]]:
+    """Each malformed ``$/cancelRequest``, as what it is and how to send it at a request id."""
+    found: list[tuple[str, Callable[[int], None]]] = [
+        (f"a {m.describe()}", functools.partial(_aimed_notification, session, m.instance))
+        for m in _live("Notification")
+        if not m.tolerated
+    ]
+    found += [
+        (f"a $/cancelRequest with {m.describe()}", functools.partial(_unaimed_params, session, m.instance))
+        for m in _live("CancelParams")
+        if not m.tolerated
+    ]
+    return found
+
+
+def _left_running(kit: Kit, session: Session, method: str, what: str, send: Callable[[int], None]) -> bool:
+    """A fresh slow call gets ``what``, sent by ``send``, and is still unanswered a cancel grace later; a
+    valid cancel then ends it, so one request is in flight at a time (section 8, ``maxInFlight``).
+
+    ``request-cancelled`` in that time fails: only a cancel ends a call so. Any other answer is False: the
+    call may have finished on its own or been stopped by ``what``, and timing can't tell them apart."""
+    request_id, before = _slow_call(kit, session, method)
+    send(request_id)
+    reply = session.response(request_id, time.monotonic() + kit.timers.cancel_grace)
+    if reply is None:
+        session.cancel_and_wait(request_id, f"a cancelled {method}")
+    elif reply.code == "request-cancelled":
         raise CaseFailure(f"{what} cancelled request {request_id}: an invalid notification is ignored")
-    expect_error(reply.message, "method-not-found", "an unknown method")
+    session.judge_call(request_id, before)
+    return reply is None
+
+
+def _cancelled_with_unknown_fields(kit: Kit, session: Session, method: str) -> None:
+    """A fresh slow call gets the cancel with unknown fields in the envelope and the params, and answers
+    within the cancel grace: the fields are ignored (section 9)."""
+    request_id, before = _slow_call(kit, session, method)
+    (cancel,) = [m.instance for m in _live("Notification") if m.tolerated]
+    (cancel["params"],) = [m.instance for m in _live("CancelParams") if m.tolerated]
+    cancel["params"]["id"] = request_id
+    session.send(cancel, check=False)
+    if session.response(request_id, time.monotonic() + kit.timers.cancel_grace) is None:
+        session.kill()
+        raise CaseFailure(
+            f"provider-timeout: a $/cancelRequest with unknown fields got {method} no answer within the "
+            f"{kit.timers.cancel_grace:g} s cancel grace: unknown fields are ignored (section 9)"
+        )
+    session.judge_call(request_id, before)
 
 
 @case(
@@ -535,30 +617,20 @@ def _left_running(kit: Kit, session: Session, request_id: int, what: str) -> Non
 def cancel_examples(kit: Kit) -> str:
     method = kit.declared_hooks()[0]
     kit.need_input(method, "slow")
-    notifications, params = _live("Notification"), _live("CancelParams")
     with kit.ready() as (session, _):
-        before = watch.snapshot(session.watch_roots)
-        request_id = session.request(method, kit.hook_params(session, method, "slow"))
-        for mutation in (m for m in notifications if not m.tolerated):
-            mutation.instance["params"] = messages.cancel_params(request_id)
-            session.send(mutation.instance, check=False)
-            _left_running(kit, session, request_id, f"a {mutation.describe()}")
-        for mutation in (m for m in params if not m.tolerated):  # no usable id: it can name no request
-            session.notify("$/cancelRequest", mutation.instance, check=False)
-            _left_running(kit, session, request_id, f"a $/cancelRequest with {mutation.describe()}")
-        (cancel,) = [m.instance for m in notifications if m.tolerated]
-        (cancel["params"],) = [m.instance for m in params if m.tolerated]
-        cancel["params"]["id"] = request_id
-        session.send(cancel, check=False)
-        if session.response(request_id, time.monotonic() + kit.timers.cancel_grace) is None:
-            session.kill()
-            raise CaseFailure(
-                f"provider-timeout: a $/cancelRequest with unknown fields got {method} no answer within the "
-                f"{kit.timers.cancel_grace:g} s cancel grace: unknown fields are ignored (section 9)"
-            )
-        session.judge_call(request_id, before)
+        malformed = _malformed_cancels(session)
+        unclear = [what for what, send in malformed if not _left_running(kit, session, method, what, send)]
+        _cancelled_with_unknown_fields(kit, session, method)
         session.sentinel()
-    return f"{len(notifications) + len(params) - 2} malformed left the call running, then 1 cancelled it"
+    if unclear:
+        raise CaseIncomplete(
+            f"the slow {method} was answered within the {kit.timers.cancel_grace:g} s cancel grace after "
+            f"{'; '.join(unclear)}, so timing can't tell whether it kept running and finished or was stopped; "
+            "a `slow` input that runs until it is cancelled settles it"
+        )
+    return (
+        f"{len(malformed)} malformed each left a fresh call running, then 1 with unknown fields cancelled one"
+    )
 
 
 @case(

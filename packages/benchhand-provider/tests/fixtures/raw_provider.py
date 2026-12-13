@@ -15,7 +15,10 @@ With no mode it is conformant. It serves ``initialize``, ``shutdown``, ``exit``,
 - no flag answers ``pass`` with no artifacts.
 
 A mode (``argv[1]``) adds one protocol violation. Each is a defect the runtime itself prevents, so only a
-hand-written provider can make it, and the kit must fail it.
+hand-written provider can make it, and the kit must fail it. Three modes stay conformant, in ways the
+runtime doesn't take: ``relative-schema-path`` names schema paths as ``#/...`` fragments, ``one-in-flight``
+declares ``maxInFlight`` 1 and queues each request until the one before it is answered, and
+``finishes-soon`` answers a ``--slow`` call with a result after 0.75 s unless it is cancelled first.
 
 The message literals, error codes and schema paths below are written by hand, on purpose. This is the
 provider a third party writes from the protocol document alone, so it must not take its shapes from the
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import sys
 import threading
@@ -45,7 +49,7 @@ MAX_LINE = 1024
 MAX_LINES = 8
 PRE_INIT_LIMIT = 1024 * 1024
 DEFAULT_LIMIT = 16 * 1024 * 1024
-MAX_IN_FLIGHT = 16 if MODE == "rejects-fifth" else 4
+MAX_IN_FLIGHT = {"rejects-fifth": 16, "one-in-flight": 1}.get(MODE, 4)
 VERSIONS = (1, 2) if MODE == "picks-highest" else (1, 1)
 """The protocol range this provider speaks; ``picks-highest`` claims a version 2 and always chooses it."""
 SCHEMA = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/"
@@ -61,11 +65,17 @@ CODES = {
     "protocol-version-unsupported": -32001,
     "not-initialized": -32003,
     "request-cancelled": -32005,
+    "input-unsupported": -32006,
 }
+SOON = 0.75
+"""How long a ``--slow`` call takes in ``finishes-soon``: past the kit's 0.5 s probe deadline, within its
+cancel grace."""
 NOT_REQUESTS = {"initialized", "exit", "$/cancelRequest", "$/progress", "$/log"}
 CANCELLED: dict[int, threading.Event] = {}
 WORKERS: list[threading.Thread] = []
 LEFTOVERS: list[Path] = []
+SERIAL: queue.Queue[dict[str, Any]] = queue.Queue()
+"""In ``one-in-flight``, the requests waiting for the one before them to be answered."""
 SESSION: dict[str, Any] = {"state": "new", "highest": 0, "limit": PRE_INIT_LIMIT, "arrived": 0}
 
 
@@ -102,7 +112,9 @@ def error(request_id: Any, code: str, text: str | None = None) -> dict[str, Any]
 def refusal(request_id: Any, code: str, text: str, path: str) -> dict[str, Any]:
     """An error for a violation of the schema, naming the schema path under ``$defs`` it breaks."""
     bad = error(request_id, code, text)
-    if MODE != "no-schema-path":
+    if MODE == "relative-schema-path":
+        bad["error"]["data"]["detail"] = {"schemaPath": "#/$defs/" + path}
+    elif MODE != "no-schema-path":
         bad["error"]["data"]["detail"] = {"schemaPath": SCHEMA + path}
     return bad
 
@@ -459,6 +471,9 @@ def hook(request_id: int, params: dict[str, Any]) -> None:
         while True:  # ignores the deadline and the cancel, but never stops talking
             notify("$/log", {"level": "info", "message": "working"})
             time.sleep(0.02)
+    if MODE == "finishes-soon" and not CANCELLED[request_id].wait(SOON):
+        finish_call(request_id, args)
+        return
     CANCELLED[request_id].wait(60)
     cancelled_reply(request_id, out_dir)
 
@@ -468,7 +483,13 @@ def on_call(request_id: int, params: Any) -> None:
     if problem is not None:
         send(refusal(request_id, "invalid-params", "cli/run params", problem))
         return
-    CANCELLED[request_id] = threading.Event()
+    if MODE == "rejects-extra-input" and set(params["input"]) - {"command", "args"}:
+        send(error(request_id, "input-unsupported", "an input field this provider doesn't know"))
+        return
+    CANCELLED.setdefault(request_id, threading.Event())
+    if MODE == "one-in-flight":
+        hook(request_id, params)  # on the serial thread: the next request waits for this answer
+        return
     worker = threading.Thread(target=hook, args=(request_id, params), daemon=True)
     WORKERS.append(worker)
     worker.start()
@@ -514,7 +535,16 @@ def dispatch_request(message: dict[str, Any]) -> None:
         send(error(None, "invalid-request", "an id that isn't above the last one"))
         return
     SESSION["highest"] = max(SESSION["highest"], request_id)
+    if MODE == "one-in-flight":
+        CANCELLED.setdefault(request_id, threading.Event())  # a cancel read while it is queued still counts
+        SERIAL.put(message)
+        return
     on_request(message)
+
+
+def serve_serially() -> None:
+    while True:
+        on_request(SERIAL.get())
 
 
 def on_notification(message: dict[str, Any]) -> int | None:
@@ -546,6 +576,8 @@ def dispatch(message: Any) -> int | None:
 
 def main() -> int:
     stdin = sys.stdin.buffer
+    if MODE == "one-in-flight":
+        threading.Thread(target=serve_serially, daemon=True).start()
     while True:
         try:
             body = read_frame(stdin)

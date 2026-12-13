@@ -181,6 +181,12 @@ RAW_FAULTS = [
     ("lax-input", "hook-examples", "CliRunInput with remove-property /command must get invalid-params"),
     ("lax-notifications", "cancel-examples", "Notification with remove-property /jsonrpc cancelled request"),
     ("replays-ids", "request-ids", "a second reply to request"),
+    (
+        "rejects-extra-input",
+        "hook-examples",
+        "CliRunInput with add-unknown-property /x-conformance-unknown got error input-unsupported, "
+        "the same params without it coverage pass, 0 artifacts",
+    ),
 ]
 # A provider that speaks 1..2 and always picks 2: without a manifest, only the offer itself refutes it.
 UNSTATED_RANGE_FAULTS = [
@@ -247,6 +253,34 @@ def test_conformant_behaviour_that_looks_like_a_fault_passes(
     status, out = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
     assert status == EXIT_PASSED, out
     assert note in out
+
+
+@pytest.mark.parametrize(
+    ("mode", "case", "note"),
+    [
+        ("relative-schema-path", "request-examples", "requests"),  # "#/$defs/..." names the same path
+        ("relative-schema-path", "initialize-examples", "mutations"),
+        ("relative-schema-path", "hook-examples", "1 valid"),
+        ("one-in-flight", "cancel-examples", "4 malformed each left a fresh call running"),  # never 2 at once
+    ],
+)
+def test_conformant_behaviour_of_a_provider_on_stdio_passes(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
+) -> None:
+    status, out = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
+    assert status == EXIT_PASSED, out
+    assert note in out
+
+
+def test_a_slow_call_that_may_have_finished_on_its_own_leaves_cancel_examples_incomplete(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``finishes-soon`` answers each slow call with a result 0.75 s in: after a malformed cancel, timing
+    can't tell a call that kept running from one the cancel stopped."""
+    status, out = _kit(capsys, RAW, "finishes-soon", *RAW_OPTIONS, only="cancel-examples")
+    assert status == EXIT_INCOMPLETE, out
+    assert "INCOMPLETE     cancel-examples:" in out
+    assert "timing can't tell whether it kept running" in out
 
 
 def test_a_provider_that_claims_stdout_before_printing_passes_with_unbuffered_output() -> None:
@@ -346,6 +380,9 @@ SET = {
         "/projectRoot",
     },
     "HookParamsBase": {"/projectRoot", "/outDir", "/input"},
+    # The unmutated source of a hook's own tolerated mutation: moved onto scratch, or sent as the input.
+    "CliRunParams": {"/projectRoot", "/outDir"},
+    "CliRunInput": set(),
     "CancelParams": {"/id"},
     "protocol.schema.json": {"/id"},
 }
