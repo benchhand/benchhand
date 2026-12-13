@@ -7,54 +7,65 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import import_module
 
-from benchhand_core.cel import limits as cel
 from benchhand_core.config.limits import REGISTRY
-from benchhand_core.env import limits as env
-from benchhand_core.jobs.limits import JOB_HANDLE_MAX_BYTES, RESULT_MAX_BYTES
-from benchhand_core.recheck import limits as recheck
-from benchhand_core.record import formats
-from benchhand_core.storage import state
-from benchhand_core.storage.lock import LOCK_WAIT_SECONDS
 
 
 @dataclass(frozen=True)
 class Fixed:
-    """A bound that is a constant, not a setting (ADR-0026), with the module that holds it."""
+    """A bound that is a constant, not a setting (ADR-0026), read from the code that holds it. `source` is
+    `module:ATTRIBUTE`, the module below `benchhand_core` and a dotted attribute of it."""
 
     name: str
-    value: int
+    source: str
     owner: str
     unit: str
 
+    @property
+    def value(self) -> int:
+        module, _, attribute = self.source.partition(":")
+        found: object = import_module(f"benchhand_core.{module}")
+        for part in attribute.split("."):
+            found = getattr(found, part)
+        return int(found)  # type: ignore[call-overload]
+
 
 FIXED: tuple[Fixed, ...] = (
-    Fixed("record.MAX_TEXT_BYTES", formats.MAX_TEXT_BYTES, "007", "bytes"),
-    Fixed("record.MAX_YAML_DEPTH", formats.MAX_YAML_DEPTH, "007", "levels"),
-    Fixed("record.MAX_YAML_ALIASES", formats.MAX_YAML_ALIASES, "007", "aliases"),
-    Fixed("record.MAX_CSV_ROWS", formats.MAX_CSV_ROWS, "007", "rows"),
-    Fixed("recheck.MAX_MANIFEST_ENTRIES", recheck.RECHECK_MAX_MANIFEST_ENTRIES, "013", "entries"),
-    Fixed("recheck.MAX_FILE_BYTES", recheck.RECHECK_MAX_FILE_BYTES, "013", "bytes"),
-    Fixed("recheck.MAX_READ_BYTES", recheck.RECHECK_MAX_READ_BYTES, "013", "bytes"),
-    Fixed("jobs.RESULT_MAX_BYTES", RESULT_MAX_BYTES, "004", "bytes"),
-    Fixed("jobs.JOB_HANDLE_MAX_BYTES", JOB_HANDLE_MAX_BYTES, "004", "bytes"),
-    Fixed("storage.LOCK_WAIT_SECONDS", int(LOCK_WAIT_SECONDS), "003", "seconds"),
-    Fixed("storage.busy_timeout_s", int(state.StateLimits.busy_timeout_s), "003", "seconds"),
-    Fixed("storage.quick_check_s", int(state.StateLimits.quick_check_s), "003", "seconds"),
-    Fixed("storage.quick_check_max_pages", state.StateLimits.quick_check_max_pages, "003", "pages"),
-    Fixed("cel.COMPILE_TIMEOUT_SECONDS", cel.COMPILE_TIMEOUT_SECONDS, "002", "seconds"),
-    Fixed("cel.MAX_ARTIFACT_BYTES", cel.MAX_ARTIFACT_BYTES, "002", "bytes"),
-    Fixed("cel.MAX_JSON_DEPTH", cel.MAX_JSON_DEPTH, "002", "levels"),
-    Fixed("cel.MAX_EXPRESSION_DEPTH", cel.MAX_EXPRESSION_DEPTH, "002", "levels"),
-    Fixed("cel.MAX_OUTPUT_BYTES", cel.MAX_OUTPUT_BYTES, "002", "bytes"),
-    Fixed("cel.MAX_ERROR_BYTES", cel.MAX_ERROR_BYTES, "002", "bytes"),
-    Fixed("cel.MAX_AUTHORED_TEXT_BYTES", cel.MAX_AUTHORED_TEXT_BYTES, "002", "bytes"),
-    Fixed("env.PROBE_TIMEOUT_S", int(env.PROBE_TIMEOUT_S), "009", "seconds"),
-    Fixed("env.PROBE_MAX_OUTPUT_BYTES", env.PROBE_MAX_OUTPUT_BYTES, "009", "bytes"),
-    Fixed("env.DOWNLOAD_TIMEOUT_S", env.DOWNLOAD_TIMEOUT_S, "009", "seconds"),
-    Fixed("env.DOWNLOAD_MAX_BYTES", env.DOWNLOAD_MAX_BYTES, "009", "bytes"),
-    Fixed("env.EXTRACT_MAX_BYTES", env.EXTRACT_MAX_BYTES, "009", "bytes"),
-    Fixed("env.EXTRACT_MAX_ENTRIES", env.EXTRACT_MAX_ENTRIES, "009", "entries"),
+    Fixed("record.MAX_TEXT_BYTES", "record.formats:MAX_TEXT_BYTES", "007", "bytes"),
+    Fixed("record.MAX_YAML_DEPTH", "record.formats:MAX_YAML_DEPTH", "007", "levels"),
+    Fixed("record.MAX_YAML_ALIASES", "record.formats:MAX_YAML_ALIASES", "007", "aliases"),
+    Fixed("record.MAX_CSV_ROWS", "record.formats:MAX_CSV_ROWS", "007", "rows"),
+    Fixed("assembly.MAX_OCCURRENCES", "record.rules.assembly:MAX_OCCURRENCES", "006", "entries"),
+    Fixed("assembly.MAX_SUBASSEMBLIES", "record.rules.assembly:MAX_SUBASSEMBLIES", "006", "entries"),
+    Fixed("assembly.MAX_STEPS", "record.rules.assembly:MAX_STEPS", "006", "entries"),
+    Fixed("assembly.MAX_RETAINED_BY_IDS", "record.rules.assembly:MAX_RETAINED_BY_IDS", "006", "entries"),
+    Fixed("impact.IMPACT_MAX_ENTRIES", "record.impact.limits:IMPACT_MAX_ENTRIES", "013", "entries"),
+    Fixed("recheck.MAX_CHANGED_INPUTS", "recheck.limits:RECHECK_MAX_CHANGED_INPUTS", "013", "paths"),
+    Fixed("recheck.MAX_MANIFEST_ENTRIES", "recheck.limits:RECHECK_MAX_MANIFEST_ENTRIES", "013", "entries"),
+    Fixed("recheck.MAX_FILE_BYTES", "recheck.limits:RECHECK_MAX_FILE_BYTES", "013", "bytes"),
+    Fixed("recheck.MAX_READ_BYTES", "recheck.limits:RECHECK_MAX_READ_BYTES", "013", "bytes"),
+    Fixed("recheck.DEADLINE_S", "recheck.limits:RECHECK_DEADLINE_S", "013", "seconds"),
+    Fixed("jobs.RESULT_MAX_BYTES", "jobs.limits:RESULT_MAX_BYTES", "004", "bytes"),
+    Fixed("jobs.JOB_HANDLE_MAX_BYTES", "jobs.limits:JOB_HANDLE_MAX_BYTES", "004", "bytes"),
+    Fixed("storage.LOCK_WAIT_SECONDS", "storage.lock:LOCK_WAIT_SECONDS", "003", "seconds"),
+    Fixed("storage.busy_timeout_s", "storage.state:StateLimits.busy_timeout_s", "003", "seconds"),
+    Fixed("storage.quick_check_s", "storage.state:StateLimits.quick_check_s", "003", "seconds"),
+    Fixed("storage.quick_check_max_pages", "storage.state:StateLimits.quick_check_max_pages", "003", "pages"),
+    Fixed("storage.MARKER_MAX_BYTES", "storage.state:_MARKER_MAX_BYTES", "003", "bytes"),
+    Fixed("cel.COMPILE_TIMEOUT_SECONDS", "cel.limits:COMPILE_TIMEOUT_SECONDS", "002", "seconds"),
+    Fixed("cel.MAX_ARTIFACT_BYTES", "cel.limits:MAX_ARTIFACT_BYTES", "002", "bytes"),
+    Fixed("cel.MAX_JSON_DEPTH", "cel.limits:MAX_JSON_DEPTH", "002", "levels"),
+    Fixed("cel.MAX_EXPRESSION_DEPTH", "cel.limits:MAX_EXPRESSION_DEPTH", "002", "levels"),
+    Fixed("cel.MAX_OUTPUT_BYTES", "cel.limits:MAX_OUTPUT_BYTES", "002", "bytes"),
+    Fixed("cel.MAX_ERROR_BYTES", "cel.limits:MAX_ERROR_BYTES", "002", "bytes"),
+    Fixed("cel.MAX_AUTHORED_TEXT_BYTES", "cel.limits:MAX_AUTHORED_TEXT_BYTES", "002", "bytes"),
+    Fixed("env.PROBE_TIMEOUT_S", "env.limits:PROBE_TIMEOUT_S", "009", "seconds"),
+    Fixed("env.PROBE_MAX_OUTPUT_BYTES", "env.limits:PROBE_MAX_OUTPUT_BYTES", "009", "bytes"),
+    Fixed("env.DOWNLOAD_TIMEOUT_S", "env.limits:DOWNLOAD_TIMEOUT_S", "009", "seconds"),
+    Fixed("env.DOWNLOAD_MAX_BYTES", "env.limits:DOWNLOAD_MAX_BYTES", "009", "bytes"),
+    Fixed("env.EXTRACT_MAX_BYTES", "env.limits:EXTRACT_MAX_BYTES", "009", "bytes"),
+    Fixed("env.EXTRACT_MAX_ENTRIES", "env.limits:EXTRACT_MAX_ENTRIES", "009", "entries"),
 )
 
 

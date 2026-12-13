@@ -7,8 +7,10 @@ and the time a job start holds the journal's writer. Each one calls the producti
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import sqlite3
 import statistics
 import tempfile
 import time
@@ -21,8 +23,11 @@ import yaml
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.flow.definition import LoadIssue
 from benchhand_core.flow.limits import DEFAULT_LIMITS, bounded_excerpt, capped, file_bound
+from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH, parse_arguments
+from benchhand_core.recheck.git import GitRefusal, RecheckGit
+from benchhand_core.record import documents, formats
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
 
 YAML_SUFFIXES = frozenset({".yaml", ".yml"})
@@ -36,7 +41,8 @@ CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 
 @dataclass(frozen=True)
 class RecordScan:
-    """What a record copy holds, against the bounds a record read keeps."""
+    """What a record copy holds, against the bounds a record read keeps. The YAML depth and alias counts and the
+    CSV row count come from the production readers of `record.formats`."""
 
     files: int
     total_bytes: int
@@ -46,45 +52,59 @@ class RecordScan:
     max_yaml_depth: int
     max_aliases: int
     max_line_chars: int
-    max_csv_lines: int
+    max_csv_rows: int
     max_folder_entries: int
 
 
 def _yaml_shape(text: str) -> tuple[int, int] | None:
-    """The deepest nesting and the alias count of one YAML text, or None when it doesn't parse. A collection at
-    the top is level 1."""
-    depth = deepest = aliases = 0
+    """The deepest nesting and the alias uses of one YAML text as `record.formats`' bounded loader counts them
+    (an alias counts once plus the aliases of the node it names, and adds that node's depth), or None when the
+    loader refuses the text: invalid, an undefined alias, or past a bound. A collection at the top is level 1."""
     try:
-        for event in yaml.parse(text, Loader=yaml.SafeLoader):
-            if isinstance(event, yaml.CollectionStartEvent):
-                depth += 1
-                deepest = max(deepest, depth)
-            elif isinstance(event, yaml.CollectionEndEvent):
-                depth -= 1
-            elif isinstance(event, yaml.AliasEvent):
-                aliases += 1
-    except yaml.YAMLError:
+        loader = formats._bounded_loader(text)  # noqa: SLF001 - the production loader, which holds the counts
+    except formats.FormatError:
         return None
-    return deepest, aliases
+    try:
+        loader.get_single_node()
+        heights = [height for height, _ in loader.composed.values()]
+        return max(heights, default=0), loader.alias_uses
+    except (formats.FormatError, yaml.YAMLError, ValueError, RecursionError):
+        return None
+    finally:
+        loader.dispose()
 
 
-def scan_record(root: Path) -> RecordScan:
-    """Walk `root` without following a link, and measure each regular file."""
+def csv_data_rows(text: str) -> int | None:
+    """The data rows of one CSV text as production counts them: the records `record.formats` reads, less the
+    header (the first record), and a blank line is no row. A quoted cell may span lines. None when the CSV
+    reader refuses the text."""
+    records = formats._csv_records(io.StringIO(text, newline=""))  # noqa: SLF001
+    try:
+        next(records, None)
+        return sum(1 for _, cells in records if cells)
+    except formats.FormatError:
+        return None
+
+
+def scan_record(root: Path, folders: tuple[str, ...] | None = None) -> RecordScan:
+    """Walk `root`, or its `folders` that exist, without following a link, and measure each regular file."""
     counts: dict[str, int] = dict.fromkeys(
         ("files", "bytes", "largest", "yaml", "unparsed", "depth", "aliases", "line", "csv", "folder"), 0
     )
-    for folder, names, filenames in os.walk(root):
-        counts["folder"] = max(counts["folder"], len(names) + len(filenames))
-        for name in filenames:
-            path = Path(folder, name)
-            if path.is_symlink() or not path.is_file():
-                continue
-            size = path.stat().st_size
-            counts["files"] += 1
-            counts["bytes"] += size
-            counts["largest"] = max(counts["largest"], size)
-            if path.suffix in TEXT_SUFFIXES:
-                _scan_text(path, counts)
+    tops = [root] if folders is None else [root / name for name in folders if (root / name).is_dir()]
+    for top in tops:
+        for folder, names, filenames in os.walk(top):
+            counts["folder"] = max(counts["folder"], len(names) + len(filenames))
+            for name in filenames:
+                path = Path(folder, name)
+                if path.is_symlink() or not path.is_file():
+                    continue
+                size = path.stat().st_size
+                counts["files"] += 1
+                counts["bytes"] += size
+                counts["largest"] = max(counts["largest"], size)
+                if path.suffix in TEXT_SUFFIXES:
+                    _scan_text(path, counts)
     return RecordScan(*counts.values())
 
 
@@ -93,7 +113,7 @@ def _scan_text(path: Path, counts: dict[str, int]) -> None:
     lines = text.splitlines()
     counts["line"] = max(counts["line"], max(map(len, lines), default=0))
     if path.suffix == ".csv":
-        counts["csv"] = max(counts["csv"], len(lines))
+        counts["csv"] = max(counts["csv"], csv_data_rows(text) or 0)
     if path.suffix in YAML_SUFFIXES:
         counts["yaml"] += 1
         shape = _yaml_shape(text)
@@ -104,18 +124,47 @@ def _scan_text(path: Path, counts: dict[str, int]) -> None:
             counts["aliases"] = max(counts["aliases"], shape[1])
 
 
-def best_ms(action: Callable[[], object]) -> float:
-    """The best wall time of `REPEATS` runs of `action`, in milliseconds."""
+@dataclass(frozen=True)
+class RecheckSet:
+    """The files recheck would pin from HEAD's tree under `design/`: how many, their bytes and the largest, the
+    time `RecheckGit.capture_committed` took, or the reason there are none to report."""
+
+    files: int
+    total_bytes: int
+    largest_file_bytes: int
+    capture_ms: float
+    note: str
+
+
+def recheck_set(project: Path) -> RecheckSet:
+    """The record files recheck counts against its bounds: `design/` in HEAD's tree, listed by the production
+    `RecheckGit.capture_committed` (the committed capture; the staged one runs `git write-tree`, which writes
+    objects into the copy). A project that isn't a Git repository, or has no HEAD, gives the reason."""
+    if not (project / ".git").exists():
+        return RecheckSet(0, 0, 0, 0.0, "not a Git repository, so recheck has no tree to list")
+    started = time.perf_counter()
+    snapshot = RecheckGit(project).capture_committed(documents.DESIGN)
+    elapsed = (time.perf_counter() - started) * 1000
+    if isinstance(snapshot, GitRefusal):
+        return RecheckSet(0, 0, 0, elapsed, f"refused: {snapshot.code}")
+    sizes = [file.size for file in snapshot.files]
+    return RecheckSet(len(sizes), sum(sizes), max(sizes, default=0), elapsed, "")
+
+
+def observed(action: Callable[[], object]) -> str:
+    """The wall time of each of `REPEATS` runs of `action`: their smallest and largest, in milliseconds, as
+    observed. Nothing here bounds what another run takes."""
     times = []
     for _ in range(REPEATS):
         started = time.perf_counter()
         action()
         times.append((time.perf_counter() - started) * 1000)
-    return min(times)
+    return f"{min(times):.2f} to {max(times):.2f} ms over {REPEATS} runs"
 
 
-def flow_bounds() -> dict[str, float]:
-    """The flow loader's own bound checks, each met at its limit: the milliseconds it takes."""
+def flow_bounds() -> dict[str, str]:
+    """The flow loader's own bound checks on synthetic input, named with the input's exact size: the times
+    observed."""
     row = "- id: gate-0000000\n  needs: [a, b]\n"
     at_cap = (row * (MAX_TEXT_BYTES // len(row))).encode()
     one_mib = (row * ((1 << 20) // len(row))).encode()
@@ -124,28 +173,48 @@ def flow_bounds() -> dict[str, float]:
     many = tuple(issue for _ in range(10_000))
     line = LoadIssue("flow.load.example", "flow.yaml", "", 1, 500_000, "x" * 1_000_000, "", "an issue")
     return {
-        "file_bound, a file of 4 MiB (the cap)": best_ms(lambda: file_bound("flow.yaml", at_cap)),
-        "file_bound, a file of 1 MiB (spec 001's earlier cap)": best_ms(
+        f"file_bound, a repeated flow-shaped sequence of {len(at_cap):,} bytes (the cap is {MAX_TEXT_BYTES:,})": observed(
+            lambda: file_bound("flow.yaml", at_cap)
+        ),
+        f"file_bound, the same sequence at {len(one_mib):,} bytes": observed(
             lambda: file_bound("flow.yaml", one_mib)
         ),
-        "file_bound, 64 levels (the depth bound)": best_ms(lambda: file_bound("flow.yaml", nested)),
-        "capped, 10,000 issues to 100": best_ms(lambda: capped(many, "flow.yaml", DEFAULT_LIMITS)),
-        "bounded_excerpt, a 1 MB line to 200 characters": best_ms(
+        f"file_bound, {MAX_YAML_DEPTH} nested levels in {len(nested)} bytes": observed(
+            lambda: file_bound("flow.yaml", nested)
+        ),
+        f"capped, {len(many):,} issues to {DEFAULT_LIMITS.max_issues}": observed(
+            lambda: capped(many, "flow.yaml", DEFAULT_LIMITS)
+        ),
+        f"bounded_excerpt, a line of {len(line.excerpt or ''):,} characters to {DEFAULT_LIMITS.excerpt_max_chars}": observed(
             lambda: bounded_excerpt(line, DEFAULT_LIMITS)
         ),
     }
 
 
-def chain_arguments() -> dict[str, float]:
-    """`parse_arguments` at the chain's byte bound and its depth bound: the milliseconds it takes."""
+def shipped_flows() -> dict[str, str]:
+    """`file_bound` on each flow the package ships, read from its data folder: the exact size and the times
+    observed. This times the shipped flows themselves, not a figure scaled from synthetic input."""
+    folder = files("benchhand_core") / "flow" / "data"
+    shipped = {}
+    for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
+        shipped.update(_shipped_flow(name, (folder / name).read_bytes()))
+    return shipped
+
+
+def _shipped_flow(name: str, raw: bytes) -> dict[str, str]:
+    return {f"file_bound, shipped {name}, {len(raw):,} bytes": observed(lambda: file_bound(name, raw))}
+
+
+def chain_arguments() -> dict[str, str]:
+    """`parse_arguments` at the chain's byte bound and its depth bound: the times observed."""
     padding = "x" * (MAX_ARGUMENTS_BYTES - 20)
     flat = json.dumps({"a": padding}).encode()
     deep = b'{"a":' * (MAX_ARGUMENTS_DEPTH - 1) + b"{}" + b"}" * (MAX_ARGUMENTS_DEPTH - 1)
     return {
-        f"parse_arguments, {len(flat):,} bytes (the byte bound is {MAX_ARGUMENTS_BYTES:,})": best_ms(
+        f"parse_arguments, {len(flat):,} bytes (the byte bound is {MAX_ARGUMENTS_BYTES:,})": observed(
             lambda: parse_arguments(flat)
         ),
-        f"parse_arguments, {MAX_ARGUMENTS_DEPTH} levels (the depth bound)": best_ms(
+        f"parse_arguments, {MAX_ARGUMENTS_DEPTH} levels in {len(deep)} bytes": observed(
             lambda: parse_arguments(deep)
         ),
     }
@@ -167,22 +236,65 @@ def _entry(number: int) -> JobJournalEntry:
     return JobJournalEntry.model_validate(fields)
 
 
-def journal_start_ms(starts: int = STARTS) -> list[float]:
-    """The milliseconds that each of `starts` start transactions holds the journal's writer, from `BEGIN
-    IMMEDIATE` to the commit, on a new project folder. This is what `jobs.writer_hold_ms` bounds."""
-    held: list[float] = []
-    with tempfile.TemporaryDirectory(prefix="limit-measure-") as folder:
-        journal = JobJournal(JobsStateDatabase(Path(folder)))
-        try:
-            for number in range(starts):
-                entry = _entry(number)
-                started = time.perf_counter()
-                with journal.start() as transaction:
-                    transaction.insert_queued(entry)
-                held.append((time.perf_counter() - started) * 1000)
-        finally:
-            journal.close()
-    return held
+@dataclass
+class JournalRun:
+    """What the journal measurement saw. `holds_ms` is each start's hold, from the journal's own `_Hold`
+    creation (right after `BEGIN IMMEDIATE`) to its release (right after the commit). `began_in_transaction`
+    and `ended_outside_transaction` record, for each hold, that the connection was inside the transaction when
+    the hold began and outside it when the hold ended. `committed_rows` is the count of rows a separate
+    connection reads afterwards."""
+
+    holds_ms: list[float]
+    began_in_transaction: list[bool]
+    ended_outside_transaction: list[bool]
+    committed_rows: int
+
+
+def journal_holds(starts: int = STARTS, inside: Callable[[], object] | None = None) -> JournalRun:
+    """Time `starts` start transactions on a new project folder by the journal's own hold boundaries. The
+    journal's `_Hold` is the object that `jobs.writer_hold_ms` governs: it is made after `BEGIN IMMEDIATE` and
+    released after the COMMIT. The measurement wraps that class, for the run only, and changes no production
+    code. A hold released while its transaction is still open (a rollback follows) shows as False in
+    `ended_outside_transaction`. `inside` runs inside each transaction block."""
+    run = JournalRun([], [], [], 0)
+    original = journal_module._Hold  # noqa: SLF001
+
+    class TimedHold(original):  # type: ignore[misc, valid-type]
+        def __init__(self, connection: sqlite3.Connection, hold_ms: int) -> None:
+            super().__init__(connection, hold_ms)
+            self._timed_connection = connection
+            self._began = time.perf_counter()
+            self._open = True
+            run.began_in_transaction.append(connection.in_transaction)
+
+        def release(self) -> None:
+            super().release()
+            if self._open:
+                self._open = False
+                run.holds_ms.append((time.perf_counter() - self._began) * 1000)
+                run.ended_outside_transaction.append(not self._timed_connection.in_transaction)
+
+    journal_module._Hold = TimedHold  # noqa: SLF001
+    try:
+        with tempfile.TemporaryDirectory(prefix="limit-measure-") as folder:
+            journal = JobJournal(JobsStateDatabase(Path(folder)))
+            try:
+                for number in range(starts):
+                    with journal.start() as transaction:
+                        transaction.insert_queued(_entry(number))
+                        if inside is not None:
+                            inside()
+                run.committed_rows = _committed_rows(journal, starts)
+            finally:
+                journal.close()
+    finally:
+        journal_module._Hold = original  # noqa: SLF001
+    return run
+
+
+def _committed_rows(journal: JobJournal, starts: int) -> int:
+    """How many of the `starts` jobs the journal reads back as a committed row."""
+    return sum(journal.reread(f"meas{number:08d}") is not None for number in range(starts))
 
 
 def summary(values: list[float]) -> str:

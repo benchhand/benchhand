@@ -4,7 +4,8 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 
 ## Verdict
 
-- **No default changes.** Every value measured sits far inside its bound, except one finding below (the YAML scan's cost near the 4 MiB cap). A default changes only on a measurement that shows a real workload hitting it, and none does.
+- **No default changes.** No measurement shows a real workload hitting a bound. A default changes only on such a measurement.
+- **This is a partial re-measure, and the bead stays open.** The ceiling runs (ADR-0024 decision 7: defaults and ceilings together) were not run, there is no spec 006 verdict, and the real-record run is deferred. T054 stays open. See "What was measured, built but not measured, and not available".
 - **The record copy is the committed replay fixture.** It stands in for a real record. The host that ran this (w1) holds no copy of the test project, and `BENCHHAND_TEST_PROJECT` is unset. The numbers for "a real record" come from `tests/fixtures/replay/hw` (58 files). The owner reruns the one command below on a copy of the test project and replaces the "Record copy" table. Until then, the record-size rows only show headroom over a small record.
 - **The limits are registered, but a value set in a file isn't applied yet.** The registry holds 18 entries (table below). Each consumer still reads its entry's default, and the CLI edge refuses a command whose value isn't the default, with `settings.limit_not_applied` (`STUB(bhn-ut5o)`). So "tunable per project and through the CLI" holds for the registry and `config`, and not yet for the code that uses the limits. That bead is the producer this one needs for its first sentence.
 - **Most of the specs' estimates are no longer settings.** ADR-0026 turned them into fixed constants or retired them. The table by spec below lists each under the spec that set it.
@@ -15,7 +16,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 PYTHONPATH=tools/limit_measure uv run python -m limit_measure --record-copy <copy of a project with an hw/ folder>
 ```
 
-The run reads the copy and writes nothing in it. It writes its journal measurement in a temp folder of its own. Each timed bound is the best of 3 runs, and the journal rows are 300 starts. The host ran at a load average of 11 to 28 on 64 cores, so the times are upper bounds.
+The run reads the copy and writes nothing in it. It writes its journal measurement in a temp folder of its own. Each timed check is run 3 times and the smallest and largest are shown. The journal rows are 300 starts. Times are observed on a loaded host and are not bounds.
 
 ## Registry entries
 
@@ -52,15 +53,23 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | record.MAX_YAML_DEPTH | 007 | 64 | levels |
 | record.MAX_YAML_ALIASES | 007 | 1,000 | aliases |
 | record.MAX_CSV_ROWS | 007 | 100,000 | rows |
+| assembly.MAX_OCCURRENCES | 006 | 5,000 | entries |
+| assembly.MAX_SUBASSEMBLIES | 006 | 1,000 | entries |
+| assembly.MAX_STEPS | 006 | 2,000 | entries |
+| assembly.MAX_RETAINED_BY_IDS | 006 | 10,000 | entries |
+| impact.IMPACT_MAX_ENTRIES | 013 | 1,000 | entries |
+| recheck.MAX_CHANGED_INPUTS | 013 | 100 | paths |
 | recheck.MAX_MANIFEST_ENTRIES | 013 | 20,000 | entries |
 | recheck.MAX_FILE_BYTES | 013 | 67,108,864 | bytes |
 | recheck.MAX_READ_BYTES | 013 | 1,073,741,824 | bytes |
+| recheck.DEADLINE_S | 013 | 30 | seconds |
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
 | storage.LOCK_WAIT_SECONDS | 003 | 10 | seconds |
 | storage.busy_timeout_s | 003 | 5 | seconds |
 | storage.quick_check_s | 003 | 10 | seconds |
 | storage.quick_check_max_pages | 003 | 65,536 | pages |
+| storage.MARKER_MAX_BYTES | 003 | 4,097 | bytes |
 | cel.COMPILE_TIMEOUT_SECONDS | 002 | 10 | seconds |
 | cel.MAX_ARTIFACT_BYTES | 002 | 4,194,304 | bytes |
 | cel.MAX_JSON_DEPTH | 002 | 64 | levels |
@@ -77,58 +86,98 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 
 ## Record copy
 
-Measured on `tests/fixtures/replay` (a stand-in; see the verdict). Depth counts the top collection as level 1.
+Measured on `tests/fixtures/replay` (a stand-in; see the verdict), read from `design/` and `hw/`. The YAML depth, the alias count and the CSV row count come from the production readers of `record/formats.py`: an alias counts once plus the aliases of the node it names, and adds that node's depth; a CSV file's rows are its records less the header, a blank line is no row, and a quoted cell may span lines. An undefined alias or a text past a bound counts as "doesn't parse". The top collection is level 1.
 
 | What | Value | Bound |
 |---|---|---|
-| Files | 58 | 20,000 manifest entries (`recheck`) |
-| Total bytes | 15,503 | 1 GiB read per snapshot |
-| Largest file | 1,514 bytes | 4 MiB text read, 64 MiB per recheck file |
+| Files | 58 | |
+| Total bytes | 15,503 | |
+| Largest file | 1,514 bytes | 4 MiB text read |
 | YAML files, of which don't parse | 13, 0 | |
 | Deepest YAML nesting | 5 levels | 64 |
 | Most aliases in one file | 0 | 1,000 |
-| Longest line | 116 characters | `flow.excerpt_max_chars` 200 |
-| Most CSV lines | 0 | 100,000 rows |
+| Longest line | 116 characters | `flow.excerpt_max_chars` 200 (a different bound: it cuts a quoted excerpt) |
+| Most CSV data rows in one file | 0 | 100,000 rows |
 | Most entries in one folder | 11 | |
+| Recheck's file set (`design/` in HEAD's tree) | none measured | 20,000 manifest entries, 64 MiB per file, 1 GiB per snapshot, 30 s of Git |
 
-## Bounds met at their limit
+The recheck bounds apply to the files tracked under `design/` in a pinned Git tree (`recheck/stamp.py`, `recheck/git.py`), not to the whole project, so the stand-in's 58 files and 15,503 bytes are not set against them. The stand-in has no `design/` folder and is not a Git repository, so this run lists no recheck file set and makes **no recheck headroom claim**. On a project copy that is a Git repository, the tool lists `design/` through `RecheckGit.capture_committed` (HEAD's tree; the staged capture runs `git write-tree` and would write into the copy) and prints the file count, bytes, largest file and the time the Git listing took. A copy with only `design/` is accepted.
 
-Each row builds the worst case that the bound allows and calls the production check.
+## Bounds met on synthetic input
 
-| Check | Time |
-|---|---|
-| `file_bound`, a flow-shaped file of 4 MiB | 9.5 to 9.7 s |
-| `file_bound`, a flow-shaped file of 1 MiB | 2.4 s |
-| `file_bound`, 64 levels | 1.1 ms |
-| `capped`, 10,000 issues cut to 100 | under 0.01 ms |
-| `bounded_excerpt`, a line of 1,000,000 characters cut to 200 | under 0.01 ms |
-| `parse_arguments`, 1,048,565 bytes (the bound is 1,048,576) | 7.7 to 8.0 ms |
-| `parse_arguments`, 64 levels | 0.07 ms |
+Each row builds an input and calls the production check. The size is the input's exact size. Each time is the smallest and largest wall time of 3 runs, over two runs of the tool, on a host at a load average of 36 to 66 on 64 cores. These are observed times. They are not upper bounds, and the repeated input is not a proven worst case for its check.
 
-**Finding: the YAML scan costs about 2.3 microseconds per byte.** `file_bound` walks the YAML events in Python to find a deep nesting or an alias to a collection, before the parse. A file at the 4 MiB text-read cap spends 9.5 s there. The shipped flows are 12 to 15 KB (`flow.yaml` 12,567 bytes, `hybrid.yaml` 14,047, `hybrid-2.yaml` 15,157), so a real flow takes about 30 ms. The cap suits records, but for a flow, policy or contribution file it is far above any real file. The owner decides whether to give those a lower cap. It is not a setting today (security cut S23), and this bead changes no value.
+| Check | Input | Observed |
+|---|---|---|
+| `file_bound`, a repeated flow-shaped sequence | 4,194,295 bytes (the cap is 4,194,304) | 9.6 to 11.3 s |
+| `file_bound`, the same sequence | 1,048,565 bytes | 2.4 to 2.5 s |
+| `file_bound`, nested sequences | 64 levels, 128 bytes | 1.1 to 1.2 ms |
+| `capped` | 10,000 issues, cut to 100 | 0.00 to 0.02 ms |
+| `bounded_excerpt` | a line of 1,000,000 characters, cut to 200 | 0.00 to 0.03 ms |
+| `parse_arguments` | 1,048,565 bytes (the bound is 1,048,576) | 7.8 to 8.4 ms |
+| `parse_arguments` | 64 levels, 380 bytes | 0.07 to 0.11 ms |
 
-## Job start, the journal writer's hold
+## Shipped flows
 
-300 starts, each `BEGIN IMMEDIATE`, an insert and the commit through `JobJournal.start`, on a new journal: median 23 to 33 ms, p95 47 to 75 ms, largest 284 to 800 ms across two runs on the loaded host. The default `jobs.writer_hold_ms` is 2,000 ms, so the typical start holds the writer for 1 to 2 percent of it, and the worst of 600 starts for 40 percent. The default stands. The measurement doesn't cover a journal at its 20,000-row default or concurrent services. The SC-009 run of `docs/phases/phase-2-jobs.md` covers reads over 10,000 rows.
+`file_bound` on each flow the package ships, read from `benchhand_core/flow/data`: 3 runs each, over two runs of the tool.
+
+| File | Size | Observed |
+|---|---|---|
+| `flow.yaml` | 12,567 bytes | 7.8 to 8.2 ms |
+| `hybrid.yaml` | 14,047 bytes | 10.5 to 10.8 ms |
+| `hybrid-2.yaml` | 15,157 bytes | 11.0 to 11.1 ms |
+
+This is the time of the bound check on those files, not of a full `load_flow`. The earlier draft extrapolated about 30 ms from the synthetic rate. The measured times are lower, so that extrapolation is withdrawn and nothing is concluded from the synthetic rate. The synthetic 4 MiB row shows only that this check took 9.6 to 11.3 s on that input. Whether flow, policy and contribution files should have a lower cap is the owner's call. It is not a setting today (security cut S23), and this bead changes no value.
+
+## Job start: the journal writer's hold
+
+The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_measure`; no production code changes). The journal makes a `_Hold` right after `BEGIN IMMEDIATE` and releases it right after the `COMMIT`, so a hold is timed from the first to the second. Opening the database and acquiring the writer are outside it. Each run checks that the connection was inside the transaction when each hold began and outside it when each ended, and that a separate read of the journal finds every row committed.
+
+300 starts on a new journal, two runs of the tool: 300 of 300 holds began inside the transaction and ended after the commit, and 300 of 300 rows were read back committed, in both. Observed holds: median 4.3 to 4.8 ms, p95 8.4 to 13.6 ms, largest 18.8 to 23.2 ms. The default `jobs.writer_hold_ms` is 2,000 ms, and every observed hold was far under it on this host with one writer. The page draws no further conclusion. It doesn't cover a journal at its 20,000-row default, concurrent services or a slower disk. The earlier draft's figures (median 23 to 33 ms) were start latency, with the database setup and the writer acquisition inside them, and are withdrawn.
 
 ## By spec
 
 | Spec | Bead item | Result |
 |---|---|---|
-| 001 | 1 MiB, 64 levels, 100 issues, 10,000 entries, 200-character excerpts; 14-day settled retention | **Measured, no change.** The 1 MiB file bound is now the 4 MiB text-read cap and the 64-level bound is the fixed YAML depth (S23). `flow.max_issues` (100) and `flow.excerpt_max_chars` (200) are entries and cost nothing at their limit. The activation list has no entry bound, and `flow.settled_retention_days` is retired (S23), so neither has a value. Full `load_flow` on a real flow isn't timed: its CEL host adapter is a stub (`bhn-fl87`). |
+| 001 | 1 MiB, 64 levels, 100 issues, 10,000 entries, 200-character excerpts; 14-day settled retention | **Measured, no change.** The 1 MiB file bound is now the 4 MiB text-read cap and the 64-level bound is the fixed YAML depth (S23). `flow.max_issues` (100) and `flow.excerpt_max_chars` (200) are entries. Their checks took 0.00 to 0.03 ms on the synthetic inputs above. The activation list has no entry bound, and `flow.settled_retention_days` is retired (S23), so neither has a value. Full `load_flow` on a real flow isn't timed: its CEL host adapter is a stub (`bhn-fl87`). |
 | 002 | CEL compile and evaluation limits; `cel-evaluation-cost` | **Not measured.** The bounds are fixed constants (table above). Compile and evaluation need spec 002's host adapter (`bhn-fl87`), which isn't on `main`. `cel-evaluation-cost` stays deferred and has no entry. |
 | 003 | Storage work limits, fence hold times | **Constants recorded, not measured.** Spec 003 declares no entry (S18). Its bounds are the constants above. No fence exists on `main` beyond the path helper `job_fence`, so there is no hold time to measure. |
-| 004 | Job limits, 8 MiB output, `writer_hold_ms` | **`writer_hold_ms` measured, no change.** The 8 MiB result cap is a fixed constant (ADR-0026). `jobs.log_max_bytes` (16 MiB) and `jobs.max_running_jobs` (8) are entries. No run here fills one. |
-| 005 | Record work limits behind `record.work_limit` | **Measured on the stand-in.** They are the fixed `WorkLimit` constants of `record/store.py` (table above). The scan shows the headroom on a small record. No key named `record.work_limit` exists. |
-| 007 | 4 MiB, 10,000 rows, 64 levels, 1,000 aliases, 5,000 part folders, 10,000 files, 1 GiB; pending threshold (200 packets, 256 MiB) | **Partly measured.** The text, depth, alias and row bounds are fixed constants, scanned on the stand-in. The part-folder, matrix and BOM keys are retired with no constant. The file and byte bounds are spec 013's recheck constants (20,000 entries, 1 GiB). The pending threshold has no code on `main`. `record.quote_max_chars` (120) is the one entry. |
+| 004 | Job limits, 8 MiB output, `writer_hold_ms` | **`writer_hold_ms` measured with one writer on a new journal, no change.** The 8 MiB result cap is a fixed constant (ADR-0026). `jobs.log_max_bytes` (16 MiB) and `jobs.max_running_jobs` (8) are entries. No run here fills one. |
+| 005 | Record work limits behind `record.work_limit` | **Measured on the stand-in.** They are the fixed `WorkLimit` constants of `record/store.py` (table above). The scan only describes the small stand-in record. No key named `record.work_limit` exists. |
+| 007 | 4 MiB, 10,000 rows, 64 levels, 1,000 aliases, 5,000 part folders, 10,000 files, 1 GiB; pending threshold (200 packets, 256 MiB) | **Partly measured.** The text, depth, alias and row bounds are fixed constants, scanned on the stand-in with production counting. The part-folder, matrix and BOM keys are retired with no constant. The file and byte bounds are spec 013's recheck constants (20,000 entries, 1 GiB), measured against `design/` in a Git tree, which the stand-in doesn't have. The pending threshold has no code on `main`. `record.quote_max_chars` (120) is the one entry. |
 | 008 | Result bound, part budget, session limits, 14-day and 1,000-row retention | **Not measured.** Spec 008's `bound` is a stub (`bhn-ozek`), and no envelope-handle store exists on `main`. |
 | 009 | Doctor and setup resource caps | **Recorded, not measured.** They are fixed constants (S24), and the download and extraction bounds belong to code that isn't built (spec 015). |
 | 010 | Build, lock-wait and download limits, warm-up pool, 16-key and 64-request queues | **Not measured.** The provider runtime isn't built (`bhn-348m`). The two hook deadlines are entries (300 s and 3,600 s). Nothing reads them yet. |
 | 011 | Chain reserve and the 20,000-byte bound against real tool results | **Partly measured.** The argument bounds are measured above. The reserve and the result bound need spec 008's `bound` (`bhn-ozek`). `chain_run` gave 16 to 19 ms per call on a real record copy (`docs/phases/phase-2-tool-chain.md`). |
 
+## What was measured, built but not measured, and not available
+
+**Measured here**
+
+- The flow loader's bound checks on synthetic input and on the three shipped flows.
+- `parse_arguments` at the chain's byte and depth bounds.
+- The journal writer's hold, over 300 starts with one writer.
+- The record scan of the stand-in, with production counting.
+
+**Built, not measured** (the code is on `main`; this run did not exercise it)
+
+- The 18 registry entries and 4 ceilings: no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
+- `jobs.journal_max_rows`, `jobs.log_max_bytes`, `jobs.max_running_jobs`, `jobs.writer_wait_ms`: no run fills one.
+- Recheck stamp and verify and their bounds (20,000 entries, 64 MiB, 1 GiB, 30 s of Git, 100 changed inputs): needs a Git project with `design/`. The tool lists that set, and no copy was available.
+- The assembly caps (5,000, 1,000, 2,000, 10,000) and the storage marker cap (4,097 bytes).
+- The storage state checks (`busy_timeout_s`, `quick_check_s`, `quick_check_max_pages`) and the project lock wait.
+- The doctor probe caps (`env/probe.py`: 5 s, 64 KiB).
+- Real-record parsing against the YAML and CSV bounds: only the stand-in was scanned.
+
+**Not available** (the code or input to measure doesn't exist yet)
+
+- The impact payload cap (`IMPACT_MAX_ENTRIES`, 1,000): the payload isn't built.
+- CEL compile and evaluation (`bhn-fl87`), full `load_flow`, spec 008's `bound` (`bhn-ozek`), the provider runtime (`bhn-348m`), setup download and extraction (spec 015), the pending threshold.
+- A copy of the real test project (`BENCHHAND_TEST_PROJECT` is unset on w1).
+
 ## Deferred
 
-- A run on a copy of the real test project, to replace the stand-in table. The owner runs the command above.
+- A run on a copy of the real test project, to replace the stand-in table. The owner runs the command above. T054 stays open for it and for the ceiling runs.
 - Applying a file's or `--limit`'s value in each consumer: `bhn-ut5o`.
 - The CEL host adapter, for 002 and the full flow load of 001: `bhn-fl87`.
 - Spec 008's `bound`, for 008 and 011's reserve: `bhn-ozek`.

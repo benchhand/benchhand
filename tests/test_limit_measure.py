@@ -7,11 +7,27 @@ prints, the scan of a record copy, and the page that records the values (docs/ph
 
 from __future__ import annotations
 
+import importlib
+import re
+import subprocess
+import time
 from pathlib import Path
 
 import limit_measure.cli as cli
 import pytest
-from limit_measure.measure import journal_start_ms, scan_record, summary
+from benchhand_core.recheck import limits as recheck_limits
+from benchhand_core.record.impact import limits as impact_limits
+from benchhand_core.record.rules import assembly
+from benchhand_core.storage import state
+from limit_measure.measure import (
+    JournalRun,
+    csv_data_rows,
+    journal_holds,
+    recheck_set,
+    scan_record,
+    shipped_flows,
+    summary,
+)
 from limit_measure.registry import FIXED, fixed_table, registry_table
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasure.md"
@@ -59,16 +75,138 @@ def test_the_scan_measures_a_record_copy_against_the_record_bounds(tmp_path: Pat
 
     assert (scan.files, scan.yaml_files, scan.unparsed_yaml_files) == (4, 2, 1)
     assert (scan.max_yaml_depth, scan.max_aliases) == (4, 2)
-    assert (scan.max_line_chars, scan.max_csv_lines) == (150, 5)
+    assert (scan.max_line_chars, scan.max_csv_rows) == (150, 4)
     assert scan.largest_file_bytes == 151
     assert scan.max_folder_entries == 4
 
 
-def test_a_journal_measurement_times_each_start_it_commits() -> None:
-    held = journal_start_ms(3)
+def test_the_scan_counts_aliases_and_depth_as_the_production_loader_expands_them(tmp_path: Path) -> None:
+    # `inner` is two levels deep and holds 2 aliases; `outer` names it twice, so the aliases expand.
+    text = "base: &b [1]\ninner: &i [*b, *b]\nouter: [*i, *i]\n"
+    (tmp_path / "nested.yaml").write_text(text, encoding="utf-8")
+    (tmp_path / "undefined.yaml").write_text("a: *missing\n", encoding="utf-8")
 
-    assert len(held) == 3
-    assert all(0 < value < 2000 for value in held)
+    scan = scan_record(tmp_path)
+
+    # inner: 2 aliases of `b` (1 each) = 2; outer: 2 aliases of `i` (1 + 2 each) = 6; the file's total is 8.
+    assert scan.max_aliases == 8
+    assert (
+        scan.max_yaml_depth == 4
+    )  # top mapping, `outer`, the `i` it names, and `b` inside that: an event count says 2
+    assert scan.unparsed_yaml_files == 1  # the undefined alias is refused, as production refuses it
+
+
+def test_a_multiline_csv_cell_is_one_row_and_the_header_is_no_row() -> None:
+    text = 'id,note\na,"line one\nline two\nline three"\nb,plain\n\nc,"x"\n'
+
+    assert csv_data_rows(text) == 3
+    assert len(text.splitlines()) == 7  # the physical lines the earlier scan counted
+    assert csv_data_rows('a,"unterminated\n') is None
+
+
+def test_the_recheck_set_is_design_in_the_head_tree_and_a_design_only_project_is_measured(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "design").mkdir()
+    (tmp_path / "design" / "product.yaml").write_text("a: 1\n", encoding="utf-8")
+    (tmp_path / "other.txt").write_text("x" * 1000, encoding="utf-8")
+    assert recheck_set(tmp_path).note.startswith("not a Git repository")
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "design/product.yaml"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
+
+    found = recheck_set(tmp_path)
+
+    assert (found.files, found.total_bytes, found.note) == (1, 5, "")
+    assert scan_record(tmp_path, ("design", "hw")).files == 1
+
+
+def test_a_design_only_project_is_not_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "design").mkdir()
+    (tmp_path / "design" / "product.yaml").write_text("a: 1\n", encoding="utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli, "render", lambda folder: "ok")
+        assert cli.main(["--record-copy", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.strip() == "ok"
+
+
+def test_the_shipped_flows_are_timed_by_their_own_bytes() -> None:
+    timed = shipped_flows()
+
+    assert [name.split(",")[1].strip() for name in timed] == [
+        "shipped flow.yaml",
+        "shipped hybrid.yaml",
+        "shipped hybrid-2.yaml",
+    ]
+    assert all(re.search(r"\d\.\d\d to \d+\.\d\d ms over 3 runs", text) for text in timed.values())
+
+
+def test_the_journal_hold_runs_from_after_begin_to_after_commit_and_the_rows_are_committed() -> None:
+    pause = 0.02
+
+    run = journal_holds(3, inside=lambda: time.sleep(pause))
+
+    assert len(run.holds_ms) == 3
+    assert run.began_in_transaction == [True, True, True]  # the hold begins after BEGIN IMMEDIATE
+    assert run.ended_outside_transaction == [True, True, True]  # and ends after the commit
+    assert run.committed_rows == 3
+    assert all(hold >= pause * 1000 for hold in run.holds_ms)  # work inside the block is held
+
+
+def test_the_journal_run_restores_the_production_hold() -> None:
+    from benchhand_core.jobs import journal
+
+    before = journal._Hold  # noqa: SLF001
+    journal_holds(1)
+
+    assert journal._Hold is before  # noqa: SLF001
+
+
+def test_the_fixed_table_has_the_bounds_adr_0024_names() -> None:
+    rows = fixed_table().splitlines()
+
+    assert f"| storage.MARKER_MAX_BYTES | 003 | {state._MARKER_MAX_BYTES:,} | bytes |" in rows  # noqa: SLF001
+    assert "| storage.MARKER_MAX_BYTES | 003 | 4,097 | bytes |" in rows
+    for name, value in (
+        ("MAX_OCCURRENCES", assembly.MAX_OCCURRENCES),
+        ("MAX_SUBASSEMBLIES", assembly.MAX_SUBASSEMBLIES),
+        ("MAX_STEPS", assembly.MAX_STEPS),
+        ("MAX_RETAINED_BY_IDS", assembly.MAX_RETAINED_BY_IDS),
+    ):
+        assert f"| assembly.{name} | 006 | {value:,} | entries |" in rows
+    assert f"| impact.IMPACT_MAX_ENTRIES | 013 | {impact_limits.IMPACT_MAX_ENTRIES:,} | entries |" in rows
+    assert (
+        f"| recheck.MAX_CHANGED_INPUTS | 013 | {recheck_limits.RECHECK_MAX_CHANGED_INPUTS:,} | paths |"
+        in rows
+    )
+    assert f"| recheck.DEADLINE_S | 013 | {recheck_limits.RECHECK_DEADLINE_S:,} | seconds |" in rows
+
+
+@pytest.mark.parametrize(
+    ("module", "pattern"),
+    [
+        ("recheck.limits", r"RECHECK_[A-Z_]+"),
+        ("record.impact.limits", r"IMPACT_[A-Z_]+"),
+        ("record.rules.assembly", r"MAX_[A-Z_]+"),
+        ("record.formats", r"MAX_[A-Z_]+"),
+        ("jobs.limits", r"(RESULT|JOB_HANDLE)_MAX_BYTES"),
+        ("cel.limits", r"[A-Z_]+"),
+        ("env.limits", r"[A-Z_]+"),
+    ],
+)
+def test_every_integer_limit_constant_of_a_limits_module_is_in_the_fixed_table(
+    module: str, pattern: str
+) -> None:
+    held = importlib.import_module(f"benchhand_core.{module}")
+    constants = {
+        name
+        for name, value in vars(held).items()
+        if re.fullmatch(pattern, name) and isinstance(value, int) and not isinstance(value, bool)
+    }
+    tabled = {item.source.partition(":")[2] for item in FIXED if item.source.startswith(f"{module}:")}
+
+    assert constants - tabled == set()
 
 
 def test_the_summary_gives_the_median_the_95th_percentile_and_the_largest() -> None:
@@ -76,7 +214,7 @@ def test_the_summary_gives_the_median_the_95th_percentile_and_the_largest() -> N
 
 
 def test_a_record_copy_without_an_hw_folder_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit, match="no hw/ folder"):
+    with pytest.raises(SystemExit, match="no design/ or hw/ folder"):
         cli.main(["--record-copy", str(tmp_path)])
 
 
@@ -86,10 +224,13 @@ def test_the_report_lists_the_record_scan_in_its_own_section(
     (tmp_path / "hw").mkdir()
     (tmp_path / "hw" / "product.yaml").write_text("a: [1]\n", encoding="utf-8")
     monkeypatch.setattr(cli, "flow_bounds", dict)
-    monkeypatch.setattr(cli, "journal_start_ms", lambda: [1.0, 2.0, 3.0])
+    monkeypatch.setattr(cli, "shipped_flows", dict)
+    monkeypatch.setattr(cli, "chain_arguments", dict)
+    monkeypatch.setattr(cli, "journal_holds", lambda: JournalRun([1.0, 2.0, 3.0], [True] * 3, [True] * 3, 3))
 
     report = cli.render(tmp_path)
 
     assert "- files: 1; total bytes: 7; largest file: 7" in report
     assert "- deepest YAML nesting: 2; most aliases in one file: 0" in report
-    assert report.endswith("- median 2.00 ms, p95 3.00 ms, max 3.00 ms over 3")
+    assert "- median 2.00 ms, p95 3.00 ms, max 3.00 ms over 3" in report
+    assert "rows read back committed: 3" in report
