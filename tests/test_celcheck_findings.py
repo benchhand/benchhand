@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Every refusal of the compile tool (spec 002 CP-6) is a ``Common.Finding`` of the published schema, as the built
-binary writes it: a finding with a pointer or a line names its file, and one that names no file or argument names
-its subject. The Go tests decode into the generated struct, which can't judge those rules."""
+"""Every refusal of the check and compile tools (spec 002 CP-6 and CP-7) is a ``Common.Finding`` of the published
+schema, as the built binary writes it: a finding with a pointer or a line names its file, and one that names no file
+or argument names its subject. The Go tests decode into the generated struct, which can't judge those rules."""
 
 from __future__ import annotations
 
@@ -18,12 +18,15 @@ from pathlib import Path
 
 import benchhand_contracts
 import pytest
+import yaml
 from benchhand_contracts import violations
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CELCHECK = REPO_ROOT / "tools" / "celcheck"
 CEL_DATA = Path(benchhand_contracts.__file__).parent / "cel"
 FINDING = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+CEL_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel"
+COMPILE_REFUSAL_FOLDERS = ("policy-refusals", "explanations", "yaml-refusals")
 
 pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mise install)")
 
@@ -120,3 +123,35 @@ def test_every_refusal_line_is_a_finding_of_the_published_schema(
     for line in lines:
         assert violations(FINDING, line) == []
         assert line["subject"] == "flow.gate"
+
+
+def _compile_refusals() -> list[tuple[str, str, str]]:
+    """Each refusal case of the compile fixtures: its folder, file and kind. An explanations case without a code
+    is a list that compiles."""
+    refusals = []
+    for folder in COMPILE_REFUSAL_FOLDERS:
+        cases = yaml.safe_load((CEL_FIXTURES / folder / "cases.yaml").read_text(encoding="utf-8"))["cases"]
+        refusals += [(folder, case["file"], case["kind"]) for case in cases if "code" in case]
+    return refusals
+
+
+@pytest.mark.parametrize(("folder", "file", "kind"), _compile_refusals())
+def test_every_compile_refusal_line_is_a_finding_of_the_published_schema(
+    celcheck: Path, folder: str, file: str, kind: str
+) -> None:
+    scope = CEL_DATA / f"rule_list.{kind}.profile.json"
+    rule_list = CEL_FIXTURES / folder / f"{file}.celpolicy"
+    ran = subprocess.run(
+        [celcheck, "compile", "--scope", str(scope), "--kind", kind, str(rule_list)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert ran.returncode == 1, ran.stderr
+    lines = [json.loads(line) for line in ran.stdout.splitlines()]
+    assert lines
+    for line in lines:
+        assert violations(FINDING, line) == []
+        assert line["host_path"] == str(rule_list)
+        assert line["subject"] == f"rule_list.{kind}"
