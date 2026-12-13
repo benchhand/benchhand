@@ -25,14 +25,17 @@ between (FR-060, FR-061). The steps follow research R6:
    `version.build_changed` before anything is linked. A binary then comes from the object store by the sha256
    `build.json` records, and `link_into` checks its bytes. `build.json` is copied as it stands, and its RFC 8785
    sha256 must still be the build digest.
-6. Carry-forward judgement: bead bhn-9fx2.
+6. `carry.judge_results` judges each staged result the take set aside: carried, or listed with its reason
+   (FR-056, FR-057, FR-062), and nothing is rerun. The carried set it returns is the one step 11 publishes.
+   Still before any write, git is asked about every file the carried results will hold (as step 2 does for the
+   version), and a carried manifest over the readers' cap, once it holds its version, refuses the seal.
 7. `assemble_bundle` writes the version under `.benchhand/staging/` with every file's sha256 as written, and the
    manifest last; a manifest over the reader's 16 MiB cap is `storage.budget_exceeded`. The record is then hashed again; any change since step 4 refuses the seal.
 8. The seal intent: bead bhn-mol-9jv.3.
 9. `publish_bundle` renames the version into `sealed/versions/<V>/`, the commit point. A failed sync of the
    folders after the rename is the warning `storage.durability_unconfirmed`, and the seal goes on.
 10. `write_label_claim` writes the claim.
-11. Carried results: bead bhn-9fx2.
+11. `carry.publish_carried` publishes each carried result as `sealed/<kind>/<V>/<S>/`, one bundle at a time.
 12. `restore_managed_files` brings both managed files to the record's storage choice, each restore reported.
 13. Cleanup and collection: bead bhn-5tze.
 
@@ -64,11 +67,13 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarriedEntry
 
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.store import read_document
+from benchhand_core.storage import carry
 from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
@@ -77,6 +82,7 @@ from benchhand_core.storage.bundles import (
     assemble_bundle,
     publish_bundle,
 )
+from benchhand_core.storage.carry import Carried, CarryJudgement
 from benchhand_core.storage.git import check_main_line
 from benchhand_core.storage.hashing import TreeRefusedError, snapshot
 from benchhand_core.storage.ignores import IgnoresRefused, check_tracking, restore_managed_files
@@ -115,14 +121,15 @@ _BUILD = f"{BUILD_FOLDER}/"
 _FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
 _REBUILD = "Run the build again, then seal again."
 # The steps this module runs after the commit point, by the names of `version/seal` recovery_step.
-_AFTER_COMMIT = ("claim", "managed_files")
+_AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 
 
 @dataclass(frozen=True)
 class SealOutcome:
     """A published version: its label, its project-relative folder, its version digest, the build digest it sealed,
-    the managed files restored (project-relative), the record files read for provenance (project-relative), and
-    the warnings (`ignores.restored`, `storage.durability_unconfirmed`)."""
+    the managed files restored (project-relative), the record files read for provenance (project-relative), the
+    staged checks carried and those not carried (FR-057), and the warnings (`ignores.restored`,
+    `storage.durability_unconfirmed`)."""
 
     version: str
     path: str
@@ -130,6 +137,8 @@ class SealOutcome:
     build_digest: str
     managed_files_restored: tuple[str, ...]
     inputs: tuple[str, ...]
+    carried: tuple[CarriedEntry, ...]
+    not_carried: tuple[NotCarriedEntry, ...]
     findings: tuple[Finding, ...]
 
 
@@ -286,9 +295,9 @@ def _rolled_back(layout: ProjectLayout, build: CompletedBuild, attempt: _Attempt
         raise
 
 
-def _read_record(layout: ProjectLayout, build: CompletedBuild) -> dict[str, bytes]:
-    """Step 4: each record file's bytes, by its key `record/<path>`, once their sha256 match the build's inputs. A
-    file gone since the walk counts as removed."""
+def _read_record(layout: ProjectLayout, build: CompletedBuild) -> tuple[dict[str, bytes], dict[str, str]]:
+    """Step 4: each record file's bytes, by its key `record/<path>`, and its sha256 by its project-relative path,
+    once the sha256 match the build's inputs. A file gone since the walk counts as removed."""
     files: dict[str, bytes] = {}
     hashes: dict[str, str] = {}
     for path in snapshot(layout.root):
@@ -299,7 +308,7 @@ def _read_record(layout: ProjectLayout, build: CompletedBuild) -> dict[str, byte
         files[_RECORD + path] = data
         hashes[path] = hashlib.sha256(data).hexdigest()
     check_record_unchanged(build.manifest.inputs, hashes)
-    return files
+    return files, {RECORD_ROOT + path: sha256 for path, sha256 in hashes.items()}
 
 
 def _read_output(build: CompletedBuild, path: str) -> bytes | None:
@@ -368,15 +377,37 @@ def _check_tracking(
         raise _Refused(*findings)
 
 
+@dataclass(frozen=True)
+class _Held:
+    """What a seal holds for its steps: the layout, the project lock and its cancellation."""
+
+    layout: ProjectLayout
+    lock: ProjectLock
+    cancelled: Callable[[], bool]
+    environ: Mapping[str, str]
+
+
+def _check_carried_tracking(held: _Held, carried: tuple[Carried, ...], choice: Any) -> None:
+    """Step 6, still before any write: git tracks every file the carried results plan to hold as written, which
+    `_check_tracking` couldn't judge before the results were (FR-071)."""
+    if not carried:
+        return
+    texts, binaries = carry.planned_paths(carried)
+    if findings := check_tracking(held.layout, texts, binaries, choice, environ=held.environ):
+        raise _Refused(*findings)
+
+
 def _assemble(
-    layout: ProjectLayout, build: CompletedBuild, label: str, cancelled: Callable[[], bool], attempt: _Attempt
-) -> tuple[StagedBundle, tuple[str, ...]]:
-    """Steps 3 to 8: the version assembled in staging, and the record files it read. `_rolled_back` undoes them on
-    any failure."""
+    held: _Held, build: CompletedBuild, label: str, choice: Any, attempt: _Attempt
+) -> tuple[StagedBundle, tuple[str, ...], CarryJudgement]:
+    """Steps 3 to 8: the version assembled in staging, the record files it read and the carry-forward judgement.
+    `_rolled_back` undoes them on any failure."""
+    layout, cancelled = held.layout, held.cancelled
     take_results(build)
-    record = _read_record(layout, build)
+    record, record_hashes = _read_record(layout, build)
     texts, binaries = _read_outputs(build)
-    # STUB(bhn-9fx2): step 6 judges the results that `take_results` listed for carry-forward here.
+    judgement = carry.judge_results(layout, build, label, record_hashes, held.lock)  # step 6
+    _check_carried_tracking(held, judgement.carried, choice)
     staged = attempt.staged = assemble_bundle(
         layout,
         FilesystemObjectStore(layout),
@@ -389,7 +420,7 @@ def _assemble(
     )
     check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
     # STUB(bhn-mol-9jv.3): step 8 writes the seal intent here, before the commit point.
-    return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record))
+    return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record)), judgement
 
 
 def _commit(
@@ -429,7 +460,7 @@ def _seal_incomplete(label: str, left: tuple[str, ...]) -> _Refused:
 
 
 def _complete(
-    layout: ProjectLayout, label: str, choice: Any
+    layout: ProjectLayout, label: str, choice: Any, carried: tuple[Carried, ...]
 ) -> tuple[str, tuple[str, ...], tuple[Finding, ...]]:
     """Steps 10 to 13, after the commit point: the version digest, the managed files restored and their findings.
     Any failure is `version.seal_incomplete` with the steps left."""
@@ -438,7 +469,9 @@ def _complete(
         manifest = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
         write_label_claim(layout, label)  # step 10
         done = 1
-        # STUB(bhn-9fx2): step 11 publishes each carried result here.
+        version_sha256 = hashlib.sha256(manifest).hexdigest()
+        carry.publish_carried(layout, label, version_sha256, carried)  # step 11
+        done = 2
         restored = restore_managed_files(layout, choice)  # step 12
         if isinstance(restored, IgnoresRefused):
             raise _Refused(restored.finding, _seal_incomplete(label, _AFTER_COMMIT[done:]).findings[0])
@@ -446,10 +479,11 @@ def _complete(
     except (OSError, LabelClaimUnavailableError):
         raise _seal_incomplete(label, _AFTER_COMMIT[done:]) from None
     paths = tuple((layout.machine / name).relative_to(layout.root).as_posix() for name in restored.restored)
-    return hashlib.sha256(manifest).hexdigest(), paths, restored.findings
+    return version_sha256, paths, restored.findings
 
 
-def _seal(layout: ProjectLayout, cancelled: Callable[[], bool], environ: Mapping[str, str]) -> SealOutcome:
+def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
+    layout = held.layout
     with _refusals():
         product = _policy(layout, environ)
         # STUB(bhn-mol-9jv.3): step 1 recovers an interrupted seal from its intent here, under this hold.
@@ -459,9 +493,9 @@ def _seal(layout: ProjectLayout, cancelled: Callable[[], bool], environ: Mapping
         _check_tracking(layout, build, label, choice, environ)
     attempt = _Attempt()
     with _rolled_back(layout, build, attempt):
-        staged, inputs = _assemble(layout, build, label, cancelled, attempt)
-        warnings = _commit(layout, staged, attempt, cancelled)
-    manifest_sha256, restored, findings = _complete(layout, label, choice)
+        staged, inputs, judgement = _assemble(held, build, label, choice, attempt)
+        warnings = _commit(layout, staged, attempt, held.cancelled)
+    manifest_sha256, restored, findings = _complete(layout, label, choice, judgement.carried)
     return SealOutcome(
         version=label,
         path=staged.path,
@@ -469,7 +503,9 @@ def _seal(layout: ProjectLayout, cancelled: Callable[[], bool], environ: Mapping
         build_digest=build.digest,
         managed_files_restored=restored,
         inputs=inputs,
-        findings=warnings + findings,
+        carried=tuple(item.entry for item in judgement.carried),
+        not_carried=judgement.not_carried,
+        findings=judgement.findings + warnings + findings,
     )
 
 
@@ -488,7 +524,7 @@ def seal(
         with contextlib.ExitStack() as stack:
             held = lock if lock is not None else stack.enter_context(ProjectLock.hold(layout.root))
             held.check(layout.root)
-            return _seal(layout, cancelled, environ)
+            return _seal(_Held(layout, held, cancelled, environ), environ)
     except StorageBusyError as busy:
         return SealRefused((busy.finding(),))
     except _Refused as refused:
