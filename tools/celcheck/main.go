@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Command benchhand-celcheck is the CEL compile tool (ADR-0020; spec 002, research R11), built with the pinned
-// cel-go. Its commands are compile, verify, check and version. Exit 0 is success, 1 is a refusal, whose findings
+// cel-go. Its commands are compile, verify, check, spec and version. Exit 0 is success, 1 is a refusal, whose findings
 // are JSON lines of Common.Finding on standard output, and 2 is an infrastructure error, described on standard
 // error, so no caller can take a failed run for a pass.
 //
 // compile and verify load and check the scope's profile. compile then compiles the list in the restricted profile
 // (internal/policy); an accepted list and verify stop with exit 2, because the bundle writer (CP-8) isn't built yet.
+//
+// spec runs a cel-spec simple test file in the scope's environment and writes one JSON line per test (FR-037).
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	_ "time/tzdata" // the zone database inside the binary, so a timestamp's zone name doesn't depend on the host
 
 	"cel.dev/cel-go/cel"
 
@@ -37,12 +40,12 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return infrastructure(stderr, errors.New("no command: compile, verify, check or version"))
+		return infrastructure(stderr, errors.New("no command: compile, verify, check, spec or version"))
 	}
 	switch args[0] {
 	case "version":
 		return runVersion(stdout, stderr)
-	case "compile", "verify", "check":
+	case "compile", "verify", "check", "spec":
 		return runScoped(args[0], args[1:], stdout, stderr)
 	}
 	return infrastructure(stderr, fmt.Errorf("unknown command %q", args[0]))
@@ -83,7 +86,7 @@ func refuse(stdout, stderr io.Writer, findings []contracts.Finding) int {
 }
 
 // runScoped runs a command that names a scope's manifest with --scope and one more argument: a list (compile and
-// verify) or an expression (check). The environment is built only from a profile that passed every check.
+// verify), an expression (check) or a suite file (spec). The environment is built only from a profile that passed every check.
 func runScoped(command string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -104,6 +107,8 @@ func runScoped(command string, args []string, stdout, stderr io.Writer) int {
 		return runCheck(verified, built, flags.Arg(0), stdout, stderr)
 	case "compile":
 		return runCompile(verified, built, contracts.RuleListKind(*kind), flags.Arg(0), stdout, stderr)
+	case "spec":
+		return runSpecSuite(built, flags.Arg(0), stdout, stderr)
 	}
 	return infrastructure(stderr, fmt.Errorf("%s isn't built yet (spec 002, CP-7 and CP-8)", command))
 }
