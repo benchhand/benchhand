@@ -258,7 +258,7 @@ def test_a_claim_deleted_while_the_manifest_has_another_digest_does_not_clear_th
 ) -> None:
     layout, second_claim, first_claim = _merged_seals(tmp_path)
     manifest = layout.sealed_version("v4") / "manifest.json"
-    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    manifest.write_bytes(b"{}")  # not a manifest, so the folder gives no claim of its own
     first_claim.unlink()
     assert hashlib.sha256(manifest.read_bytes()).hexdigest() in _the_one_finding(layout, second_claim)
 
