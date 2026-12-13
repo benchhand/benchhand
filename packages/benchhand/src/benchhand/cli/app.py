@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from benchhand.cli.edge import Edge
+from benchhand.cli.edge import Edge, LimitOption
 from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ def root() -> None:
 
 
 @app.command()
-def version() -> None:
+def version(limit: LimitOption = None) -> None:
     """Print the benchhand version."""
     from importlib.metadata import version as v
 
@@ -39,8 +39,9 @@ def record_group() -> None:
 
 
 @record.command("migrate")
-def record_migrate(
+def record_migrate(  # noqa: PLR0913  (each command takes --limit, FR-072)
     ctx: typer.Context,
+    limit: LimitOption = None,
     hw: Annotated[Path | None, typer.Argument(help="The project's prototype hw/ directory.")] = None,
     apply: Annotated[bool, typer.Option("--apply", help="Deprecated: refused, writes nothing.")] = False,
     resume: Annotated[bool, typer.Option("--resume", help="Deprecated: refused, writes nothing.")] = False,

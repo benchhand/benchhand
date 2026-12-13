@@ -25,7 +25,7 @@ from benchhand_contracts.models.tool.descriptor_schema import Access
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.descriptors import ToolDescriptor
-from benchhand_core.middleware.parse import ArgumentsRefused, parse_arguments
+from benchhand_core.middleware.parse import DEFAULT_BOUNDS, ArgumentBounds, ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, Envelope, JsonObject, Surface
 from benchhand_core.record.finding import Finding, Severity
 
@@ -64,7 +64,11 @@ def admin_command(descriptor: ToolDescriptor) -> str:
 
 
 def dispatch(
-    tools: Mapping[str, BoundTool], tool_name: str, raw_arguments: bytes, surface: Surface
+    tools: Mapping[str, BoundTool],
+    tool_name: str,
+    raw_arguments: bytes,
+    surface: Surface,
+    bounds: ArgumentBounds = DEFAULT_BOUNDS,
 ) -> Dispatched | DispatchRefused:
     """Dispatch the call of ``tool_name`` on ``raw_arguments`` from ``surface`` among ``tools``, the whole
     registry: the surface check here, not the set of tools, keeps an admin tool off ``mcp`` and ``debug``."""
@@ -78,7 +82,7 @@ def dispatch(
     if not surface_admits(tool.descriptor, surface):
         return DispatchRefused(tool, _admin_refused(tool.descriptor, surface))
     try:
-        arguments = parse_arguments(raw_arguments)
+        arguments = parse_arguments(raw_arguments, bounds)
     except ArgumentsRefused as refused:
         finding = codes.chain_finding(refused.code, Severity.error, tool.descriptor.name, refused.message)
         return DispatchRefused(tool, _error(finding))
