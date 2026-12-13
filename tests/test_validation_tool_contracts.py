@@ -58,19 +58,20 @@ TEXT = {
     ),
 }
 
-# data-model.md, "Phase 3 tool contracts": each tool's input and payload, as the registry names them.
+# data-model.md, "Phase 3 tool contracts": each tool's input and payload, as the registry names them. A payload
+# another spec owns is registered at that contract's published version, which its owner bumps.
 CONTRACT_OF = {
     "record.validate": (
-        ("validation/tools.schema.json#/$defs/RecordValidateInput", "0.1.0"),
-        ("tool/descriptor.schema.json#/$defs/NoPayload", "0.2.0"),
+        "validation/tools.schema.json#/$defs/RecordValidateInput",
+        "tool/descriptor.schema.json#/$defs/NoPayload",
     ),
     "evidence.assess": (
-        ("validation/tools.schema.json#/$defs/EvidenceAssessInput", "0.1.0"),
-        ("record/evidence-assessment.schema.json", "1.1.0"),
+        "validation/tools.schema.json#/$defs/EvidenceAssessInput",
+        "record/evidence-assessment.schema.json",
     ),
     "evidence.digest": (
-        ("validation/tools.schema.json#/$defs/EvidenceDigestInput", "0.1.0"),
-        ("validation/tools.schema.json", "0.1.0"),
+        "validation/tools.schema.json#/$defs/EvidenceDigestInput",
+        "validation/tools.schema.json",
     ),
 }
 
@@ -83,6 +84,12 @@ DIGEST = {
 def _entries() -> dict[str, dict[str, Any]]:
     registry = json.loads((TOOLS / "registry.json").read_text())
     return {entry["descriptor"]["name"]: entry for entry in registry["tools"]}
+
+
+def _published_version(contract: str) -> str:
+    """The x-version of the published contract file that ``contract`` names."""
+    path = contract.partition("#")[0]
+    return json.loads((PACKAGE / "schemas" / path).read_text())["x-version"]
 
 
 def _bundle(name: str, side: str) -> Validator:
@@ -147,10 +154,13 @@ def test_each_tool_is_a_closed_world_read_in_phase_3_with_no_flag_and_no_key(nam
 @pytest.mark.parametrize("name", NAMES)
 def test_each_tool_registers_its_validation_tools_input_and_its_payload(name: str) -> None:
     entry = _entries()[name]
-    (input_contract, input_version), (payload_contract, payload_version) = CONTRACT_OF[name]
+    input_contract, payload_contract = CONTRACT_OF[name]
 
-    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": input_version}
-    assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": payload_version}
+    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}
+    assert entry["payload"] == {
+        "id": CONTRACTS + payload_contract,
+        "version": _published_version(payload_contract),
+    }
     assert (entry["input_schema"], entry["output_schema"]) == (
         f"{name}.input.schema.json",
         f"{name}.output.schema.json",
@@ -209,7 +219,7 @@ def test_spec_011s_catalogue_check_passes_for_the_three_entries() -> None:
     registry = json.loads((TOOLS / "registry.json").read_text())
     assert check_registry(catalogue, registry) == []
     for name in NAMES:
-        (input_contract, _), (payload_contract, _) = CONTRACT_OF[name]
+        input_contract, payload_contract = CONTRACT_OF[name]
         tool = tools[name]
         assert (tool["input"], tool["output"]) == (input_contract, payload_contract), name
         assert (tool["status"], tool["source"]["kind"]) == ("planned", "contract"), name

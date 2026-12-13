@@ -28,7 +28,7 @@ from benchhand_contracts.models.record.common_schema import Obligation
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.guidelines import digests_for
-from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
+from benchhand_core.record.evidence.view import JsonMap, RecordView, is_fact, items, mapping
 from benchhand_core.record.finding import pointer
 from benchhand_core.record.rules.assembly import (
     AssemblyTooLargeError,
@@ -170,6 +170,12 @@ def digest(value: Any) -> str:
 
 def _without(data: Any, *keys: str) -> Any:
     return {k: v for k, v in data.items() if k not in keys} if isinstance(data, Mapping) else data
+
+
+def _recorded(value: Any) -> bool:
+    """Whether a geometry value records something: it is present and is no open fact (unknown or not
+    applicable)."""
+    return value is not None and not (is_fact(value) and value.get("status") != "known")
 
 
 def without_instructions(operations: Any) -> Any:
@@ -749,6 +755,20 @@ class _Values:
             },
         }
 
+    def envelope_held(self) -> bool:
+        """Whether the envelope holds anything the record states, by what `envelope_values` reads: the assembly
+        places a part the record holds (fail closed when no inventory is given), or a part has recorded geometry,
+        a model source or a bought STEP."""
+        if self.inventory is None:
+            return True
+        if any(occurrence.pn in self.record.parts for occurrence in self.inventory.occurrences.values()):
+            return True
+        return any(
+            _recorded(value)
+            for pn in sorted(self.record.parts)
+            for value in mapping(self._envelope_geometry(pn)).values()
+        )
+
     def item_values(self, key: str) -> dict[str, Any]:
         """The values of an item subject: the concept, the envelope or a joint."""
         if key == CONCEPT:
@@ -873,6 +893,15 @@ def item_subject_fingerprints(
         values = view.item_values(key)
         found[key] = {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
     return found
+
+
+def envelope_held(
+    record: RecordView, inventory: Inventory | None, geometry: Mapping[str, str | None]
+) -> bool:
+    """Whether the record holds an envelope (spec 012 FR-048): the assembly places a part it holds, or a part has
+    recorded geometry, a model source or a bought STEP. An open fact records no geometry; the part's own
+    fingerprint still covers it."""
+    return _Values(record, inventory, geometry).envelope_held()
 
 
 def changed_domains(

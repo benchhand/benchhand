@@ -20,6 +20,7 @@ from benchhand_contracts.models.flow.flow_schema import TransitionApproval, Tran
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
 from benchhand_contracts.models.record.policy_schema import Mode
+from benchhand_core.flow.approval_scope import ItemScope
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decision_request import (
     RequestContext,
@@ -38,6 +39,8 @@ from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 
 DIGEST = "ab" * 32
 DAY = "2026-12-11"
+# The approval scope these request cases give the writer, an empty one (FR-057): they judge the request rules.
+NO_ITEMS = ItemScope(())
 APPROVAL = {"channel": "chat", "by": "the user", "quote": "Yes, go ahead."}
 POLICY = "design/policy.yaml"
 DEFAULT_POLICY = {"policy_version": 1}
@@ -72,7 +75,7 @@ def _write_policy(root: Path, policy: dict[str, Any]) -> None:
 def _context(
     root: Path, flow: Flow, stage: Stage, decisions: list[GateDecision] | None = None
 ) -> RequestContext:
-    return RequestContext(flow, _policy(root, flow), stage, decisions or [], DIGEST, DAY)
+    return RequestContext(flow, _policy(root, flow), stage, decisions or [], DIGEST, DAY, scope=NO_ITEMS)
 
 
 def _request(**fields: Any) -> TransitionRequest:
@@ -224,7 +227,7 @@ def test_a_missing_policy_file_requires_the_approval_of_an_agent_owned_step(
     assert not (lamp_arm / POLICY).exists()
     load = _load(lamp_arm, hybrid)
     assert load.policy is not None and load.policy.mode("detail").source is Source.no_policy
-    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
+    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY, scope=NO_ITEMS)
 
     refusal = _refused(lamp_arm, context, _request(to="bom", version="v3"))
 
@@ -239,7 +242,7 @@ def test_a_malformed_policy_file_requires_the_approval_of_an_agent_owned_step(
     (lamp_arm / POLICY).write_text("policy_version: [not, a, version\n", encoding="utf-8")
     load = _load(lamp_arm, hybrid)
     assert load.policy is None and load.findings
-    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
+    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY, scope=NO_ITEMS)
 
     refusal = _refused(lamp_arm, context, _request(to="bom", version="v3"))
 
@@ -252,7 +255,7 @@ def test_a_policy_file_with_an_unrecognised_mode_requires_the_approval_of_an_age
     _write_policy(lamp_arm, DEFAULT_POLICY | {"gates": {"detail": {"mode": "maybe"}}})
     load = _load(lamp_arm, hybrid)
     assert load.policy is None and load.findings
-    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
+    context = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY, scope=NO_ITEMS)
 
     refusal = _refused(lamp_arm, context, _request(to="bom", version="v3"))
 
@@ -671,7 +674,7 @@ def test_a_policy_with_an_entry_for_an_undeclared_gate_exempts_nothing_in_the_wr
     _write_policy(lamp_arm, retired)
     load = _load(lamp_arm, hybrid)
     assert load.policy is None and load.findings
-    refused = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY)
+    refused = RequestContext(hybrid, load.policy, Stage.detail, [], DIGEST, DAY, scope=NO_ITEMS)
     refusal = _refused(lamp_arm, refused, _request(to="bom", version="v3"))
     assert refusal.finding.code == "decision.approval_missing"
     assert own(validate(lamp_arm, asks_user=asks_user, edges=declared_edges(hybrid))) == [

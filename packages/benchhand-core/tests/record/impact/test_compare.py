@@ -116,7 +116,7 @@ from benchhand_core.record.impact.compare import (
     payload,
 )
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
-from benchhand_core.record.impact.reopen import TEST_FLOW, Reopened, reopen
+from benchhand_core.record.impact.reopen import Reopened, reopen, shipped_table
 from benchhand_core.record.impact.sides import (
     NoSide,
     Side,
@@ -1113,7 +1113,7 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
     assert result.stale_evidence == {"EV-001": ("geometry",)}
     assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
     assert "assembly.order@op:press_head_pin" not in result.stale_obligations
-    reopened = reopen(result, before, after, TEST_FLOW)
+    reopened = reopen(result, before, after, shipped_table())
     assert reopened.recheck_stages == (Stage.layout,)
     assert reopened.affected_parts == tuple(f"LMP-{number:04d}" for number in range(1, 12))
 
@@ -1255,7 +1255,7 @@ def test_without_digests_the_selection_is_not_compared(lamp_arm: Path) -> None:
     after = read_side(lamp_arm)
     result = compared(lamp_arm, before, after)
     assert result.selection == SelectionComparison(compared=False)
-    assert payload(result, reopen(result, before, after, TEST_FLOW)).selection.changed is None
+    assert payload(result, reopen(result, before, after, shipped_table())).selection.changed is None
 
 
 # --- class Cli ------------------------------------------------------------------------------------------------
@@ -1602,7 +1602,7 @@ def test_an_over_limit_comparison_through_the_payload_cuts_the_subjects_of_its_u
     assert [unread.input for unread in result.incomplete] == [f"design/{SELECTION}"]
     subjects = result.incomplete[0].subjects
     assert len(subjects) == IMPACT_MAX_ENTRIES + 6
-    shown = payload(result, reopen(result, earlier, current, TEST_FLOW))
+    shown = payload(result, reopen(result, earlier, current, shipped_table()))
     assert ChangeImpact.model_validate(shown.model_dump(mode="json", by_alias=True, exclude_none=True))
     assert list(shown.incomplete[0].subjects) == sorted(subjects)[:IMPACT_MAX_ENTRIES]
     assert {name.value: omitted for name, omitted in shown.truncated.items()} == {"incomplete": 6}
@@ -1613,7 +1613,7 @@ def test_the_payload_of_a_comparison_within_the_bound_is_whole(lamp_arm: Path) -
     other_grade(lamp_arm)
     earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
     result = compared(lamp_arm, earlier, current)
-    shown = payload(result, reopen(result, earlier, current, TEST_FLOW)).model_dump(
+    shown = payload(result, reopen(result, earlier, current, shipped_table())).model_dump(
         mode="json", by_alias=True, exclude_none=True
     )
     assert shown["truncated"] == {}
@@ -1668,7 +1668,7 @@ def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
         sealed = version_side(lamp_arm, current, "v1", legacy_record=True)
         after = current_side(lamp_arm, current)
         result = compare(sealed, after)
-        payload(result, reopen(result, sealed, after, TEST_FLOW))
+        payload(result, reopen(result, sealed, after, shipped_table()))
         return time.process_time() - cpu, time.perf_counter() - wall, result
 
     runs = [run() for _ in range(3)]

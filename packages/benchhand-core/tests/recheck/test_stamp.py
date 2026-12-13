@@ -30,6 +30,7 @@ import pytest
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.evidence_assessment_schema import AcceptedRow
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -184,16 +185,23 @@ def test_an_unset_causes_field_is_no_part_of_the_approved_digest() -> None:
     assert wire["statuses"][0]["waiver"] is None
     before_the_field = json.loads(json.dumps(wire))
     del before_the_field["statuses"][0]["causes"]
+    assert wire["accepted_not_verified"] is None
+    del before_the_field["accepted_not_verified"]
     canonical = json.dumps(before_the_field, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
     assert assessment_sha256(APPROVED) == hashlib.sha256(canonical.encode()).hexdigest()
     assert '"causes"' not in canonical
+    assert '"accepted_not_verified"' not in canonical
     assert '"waiver":null' in canonical
 
     caused = _fixture_assessment(
         status={"causes": [{"code": "joint.retention_unsourced", "subject": "ring"}]}
     )
     assert assessment_sha256(caused) != assessment_sha256(APPROVED)
+
+    row = AcceptedRow(bundle=".benchhand/sealed/checks/v1/cad", obligation="cad.readback@LMP-0001")
+    accepted = APPROVED.model_copy(update={"accepted_not_verified": [row]})
+    assert assessment_sha256(accepted) != assessment_sha256(APPROVED)
 
 
 def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(project: Path) -> None:

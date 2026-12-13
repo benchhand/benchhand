@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/evidence.assess.output.schema.json",
-  "x-version": "1.1.0",
+  "x-version": "1.2.0",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
     "version": "0.4.1"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again",
@@ -985,6 +985,14 @@
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
     },
+    "record.bundle-manifest.sealed_bundle_path": {
+      "description": "A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment",
+      "type": "string",
+      "pattern": "^\\.benchhand/sealed/[^\\\\]+$",
+      "not": {
+        "pattern": "/\\.{1,2}(/|$)"
+      }
+    },
     "record.common.assembly_operation_id": {
       "description": "an assembly.yaml operations id",
       "type": "string",
@@ -1270,7 +1278,7 @@
     "record.evidence-assessment": {
       "title": "benchhand evidence assessment of one built version",
       "description": "The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived",
-      "x-version": "1.1.0",
+      "x-version": "1.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1344,6 +1352,13 @@
               "$ref": "#/$defs/record.evidence-assessment.acceptance_refused"
             }
           ]
+        },
+        "accepted_not_verified": {
+          "description": "The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record.evidence-assessment.accepted_row"
+          }
         }
       },
       "examples": [
@@ -1433,6 +1448,30 @@
         "reason": {
           "description": "why the inventory cannot be formed: a missing, linked, escaping or refused path",
           "$ref": "#/$defs/record.common.text"
+        }
+      }
+    },
+    "record.evidence-assessment.accepted_row": {
+      "description": "One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle",
+        "obligation"
+      ],
+      "properties": {
+        "bundle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/record.bundle-manifest.sealed_bundle_path"
+            },
+            {
+              "$ref": "#/$defs/record.common.project_path"
+            }
+          ]
+        },
+        "obligation": {
+          "$ref": "#/$defs/record.common.obligation_id"
         }
       }
     },
