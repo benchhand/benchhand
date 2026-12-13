@@ -1087,8 +1087,26 @@ def test_the_initialize_reply_carries_the_code_digest_and_validates(
     wire = Wire(provider)
     wire.send(_initialize())
     reply = wire.until_reply(1)[-1]
-    expected = "274914c07f8b2c38df5cab6521d27656f69fb27eef5ac4d09e8ca170f058515c"
+    expected = "faa47758763b7bedf9920d53c01d65a10eee821fec2e10777afbf4b6f94fdce0"
     assert reply["result"]["provider"] == {"name": "digested", "version": "0", "codeDigest": expected}
+    assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def test_the_initialize_reply_omits_the_code_digest_when_the_code_cannot_be_covered(tmp_path: Path) -> None:
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "a.py").write_bytes(b"x")
+    (code / "link.py").symlink_to(tmp_path / "gone.py")
+    provider = Provider("undigested", "0", code_roots=[code])
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert reply["result"]["provider"] == {"name": "undigested", "version": "0"}
     assert contract.check("InitializeResult", reply["result"]) == []
 
 

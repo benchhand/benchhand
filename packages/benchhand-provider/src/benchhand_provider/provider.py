@@ -51,7 +51,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from . import contract, framing
 from .cli import CliCommands, CliHandler
 from .context import Context, Request
-from .digest import ENV_KEY_VARIABLE, code_digest, default_code_roots
+from .digest import ENV_KEY_VARIABLE, CodeDigestError, code_digest, default_code_roots
 from .errors import WINDOWS_REFUSAL, ProtocolError, RuleViolation
 
 log = logging.getLogger("benchhand_provider")
@@ -254,9 +254,14 @@ class Provider:
             if status is not None:
                 return status
 
-    def _digest_code(self) -> str:
+    def _digest_code(self) -> str | None:
+        """The code digest; ``None`` when the code can't be covered, and ``initialize`` then omits it."""
         roots = self.code_roots if self.code_roots is not None else default_code_roots()
-        return code_digest(roots, os.environ.get(ENV_KEY_VARIABLE, ""))
+        try:
+            return code_digest(roots, os.environ.get(ENV_KEY_VARIABLE, ""))
+        except CodeDigestError as error:
+            log.warning("no code digest: %s", error)
+            return None
 
     def _step(self, stdin: IO[bytes]) -> int | None:
         """Read and dispatch one message; the exit status once the provider is done.
@@ -394,10 +399,13 @@ class Provider:
         limit = min(proposed, self.options.max_message_bytes)
         features = (*self.options.required_features, *self.options.optional_features)
         granted = frozenset(f for f in features if f in offered)
+        identity = {"name": self.name, "version": self.version}
+        if self._code_digest is not None:
+            identity["codeDigest"] = self._code_digest
         result = InitializeResult.model_validate(
             {
                 "protocolVersion": version,
-                "provider": {"name": self.name, "version": self.version, "codeDigest": self._code_digest},
+                "provider": identity,
                 "hooks": [contract.to_wire(decl) for decl, _ in self._hooks.values()],
                 "features": {
                     "required": list(self.options.required_features),
