@@ -15,7 +15,7 @@ from ..jobs import job_schema
 
 class Verdict(Enum):
     """
-    A check's outcome, no stronger than its weakest assessed part in the order fail, unknown, not_assessed, pass: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. Never on a refused, pending or error result
+    A check's outcome: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. An envelope's verdict and a retrieved part's whole_verdict take it
     """
 
     pass_ = "pass"
@@ -29,6 +29,20 @@ class EnvelopeStatus(Enum):
     refused = "refused"
     pending = "pending"
     error = "error"
+
+
+class EnvelopeLeftOutFindings(ContractModel):
+    """
+    How many findings of each severity the part shown leaves out
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    error: Annotated[int, Field(ge=0)]
+    warning: Annotated[int, Field(ge=0)]
+    info: Annotated[int, Field(ge=0)]
 
 
 class EnvelopeNextAction(ContractModel):
@@ -49,9 +63,41 @@ class EnvelopeNextAction(ContractModel):
     needs_user: bool
 
 
+class EnvelopeLeftOut(ContractModel):
+    """
+    An estimate of what the part shown leaves out
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    findings: EnvelopeLeftOutFindings
+    payload_bytes: Annotated[int, Field(ge=0)]
+    """
+    The size of the payload left out, in the bound's measure, RFC 8785 bytes
+    """
+
+
+class EnvelopeTruncation(ContractModel):
+    """
+    What a cut result leaves out, and the handle of its next part
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    left_out: EnvelopeLeftOut
+    handle: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
+    """
+    The handle that result.retrieve takes to return the next part
+    """
+
+
 class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     """
-    Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again
+    Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes
     """
 
     model_config = ConfigDict(
@@ -153,4 +199,8 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     ] = None
     """
     What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead
+    """
+    truncated: EnvelopeTruncation | None = None
+    """
+    Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039)
     """
