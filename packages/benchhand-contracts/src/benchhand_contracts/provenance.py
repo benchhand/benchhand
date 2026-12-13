@@ -17,7 +17,7 @@ import json
 import operator
 from functools import reduce
 from importlib.resources import files
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, TypeAlias
 
 from pydantic import Field, RootModel
 
@@ -49,7 +49,7 @@ def _generated_branches() -> tuple[type[ContractModel], ...]:
 _SCHEMA = _published_schema()
 
 if TYPE_CHECKING:
-    type ProvenanceStampBranch = (
+    ProvenanceStampBranch: TypeAlias = (
         provenance_schema.BenchhandProvenanceStampProvisional1
         | provenance_schema.BenchhandProvenanceStampProvisional2
     )
