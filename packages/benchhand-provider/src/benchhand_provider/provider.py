@@ -49,9 +49,9 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 
 from . import contract, framing
-from .digest import ENV_KEY_VARIABLE, code_digest, default_code_roots
 from .cli import CliCommands, CliHandler
 from .context import Context, Request
+from .digest import ENV_KEY_VARIABLE, code_digest, default_code_roots
 from .errors import WINDOWS_REFUSAL, ProtocolError, RuleViolation
 
 log = logging.getLogger("benchhand_provider")

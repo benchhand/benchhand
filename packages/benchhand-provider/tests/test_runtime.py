@@ -57,6 +57,15 @@ def _umask_022() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _small_default_code_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under pytest the entry module is the runner's, whose folder can be large and isn't a provider's. Tests
+    that don't name ``code_roots`` digest the fixtures folder; the process test uses the real default."""
+    import benchhand_provider.provider as runtime
+
+    monkeypatch.setattr(runtime, "default_code_roots", lambda: [FIXTURE.parent])
+
+
+@pytest.fixture(autouse=True)
 def _close_wires() -> Iterator[None]:
     """Closes every :class:`Wire` the test opened, its pipes and its threads, when the test ends. One wire
     that fails to close doesn't stop the others: each failure is reported once all were attempted."""
