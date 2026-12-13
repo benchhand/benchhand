@@ -10,6 +10,8 @@ from __future__ import annotations
 import tracemalloc
 from pathlib import Path
 
+import pytest
+
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.envelope.builder import ResultParts, build
@@ -19,16 +21,18 @@ from benchhand_core.envelope.limits import (
     STORE_SESSION_MAX_RESULTS,
 )
 from benchhand_core.envelope.store import (
-    DROPPED_HANDLES_MAX,
-    HANDLE_EXPIRED,
-    HANDLE_NOT_SAVED,
-    HANDLE_UNKNOWN,
     MARKER_BYTES,
     HandleRefused,
     PartFound,
     ResultStore,
+    RetrieveHandle,
 )
 from benchhand_core.middleware.step import CallContext, Surface
+
+# The public finding codes, written out so that a rename shows up here.
+HANDLE_EXPIRED = "envelope.handle_expired"
+HANDLE_UNKNOWN = "envelope.handle_unknown"
+HANDLE_NOT_SAVED = "envelope.handle_not_saved"
 
 # One result of ``whole(index, 1_000)`` is 1,100 to 1,150 bytes of JSON, so a session limit of 3,600 holds three.
 ONE_KB = 1_000
@@ -252,17 +256,160 @@ def test_handles_opaque() -> None:
     assert len({h[-4:] for h in handles}) > 1
 
 
-def test_dropped_handles_remembered_are_bounded() -> None:
+def test_public_codes_are_literal() -> None:
+    from benchhand_core.envelope import store
+
+    assert store.HANDLE_EXPIRED == "envelope.handle_expired"
+    assert store.HANDLE_UNKNOWN == "envelope.handle_unknown"
+    assert store.HANDLE_NOT_SAVED == "envelope.handle_not_saved"
+
+
+def test_dropped_handle_history_holds_4096_then_reports_expired() -> None:
+    """The history keeps 4,096 handles. Once it has overflowed, a well-formed handle that is unknown in the session
+    is a dropped one, so it reports expired (FR-048); another project's handle is still unknown."""
     store, ctx = ResultStore(max_session_results=1, max_result_bytes=10), context()
-    handles = [store.save(ctx, whole(i)) for i in range(DROPPED_HANDLES_MAX + 3)]
-    assert refusal(store, ctx, handles[0]) == HANDLE_UNKNOWN
-    assert refusal(store, ctx, handles[1]) == HANDLE_UNKNOWN
-    assert refusal(store, ctx, handles[2]) == HANDLE_EXPIRED
+    handles = [store.save(ctx, whole(i)) for i in range(4_096 + 2)]  # 4,097 handles dropped, the first aged out
+    assert refusal(store, ctx, handles[0]) == HANDLE_EXPIRED
+    assert refusal(store, ctx, handles[1]) == HANDLE_EXPIRED
     assert refusal(store, ctx, handles[-1]) == HANDLE_NOT_SAVED
+    assert refusal(store, ctx, "0" * 32) == HANDLE_EXPIRED
+    assert refusal(store, ctx, "not-a-handle") == HANDLE_UNKNOWN
+    assert refusal(store, context(project="/p/two"), handles[0]) == HANDLE_UNKNOWN
+    assert refusal(store, context(project="/p/two"), "0" * 32) == HANDLE_UNKNOWN
+
+
+def test_history_of_exactly_4096_has_not_overflowed() -> None:
+    store, ctx = ResultStore(max_session_results=1, max_result_bytes=10), context()
+    handles = [store.save(ctx, whole(i)) for i in range(4_096 + 1)]  # 4,096 handles dropped, all remembered
+    assert refusal(store, ctx, handles[0]) == HANDLE_EXPIRED
+    assert refusal(store, ctx, "0" * 32) == HANDLE_UNKNOWN
+
+
+def test_same_part_has_the_same_handle() -> None:
+    store, ctx = ResultStore(), context()
+    first = store.save(ctx, whole(1))
+    third = store.issue_part(ctx, first, 3)
+    assert third is not None
+    assert store.issue_part(ctx, first, 3) == third
+    assert store.issue_part(ctx, third, 3) == third
+    assert store.issue_part(ctx, first, 1) == first
+
+
+def test_repeated_issuance_keeps_the_handle_count_constant() -> None:
+    store, ctx = ResultStore(), context()
+    first = store.save(ctx, whole(1))
+    for part in (2, 3, 4):
+        store.issue_part(ctx, first, part)
+    live = store.session_handles(ctx)
+    assert live == 4
+    for _ in range(500):
+        for part in (1, 2, 3, 4):
+            assert store.issue_part(ctx, first, part) is not None
+    assert store.session_handles(ctx) == live
+
+
+def test_distinct_parts_per_result_are_bounded() -> None:
+    store, ctx = ResultStore(), context()
+    first = store.save(ctx, whole(1))
+    issued = [store.issue_part(ctx, first, part) for part in range(2, 1_000)]
+    assert store.session_handles(ctx) == 256
+    assert issued[:255] == [h for h in issued[:255] if h is not None]
+    assert set(issued[255:]) == {None}
+    assert store.issue_part(ctx, first, 0) is None
+    assert store.issue_part(ctx, first, -1) is None
+
+
+def test_dropped_result_frees_its_handles() -> None:
+    store, ctx = ResultStore(max_session_results=1), context()
+    first = store.save(ctx, whole(1))
+    for part in range(2, 10):
+        store.issue_part(ctx, first, part)
+    store.save(ctx, whole(2))
+    assert store.session_handles(ctx) == 1
+
+
+def test_budget_is_per_session_across_projects() -> None:
+    store = ResultStore(max_session_results=2)
+    one, two = context(project="/p/one"), context(project="/p/two")
+    first = store.save(one, whole(1))
+    store.save(two, whole(2))
+    store.save(two, whole(3))
+    assert store.session_results(one) == 2
+    assert refusal(store, one, first) == HANDLE_EXPIRED
+    assert store.session_bytes(one) == store.session_bytes(two)
+
+
+def test_entries_keep_their_project_inside_a_shared_session() -> None:
+    store = ResultStore()
+    one, two = context(project="/p/one"), context(project="/p/two")
+    first, second = store.save(one, whole(1)), store.save(two, whole(2))
+    assert refusal(store, two, first) == HANDLE_UNKNOWN
+    assert refusal(store, one, second) == HANDLE_UNKNOWN
+    assert store.issue_part(two, first, 2) is None
+    assert returns_part(store, one, first, 1)
+    assert returns_part(store, two, second, 2)
+
+
+def test_usage_queries_create_no_session() -> None:
+    store = ResultStore()
+    ghost = context(session="never-saved")
+    assert store.session_bytes(ghost) == 0
+    assert store.session_results(ghost) == 0
+    assert store.session_handles(ghost) == 0
+    assert store.lookup(ghost, "0" * 32) == HandleRefused(
+        code=HANDLE_UNKNOWN, reason="The handle names no saved result."
+    )
+    assert store.issue_part(ghost, RetrieveHandle("0" * 32), 2) is None
+    assert store.open_sessions() == 0
+    store.save(context(), whole(1))
+    assert store.open_sessions() == 1
+
+
+def test_marker_count_is_capped_at_256_whatever_the_result_limit() -> None:
+    store, ctx = ResultStore(max_result_bytes=100, max_session_results=4_096), context()
+    handles = [store.save(ctx, whole(i)) for i in range(300)]
+    assert store.session_results(ctx) == 256
+    assert [refusal(store, ctx, h) for h in handles[:44]] == [HANDLE_EXPIRED] * 44
+    assert [refusal(store, ctx, h) for h in handles[44:]] == [HANDLE_NOT_SAVED] * 256
+
+
+def test_marker_cap_leaves_saved_results_alone() -> None:
+    store, ctx = ResultStore(max_result_bytes=2_000, max_session_results=4_096), context()
+    kept = [store.save(ctx, whole(i)) for i in range(3)]
+    markers = [store.save(ctx, whole(i, 5_000)) for i in range(300)]
+    assert [returns_part(store, ctx, h, i) for i, h in enumerate(kept)] == [True] * 3
+    assert store.session_results(ctx) == 3 + 256
+    assert refusal(store, ctx, markers[0]) == HANDLE_EXPIRED
+    assert refusal(store, ctx, markers[-1]) == HANDLE_NOT_SAVED
+
+
+def test_session_budget_below_one_marker_is_refused() -> None:
+    with pytest.raises(ValueError, match="marker"):
+        ResultStore(max_session_bytes=MARKER_BYTES - 1)
+    assert MARKER_BYTES == 256
+    ResultStore(max_session_bytes=MARKER_BYTES)
+
+
+def test_marker_that_cannot_fit_reports_expired() -> None:
+    store, ctx = ResultStore(max_session_results=0), context()
+    saved, marker = store.save(ctx, whole(1)), store.save(ctx, whole(2, STORE_RESULT_MAX_BYTES + 1))
+    assert store.session_results(ctx) == 0
+    assert store.session_bytes(ctx) == 0
+    assert [refusal(store, ctx, saved), refusal(store, ctx, marker)] == [HANDLE_EXPIRED] * 2
+    assert store.issue_part(ctx, saved, 2) is None
+
+
+def test_marker_budget_of_exactly_one_marker() -> None:
+    store, ctx = ResultStore(max_session_bytes=MARKER_BYTES), context()
+    first = store.save(ctx, whole(1))
+    second = store.save(ctx, whole(2))
+    assert [refusal(store, ctx, first), refusal(store, ctx, second)] == [HANDLE_EXPIRED, HANDLE_NOT_SAVED]
+    assert store.session_bytes(ctx) == MARKER_BYTES
 
 
 def test_memory_stays_within_session_limit_plus_one_result() -> None:
-    """A run of 300 results of about 100 KB against a 1 MiB session limit."""
+    """A run of 300 results of about 100 KB against a 1 MiB session limit, with part handles issued again and
+    again. The retained memory stays under the session limit; the peak adds at most one result in flight."""
     limit, size = 1_048_576, 100_000
     store, ctx = ResultStore(max_session_bytes=limit), context()
     envelopes = [whole(i, size) for i in range(300)]
@@ -270,11 +417,18 @@ def test_memory_stays_within_session_limit_plus_one_result() -> None:
     tracemalloc.start()
     try:
         before = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
         for envelope in envelopes:
-            store.save(ctx, envelope)
+            handle = store.save(ctx, envelope)
+            for _ in range(20):
+                for part in (2, 3, 4):
+                    store.issue_part(ctx, handle, part)
             assert store.session_bytes(ctx) <= limit
-        grown = tracemalloc.get_traced_memory()[0] - before
+        now, high = tracemalloc.get_traced_memory()
+        retained, peak = now - before, high - before
     finally:
         tracemalloc.stop()
     assert store.session_results(ctx) == 10
-    assert grown <= limit + one_result + 200_000
+    assert store.session_handles(ctx) == 40
+    assert retained <= limit + 20_000
+    assert peak <= limit + one_result + 20_000
