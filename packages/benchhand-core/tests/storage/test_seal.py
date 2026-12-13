@@ -400,3 +400,43 @@ def test_a_failure_after_the_commit_point_answers_seal_incomplete_and_the_versio
     )
     assert _versions(layout) == ["v1"]
     assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
+def test_a_failed_sync_after_the_publish_is_a_warning_and_the_seal_succeeds(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _build(layout)
+    synced = bundles.sync_folder
+
+    def unsynced_versions(folder: Path) -> None:
+        if folder == layout.sealed_root / "versions":
+            raise OSError(errno.EIO, "Input/output error")
+        synced(folder)
+
+    monkeypatch.setattr(bundles, "sync_folder", unsynced_versions)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert [(f.code, f.severity.value) for f in outcome.findings][0] == (
+        "storage.durability_unconfirmed",
+        "warning",
+    )
+    assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
+
+
+def test_a_seal_adds_no_file_to_design_and_no_lock_or_pid_file_to_the_project(layout: ProjectLayout) -> None:
+    """FR-049: the project lock is `.benchhand/lock`, and nothing else marks a seal on disk."""
+    _build(layout)
+    design = _tree(layout.design)
+
+    _sealed(seal.seal(layout))
+
+    assert _tree(layout.design) == design
+    assert (
+        sorted(
+            path.relative_to(layout.root).as_posix()
+            for path in layout.root.rglob("*")
+            if path.suffix in {".lock", ".pid"}
+        )
+        == []
+    )
