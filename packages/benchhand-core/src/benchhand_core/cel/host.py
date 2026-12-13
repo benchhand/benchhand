@@ -174,8 +174,8 @@ class CheckedProgram:
             raise TypeError("a CheckedProgram comes only from CelHost.check or a verified bundle")
 
 
-# STUB(bhn-4e7v): the bundle verifier calls this once it has judged a bundle valid, its recorded profile digest
-# included (FR-024, FR-045), with the role of the payload: the bundle's output or its explanation.
+# ``cel.bundle`` calls this once it has judged a bundle valid, its recorded profile digest included (FR-024,
+# FR-045), with the role of the payload: the bundle's output or its explanation.
 def _verified_bundle_program(
     scope: str, profile_digest: str, payload: bytes, *, role: ProgramRole
 ) -> CheckedProgram:
@@ -252,6 +252,11 @@ class ProgramRefused(ValueError):
     """A checked program that can't run here: it was checked against another scope or profile, or its bytes
     aren't a ``google.protobuf.Any`` holding a ``cel.expr.CheckedExpr`` this scope's environment
     deserializes."""
+
+
+class PayloadRefused(ProgramRefused):
+    """A checked program whose bytes aren't a ``google.protobuf.Any`` holding a ``cel.expr.CheckedExpr`` that this
+    scope's environment deserializes: a bundle holding one is malformed (FR-045)."""
 
 
 PROGRAM_ELSEWHERE = "the program was checked against another scope or profile, so it can't run in this one"
@@ -464,13 +469,13 @@ def _deserialize(loaded: LoadedScope, payload: bytes) -> cel.Expression:
     try:
         wrapped = any_pb2.Any.FromString(payload)
     except DecodeError:
-        raise ProgramRefused("the payload isn't a google.protobuf.Any") from None
+        raise PayloadRefused("the payload isn't a google.protobuf.Any") from None
     if wrapped.type_url != CHECKED_EXPR_TYPE_URL:
-        raise ProgramRefused("the payload doesn't hold a cel.expr.CheckedExpr")
+        raise PayloadRefused("the payload doesn't hold a cel.expr.CheckedExpr")
     try:
         return loaded.env.deserialize(payload)
     except RuntimeError:
-        raise ProgramRefused("the payload doesn't deserialize in this scope's environment") from None
+        raise PayloadRefused("the payload doesn't deserialize in this scope's environment") from None
 
 
 # --- evaluation ---------------------------------------------------------------------------------------------

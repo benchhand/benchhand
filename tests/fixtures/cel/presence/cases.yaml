@@ -115,6 +115,10 @@ cases:
           decision: DR-001
           volume_rel_tolerance: 0.001
     value: true
+  - name: comprehension_variable_shadows_the_guard
+    # the part scope has no record variable, so the shadowing variable is part itself
+    expression: 'has(part.model_frame) && [part].all(part, part.model_frame == "x")'
+    refused: [[cel.presence.unguarded, 1, 43]]
   - name: has_on_required
     expression: "has(part.PN)"
     refused: [[cel.presence.has_on_required, 1, 5]]
