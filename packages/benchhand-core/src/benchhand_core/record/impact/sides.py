@@ -64,7 +64,7 @@ from benchhand_core.storage.baseline import NOT_SEALED, Baseline, BaselineRefuse
 from benchhand_core.storage.bundles import MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
+from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
 
 VERSION_UNKNOWN = "impact.version_unknown"
 UNREADABLE = "record.unreadable"
@@ -402,32 +402,28 @@ def _lost_guidelines(tree: WorkingTree, sealed: str, manifest: Mapping[str, Any]
     )
 
 
-@dataclass(frozen=True)
-class _Manifest:
-    """A sealed version's `manifest.json`: the sha256 of its raw bytes (the version digest) and what it parses to."""
-
-    sha256: str
-    data: Mapping[str, Any]
-
-
-def _snapshot_side(tree: WorkingTree, sealed: str, manifest: _Manifest, current: Record) -> Side | NoSide:
-    """The side of the version folder `sealed` (project-relative) whose manifest is `manifest`."""
+def _snapshot_side(
+    tree: WorkingTree, sealed: str, manifest: tuple[str, Mapping[str, Any]], current: Record
+) -> Side | NoSide:
+    """The side of the version folder `sealed` (project-relative) whose manifest is `manifest`: the sha256 of its
+    raw bytes and what it parses to."""
+    digest, data = manifest
     version = PurePosixPath(sealed).name
     snapshot = f"{sealed}/record"
-    since = Since(version, manifest.sha256)
+    since = Since(version, digest)
     if tree.kind(snapshot) != "folder":
         return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),), since=since)
     try:
         record = read_snapshot(tree, snapshot, current)
     except RecordError as failure:
         return _in_snapshot(snapshot, failure.findings(), since)
-    unloaded = _unloaded(snapshot, manifest.data, record)
+    unloaded = _unloaded(snapshot, data, record)
     if unloaded:
         return NoSide(tuple(unloaded), since=since)
-    found = _side(record, version_geometry(dict(manifest.data)), since, snapshot)
+    found = _side(record, version_geometry(dict(data)), since, snapshot)
     if isinstance(found, NoSide):
         return _in_snapshot(snapshot, found.findings, since)
-    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, manifest.data)))
+    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, data)))
     folder = f"{snapshot}/{PurePosixPath(*_GUIDELINE_INPUT)}"
     return _with_guidelines(found, tree, folder, copies=True)
 
@@ -458,7 +454,7 @@ def _published(root: Path, version: str) -> Baseline | NoSide | None:
         return NoSide(tuple(refused.findings))
 
 
-def _published_manifest(root: Path, baseline: Baseline) -> _Manifest:
+def _published_manifest(root: Path, baseline: Baseline) -> tuple[str, Mapping[str, Any]]:
     """The manifest of `baseline`, read once: its bytes must hash to the version digest the baseline names, so a
     manifest replaced between the two reads is no side (ValueError)."""
     raw = read_regular(root / baseline.path / MANIFEST, MANIFEST_CAP)
@@ -467,7 +463,7 @@ def _published_manifest(root: Path, baseline: Baseline) -> _Manifest:
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError(f"{baseline.path}/{MANIFEST} is not an object")
-    return _Manifest(baseline.manifest_sha256, data)
+    return baseline.manifest_sha256, data
 
 
 def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | NoSide:
@@ -477,6 +473,11 @@ def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | N
             WorkingTree(root), baseline.path, _published_manifest(root, baseline), current
         ),
     )
+
+
+def _legacy_manifest(tree: LegacyTree, version: str) -> tuple[str, Mapping[str, Any]]:
+    found = sealed_manifest(tree, version)
+    return found.sha256, found.data
 
 
 def _legacy_side(root: Path, current: Record, version: str) -> Side | NoSide:
@@ -492,7 +493,7 @@ def _legacy_side(root: Path, current: Record, version: str) -> Side | NoSide:
         if files.kind(f"{sealed}/{MANIFEST}") != "file":
             return _version_unknown(version)
         return _guarded(
-            sealed, lambda: _snapshot_side(files, sealed, sealed_manifest(tree, version), current)
+            sealed, lambda: _snapshot_side(files, sealed, _legacy_manifest(tree, version), current)
         )
 
 
