@@ -2,7 +2,7 @@
 specs:
   - cel-pipeline
   - flow-engine
-  - approvals
+  - decisions-approvals
   - record-validation
   - selection-change-impact
 not_yet_specced:

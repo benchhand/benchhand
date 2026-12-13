@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import subprocess
 import textwrap
@@ -113,8 +114,37 @@ def render_go_types(contracts: Sequence[Contract], roots: Mapping[str, str] = GO
     files = {"doc.go": _doc_file(roots), "schemas.go": _schemas_file()}
     for rel_path in sorted(by_file):
         files[go_file_name(rel_path)] = _contract_file(rel_path, by_file[rel_path])
+    for rel_path in sorted(_schema_closure(schemas, set(by_file))):
         files[f"schemas/{rel_path}"] = json.dumps(schemas[rel_path], indent=2, ensure_ascii=False) + "\n"
     return files
+
+
+def _schema_closure(schemas: Mapping[str, Any], typed: set[str]) -> set[str]:
+    """The typed contracts and every published schema their ``$ref``s reach, so that the tool's validator
+    resolves a schema that refers to a contract it has no Go types for (``flow/rules`` refers to ``common/cel``)."""
+    reached = set(typed)
+    pending = sorted(typed)
+    while pending:
+        rel_path = pending.pop()
+        for ref in _file_refs(schemas[rel_path]):
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(rel_path), ref))
+            if target in schemas and target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return reached
+
+
+def _file_refs(node: Any) -> Iterator[str]:
+    """The file part of each ``$ref`` below ``node`` that leaves its own document."""
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str) and not value.startswith("#"):
+                yield value.split("#", 1)[0]
+            else:
+                yield from _file_refs(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _file_refs(item)
 
 
 def write_go_types(contracts: Sequence[Contract], out_dir: Path) -> None:
