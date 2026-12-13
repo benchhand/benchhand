@@ -37,6 +37,7 @@ from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.finaliser import ChainResultFinaliser
 from benchhand_core.middleware.findings import Placement, holds_findings, place_owned
+from benchhand_core.middleware.parse import DEFAULT_BOUNDS, ArgumentBounds
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.step import (
@@ -94,6 +95,9 @@ class ChainSlots:
     """The audit's retention and lock wait (FR-047, FR-068), given by keyword only so the positional order stays
     ``stage_check``, ``cache``, ``telemetry``. STUB(bhn-3ncn): the default stands until spec 009's audit table in
     ``benchhand.toml`` gives them (plan.md, M9)."""
+    arguments: ArgumentBounds = field(default=DEFAULT_BOUNDS, kw_only=True)
+    """The byte and depth bounds on a call's arguments (FR-069), the values in force for the run: the registry
+    defaults unless the user's file, the project's file or ``--limit`` set them (spec 009, FR-072)."""
     cache: Cache | None = None
     """The cache; None passes every call through (FR-053)."""
     telemetry: Telemetry | None = None
@@ -150,16 +154,18 @@ class Chain:
         """A chain over ``tools``, whose validation step checks each tool against its ``schemas`` by name. A tool
         with no schemas is refused with ``chain.validation.failed`` (FR-032); ``ToolRegistry.chain`` passes them.
         Raises ``InputModelMissing`` when no generated model answers a tool's input contract."""
-        self._bind(tools, _steps_for(slots or ChainSlots(), schemas or {}))
+        chosen = slots or ChainSlots()
+        self._bind(tools, _steps_for(chosen, schemas or {}), chosen.arguments)
 
     @classmethod
     def _with_steps(cls, tools: Mapping[str, BoundTool], steps: ChainSteps) -> Chain:
         """For tests only: a chain over ``steps`` in place of the steps the slots build."""
         chain = cls.__new__(cls)
-        chain._bind(tools, steps)
+        chain._bind(tools, steps, DEFAULT_BOUNDS)
         return chain
 
-    def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps) -> None:
+    def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps, arguments: ArgumentBounds) -> None:
+        self._arguments = arguments
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
         }
@@ -181,7 +187,7 @@ class Chain:
         envelope and a step's answer as each comes in, and the envelope it returns, so no step or body can change
         an object the caller, the registry or a step keeps."""
         started = time.monotonic()
-        dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface)
+        dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface, self._arguments)
         facts = CallFacts(started=started, dispatch_refused=isinstance(dispatched, DispatchRefused))
         tool = dispatched.tool
         if tool is None:

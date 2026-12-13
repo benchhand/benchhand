@@ -13,9 +13,12 @@
 │   hw      <path>  The project's prototype hw/ directory.                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --apply         <bool>  Deprecated: refused, writes nothing.                 │
-│ --resume        <bool>  Deprecated: refused, writes nothing.                 │
-│ --undo          BACKUP  Deprecated: refused, writes nothing.                 │
-│ --help          <bool>  Show this message and exit.                          │
+│ --limit         NAME=VALUE  Set a limit for this run only, such as           │
+│                             chain.max_arguments_bytes=4096; give it once per │
+│                             limit.                                           │
+│ --apply         <bool>      Deprecated: refused, writes nothing.             │
+│ --resume        <bool>      Deprecated: refused, writes nothing.             │
+│ --undo          BACKUP      Deprecated: refused, writes nothing.             │
+│ --help          <bool>      Show this message and exit.                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
