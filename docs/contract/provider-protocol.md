@@ -53,11 +53,12 @@ host                                   provider
 
 A provider that crashes fails its pending requests with `provider-exited`. The host may restart a resident provider once per session; a second crash marks it unavailable, and its hooks then report UNKNOWN coverage.
 
-**Kernel workers** ([ADR-0028](../adr/0028-resident-kernels-fork-a-worker-per-job.md)). A `kernel` provider is resident. It imports OCP once and forks a worker for each request, before any boolean runs. The worker runs that one job and ends with it. Workers stay in the provider's process group, so the kill in step 7 reaches them.
+**Kernel workers** ([ADR-0028](../adr/0028-resident-kernels-fork-a-worker-per-job.md)). Kernel residency and `warm` reporting take effect when bead `bhn-6t0` lands (spec 016 FR-052). From then on a `kernel` provider is resident. It imports OCP once and forks a worker for each request, before any boolean runs. The worker runs that one job. Workers stay in the provider's process group (spec 010 FR-024, FR-028).
 
-- **A worker crash is not a provider crash.** A worker that exits without a result, dies on a signal, or is killed for a cancel or a deadline fails its own request with `internal-error` (or `request-cancelled` after a cancel, section 8). The provider stays up, and the crash doesn't count against the restart above. The provider never retries the job. Only the death of the resident provider process is a provider crash.
-- **Warm or cold.** Every kernel result says whether it ran warm: `warm: {warm, reason?}`, with `reason` required when `warm` is false. A kernel that can't fork runs the job cold and reports `warm: false` with the reason, for example `no fork on the platform`, `fork failed: <error>` or `forced cold run`. It never falls back without a report. The field is added to the schema by the contract change of bead `bhn-6t0`, as a minor change (section 9).
-- **Windows.** Windows has no `fork`, so a resident kernel there takes the cold path and reports `warm: false` with the reason `no fork on the platform`. Spawn-based worker pools stay a spike (ADR-0028, owner decision Q1).
+- **Cleanup.** The host cleans up the process group it still owns even when the provider's leader has exited, before it restarts the provider and before it releases the group. Signalling a worker's pid doesn't kill its descendants. Ending one job's descendants while the provider is up is bhn-6t0's work.
+- **A worker crash is not a provider crash.** A worker that exits without a result or dies on a signal fails its own request with `internal-error`. The provider stays up, and the crash doesn't count against the restart above. Only the death of the resident provider process is a provider crash. For a cancel or a deadline, see section 8.
+- **Warm or cold.** Every kernel result says whether it ran warm: `warm: {warm, reason?}`, with `reason` required when `warm` is false. A job that can't use the warm path runs cold and reports `warm: false` with the reason. It never falls back without a report. The field is added by bhn-6t0 as a minor change (section 9).
+- **Windows.** A host that runs natively on Windows starts no provider (spec 010 FR-069). The cold path (a freshly started process, `warm: false`, spawn-based pools stay a spike; owner decision Q1) applies on native Windows only once native support exists. In a Windows container `fork` exists, and jobs use the normal fork path unless the cold path is needed or forced.
 
 ## 3. Capability negotiation
 
@@ -121,7 +122,7 @@ version = "1.0.0"
 protocol = { min = 1, max = 1 }
 kinds = ["kernel"]
 hooks = [{ kind = "kernel", id = "build" }, { kind = "kernel", id = "export" }, { kind = "kernel", id = "inspect" }]
-resident = true                   # the kernel stays up and forks a worker per job (section 2)
+resident = true                   # once bhn-6t0 lands: the kernel stays up and forks a worker per job (section 2)
 command = ["python", "-m", "benchhand_kernel_build123d"]
 
 [environment]
@@ -149,9 +150,10 @@ summary = "Check the build123d environment."
 ## 8. Requests in flight, cancellation and timeouts
 
 - **Ids.** Request ids are integers counting up from 1, never reused on a connection. A response to an unknown id is ignored and logged. A request whose id is not above the connection's highest id so far is refused with an error response whose `id` is null; this is the one exception to JSON-RPC 2.0's rule of echoing a detectable id. The host logs that response and ignores it, so the original request's own reply still settles that request.
-- **Concurrency.** The provider states `maxInFlight` in its reply. The host keeps at most that many requests pending, capped at 16. For a `kernel` provider the limit counts workers: each request in flight is one forked worker, and the provider sets the limit by what memory allows for that many workers (section 2).
+- **Concurrency.** The provider states `maxInFlight` in its reply. The host keeps at most that many requests pending, capped at 16. For a `kernel` provider the limit counts workers, forked or freshly started cold ones (section 2).
 - **Cancellation.** The host sends `$/cancelRequest {id}`. The provider should stop and answer, with the result or with `request-cancelled`. A provider sends `request-cancelled` only once its work has stopped, and sends nothing more about that request. A provider that can't stop leaves the request pending. Cancellation is advisory: if there is no answer within the 5 s grace period, the host kills the process group. A reply that arrives during the grace period, a result or an error, ends the request with that reply.
 - **Timeouts.** The host owns every timeout. A hook's deadline comes from its manifest `timeouts` table, or else from the defaults below. Per-project overrides go in `benchhand.toml`. A hook's deadline starts once the provider's environment is ready, and before the request waits for a `maxInFlight` slot, so the slot wait counts against it and the environment wait doesn't. A deadline that passes before the host sends the request fails the request with `provider-timeout`, and the host doesn't send it.
+- **Kernel workers.** A worker crash, or a stop of one worker that the provider answers within the grace period, ends that one request and leaves the provider and every other request alone. A cancel or deadline that gets no reply within the grace period kills the group, as above.
 - **Kill.** When the host kills the process group because of one request's timeout or cancel, that request ends with its own outcome, and every other request in flight on the provider fails with `provider-exited`.
 
 | Timer | Default | On expiry |
