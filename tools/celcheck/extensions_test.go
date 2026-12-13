@@ -197,11 +197,9 @@ func extensionInventory(t *testing.T, verified *profile.Verified, built *cel.Env
 	return inventory
 }
 
-// STUB(owner FR-042): optional.unwrap and unwrapOpt, enabled at optional version 2 (cel-go v0.33.4,
-// cel/library.go:652-696), have no case. cel-expr-python refuses both: "the scope declares no variable or
-// function optional" for optional.unwrap([optional.of(1), optional.none()]) == [1], and "the scope declares no
-// variable or function unwrapOpt" for [optional.of(1), optional.none()].unwrapOpt() == [1]. The case file is
-// shared with the host's half, so a case would break it. This test stays red on the two until the owner decides.
+// The derived inventory has no exemption: every function the gate environment exposes because of an extension has a
+// case (FR-042). The profile enables optional at version 1, where cel-go v0.33.4 registers neither optional.unwrap
+// nor unwrapOpt (cel/library.go:652-696, version 2 and above).
 func TestExtensionsEachFunctionTheEnvironmentExposesHasACase(t *testing.T) {
 	verified, built := gateEnvironment(t)
 	files := loadExtensionFiles(t)

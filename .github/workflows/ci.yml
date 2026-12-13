@@ -194,7 +194,7 @@ jobs:
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)
         run: just contracts-check
 
-  # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests and its build. Its lint runs in `hooks`.
+  # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers and the cel-spec gate. Its lint runs in `hooks`.
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -209,6 +209,11 @@ jobs:
         run: just test-go
       - name: The compile tool builds
         run: just cel-tool
+      - run: uv sync --all-packages --locked
+      - name: Both checkers of record agree on every standalone expression of the flow
+        run: just cel-crosscheck
+      - name: The CEL specification's simple tests on both engines, against the baselines
+        run: just cel-spec
 
   prose:
     # A nightly or dispatched run has no base to diff against; the job is skipped, and `check` accepts that.

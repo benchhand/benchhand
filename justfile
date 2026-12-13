@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel test-go cel-extensions contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel test-go cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -87,6 +87,25 @@ test-go: (_need "go")
 cel-extensions: (_need "go")
     cd {{celcheck}} && GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .
     uv run pytest packages/benchhand-core/tests/cel/test_extensions.py
+
+# Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
+# ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks
+# or on its type, when both refuse it, and when both accept a type other than the slot's. It runs on spec 001's
+# shipped flow.yaml and on the slot that flow leaves empty (reapproval_scope, refused by the loader until the
+# approvals spec). Exit 1 is a failed expression, 2 a check that couldn't run.
+cel-crosscheck flows="packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml tests/fixtures/cel/slot-expressions.yaml": cel-tool
+    PYTHONPATH=tools/cel_crosscheck uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck {{flows}}
+
+# The CEL specification's simple tests on both engines, against the failure baselines beside the suite
+# (tests/fixtures/cel/spec-simple/; spec 002, FR-037). It builds the compile tool first. It fails when an engine
+# is missing from the run, when a test outside an engine's baseline fails and when a baseline test passes.
+cel-spec: (_need "go")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tool="${TMPDIR:-/tmp}/benchhand-cel-spec-$$"
+    trap 'rm -f "$tool"' EXIT
+    "{{just_executable()}}" cel-tool "$tool"
+    PYTHONPATH=tools/cel_spec uv run --all-packages --locked python -m cel_spec "$tool"
 
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).

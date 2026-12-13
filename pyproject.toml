@@ -27,6 +27,7 @@ dev = [
   # hypothesis-jsonschema 0.23.2 calls hypothesis.internal.conjecture.utils.many, which 6.172.0 removed.
   "hypothesis==6.171.0",
   "hypothesis-jsonschema==0.23.2",
+  "tzdata==2025.2",
 ]
 
 [tool.ruff]
@@ -65,6 +66,8 @@ pythonpath = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/cel_crosscheck",
+  "tools/cel_spec",
   "tools/eval",
 ]
 # The fuzz targets run serially, on their own: `just test-fuzz`.
@@ -89,7 +92,7 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke and tools/eval are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/cel_crosscheck, tools/cel_spec and tools/eval are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -102,6 +105,8 @@ extraPaths = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/cel_crosscheck",
+  "tools/cel_spec",
   "tools/eval",
 ]
 

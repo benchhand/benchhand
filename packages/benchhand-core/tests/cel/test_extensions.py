@@ -30,9 +30,9 @@ OWNER_ACTION = (
     "Tell the owner. The extension leaves the profile only by the owner's decision (FR-042): don't drop the "
     "extension or the case."
 )
-FIRST_PROFILE = [("math", 2), ("optional", 2), ("lists", 2), ("sets", 0)]
+FIRST_PROFILE = [("math", 2), ("optional", 1), ("lists", 2), ("sets", 0)]
 """The extensions the first profile enables, in cel-go's numbering (research R5)."""
-FUNCTION_COUNTS = {"math": 18, "optional": 15, "lists": 7, "sets": 3}
+FUNCTION_COUNTS = {"math": 18, "optional": 13, "lists": 7, "sets": 3}
 
 type Cases = dict[str, list[dict[str, str]]]
 
