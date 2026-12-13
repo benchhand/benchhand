@@ -3307,15 +3307,15 @@ tools:
   - name: flow.guide
     capability: guide-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: flow/guide.schema.json
+    output: flow/guide.schema.json#/$defs/GuidePayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:309
+      kind: contract
+      ref: contracts/flow/guide.tsp:25
   - name: flow.record_decision
     capability: decision-records
     access: write
