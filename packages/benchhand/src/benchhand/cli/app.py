@@ -5,11 +5,11 @@
 """The benchhand CLI. Most subcommands arrive with Phase 3 (ADR-0001)."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 
-from benchhand.cli.edge import Edge
+from benchhand.cli.edge import Edge, LimitOption
 from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ def root() -> None:
 
 
 @app.command()
-def version() -> None:
+def version(limit: LimitOption = None) -> None:
     """Print the benchhand version."""
     from importlib.metadata import version as v
 
@@ -39,8 +39,9 @@ def record_group() -> None:
 
 
 @record.command("migrate")
-def record_migrate(
+def record_migrate(  # noqa: PLR0913  (each command takes --limit, FR-072)
     ctx: typer.Context,
+    limit: LimitOption = None,
     hw: Annotated[Path | None, typer.Argument(help="The project's prototype hw/ directory.")] = None,
     apply: Annotated[bool, typer.Option("--apply", help="Deprecated: refused, writes nothing.")] = False,
     resume: Annotated[bool, typer.Option("--resume", help="Deprecated: refused, writes nothing.")] = False,
@@ -69,11 +70,18 @@ def record_migrate(
     if hw is None or hw.absolute().name != LEGACY:
         raise typer.BadParameter(f"{hw}: expected the project's {LEGACY}/ directory")
     # every --apply and --resume form refuses with migrate.deprecated (FR-002), --resume alone included
-    result = migrate(hw.absolute().parent, apply=apply, resume=resume)
+    values = edge.limits.values
+    result = migrate(
+        hw.absolute().parent,
+        apply=apply,
+        resume=resume,
+        max_depth=values["assembly.max_depth"].value,
+        quote_max_chars=values["record.quote_max_chars"].value,
+    )
     _print_migration(result, diffs=not (apply or resume))
 
 
-def _refuse_disabled() -> None:
+def _refuse_disabled() -> NoReturn:
     """Print the feature.disabled finding for record migrate and exit 1, as for any refusal."""
     typer.echo(
         f"error feature.disabled {RECORD_MIGRATION.key}: benchhand record migrate is not offered in this "

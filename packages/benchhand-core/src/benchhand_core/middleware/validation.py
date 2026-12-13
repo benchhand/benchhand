@@ -36,7 +36,7 @@ from benchhand_contracts import ContractRefusal, ContractViolation, Envelope, sc
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding, FindingArgument
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.validation import I_JSON_RULE, SCHEMA_SUFFIX, json_pointer
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
@@ -155,11 +155,16 @@ def _class_key(name: str) -> str:
 
 
 def _models_of(module: Any) -> list[type[BaseModel]]:
-    """The pydantic models ``module`` defines, by the test of ``contracts_gen.tools._root_model``."""
+    """The pydantic models ``module`` defines, by the test of ``contracts_gen.tools._root_model``. A parametrised
+    generic binding ``RootModel[A | B]`` that pydantic adds to the module of a ``oneOf`` definition is a base of a
+    generated model, not one of them. A named specialization, such as ``class Box(Base[int])``, still counts."""
     return [
         value
         for value in vars(module).values()
-        if isinstance(value, type) and issubclass(value, BaseModel) and value.__module__ == module.__name__
+        if isinstance(value, type)
+        and issubclass(value, BaseModel)
+        and value.__module__ == module.__name__
+        and value.__pydantic_generic_metadata__["origin"] is not RootModel
     ]
 
 

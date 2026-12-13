@@ -728,7 +728,7 @@ capabilities:
       (docs/phases/phase-0-1.md:133,
       docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on
       2026-11-28 how the confirmation is recorded, and that freeze and
-      release are refused until then (docs/specs/approvals.md REQ-17 and
+      release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
       REQ-18, docs/contract/flow.md:88-89).
   - id: result-envelope
     title: Result envelope and next actions
@@ -3307,15 +3307,15 @@ tools:
   - name: flow.guide
     capability: guide-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: flow/guide.schema.json
+    output: flow/guide.schema.json#/$defs/GuidePayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:309
+      kind: contract
+      ref: contracts/flow/guide.tsp:25
   - name: flow.record_decision
     capability: decision-records
     access: write
@@ -3517,15 +3517,15 @@ tools:
   - name: record.validate
     capability: record-validate
     access: read
-    input: not yet defined
-    output: common/finding.schema.json
+    input: validation/tools.schema.json#/$defs/RecordValidateInput
+    output: tool/descriptor.schema.json#/$defs/NoPayload
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: validate.py
+      kind: contract
+      ref: contracts/validation/tools.tsp:23
     replaces:
       - validate.py
     open_questions:
@@ -3679,29 +3679,29 @@ tools:
   - name: evidence.assess
     capability: evidence-assessment
     access: read
-    input: not yet defined
+    input: validation/tools.schema.json#/$defs/EvidenceAssessInput
     output: record/evidence-assessment.schema.json
     envelope: sync-or-job
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: evidence.py
+      kind: contract
+      ref: contracts/validation/tools.tsp:39
     replaces:
       - evidence.py check
   - name: evidence.digest
     capability: evidence-assessment
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: validation/tools.schema.json#/$defs/EvidenceDigestInput
+    output: validation/tools.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: evidence.py
+      kind: contract
+      ref: contracts/validation/tools.tsp:55
     replaces:
       - evidence.py digest
   - name: selection.assess

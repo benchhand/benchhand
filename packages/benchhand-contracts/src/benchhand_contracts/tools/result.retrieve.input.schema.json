@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/result.retrieve.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand retrieve request, provisional",
+  "description": "Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "handle"
+  ],
+  "properties": {
+    "handle": {
+      "description": "The handle from a truncated result's truncated.handle",
+      "$ref": "#/$defs/envelope.envelope.RetrieveHandle"
+    }
+  },
+  "examples": [
+    {
+      "handle": "5d41402abc4b2a76b9719d911017c592"
+    }
+  ],
+  "$defs": {
+    "envelope.envelope.RetrieveHandle": {
+      "description": "The handle of a saved result's next part: 32 lowercase hexadecimal digits, 128 random bits from the operating system's random source. It is opaque and holds no project path, session id or count; the server's store maps it to the project, the session, the result and the part. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    }
+  }
+}

@@ -16,7 +16,7 @@ profile:
   # research R5: the first profile's extensions, in cel-go's numbering.
   extensions:
     - {name: math, version: 2}
-    - {name: optional, version: 2}
+    - {name: optional, version: 1}
     - {name: lists, version: 2}
     - {name: sets, version: 0}
   options:

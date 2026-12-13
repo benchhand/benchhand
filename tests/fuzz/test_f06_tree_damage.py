@@ -260,10 +260,13 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert FAMILIES == [
         "config",
         "env",
+        "evidence",
         "flow",
         "jobs",
         "provider",
         "recheck",
+        "record",
+        "result",
         "rules",
         "selection",
         "version",
@@ -276,7 +279,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 54
+    assert len(MATRIX_CASES) == 72
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
