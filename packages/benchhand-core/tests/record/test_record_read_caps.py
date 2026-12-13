@@ -15,7 +15,7 @@ import pytest
 from benchhand_core.record import documents, formats, store
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.evidence.guideline_files import Layer, discover
-from benchhand_core.record.formats import TooLarge, parse_yaml
+from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 from benchhand_core.record.migrate.yaml_edit import Document
 
 PRODUCT = documents.PRODUCT
@@ -146,3 +146,10 @@ def test_a_guideline_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unr
     assert sorted(refusal.path for refusal in catalog.refused) == ["big.yaml", "fifo.yaml"]
     assert all("cannot read the file" in refusal.problems[0] for refusal in catalog.refused)
     assert catalog.sets == {}
+
+
+def test_a_nul_byte_is_a_format_error_at_its_line_and_column() -> None:
+    with pytest.raises(FormatError) as raised:
+        parse_yaml("a: 1\nb:\x00\n")
+    assert (raised.value.line, raised.value.column) == (2, 3)
+    assert str(raised.value) == "line 2: is not valid YAML, at column 3"

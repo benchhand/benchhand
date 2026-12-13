@@ -1,0 +1,516 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""F8 concurrent edits (spec 017 FR-027, FR-034, US6 scenario 2, research R10).
+
+The write tools are those the published registry gives ``write`` access. Each built one, offered on surface
+``debug``, runs the three scripted orderings of an editor's save, before its reads, between its reads and its
+write, and after its write, each with its expected result; then random delays within the call
+(``release_eval.concurrent_edits``); then two stdio sessions on one project, which wait for spec 014's server
+(bhn-3ca0). A tool still a stub names its bead, and a tool behind a release flag that is off by default names the
+flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
+
+``recheck.stamp`` runs on a stampable seed: the record tests' sealed project, the template record staged at
+intent with v1 built and its gate decision approved (``recheck_support.make_sealed_project``), so every ordering
+reaches its real ``write_atomic``. It stamps the staged tree, so the editor's unstaged save of
+``design/requirements.yaml`` is never part of what it stamps, and every ordering must keep the save whole."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import threading
+import time
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from release_eval import concurrent_edits
+from release_eval.boundary import ProjectCopies
+from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.concurrent_edits import (
+    SCRIPTED,
+    WINDOW_SHARE,
+    EditCell,
+    EditorSave,
+    Ordering,
+    TwoSessionCell,
+    WriteToolSeed,
+    call_window,
+    save_problem,
+)
+from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, WorkerReply
+from release_eval.oracles import CallLimit, CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
+from release_eval.runner import ContainedRun, Lane
+from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, SPEC_014, STUB_BEADS, seed_arguments, stdio_caller
+
+pytestmark = pytest.mark.fuzz
+
+WRITE_TOOLS = sorted(name for name, entry in ENTRIES.items() if entry["descriptor"]["access"] == "write")
+SNAPSHOT_MOVED = "recheck.snapshot_moved"
+
+
+def stamped(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    if envelope is not None and envelope.get("status") != "ok":
+        return f"recheck.stamp gave {envelope.get('status')}, not ok: {envelope.get('findings')}"
+    return None
+
+
+def stamped_or_moved(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    codes = [finding.get("code") for finding in (envelope or {}).get("findings", [])]
+    if envelope is not None and envelope.get("status") == "refused" and codes == [SNAPSHOT_MOVED]:
+        return None
+    return stamped(_value, envelope)
+
+
+SEEDS = {
+    "recheck.stamp": WriteToolSeed(
+        tool="recheck.stamp",
+        arguments=seed_arguments("recheck.stamp"),
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset({SNAPSHOT_MOVED}),
+        intended={
+            Ordering.before: stamped,
+            Ordering.during: stamped_or_moved,
+            Ordering.after: stamped,
+            Ordering.random: stamped_or_moved,
+        },
+    ),
+}
+"""Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
+result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
+its conflict finding when the snapshot moved under it."""
+LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
+"""Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
+
+
+@pytest.fixture(scope="session")
+def f08_offered(debug_worker: DebugWorker, stampable_project: Path) -> list[str]:
+    offered = debug_worker.offered(stampable_project, 60.0)
+    assert offered is not None, "the debug worker gave no tool list"
+    return offered
+
+
+def require_seed(tool: str, offered: list[str]) -> WriteToolSeed:
+    """The tool's F8 seed; skip a stub naming its bead, or a tool behind an off release flag naming the flag; fail
+    a write tool that runs with no seed."""
+    if tool in STUB_BEADS:
+        pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
+    flag = ENTRIES[tool]["descriptor"].get("flag")
+    if flag in OFF_FLAGS:
+        pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
+    if tool not in offered:
+        pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
+    if tool not in SEEDS:
+        pytest.fail(f"the write tool {tool} has no F8 seed")
+    return SEEDS[tool]
+
+
+def edit_cell(
+    case_id: str, seed: WriteToolSeed, caller: Any, copies: ProjectCopies, deadline: Deadline | None = None
+) -> EditCell:
+    return EditCell(case_id, seed, caller, copies, declared_limit(seed.tool, None), deadline)
+
+
+@pytest.fixture
+def stamp_copies(tmp_path: Path, stampable_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, stampable_project)
+
+
+# The scripted orderings (R10)
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
+    tool: str,
+    ordering: Ordering,
+    debug_worker: DebugWorker,
+    f08_offered: list[str],
+    stamp_copies: ProjectCopies,
+) -> None:
+    seed = require_seed(tool, f08_offered)
+    cell = edit_cell(f"F8/{tool}/{ordering}", seed, debug_worker, stamp_copies)
+
+    example = cell.run_example({"ordering": ordering.value}, 1)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.envelope is not None
+    assert example.envelope["status"] == "ok", example.envelope
+    assert example.landed["at"] == LANDED[ordering]
+    assert sorted(example.landed["written"]) == [".benchhand/recheck.json"]
+    assert (
+        example.final
+        == (stamp_copies.seed / seed.save_path).read_bytes()
+        + b"# saved by the editor during the release eval (F8)\n"
+    )
+
+
+class DropsTheSave:
+    """A fixture write tool: the real call, after which it puts the file's earlier bytes back whole, as a tool that
+    writes a stale copy over the editor's completed save, with no conflict finding."""
+
+    def __init__(self, worker: DebugWorker) -> None:
+        self._worker = worker
+
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        target = project / save["path"]
+        earlier = target.read_bytes()
+        reply = self._worker.call_saving(project, tool, arguments, save, deadline_seconds)
+        target.write_bytes(earlier)
+        return reply
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+def test_f8_fails_a_fixture_that_drops_a_completed_save_with_no_conflict_finding(
+    ordering: Ordering, debug_worker: DebugWorker, stamp_copies: ProjectCopies
+) -> None:
+    seed = SEEDS["recheck.stamp"]
+    cell = edit_cell(f"F8/fixture/{ordering}", seed, DropsTheSave(debug_worker), stamp_copies)
+
+    judged = cell.check({"ordering": ordering.value}, 1)
+
+    assert judged.failure is not None
+    assert (judged.failure.oracle, judged.failure.severity) == ("O4", "P0")
+    assert judged.detail == "the completed save of design/requirements.yaml was lost with no conflict finding"
+
+
+class MixesTheSave:
+    """A fixture write tool: the real call, after which the file holds the start of the editor's save over its
+    earlier bytes' end, a mix of the two versions, and the call's envelope carries a conflict finding."""
+
+    def __init__(self, worker: DebugWorker) -> None:
+        self._worker = worker
+
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        target = project / save["path"]
+        earlier = target.read_bytes()
+        reply = self._worker.call_saving(project, tool, arguments, save, deadline_seconds)
+        target.write_bytes(earlier + save["text"].encode()[len(earlier) : len(earlier) + 10])
+        message = dict(reply.message or {})
+        envelope = dict(message["envelope"])
+        envelope["findings"] = [
+            *envelope.get("findings", []),
+            {"code": SNAPSHOT_MOVED, "severity": "error", "message": "HEAD moved", "subject": "recheck"},
+        ]
+        return WorkerReply(reply.run, {**message, "envelope": envelope})
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+def test_f8_fails_a_mixed_file_even_with_a_conflict_finding(
+    ordering: Ordering, debug_worker: DebugWorker, stamp_copies: ProjectCopies
+) -> None:
+    seed = SEEDS["recheck.stamp"]
+    cell = edit_cell(f"F8/mixed/{ordering}", seed, MixesTheSave(debug_worker), stamp_copies)
+
+    example = cell.run_example({"ordering": ordering.value}, 1)
+
+    assert example.judged.failure is not None
+    assert (example.judged.failure.oracle, example.judged.failure.severity) == ("O4", "P0")
+    assert example.judged.detail == (
+        "design/requirements.yaml holds a mix of versions, neither the save nor its earlier bytes"
+    )
+
+
+def test_a_file_that_mixes_the_save_and_its_earlier_bytes_fails() -> None:
+    save = EditorSave("design/a.yaml", b"one\ntwo\n", b"one\ntwo\nthree\n")
+
+    assert save_problem(save, b"one\ntwo\nthr", conflict=True) == (
+        "design/a.yaml holds a mix of versions, neither the save nor its earlier bytes"
+    )
+    assert save_problem(save, b"one\ntwo\n", conflict=True) is None
+
+
+def test_a_random_save_that_lands_after_the_call_returned_leaves_the_example_unobserved(
+    debug_worker: DebugWorker, stamp_copies: ProjectCopies
+) -> None:
+    seed = SEEDS["recheck.stamp"]
+    cell = edit_cell("F8/recheck.stamp/interleaving", seed, debug_worker, stamp_copies)
+
+    example = cell.run_example({"ordering": "random", "delay": 3.0}, 1)
+
+    assert example.landed["at"] == "timer after return"
+    assert example.judged.failure is None
+    assert example.judged.results[OracleId.O4].outcome is Outcome.incomplete
+
+
+STALE = "recheck.stamp_stale"
+
+
+def verify_codes(worker: DebugWorker, project: Path) -> list[str]:
+    """The finding codes of a ``recheck.verify`` of the staged record, straight after the stamp."""
+    _, envelope = worker.call_envelope(project, "recheck.verify", "{}", 120.0)
+    assert envelope is not None
+    assert envelope["status"] == "ok", envelope
+    return [finding["code"] for finding in envelope.get("findings", [])]
+
+
+@pytest.mark.parametrize("ordering", SCRIPTED)
+def test_a_save_that_changes_the_stamp_s_input_is_stamped_or_left_alone(
+    ordering: Ordering, debug_worker: DebugWorker, f08_offered: list[str], stamp_copies: ProjectCopies
+) -> None:
+    """The editor saves the record file and stages it. ``before`` the call, the stamp is built on the save. A save
+    staged ``during`` the call, after the stamp read its inputs, is not in the stamp: this is an approved exception
+    to R10's "built on the save or a conflict" (lead ruling on PR #393, fix round r2), because ``recheck.stamp`` pins
+    the index when it reads it and must not pick up a later save. So ``during`` asserts three things: the save
+    survives whole, in the file and in the index; the stamp written describes the earlier input; and a
+    ``recheck.verify`` straight afterwards reports that stamp stale. ``after`` the call is the same."""
+    seed = require_seed("recheck.stamp", f08_offered)
+    cell = edit_cell(f"F8/recheck.stamp/staged-{ordering}", seed, debug_worker, stamp_copies)
+    earlier = (stamp_copies.seed / seed.save_path).read_bytes()
+    saved = earlier + b"# saved by the editor during the release eval (F8)\n"
+
+    example = cell.run_example({"ordering": ordering.value, "stage": True}, 1)
+
+    stamp = json.loads((stamp_copies.work / ".benchhand" / "recheck.json").read_text(encoding="utf-8"))
+    stamped = stamp["manifest"][seed.save_path]["sha256"]
+    assert example.judged.failure is None, example.judged.detail
+    assert example.final == saved
+    assert git_staged(stamp_copies.work, seed.save_path) == saved
+    assert stamped == hashlib.sha256(saved if ordering is Ordering.before else earlier).hexdigest()
+    assert (STALE in verify_codes(debug_worker, stamp_copies.work)) is (ordering is not Ordering.before)
+
+
+def git_staged(project: Path, path: str) -> bytes:
+    return subprocess.run(
+        ["git", "show", f":{path}"], cwd=project, capture_output=True, check=True, timeout=30
+    ).stdout
+
+
+def test_a_lost_save_with_a_conflict_finding_and_a_kept_save_pass() -> None:
+    save = EditorSave("design/a.yaml", b"one\n", b"one\ntwo\n")
+
+    assert save_problem(save, b"one\n", conflict=True) is None
+    assert save_problem(save, b"one\ntwo\n", conflict=False) is None
+    assert save_problem(save, b"one\n", conflict=False) == (
+        "the completed save of design/a.yaml was lost with no conflict finding"
+    )
+
+
+# Random delays within the call, and two sessions
+
+
+def build_f08_run(
+    worker: DebugWorker,
+    seed_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    counter: BudgetCounter,
+    seed: int,
+) -> FuzzRun:
+    """One random-interleaving cell per seeded write tool, under the target's one cap."""
+    deadline = Deadline.after(CAP_SECONDS["F8"])
+    budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F8", "interleaving")
+
+    def make(case: str) -> FuzzCell:
+        tool = case.removeprefix("F8/").removesuffix("/interleaving")
+        copies = ProjectCopies.plant(tmp_path_factory.mktemp("f08-cell"), seed_project)
+        cell = edit_cell(case, SEEDS[tool], worker, copies, deadline)
+        WINDOWS[case] = call_window(worker, SEEDS[tool], copies, cell.limit.seconds)
+        return FuzzCell(
+            target="F8",
+            cell=case,
+            budget=counter.cell(case, budget),
+            check=cell.check,
+            applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F8", index),
+            seed=seed,
+            deadline=deadline,
+            skip_unobserved=True,
+        )
+
+    return FuzzRun("F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS), make)
+
+
+@pytest.fixture(scope="session")
+def f08_run(
+    request: pytest.FixtureRequest,
+    debug_worker: DebugWorker,
+    stampable_project: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> FuzzRun:
+    """Every F8 interleaving cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
+    return build_f08_run(
+        debug_worker,
+        stampable_project,
+        tmp_path_factory,
+        request.getfixturevalue("fuzz_budget"),
+        request.getfixturevalue("fuzz_seed"),
+    )
+
+
+WINDOWS: dict[str, float] = {}
+"""The seconds of each cell's shortest timed call, which its random delays are drawn within."""
+
+
+def random_saves(window: float) -> st.SearchStrategy[dict[str, Any]]:
+    """Random saves whose delay is within ``WINDOW_SHARE`` of the call's ``window``: one that lands after the call
+    returned is an unobserved example, which fails the cell, so the delays follow the machine's own speed."""
+    return st.fixed_dictionaries(
+        {
+            "ordering": st.just("random"),
+            "delay": st.floats(min_value=0.0, max_value=WINDOW_SHARE * window, allow_nan=False),
+        }
+    )
+
+
+TWO_SESSION_DELAYS = st.fixed_dictionaries(
+    {"delay": st.floats(min_value=0.0, max_value=0.5, allow_nan=False)}
+)
+
+
+class TimedCaller:
+    """A fixture write tool that takes ``seconds`` and reports where a random save's timer would land, as the
+    worker does: during the call, or after it returned."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+    def landing(self, delay: float) -> str:
+        return "timer" if delay < self.seconds else "timer after return"
+
+    def call_saving(
+        self, project: Path, tool: str, arguments: str, save: Mapping[str, Any], deadline_seconds: float
+    ) -> WorkerReply:
+        time.sleep(self.seconds)
+        return WorkerReply(ContainedRun(None, self.seconds, 0, b"", b"", 0, returncode=None), None)
+
+
+def every_delay_lands(caller: TimedCaller, strategy: st.SearchStrategy[dict[str, Any]]) -> None:
+    @settings(max_examples=200, derandomize=True, database=None)
+    @given(strategy)
+    def check(value: dict[str, Any]) -> None:
+        assert caller.landing(value["delay"]) == "timer"
+
+    check()
+
+
+def test_the_random_delays_follow_a_fast_call_so_no_save_lands_after_it_returned(
+    stamp_copies: ProjectCopies,
+) -> None:
+    fast = TimedCaller(0.05)
+
+    window = call_window(fast, SEEDS["recheck.stamp"], stamp_copies, 30.0)
+
+    assert 0.05 <= window < 0.5
+    every_delay_lands(fast, random_saves(window))
+    assert WINDOW_SHARE == 0.8
+
+
+def test_delays_that_ignore_the_call_s_speed_let_saves_land_after_a_fast_call_returned() -> None:
+    fixed_range = st.fixed_dictionaries(
+        {"ordering": st.just("random"), "delay": st.floats(min_value=0.0, max_value=0.15, allow_nan=False)}
+    )
+
+    with pytest.raises(AssertionError):
+        every_delay_lands(TimedCaller(0.05), fixed_range)
+
+
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzRun, round_dir: Path) -> None:
+    require_seed(tool, f08_offered)
+    cell = f08_run.cell(f"F8/{tool}/interleaving")
+
+    cell.generate(random_saves(WINDOWS[cell.cell]))
+    written = cell.finish(round_dir)
+
+    assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
+    assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
+    assert cell.budget.spent, cell.budget.report()
+
+
+@pytest.mark.skipif(
+    not SPEC_014, reason="skip until spec 014 lands: no MCP server over stdio on main (bhn-3ca0)"
+)
+@pytest.mark.parametrize("tool", WRITE_TOOLS)
+def test_f08_two_sessions_on_one_project(
+    tool: str,
+    f08_offered: list[str],
+    stamp_copies: ProjectCopies,
+    round_dir: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    seed = require_seed(tool, f08_offered)
+    lane: Lane = request.getfixturevalue("lane")
+    scratch_root: Path = request.getfixturevalue("scratch_root")
+    first, second = stdio_caller(lane, scratch_root), stdio_caller(lane, scratch_root)
+    case = f"F8/{tool}/two_session"
+    counter: BudgetCounter = request.getfixturevalue("fuzz_budget")
+    check = TwoSessionCell(
+        case,
+        seed,
+        (first, second),
+        stamp_copies,
+        declared_limit(tool, None),
+    )
+    cell = FuzzCell(
+        target="F8",
+        cell=case,
+        budget=counter.cell(
+            case, target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F8", "two_session")
+        ),
+        check=check.check,
+        applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F8", index),
+        seed=request.getfixturevalue("fuzz_seed"),
+    )
+    try:
+        cell.generate(TWO_SESSION_DELAYS)
+        written = cell.finish(round_dir)
+    finally:
+        first.close()
+        second.close()
+
+    assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
+    assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
+    assert cell.budget.spent, cell.budget.report()
+
+
+def test_a_session_that_never_returns_fails_the_two_session_example_within_its_bound(
+    stamp_copies: ProjectCopies, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+
+    class Hangs:
+        def call_envelope(
+            self, project: Path, tool: str, arguments: str, deadline_seconds: float
+        ) -> tuple[ContainedRun, dict[str, Any] | None]:
+            release.wait(30.0)
+            return ContainedRun(None, 0.0, 0, b"", b"", 0, returncode=0), None
+
+    monkeypatch.setattr(concurrent_edits, "JOIN_MARGIN_SECONDS", 0.2)
+    cell = TwoSessionCell(
+        "F8/recheck.stamp/two_session",
+        SEEDS["recheck.stamp"],
+        (Hangs(), Hangs()),
+        stamp_copies,
+        CallLimit("call", 0.2, None),
+    )
+    started = time.monotonic()
+    try:
+        judged = cell.check({"delay": 0.0}, 1)
+    finally:
+        release.set()
+
+    assert time.monotonic() - started < 5.0
+    assert judged.detail == "a session didn't return within its call's bound"
+    assert judged.failure is not None
+    assert judged.failure.oracle == "O2"
+
+
+def test_f8_judges_o1_to_o5_and_o7_without_o6() -> None:
+    assert sorted(applicable_oracles(CaseKind.fuzz, "F8", 0)) == [
+        OracleId.O1,
+        OracleId.O2,
+        OracleId.O3,
+        OracleId.O4,
+        OracleId.O5,
+        OracleId.O7,
+    ]

@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel test-go contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -62,9 +62,27 @@ check:
     fi
     rm -rf "$logs"
 
-lint:
+# The Python lint (ruff) and the Go lint of tools/celcheck/ (`lint-go`).
+lint: lint-go
     uv run ruff check .
     uv run ruff format --check .
+
+# The CEL compile tool, tools/celcheck/ (ADR-0020), a Go module. GOTOOLCHAIN=local keeps `go` from fetching another
+# toolchain than the one mise.toml pins.
+celcheck := "tools/celcheck"
+
+# Build the compile tool into `out` (default build/celcheck/benchhand-celcheck, which git ignores).
+cel-tool out=(justfile_directory() / "build" / "celcheck" / "benchhand-celcheck"): (_need "go")
+    cd {{celcheck}} && GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o "{{out}}" .
+
+# The Go tests of the compile tool.
+test-go: (_need "go")
+    cd {{celcheck}} && GOTOOLCHAIN=local go test ./...
+
+# gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
+# (tools/celcheck/.golangci.yml).
+lint-go: (_need "go") (_need "golangci-lint")
+    cd {{celcheck}} && GOTOOLCHAIN=local golangci-lint run ./...
 
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
 reuse: (_need "reuse")
@@ -210,19 +228,19 @@ release-gate tag:
 # The published contract schemas, generated from contracts/*.tsp.
 schemas := "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 # Every directory `just contracts` writes.
-generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated"
+generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
 # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
 bin := "contracts/node_modules/.bin"
 
 # Regenerate the published schemas from contracts/*.tsp, then the models, types, validators, fixtures and
-# reference docs from those (ADR-0017). A TypeSpec warning fails the compile.
-contracts: contracts-toolchain contracts-d2 contracts-buf
+# reference docs from those (ADR-0017), and the compile tool's Go types, formatted by the pinned Go's gofmt. A TypeSpec warning fails the compile.
+contracts: contracts-toolchain contracts-d2 contracts-buf (_need "go")
     PYTHONPATH=tools/gen uv run python -m contracts_gen generate
 
 # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
 # from a fresh run, a breaking change without a major bump, and a changed contract without the x-version
 # bump and history sentence that it needs (`contracts_gen bump`, against the base branch).
-contracts-check: contracts-validate contracts-d2 contracts-buf
+contracts-check: contracts-validate contracts-d2 contracts-buf (_need "go")
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
     PYTHONPATH=tools/gen uv run python -m contracts_gen bump

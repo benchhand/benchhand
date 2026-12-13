@@ -1340,7 +1340,7 @@
 - id: S001-FR-061
   kind: cited
   test: packages/benchhand-core/tests/flow/test_flow_write.py::test_a_flow_write_killed_at_each_step_leaves_both_or_neither_after_the_next_flow_write
-  bound_sha256: 437e9d30bfe761473020b5c027d285445a9ef7f86da822aa934ed9a303479f9e
+  bound_sha256: 968f9df196ebfff91bf2369f0991ea5082761e0048a4f7fe3c682f5d8089602a
 
 - id: S001-FR-062
   kind: simple

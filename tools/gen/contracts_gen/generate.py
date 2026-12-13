@@ -5,7 +5,8 @@
 """Regenerate every output from contracts/, and compare a fresh generation with the tree (drift check).
 
 ``contracts/*.tsp`` compiles to the published schemas (``emit``); every other output is generated from them,
-the descriptor set, manifest and cel-go env YAML of each rule scope from them and ``contracts/cel/scopes.yaml``.
+the descriptor set, manifest and cel-go env YAML of each rule scope from them and ``contracts/cel/scopes.yaml``,
+and the compile tool's Go types (``go_types``) from them.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from .cel_scopes import SCOPE_FILE_NAME, load_scope_file
 from .docs import write_docs
 from .emit import write_published_schemas
 from .examples import write_examples
+from .go_types import write_go_types
 from .normalise import LiftedTool
 from .python_models import write_python
 from .sources import (
@@ -31,6 +33,7 @@ from .sources import (
     CONTRACTS_DIR,
     DOCS_OUT,
     EXAMPLES_OUT,
+    GO_OUT,
     MODELS_OUT,
     OUTPUT_DIRS,
     REPO_ROOT,
@@ -79,6 +82,7 @@ def _generate_into(out_root: Path, contracts_dir: Path) -> None:
     tools = write_published_schemas(contracts_dir, schemas_dir)
     scope_file = load_scope_file(contracts_dir / SCOPE_FILE_NAME, load_contracts(schemas_dir))
     generate_from_schemas(schemas_dir, out_root, tools)
+    write_go_types(load_contracts(schemas_dir), out_root / GO_OUT)
     write_descriptor_sets(scope_file.scopes, out_root / CEL_OUT)
     write_profiles(scope_file.scopes, scope_file.profile, out_root / CEL_OUT)
     write_declarations(scope_file.declarations, out_root / CEL_OUT)

@@ -45,6 +45,7 @@ direction: right
     shape: sql_table
     "guides": "FlowGuides" { constraint: "req" }
     "outputs": "FlowRecordDocument[1..*]"
+    "recheck_domains": "fingerprint_domain[1..*]"
   }
   "flow_flow__FlowGuides": {
     class: owned

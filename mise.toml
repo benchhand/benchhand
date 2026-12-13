@@ -10,6 +10,11 @@ d2 = "0.9.0"
 # The descriptor set of each CEL rule scope is built by buf from the generated .proto files, and its bytes are
 # committed. The generator refuses any other version (tools/gen/contracts_gen/cel_proto.py, BUF_VERSION).
 buf = "1.75.0"
+# The CEL compile tool, tools/celcheck/ (ADR-0020), is a Go module; the generator formats the Go contract types with
+# this Go's gofmt and refuses any other (tools/gen/contracts_gen/go_types.py, GO_VERSION).
+go = "1.27.5"
+# The Go lint of `just lint`: gofmt, go vet and gocyclo at 10 (tools/celcheck/.golangci.yml).
+golangci-lint = "2.16.0"
 # Git hooks (.pre-commit-config.yaml); `just hooks-install` installs them.
 prek = "0.6.0"
 # Spelling (_typos.toml), TOML formatting (.taplo.toml) and secrets (.gitleaks.toml) in the hooks.

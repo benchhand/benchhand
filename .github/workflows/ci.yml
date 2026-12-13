@@ -35,7 +35,7 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded
-# across the `tests` matrix, and reuse, shards, wheels, typescript, contracts and prose run beside them. The
+# across the `tests` matrix, and reuse, shards, wheels, typescript, contracts, go and prose run beside them. The
 # `check` job needs all of them, merges the shard coverage and fails unless every one passed; `check` was the
 # single job before the split, so a branch rule that requires it still gates everything it gated. It does not
 # need `hooks`, which stays a required check of its own.
@@ -77,7 +77,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf vale
+          mise-tools: d2 buf vale go golangci-lint
       - run: uv sync --all-packages --locked
       - name: Prototype at release.toml's reference_commit (ADR-0015)
         run: |
@@ -184,7 +184,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf
+          mise-tools: d2 buf go
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
@@ -193,6 +193,22 @@ jobs:
         working-directory: contracts
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)
         run: just contracts-check
+
+  # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests and its build. Its lint runs in `hooks`.
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
+      - name: The compile tool's Go tests
+        run: just test-go
+      - name: The compile tool builds
+        run: just cel-tool
 
   prose:
     # A nightly or dispatched run has no base to diff against; the job is skipped, and `check` accepts that.
@@ -221,7 +237,7 @@ jobs:
   # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
   # job above passed. Its name is what the branch rule required when this was one job.
   check:
-    needs: [reuse, tests, shards, wheels, fuzz, typescript, contracts, prose]
+    needs: [reuse, tests, shards, wheels, fuzz, typescript, contracts, go, prose]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -252,7 +268,7 @@ jobs:
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every job passed
         env:
-          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} prose=${{ needs.prose.result }}
+          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} go=${{ needs.go.result }} prose=${{ needs.prose.result }}
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"
@@ -292,7 +308,7 @@ jobs:
       - name: The tools pinned in mise.toml that the hooks call
         uses: ./.github/actions/mise-install-locked
         with:
-          tools: prek typos taplo gitleaks actionlint zizmor pinact
+          tools: prek typos taplo gitleaks actionlint zizmor pinact go golangci-lint
       - run: uv sync --all-packages --locked
       - name: Every hook on every file
         run: just hooks

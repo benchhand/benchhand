@@ -19,6 +19,9 @@ from test_f01_tool_arguments import SPEC_014, CellContext, build_f01_run, stdio_
 from test_f02_record_files import READ_TOOL, RecordContext, build_f02_run
 from test_f06_tree_damage import FAMILIES, Families, TreeContext, build_f06_run
 from test_f07_git_states import GIT_FAMILIES, build_f07_run
+from test_f08_concurrent_edits import build_f08_run
+from test_f09_job_kills import build_f09_run
+from test_f10_job_load import build_f10_run
 
 pytestmark = pytest.mark.fuzz
 
@@ -50,6 +53,11 @@ def test_every_target_s_corpus_replays_before_any_generation(
             tmp_path_factory,
             RecordContext(volatile.get(READ_TOOL, frozenset()), counter, seed),
         ),
+        build_f08_run(
+            debug_worker, request.getfixturevalue("stampable_project"), tmp_path_factory, counter, seed
+        ),
+        build_f09_run(request.getfixturevalue("job_place"), seed_project, tmp_path_factory, counter, seed),
+        build_f10_run(request.getfixturevalue("job_place"), seed_project, tmp_path_factory, counter, seed),
         build_f06_run(debug_worker, seed_project, tmp_path_factory, f06),
         build_f07_run(seed_project, tmp_path_factory, f07),
     ]

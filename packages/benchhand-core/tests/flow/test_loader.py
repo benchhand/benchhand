@@ -19,7 +19,9 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 from benchhand_contracts import Finding, schema_at
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import FlowCommitments
+from benchhand_core.envelope import ResultParts, build
 from benchhand_core.flow import expected, limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
 from benchhand_core.flow.definition import (
@@ -34,7 +36,8 @@ from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, file_bound
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
-from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
+from benchhand_core.record.errors import RecordReadError
+from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, FormatError, parse_yaml
 from cel_expr_python import cel
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
@@ -42,6 +45,7 @@ from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, veri
 SHIPPED_FLOW = files("benchhand_core.flow") / "data"
 
 _BUNDLE = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+UNREADABLE = "record.unreadable"  # spec 008's read-error finding (FR-035)
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
 
@@ -446,7 +450,7 @@ def test_logs_hold_no_source(flow_folder: Path, lamp_arm: Path, caplog: pytest.L
         cel.NewEnv().compile(_LONG_GUARD)
     _decision_with_quote(lamp_arm)
     _load_with(flow_folder, flow_source(flow_folder), cel=_CheckerTextCel())
-    assert _codes(_load_with(flow_folder, broken.encode())) == [loader.NOT_YAML]
+    assert _codes(_load_with(flow_folder, broken.encode())) == [UNREADABLE]
     read_evaluation_record(lamp_arm)
     logged = "\n".join(
         [record.getMessage() for record in caplog.records]
@@ -627,10 +631,90 @@ def test_a_file_that_isnt_yaml_gives_one_structural_finding_with_its_line(flow_f
         "  dispatch: {file: dispatch.celpolicy, rules_version: 1}",
         "  dispatch: {file: [",
     )
-    issue = _only(_load(flow_folder), loader.NOT_YAML)
+    issue = _only(_load(flow_folder), UNREADABLE)
     line, _ = _where(text, "  rigor: {file")
     assert issue.line == line
     assert issue.excerpt is None and "dispatch" not in issue.message
+
+
+def test_yaml_error_uses_read_error_finding(flow_folder: Path) -> None:
+    """FR-042: the loader's YAML error is spec 008's read-error finding (bead bhn-hzwe), the one the record reader
+    gives, with the file, the line and the column and nothing quoted from the file."""
+    text = _seed(
+        flow_folder,
+        "flow.yaml",
+        "dispatch: {file: dispatch.celpolicy, rules_version: 1}",
+        "dispatch: {file: [",
+    )
+    broken = text.encode()
+    [finding] = _load_with(flow_folder, broken).findings()
+    with pytest.raises(FormatError) as raised:
+        parse_yaml(text)
+    [read_error] = RecordReadError.from_format("flow.yaml", raised.value).findings()
+    assert (finding.code, finding.path, finding.line, finding.column) == (
+        "record.unreadable",
+        "flow.yaml",
+        225,
+        3,
+    )
+    assert read_error.message == "line 225: is not valid YAML, at column 3"
+    assert finding.message == "this file can't be read as YAML, so nothing else in it is checked"
+    assert (finding.line, finding.column) == (read_error.line, read_error.column)
+    assert "dispatch" not in finding.message and "rules_version" not in finding.message
+
+
+def test_a_flow_file_that_isnt_utf8_is_a_read_error_at_its_line(flow_folder: Path) -> None:
+    raw = (flow_folder / "flow.yaml").read_bytes().replace(b"flow_version: 1\n", b"flow_version: 1\n# \xff\n")
+    [finding] = _load_with(flow_folder, raw).findings()
+    assert (finding.code, finding.path, finding.line, finding.column) == (
+        "record.unreadable",
+        "flow.yaml",
+        14,
+        3,
+    )
+
+
+def test_a_flow_file_with_cr_only_line_ends_reports_the_bad_byte_at_its_own_line_and_column(
+    flow_folder: Path,
+) -> None:
+    load = _load_with(flow_folder, b"a: 1\rb: 2\r# \xff\r")
+    assert load.flow is None
+    [finding] = load.findings()
+    assert (finding.code, finding.path, finding.line, finding.column) == (
+        "record.unreadable",
+        "flow.yaml",
+        3,
+        3,
+    )
+
+
+def test_a_nul_byte_in_a_flow_file_is_reported_at_its_line_and_column(flow_folder: Path) -> None:
+    load = _load_with(flow_folder, b"a: 1\nb:\x00\n")
+    assert load.flow is None
+    [finding] = load.findings()
+    assert (finding.code, finding.path, finding.line, finding.column) == (
+        "record.unreadable",
+        "flow.yaml",
+        2,
+        3,
+    )
+
+
+def test_ir085_flow_file(flow_folder: Path) -> None:
+    """IR-085 on a flow file: a malformed one gives status `error` with a finding that names the file and line in
+    its guidance, and nothing raises (008 FR-035; RULE-08)."""
+    _seed(
+        flow_folder,
+        "flow.yaml",
+        "dispatch: {file: dispatch.celpolicy, rules_version: 1}",
+        "dispatch: {file: [",
+    )
+    load = _load(flow_folder)
+    envelope = build(ResultParts(status=EnvelopeStatus.error, findings=load.findings()))
+    assert envelope.status is EnvelopeStatus.error
+    assert [finding.code for finding in envelope.findings] == ["record.unreadable"]
+    assert envelope.guidance is not None
+    assert 'at "flow.yaml:225:3"' in envelope.guidance
 
 
 def test_without_a_cel_host_the_load_is_refused(flow_folder: Path) -> None:
@@ -708,6 +792,36 @@ def test_a_value_that_breaks_the_flow_contract_is_located_without_its_text(flow_
     issue = _only(_load(flow_folder), loader.CONTRACT)
     _located(issue, "flow.yaml", "/edges/0/to", _where(text, "nowhere"))
     assert "nowhere" not in issue.message
+
+
+_LAYOUT = "  layout:\n    guides: {lead: guides/layout.md}\n"
+
+
+def test_a_stages_recheck_domains_load_as_listed(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT, _LAYOUT + "    recheck_domains: [geometry, interface]\n")
+    load = _load(flow_folder)
+    assert load.issues == ()
+    assert load.flow is not None
+    stages = load.flow.flow.stages
+    assert [domain.value for domain in stages.layout.recheck_domains or ()] == ["geometry", "interface"]
+    assert stages.parts.recheck_domains is None
+
+
+@pytest.mark.parametrize(
+    ("domains", "pointer"),
+    [
+        ("[geometry, colour]", "/stages/layout/recheck_domains/1"),
+        ("[geometry, geometry]", "/stages/layout/recheck_domains"),
+        ("[]", "/stages/layout/recheck_domains"),
+    ],
+    ids=["unknown-domain", "repeated-domain", "empty-list"],
+)
+def test_a_recheck_domains_list_the_contract_refuses_is_located(
+    flow_folder: Path, domains: str, pointer: str
+) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT, _LAYOUT + f"    recheck_domains: {domains}\n")
+    issue = _only(_load(flow_folder), loader.CONTRACT)
+    assert (issue.file, issue.pointer) == ("flow.yaml", pointer)
 
 
 # When spec 002's host adapter lands (bhn-fl87), this case drops its skip and swaps the syntax-only stand-in that

@@ -9,6 +9,7 @@ gate decision approves, and the project they stamp (a synthetic rebuild of the p
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -21,6 +22,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import EvidenceAssessment
+from benchhand_contracts.models.record.bundle_manifest_schema import BenchhandSealedBundleManifestManifestJson
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.recheck.stamp import PinnedRecord
 from benchhand_core.record import documents
@@ -78,9 +80,11 @@ APPROVED = fixture_assessment()
 def digest(assessment: EvidenceAssessment) -> str:
     """The canonical digest a gate decision's ``evidence_sha256`` holds, computed here rather than by the code
     under test."""
-    dumped = json.dumps(
-        assessment.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
+    wire = assessment.model_dump(mode="json")
+    for status in wire["statuses"]:
+        if status["causes"] is None:  # a field nobody set is no part of the digest
+            del status["causes"]
+    dumped = json.dumps(wire, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(dumped.encode()).hexdigest()
 
 
@@ -132,4 +136,68 @@ def make_project(tmp_path: Path, template_design: Path, object_format: str | Non
     set_stage(root, "detail")
     save_decision(root, decision())
     git(root, "add", documents.DESIGN)
+    return root
+
+
+# The sealed project: the template record advanced to intent with its use case confirmed, and v1 built under hw/.
+# The default assessment of v1 there, on DAY, computed on this branch: the decision approves it by this digest.
+SEALED_ASSESSMENT_SHA256 = "474d0732c0ce167a17a6269d6e265370be844678d956eb0a6e4d084f9739ec4e"
+_SEALED_DOCUMENTS = (
+    "product.yaml",
+    "requirements.yaml",
+    "interfaces.yaml",
+    "assembly.yaml",
+    "manufacturing/capabilities.yaml",
+    "manufacturing/materials.yaml",
+    "manufacturing/selection.yaml",
+)
+_UNCONFIRMED = "use_case:\n  status: unknown\n  service_class: {status: unknown, reason: not recorded yet, question: Q-001}\n"
+_CONFIRMED = (
+    "use_case:\n  status: confirmed\n  decision: DR-001\n  service_class: {status: known, value: functional_demo, "
+    "sources: [{kind: user, reference: the owner, origin: lead}], basis: user_declared}\n"
+)
+
+
+def _seal_v1(root: Path) -> None:
+    """Build v1 as a build does: a snapshot of the record documents under hw/versions/v1/record and the
+    manifest.json that lists each file of the version with its sha256."""
+    version = root / "hw" / "versions" / "v1"
+    for rel in _SEALED_DOCUMENTS:
+        target = version / "record" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / documents.DESIGN / rel, target)
+    sealed = {
+        path.relative_to(version).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(version.rglob("*"))
+        if path.is_file()
+    }
+    manifest = BenchhandSealedBundleManifestManifestJson(files=sealed, version="v1", parts={})
+    wire = manifest.model_dump(mode="json", by_alias=True, exclude_none=True)
+    (version / "manifest.json").write_text(json.dumps(wire, indent=1, sort_keys=True))
+
+
+def make_sealed_project(tmp_path: Path, template_design: Path) -> Path:
+    """The template record committed at ground, then staged: the advance to intent with the use case confirmed
+    and no open question material, v1 built under hw/, and the approved ground gate decision of v1's default
+    assessment. The record tests stamp it, and so does the release eval's F8 (spec 017)."""
+    root = tmp_path / "sealed"
+    assert init(root)
+    shutil.copytree(template_design, root / documents.DESIGN)
+    git(root, "add", documents.DESIGN)
+    git(root, "commit", "-q", "-m", "the record at ground")
+    set_stage(root, "intent")
+    product = root / documents.PRODUCT.path
+    product.write_text(product.read_text().replace(_UNCONFIRMED, _CONFIRMED, 1))
+    requirements = root / documents.DESIGN / "requirements.yaml"
+    text = requirements.read_text().replace("material_to_choice: true", "material_to_choice: false")
+    requirements.write_text(text.replace("safety_relevant: true", "safety_relevant: false"))
+    approved = decision(
+        gate="ground",
+        stage="ground",
+        transition={"from": "ground", "to": "intent"},
+        evidence_sha256=SEALED_ASSESSMENT_SHA256,
+    )
+    save_decision(root, dataclasses.replace(approved, slug="ground-gate"))
+    _seal_v1(root)
+    git(root, "add", documents.DESIGN, "hw")
     return root

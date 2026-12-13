@@ -1028,7 +1028,14 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> list[Findin
 # --- the flow effect documents (spec 001, FR-061) ---------------------------------------------------------------
 
 # the record documents a flow write may change as its effect, besides its decision file (spec 001, FR-061)
-FLOW_EFFECT_DOCUMENTS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
+FLOW_EFFECT_DOCUMENTS = frozenset(
+    {
+        documents.PRODUCT.path,
+        documents.POLICY.path,
+        documents.TRIALS.path,
+        documents.manufacturing("selection").path,
+    }
+)
 
 
 PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063

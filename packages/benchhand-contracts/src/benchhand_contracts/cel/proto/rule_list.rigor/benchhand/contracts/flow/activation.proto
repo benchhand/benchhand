@@ -83,4 +83,5 @@ message RigorPolicy {
 // flow/activation.schema.json#/$defs/SelectionFacts
 message SelectionFacts {
   .benchhand.contracts.flow.activation.Presence decision = 1;
+  optional bool current = 2;
 }
