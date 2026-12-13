@@ -4,18 +4,20 @@ go 1.27.5
 
 // The tool's own requirements (spec 002, plan.md, Primary Dependencies), each licence checked when it was
 // added: cel-go and its policy module, one version each (Apache-2.0), protobuf (BSD-3-Clause) and
-// json-canonicalization, RFC 8785 by its author (Apache-2.0). The policy module keeps its indirect mark until
+// json-canonicalization, RFC 8785 by its author (Apache-2.0), and santhosh-tekuri/jsonschema, which checks a
+// profile against its published schema (Apache-2.0). The policy module keeps its indirect mark until
 // the policy compiler imports it.
 require (
 	cel.dev/cel-go v0.33.4
-	cel.dev/cel-go/policy v0.33.3 // indirect
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	google.golang.org/protobuf v1.36.12
 )
 
 // cel-go's requirements: Apache-2.0 (cel.dev/expr, genproto), BSD-3-Clause (antlr, golang.org/x) and
 // MIT with Apache-2.0 (yaml).
 require (
+	cel.dev/cel-go/policy v0.33.3 // indirect
 	cel.dev/expr v0.25.1 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect

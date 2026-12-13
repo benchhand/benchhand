@@ -27,24 +27,25 @@ func (r *Refusal) Error() string {
 }
 
 // reporter builds the findings about one manifest. A finding names the manifest's path as the caller gave it, in
-// host_path, and the scope as its subject, and never quotes a value of the manifest (FR-049).
+// host_path, and the scope as its subject, and never quotes a value of the manifest (FR-049). The manifest isn't a
+// project file, so a finding can't carry a pointer (Common.Finding allows one only beside path); the message
+// names the pointer instead.
 type reporter struct {
 	path  string
 	scope string
 }
 
 func (r reporter) finding(code, pointer, message string) contracts.Finding {
-	finding := contracts.Finding{
+	if pointer != "" {
+		message += " (at " + pointer + ")"
+	}
+	return contracts.Finding{
 		Code:     contracts.FindingCode(code),
 		Severity: contracts.FindingSeverityError,
 		HostPath: &r.path,
 		Message:  message,
 		Subject:  &r.scope,
 	}
-	if pointer != "" {
-		finding.Pointer = &pointer
-	}
-	return finding
 }
 
 func (r reporter) refuse(code, pointer, message string) *Refusal {

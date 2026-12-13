@@ -21,6 +21,7 @@ other Go is refused.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -103,22 +104,30 @@ def go_file_name(rel_path: str) -> str:
 
 
 def render_go_types(contracts: Sequence[Contract], roots: Mapping[str, str] = GO_CONTRACTS) -> dict[str, str]:
-    """Each Go file of the package, by name, before ``gofmt``: ``doc.go`` and one per contract. ``roots`` maps
-    the path below schemas/ of each contract to type to its root's Go name."""
+    """Each file of the package, by path below the package folder, before ``gofmt``: ``doc.go``, one Go file per
+    contract, ``schemas.go``, and under ``schemas/`` a copy of each of those contracts' published schemas, which
+    ``schemas.go`` embeds so that the tool validates a document against the schema itself. ``roots`` maps the path
+    below schemas/ of each contract to type to its root's Go name."""
     by_file = _Generator(contracts, roots).run()
-    files = {"doc.go": _doc_file(roots)}
+    schemas = {contract.rel_path: contract.schema for contract in contracts}
+    files = {"doc.go": _doc_file(roots), "schemas.go": _schemas_file()}
     for rel_path in sorted(by_file):
         files[go_file_name(rel_path)] = _contract_file(rel_path, by_file[rel_path])
+        files[f"schemas/{rel_path}"] = json.dumps(schemas[rel_path], indent=2, ensure_ascii=False) + "\n"
     return files
 
 
 def write_go_types(contracts: Sequence[Contract], out_dir: Path) -> None:
-    """Write the Go package into ``out_dir``, each file formatted by the pinned Go's ``gofmt``."""
+    """Write the Go package into ``out_dir``, each Go file formatted by the pinned Go's ``gofmt``."""
     gofmt = pinned_gofmt()
-    files = {name: format_go(gofmt, name, text) for name, text in render_go_types(contracts).items()}
-    out_dir.mkdir(parents=True, exist_ok=True)
+    files = {
+        name: format_go(gofmt, name, text) if name.endswith(".go") else text
+        for name, text in render_go_types(contracts).items()
+    }
     for name, text in files.items():
-        (out_dir / name).write_text(text, encoding="utf-8")
+        target = out_dir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
 
 
 # --- the pinned Go -----------------------------------------------------------------------------------------
@@ -477,6 +486,14 @@ def _doc_file(roots: Mapping[str, str]) -> str:
         "and `just contracts-drift` fails on a hand edit."
     )
     return f"{GO_NOTICE}\n\n{_comment(text, None, '')}package {GO_PACKAGE}\n"
+
+
+def _schemas_file() -> str:
+    return (
+        f'{GO_NOTICE}\n\npackage {GO_PACKAGE}\n\nimport "embed"\n\n'
+        "// Schemas holds the published schema of each contract above, by its path below schemas/, for a\n"
+        "// validator that resolves $ref between them.\n//\n//go:embed schemas\nvar Schemas embed.FS\n"
+    )
 
 
 def _contract_file(rel_path: str, declarations: list[_Declaration]) -> str:

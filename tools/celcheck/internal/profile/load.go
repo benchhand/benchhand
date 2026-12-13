@@ -60,6 +60,20 @@ func Load(path string) (*Verified, error) {
 	if err != nil {
 		return nil, r.canonicalRefusal(err)
 	}
+	manifest, err := r.checkedManifest(data)
+	if err != nil {
+		return nil, err
+	}
+	set, err := r.descriptorSet(path, manifest)
+	if err != nil {
+		return nil, err
+	}
+	return &Verified{Manifest: *manifest, DescriptorSet: set, Digest: digest, Path: path}, nil
+}
+
+// checkedManifest decodes the manifest and refuses what the tool can't set, then what breaks the contract. The
+// inventory goes first, so that an extension version or option the tool can't set gets its own finding.
+func (r reporter) checkedManifest(data []byte) (*contracts.EnvironmentProfile, error) {
 	manifest, err := r.decode(data)
 	if err != nil {
 		return nil, err
@@ -67,9 +81,18 @@ func Load(path string) (*Verified, error) {
 	if err := r.inventory(manifest); err != nil {
 		return nil, err
 	}
+	if err := r.schema(data, profileSchema, "the manifest breaks its contract Cel.Profile"); err != nil {
+		return nil, err
+	}
 	if err := r.contract(manifest); err != nil {
 		return nil, err
 	}
+	return manifest, nil
+}
+
+// descriptorSet reads the descriptor set beside the manifest and refuses bytes whose SHA-256 isn't the
+// manifest's.
+func (r reporter) descriptorSet(path string, manifest *contracts.EnvironmentProfile) ([]byte, error) {
 	set, err := r.read(filepath.Join(filepath.Dir(path), manifest.DescriptorSet.File))
 	if err != nil {
 		return nil, err
@@ -79,7 +102,7 @@ func Load(path string) (*Verified, error) {
 		return nil, r.refuse("cel.descriptor_set.mismatch", "",
 			fmt.Sprintf("the descriptor set %s has a SHA-256 that differs from the one the manifest records, so its types can't be trusted", manifest.DescriptorSet.File))
 	}
-	return &Verified{Manifest: *manifest, DescriptorSet: set, Digest: digest, Path: path}, nil
+	return set, nil
 }
 
 // read returns the file at path, up to the bound. A file past it is refused with cel.limit.exceeded.
@@ -88,8 +111,10 @@ func (r reporter) read(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, MaxArtifactBytes+1))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +138,19 @@ func (r reporter) canonicalRefusal(err error) error {
 	return r.refuse("cel.profile.invalid", "", err.Error())
 }
 
+// schema refuses data that breaks the published schema at ref, naming the first instance that does. An error of
+// the validator itself, which no data can cause, is an infrastructure error.
+func (r reporter) schema(data []byte, ref, what string) error {
+	at, ok, err := validateSchema(ref, data)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return r.refuse("cel.profile.invalid", at, what)
+	}
+	return nil
+}
+
 // decode reads the manifest into the generated type, refusing a field the type has no place for.
 func (r reporter) decode(data []byte) (*contracts.EnvironmentProfile, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
@@ -124,8 +162,8 @@ func (r reporter) decode(data []byte) (*contracts.EnvironmentProfile, error) {
 	return manifest, nil
 }
 
-// contract checks what the generated type can't: the format version, the scope's name and the descriptor set's
-// reference.
+// contract checks what the schema can't say: the manifest's version and name against the file's, and the
+// descriptor set as a file beside the manifest.
 func (r reporter) contract(manifest *contracts.EnvironmentProfile) error {
 	file := manifest.DescriptorSet.File
 	switch {

@@ -204,7 +204,7 @@ const (
 @needs_go
 def test_go_types_of_a_contract_are_its_structs_enums_and_scalars() -> None:
     files = render_go_types(WIDGET, ROOTS)
-    assert sorted(files) == ["doc.go", "x_widget_schema.go"]
+    assert sorted(files) == ["doc.go", "schemas.go", "schemas/x/widget.schema.json", "x_widget_schema.go"]
     assert format_go(pinned_gofmt(), "x_widget_schema.go", files["x_widget_schema.go"]) == WIDGET_GO
 
 
@@ -217,7 +217,14 @@ def test_go_types_put_a_def_of_another_contract_in_that_contract_s_file() -> Non
         ),
     ]
     files = render_go_types(contracts, ROOTS)
-    assert sorted(files) == ["doc.go", "x_widget_schema.go", "y_digest_schema.go"]
+    assert sorted(files) == [
+        "doc.go",
+        "schemas.go",
+        "schemas/x/widget.schema.json",
+        "schemas/y/digest.schema.json",
+        "x_widget_schema.go",
+        "y_digest_schema.go",
+    ]
     assert '\tDigest Sha256 `json:"digest"`\n' in files["x_widget_schema.go"]
     assert "// Source: contracts/y/digest.tsp\n" in files["y_digest_schema.go"]
     assert (
@@ -333,8 +340,23 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "doc.go",
         "flow_rules_schema.go",
         "provider_protocol_schema.go",
+        "schemas.go",
+        "schemas/cel/bundle.schema.json",
+        "schemas/cel/profile.schema.json",
+        "schemas/cel/scope.schema.json",
+        "schemas/common/finding.schema.json",
+        "schemas/common/quantity.schema.json",
+        "schemas/flow/rules.schema.json",
+        "schemas/provider/protocol.schema.json",
     ]
-    committed = sorted(path.name for path in (REPO_ROOT / GO_OUT).iterdir())
+    for rel_path in (name for name in files if name.startswith("schemas/")):
+        published = (REPO_ROOT / SCHEMAS_OUT / rel_path.removeprefix("schemas/")).read_text(encoding="utf-8")
+        assert files[rel_path] == published
+    committed = sorted(
+        path.relative_to(REPO_ROOT / GO_OUT).as_posix()
+        for path in (REPO_ROOT / GO_OUT).rglob("*")
+        if path.is_file()
+    )
     assert committed == sorted(files)
 
 

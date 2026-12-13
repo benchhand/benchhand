@@ -65,7 +65,9 @@ func writeJSONLine(stdout, stderr io.Writer, value any) int {
 	if err != nil {
 		return infrastructure(stderr, err)
 	}
-	_, _ = fmt.Fprintf(stdout, "%s\n", encoded)
+	if _, err := fmt.Fprintf(stdout, "%s\n", encoded); err != nil {
+		return infrastructure(stderr, err)
+	}
 	return 0
 }
 
@@ -94,28 +96,36 @@ func runScoped(command string, args []string, stdout, stderr io.Writer) int {
 	if *scope == "" || flags.NArg() != 1 {
 		return infrastructure(stderr, fmt.Errorf("usage: %s --scope <manifest> <argument>", command))
 	}
-	built, code := loadEnv(*scope, stdout, stderr)
+	verified, built, code := loadEnv(*scope, stdout, stderr)
 	if built == nil {
 		return code
 	}
 	if command == "check" {
-		return checkExpression(built, flags.Arg(0), stdout, stderr)
+		return runCheck(verified, built, flags.Arg(0), stdout, stderr)
 	}
 	return infrastructure(stderr, fmt.Errorf("%s isn't built yet (spec 002, CP-7 and CP-8)", command))
 }
 
 // loadEnv loads the manifest and builds its environment. It returns a nil environment and the exit code when the
 // manifest is refused or can't be read.
-func loadEnv(manifest string, stdout, stderr io.Writer) (*cel.Env, int) {
+func loadEnv(manifest string, stdout, stderr io.Writer) (*profile.Verified, *cel.Env, int) {
 	verified, err := profile.Load(manifest)
 	if err != nil {
-		return nil, loadFailure(err, stdout, stderr)
+		return nil, nil, loadFailure(err, stdout, stderr)
 	}
 	built, err := profile.NewEnv(verified)
 	if err != nil {
-		return nil, loadFailure(err, stdout, stderr)
+		return nil, nil, loadFailure(err, stdout, stderr)
 	}
-	return built, 0
+	return verified, built, 0
+}
+
+func runCheck(verified *profile.Verified, built *cel.Env, expression string, stdout, stderr io.Writer) int {
+	want, err := profile.SlotOutputType(verified)
+	if err != nil {
+		return loadFailure(err, stdout, stderr)
+	}
+	return checkExpression(built, string(verified.Manifest.Name), want, expression, stdout, stderr)
 }
 
 func loadFailure(err error, stdout, stderr io.Writer) int {

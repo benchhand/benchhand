@@ -6,7 +6,7 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,7 +38,14 @@ func scopeCopy(t *testing.T, edit func(string) string, descriptorEdit func([]byt
 	if err != nil {
 		t.Fatal(err)
 	}
+	declaration, err := os.ReadFile(filepath.Join(celPackageData, gateScope+".declaration.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, gateScope+".declaration.json"), declaration, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, gateScope+".profile.json")
 	if err := os.WriteFile(path, []byte(edit(string(manifest))), 0o600); err != nil {
 		t.Fatal(err)
@@ -123,8 +130,11 @@ func assertOneRefusal(t *testing.T, findings []contracts.Finding, path, code, po
 	if findings[0].HostPath == nil || *findings[0].HostPath != path {
 		t.Errorf("host_path %v, want %s", findings[0].HostPath, path)
 	}
-	if pointer != "" && (findings[0].Pointer == nil || *findings[0].Pointer != pointer) {
-		t.Errorf("pointer %v, want %s", findings[0].Pointer, pointer)
+	if pointer != "" && !strings.HasSuffix(findings[0].Message, " (at "+pointer+")") {
+		t.Errorf("message %q doesn't end naming %s", findings[0].Message, pointer)
+	}
+	if findings[0].Subject == nil || *findings[0].Subject != gateScope {
+		t.Errorf("subject %v, want %s", findings[0].Subject, gateScope)
 	}
 }
 
@@ -180,8 +190,12 @@ func TestCheckRefusesAnUndeclaredNameAtItsPosition(t *testing.T) {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	findings := findingLines(t, stdout)
-	if len(findings) != 1 || findings[0].Code != "cel.check.failed" || *findings[0].Line != 1 || *findings[0].Column != 9 {
+	want := "line 1, column 9: the checker refuses the expression here"
+	if len(findings) != 1 || findings[0].Code != "cel.check.failed" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
+	}
+	if findings[0].Subject == nil || *findings[0].Subject != gateScope || findings[0].Line != nil || findings[0].Path != nil {
+		t.Fatalf("finding %+v names no subject or a location beside no path", findings[0])
 	}
 }
 
@@ -227,11 +241,106 @@ func TestVersionPrintsTheCheckerOfRecordOfEveryGeneratedManifest(t *testing.T) {
 }
 
 func hasChecker(list []contracts.Checker, want contracts.Checker) bool {
-	encoded, _ := json.Marshal(want)
 	for _, item := range list {
-		if got, _ := json.Marshal(item); bytes.Equal(got, encoded) {
+		if item.Engine == want.Engine && item.Version == want.Version && sameVersion(item.CelGo, want.CelGo) {
 			return true
 		}
 	}
 	return false
+}
+
+func sameVersion(a, b *contracts.Version) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// A profile the schema refuses is refused even when the inventory passes it: an omitted options object decodes
+// to the two false values the inventory accepts, and an empty list of checkers of record has no member to fail.
+func TestProfilesThatBreakTheSchemaAreRefusedWithProfileInvalid(t *testing.T) {
+	cases := map[string]struct {
+		edit    func(string) string
+		pointer string
+	}{
+		"options omitted": {
+			edit: func(text string) string {
+				return regexp.MustCompile(`(?s)\s*"options": \{.*?\},`).ReplaceAllString(text, "")
+			},
+			pointer: "",
+		},
+		"checkers of record empty": {
+			edit: func(text string) string {
+				return regexp.MustCompile(`(?s)"checkers_of_record": \[.*?\n  \]`).ReplaceAllString(text, `"checkers_of_record": []`)
+			},
+			pointer: "/checkers_of_record",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := scopeCopy(t, c.edit, unchangedBytes)
+			if string(mustRead(t, path)) == string(mustRead(t, filepath.Join(celPackageData, gateScope+".profile.json"))) {
+				t.Fatal("the edit changed nothing")
+			}
+			code, stdout, stderr := runTool("check", "--scope", path, "true")
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
+			}
+			assertOneRefusal(t, findingLines(t, stdout), path, "cel.profile.invalid", c.pointer)
+		})
+	}
+}
+
+// An expression of another type than its slot's is refused, whatever the checker thinks of it: 1 is a valid CEL
+// expression, and a gate requirement must be bool.
+func TestCheckRefusesAnExpressionOfAnotherTypeThanItsSlot(t *testing.T) {
+	path := filepath.Join(celPackageData, gateScope+".profile.json")
+	code, stdout, _ := runTool("check", "--scope", path, "1")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	findings := findingLines(t, stdout)
+	want := "line 1, column 1: the expression gives int, not bool, the type of the scope's slot"
+	if len(findings) != 1 || findings[0].Code != "cel.check.output_type" || findings[0].Message != want {
+		t.Fatalf("findings %s", stdout)
+	}
+}
+
+// Each kind of slot has its own output type: a list of strings, a string, and bool.
+func TestCheckEnforcesTheOutputTypeOfEachKindOfSlot(t *testing.T) {
+	cases := []struct {
+		scope, expression string
+		code              int
+	}{
+		{"rule_list.checks_by_iteration", "['a', 'b']", 0},
+		{"rule_list.checks_by_iteration", "'a'", 1},
+		{"rule_list.dispatch", "'a'", 0},
+		{"rule_list.dispatch", "['a']", 1},
+		{"flow.gate", "true", 0},
+		{"flow.gate", "'true'", 1},
+	}
+	for _, c := range cases {
+		path := filepath.Join(celPackageData, c.scope+".profile.json")
+		if code, stdout, _ := runTool("check", "--scope", path, c.expression); code != c.code {
+			t.Errorf("%s %s: exit %d, stdout %q; want %d", c.scope, c.expression, code, stdout, c.code)
+		}
+	}
+}
+
+// failingWriter fails every write, as a closed pipe does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// Output that can't be delivered is an infrastructure error: version can't exit 0 without printing its checker,
+// nor a refusal exit 1 without its finding.
+func TestAFailedWriteOfOutputIsAnInfrastructureError(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := run([]string{"version"}, failingWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "broken pipe") {
+		t.Errorf("version: exit %d, stderr %q; want exit 2 naming the write error", code, stderr.String())
+	}
+	path := filepath.Join(celPackageData, gateScope+".profile.json")
+	if code := run([]string{"check", "--scope", path, "nothing_here"}, failingWriter{}, &stderr); code != 2 {
+		t.Errorf("a refusal: exit %d, want 2", code)
+	}
 }
