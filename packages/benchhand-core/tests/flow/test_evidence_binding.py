@@ -12,22 +12,26 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
+import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import GateViewEvidenceBlocker
+from benchhand_core.flow import evidence_binding
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
 from benchhand_core.flow.item_states import Selector, current_item_states
 from benchhand_core.flow.transition import transition
 from benchhand_core.record.model import Record
 
-from .test_approval_scope import DECISIONS, INSERT, _approve_intent, _ready, _record
+from .test_approval_scope import DECISIONS, INSERT, UNSCOPED, _approve_intent, _ready, _record
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_item_states import _selector
 from .test_transition import (
     _approval_request,
     _at,
     _decision,
+    _edited_flow,
     _project,
     _stage_of,
     _state,
@@ -72,6 +76,12 @@ def _changed(root: Path, selector: Selector | None = None) -> dict[tuple[str, st
     return {(s.kind.value, s.id): s.status.value for s in found.states if s.status.value != "approved"}
 
 
+def _states(root: Path, selector: Selector | None = None) -> dict[tuple[str, str], str]:
+    """Every item's status, approved ones included, from the record read from disk now."""
+    found = current_item_states(root, _record(root), selector)
+    return {(s.kind.value, s.id): s.status.value for s in found.states}
+
+
 def test_an_approval_whose_evidence_digest_changed_no_longer_authorises_the_advance(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
@@ -80,6 +90,8 @@ def test_an_approval_whose_evidence_digest_changed_no_longer_authorises_the_adva
     assert state is BindingState.matched
     assert current_evidence_binding(lamp_arm, record, legacy_record=True).authorises
     before = _project(lamp_arm)
+    states = _states(lamp_arm)
+    assert set(states.values()) == {"approved"} and len(states) == 45
 
     _flip_a_byte(lamp_arm / INSERT)
 
@@ -92,7 +104,7 @@ def test_an_approval_whose_evidence_digest_changed_no_longer_authorises_the_adva
     ]
     assert [(a.tool, a.needs_user) for a in found.next_actions] == [("flow.guide", True)]
     # The items the change reaches are changed; every other item keeps its state, and the stage stays (FR-029).
-    assert _changed(lamp_arm) == {key: "changed_since_approval" for key in MOVED}
+    assert _states(lamp_arm) == {**states, **{key: "changed_since_approval" for key in MOVED}}
     assert _stage_of(lamp_arm) == "specify"
     changed = {path for path, data in _project(lamp_arm).items() if before[path] != data}
     assert changed == {INSERT}
@@ -144,18 +156,28 @@ def test_only_the_latest_persons_approval_is_checked_and_a_later_one_with_the_cu
 
 
 def test_a_legacy_decision_with_no_stored_digest_gives_no_blocker_and_reads_no_evidence(
-    lamp_arm: Path, intent_flow: LoadedFlow
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _approved(lamp_arm, intent_flow)
-    path = next((lamp_arm / DECISIONS).glob("DR-011-*.md"))
-    text = path.read_text(encoding="utf-8")
-    lines = [line for line in text.splitlines(keepends=True) if not line.startswith("evidence_sha256:")]
-    assert len(lines) == len(text.splitlines(keepends=True)) - 1
-    path.write_text("".join(lines), encoding="utf-8")
+    # A gate decision in the 2.0.0 shape: no scope, no transition and no evidence_sha256.
+    _ready(lamp_arm)
+    (lamp_arm / DECISIONS / "DR-011-intent-approved.md").write_text(
+        UNSCOPED.replace("DR-001", "DR-011"), "utf-8"
+    )
     _add_source(lamp_arm)
+    record = _record(lamp_arm)
+    assert _decision(lamp_arm, "DR-011").evidence_sha256 is None
+    reads: list[str] = []
+    real = evidence_binding.version_digest
 
-    found = current_evidence_binding(lamp_arm, _record(lamp_arm), legacy_record=True)
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        reads.append(str(args[2]))
+        return real(*args, **kwargs)
 
+    monkeypatch.setattr(evidence_binding, "version_digest", spy)
+
+    found = current_evidence_binding(lamp_arm, record, legacy_record=True)
+
+    assert reads == []
     assert (found.state, found.blocker, found.findings, found.next_actions, found.authorises) == (
         BindingState.unchecked,
         None,
@@ -238,3 +260,69 @@ def test_an_approval_naming_a_version_that_forms_no_digest_is_refused_and_writes
     assert result.next_actions
     assert _project(lamp_arm) == before
     assert _stage_of(lamp_arm) == "intent"
+
+
+# --- the design freeze edge ---------------------------------------------------------------------------------
+
+GATED_EDGES = (
+    ("to: specify, gate: intent}", "to: specify}"),
+    ("to: layout, gate: variant}", "to: layout}"),
+    ("to: parts, gate: layout_freeze}", "to: parts}"),
+    ("to: detail, gate: parts}", "to: detail}"),
+    ("to: bom, gate: detail}", "to: bom}"),
+    ("to: critique, gate: analysis}", "to: critique}"),
+)
+FREEZE_REQUIRES = """        - >-
+          gates.items.filter(g, g.kind == "provisional+full+human")
+          .all(g, g.approved)
+        - record.made_parts.all(p, p.manufacturing_outputs.complete)
+        - answer.approved
+"""
+
+
+def _at_freeze(root: Path) -> None:
+    """The stage put at design_freeze by hand, as a person could."""
+    product = root / "design/product.yaml"
+    product.write_text(
+        product.read_text(encoding="utf-8").replace("stage: specify", "stage: design_freeze", 1),
+        encoding="utf-8",
+    )
+
+
+def test_the_design_freeze_edge_is_refused_on_a_changed_digest_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow, flow_folder: Path, tmp_path: Path
+) -> None:
+    _approved(lamp_arm, intent_flow)
+    # Every gate behind the freeze is off its edge, so only the freeze edge is judged. The first flow keeps the
+    # freeze gate's requirements, which the stubbed facts (made parts' outputs never complete) fail; the second
+    # drops all but the approval, so they hold.
+    stubbed = _edited_flow(flow_folder, *GATED_EDGES)
+    holding = _edited_flow(flow_folder, (FREEZE_REQUIRES, "        - answer.approved\n"))
+    _at_freeze(lamp_arm)
+    control = tmp_path / "control"
+    shutil.copytree(lamp_arm, control)
+    approved = transition(_state(control, holding), version="v1", request=_approval_request())
+    assert (approved.status, approved.stage.value if approved.stage else None) == (
+        EnvelopeStatus.ok,
+        "release",
+    )
+
+    _flip_a_byte(lamp_arm / INSERT)
+    before = _project(lamp_arm)
+
+    hidden = transition(_state(lamp_arm, stubbed), version="v1", request=_approval_request())
+
+    # The stubbed requirements refuse the step first: this path never reaches the binding there.
+    assert hidden.status is EnvelopeStatus.refused
+    assert hidden.reason and "the human step of gate design_freeze doesn't hold" in hidden.reason
+    assert [f.code for f in hidden.findings] == []
+
+    refused = transition(_state(lamp_arm, holding), version="v1", request=_approval_request())
+
+    assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
+    assert refused.stage is not None and refused.stage.value == "design_freeze"
+    assert [(f.code, f.subject) for f in refused.findings] == [("approval.evidence_changed", "DR-011")]
+    assert refused.reason and "DR-011" in refused.reason
+    assert refused.next_actions
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "design_freeze"

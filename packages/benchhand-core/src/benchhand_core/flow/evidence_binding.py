@@ -36,8 +36,8 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.flow_schema import GateViewEvidenceBlocker
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
+from benchhand_core.flow.decision_request import GUIDE_TOOL
 from benchhand_core.flow.item_states import human_approvals
-from benchhand_core.flow.transition import GUIDE_TOOL
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence.reader import version_digest
