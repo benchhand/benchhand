@@ -35,11 +35,10 @@ MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 @dataclass(frozen=True)
 class Negotiated:
-    """What the host holds of a provider after a good `initialize` (data-model: Connection)."""
+    """What the host holds of a provider after a good `initialize` (data-model: Connection). The provider's name
+    and version are the registered manifest's, never the reply's (FR-066), so they aren't kept here."""
 
     protocol_version: int
-    provider_name: str
-    provider_version: str
     code_digest: str | None
     hooks: frozenset[tuple[str, str]]
     max_message_bytes: int
@@ -138,8 +137,6 @@ def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_byt
     provider = reply["provider"]
     return Negotiated(
         protocol_version=version,
-        provider_name=manifest.name,
-        provider_version=manifest.version,
         code_digest=provider.get("codeDigest"),
         hooks=_declared(reply),
         max_message_bytes=message_bytes,
