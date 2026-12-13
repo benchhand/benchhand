@@ -12,7 +12,7 @@ project folder copies every object. `ObjectStore` is the protocol a later `store
 - `put(source)` copies the bytes of the regular file `source` to a temporary name in the store folder, syncs it,
   hashes the copy and links it to its name with `os.link`, so the name never appears before its bytes are whole and
   matching (FR-034). It returns the sha256. Three puts of the same bytes leave one object (SC-005). A name already
-  there is rehashed: equal bytes are a hit and nothing is written; other bytes are refused with `objects.changed`,
+  there is rehashed: equal bytes are a hit, nothing is written and the object's age is renewed; other bytes are refused with `objects.changed`,
   naming every bundle that names the object.
 - `link_into(sha256, target)` hard-links the object to a temporary name beside `target`, hashes it against the
   name, and renames it over `target`, so what is there is replaced without writing through it. Where the file
@@ -202,6 +202,8 @@ class FilesystemObjectStore:
                 break
             except FileExistsError:
                 if self._holds_same_bytes(name, digest):
+                    with contextlib.suppress(OSError):
+                        os.utime(name)  # a hit renews the object's age, which collection judges (FR-035)
                     return
         try:
             sync_folder(name.parent)

@@ -4,6 +4,7 @@
 
 """Project storage: the zones on disk, sealed bundles, the object store and the state database (spec 003)."""
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
@@ -24,11 +25,13 @@ from benchhand_core.storage.state import (
 )
 
 if TYPE_CHECKING:
+    from benchhand_core.storage.collection import CollectionResult, collect
     from benchhand_core.storage.project_setup import SetupRefused, SetupResult, setup
 
 __all__ = [
     "STORAGE_TABLES",
     "BundleKind",
+    "CollectionResult",
     "ProjectLayout",
     "SetupRefused",
     "SetupResult",
@@ -40,20 +43,26 @@ __all__ = [
     "TableRegistry",
     "TableSchema",
     "UserFolders",
+    "collect",
     "setup",
     "storage_registry",
     "user_folders",
 ]
 
 
-_SETUP_NAMES = frozenset({"SetupRefused", "SetupResult", "setup"})
+_LAZY_NAMES = {
+    "CollectionResult": "collection",
+    "collect": "collection",
+    "SetupRefused": "project_setup",
+    "SetupResult": "project_setup",
+    "setup": "project_setup",
+}
 
 
 def __getattr__(name: str) -> Any:
-    """`setup`, `SetupResult` and `SetupRefused`, loaded on first use: the setup reads and writes the record, and
-    `benchhand_core.record` imports this package, so an import at the top would be circular."""
-    if name in _SETUP_NAMES:
-        from benchhand_core.storage import project_setup
-
-        return getattr(project_setup, name)
+    """`setup`, `SetupResult`, `SetupRefused`, `collect` and `CollectionResult`, loaded on first use: the setup reads
+    and writes the record, and `benchhand_core.record` imports this package, so an import at the top would be
+    circular."""
+    if module := _LAZY_NAMES.get(name):
+        return getattr(importlib.import_module(f"{__name__}.{module}"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
