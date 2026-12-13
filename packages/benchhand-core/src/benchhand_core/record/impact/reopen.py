@@ -76,9 +76,10 @@ class StageTable:
 
 
 # STUB(bhn-gtgvi): the test flow. Spec 001 adds FlowStage.recheck_domains to the new profile revision (D1,
-# FR-078). Until then these are the prototype's DOMAIN_STAGE table (reference/skills/cad-record/scripts/impact.py),
-# turned into the domains of each stage. The prototype names no stage for `occurrences` or `appearance`, so they
-# reopen the first stage (fail closed). The selection stage is layout, the stage the layout_freeze gate closes.
+# FR-078). Until then these are the prototype's DOMAIN_STAGE table (skills/cad-record/scripts/impact.py), turned
+# into the domains of each stage. At the reference commit 412b5d9 the prototype names `occurrences` (specify) and
+# `appearance` (detail) too; this table leaves both out on purpose, so the tests cover an unnamed domain reopening
+# the first stage (fail closed). The selection stage is layout, the stage the layout_freeze gate closes.
 TEST_FLOW = StageTable(
     recheck_domains={
         Stage.intent: frozenset({"use_case", "load", "environment"}),

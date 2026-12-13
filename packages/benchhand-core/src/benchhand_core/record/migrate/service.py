@@ -271,7 +271,7 @@ def _pin(product: dict[str, Any]) -> tuple[FlowDefinition | None, bool]:
 
 def _profile_flow(product: dict[str, Any]) -> _ProfileFlow:
     """The stage outputs and edges of the packaged flow `product` pins: the legacy flow for no pin, and hybrid
-    revision 1's for its pin. An unknown pin keeps the legacy stage outputs and declares no edge, so every gate
+    revision 1's or 2's for its pin. An unknown pin keeps the legacy stage outputs and declares no edge, so every gate
     decision's transition is undeclared (FR-016). FlowUnreadableError when the packaged flow doesn't read."""
     pin, known = _pin(product)
     flow = shipped_flow(pin if known else None)

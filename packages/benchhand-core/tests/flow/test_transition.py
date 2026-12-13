@@ -902,7 +902,7 @@ def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipp
 _PLACEHOLDER_READS = {"version.drawings": ".all(", "full_check.sweep.unproved_intervals": ".size() == 0"}
 
 
-@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml"])
+@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"])
 def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(profile: str) -> None:
     shipped_flow = _shipped(profile)
     # flow/activation requires both facts, so a not-assessed one is a placeholder: a presence-style read such as
