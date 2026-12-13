@@ -3,7 +3,7 @@
   "name": "rule_list.checks_by_iteration",
   "descriptor_set": {
     "file": "rule_list.checks_by_iteration.binpb",
-    "sha256": "6e5f5911187c5b090dd05632d2ecac947b20fdb29aae9da69a5f684e75c3384d"
+    "sha256": "de20a66c1218d0494df2ff59dfceb65d223ae4f67c8efeaeabeccaa38cf7e6f5"
   },
   "variables": [
     {

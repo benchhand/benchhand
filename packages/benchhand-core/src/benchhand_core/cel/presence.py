@@ -2,37 +2,47 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The presence lint over a checked expression (spec 002, FR-031), in the narrow form one optional fact needs.
+"""The presence lint over a checked expression (spec 002, FR-031).
 
 A typed read of an absent optional scalar gives its zero, so ``!record.selection.current`` would pass while the
-selection-currency fact is absent (ADR-0020, "Presence semantics"). ``unguarded_reads`` walks the
-``cel.expr.CheckedExpr`` that ``CelHost.check`` serialized and gives the place of each read of a field in
-``LINTED_FIELDS`` that no ``has()`` of the same path decides. A read is guarded only where FR-031 says: in the
-right operand of ``&&`` after ``has(p)``, in the right operand of ``||`` after ``!has(p)``, in the first branch of
-``has(p) ? x : y`` and in the second branch of ``!has(p) ? x : y``. ``has(p) || p``, a guard on another path and
-a read whose operand isn't a path of selects are refused. A read through the optional syntax (``a.?b``) isn't a
-select, so it isn't refused. A comprehension's own variables shadow a guard on a path they root.
+selection-currency fact is absent (ADR-0020, "Presence semantics"). ``presence_refusals`` walks the
+``cel.expr.CheckedExpr`` that ``CelHost.check`` serialized and gives the place and code of each refusal:
+
+- ``cel.presence.unguarded``: a read of an optional or nullable field that no ``has()`` of the same path decides;
+- ``cel.presence.has_on_required``: a ``has()`` on a required scalar, which is true whenever the value isn't its
+  zero and so says nothing about presence.
+
+The kinds of field come from the scope's descriptor set, which the generator writes from the contract (ADR-0017):
+a field is optional when its descriptor says ``optional`` (an optional scalar or message of the contract), and
+nullable when its type is a protobuf wrapper. A required scalar is a singular scalar that is neither.
+
+A read is guarded only where FR-031 says: in the right operand of ``&&`` after ``has(p)``, in the right operand of
+``||`` after ``!has(p)``, in the first branch of ``has(p) ? x : y`` and in the second branch of
+``!has(p) ? x : y``. A guard protects only its own path, so every optional or nullable field of a read's path
+needs its own guard. ``has(p) || p``, a guard on another path and a read whose operand isn't a path of selects are
+refused. A read through the optional syntax (``a.?b``) isn't a select, so it isn't refused. A comprehension's own
+variables shadow a guard on a path they root.
 
 The bytes are read by their protobuf wire format, with the field numbers of cel-spec's ``syntax.proto`` and
-``checked.proto``. Bytes that don't read refuse the expression (fail closed).
-
-STUB(bhn-63b): the full lint covers every optional and nullable field, refuses ``has()`` on a required one
-(``cel.presence.has_on_required``), runs the shared case file with the compile tool's lint, and reads the vendored
-``cel.expr`` protos. This one lints only ``LINTED_FIELDS``.
+``checked.proto``, so no ``cel.expr`` message is compiled into the host. Bytes that don't read refuse the
+expression (fail closed).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 
-from google.protobuf import any_pb2
+from google.protobuf import any_pb2, descriptor_pool
 from google.protobuf.message import DecodeError
 
-LINTED_FIELDS: frozenset[tuple[str, str]] = frozenset(
-    {("benchhand.contracts.flow.activation.SelectionFacts", "current")}
+from benchhand_core.cel.findings import PRESENCE_HAS_ON_REQUIRED, PRESENCE_UNGUARDED
+
+WRAPPER_TYPES = frozenset(
+    f"google.protobuf.{name}Value"
+    for name in ("Bool", "Bytes", "Double", "Float", "Int32", "Int64", "String", "UInt32", "UInt64")
 )
-"""Each optional field the lint refuses an unguarded read of, as its message's full name and the field's name:
-spec 013's selection-currency fact (spec 001, FR-060; spec 013, FR-074)."""
+"""The messages that a nullable scalar of the contract is typed by (ADR-0020)."""
 
 _CHECKED_EXPR, _TYPE_MAP, _SOURCE_INFO = 4, 3, 5
 _POSITIONS = 4
@@ -137,13 +147,46 @@ def _expr(data: bytes) -> _Expr:
 
 
 @dataclass(frozen=True)
+class Refusal:
+    """One refusal: the code-point offset in its expression of the read, and the finding code."""
+
+    offset: int
+    code: str
+
+
+class FieldKind(Enum):
+    optional = "optional"
+    required_scalar = "required_scalar"
+    other = "other"
+
+
+@dataclass(frozen=True)
 class _Checked:
     """The parts of a ``CheckedExpr`` the lint reads: each expression's message type, each expression's offset in
-    code points, and the offsets of the reads it refuses."""
+    code points, the scope's descriptor pool, and the refusals so far."""
 
     types: dict[int, str]
     positions: dict[int, int]
-    refused: list[int]
+    pool: descriptor_pool.DescriptorPool
+    refused: list[Refusal]
+
+
+def _field_kind(pool: descriptor_pool.DescriptorPool, message: str, name: str) -> FieldKind:
+    """What the scope's descriptor says of field ``name`` of ``message``. Raises ``UnreadableExpression`` for a
+    message or field the pool doesn't hold."""
+    try:
+        field = pool.FindMessageTypeByName(message).fields_by_name[name]
+    except KeyError:
+        raise UnreadableExpression from None
+    if field.is_repeated:
+        return FieldKind.other
+    target = field.message_type
+    if target is not None and target.full_name in WRAPPER_TYPES:
+        return FieldKind.optional
+    oneof = field.containing_oneof
+    if oneof is not None and oneof.name == f"_{field.name}":
+        return FieldKind.optional  # protoc's synthetic oneof of a proto3 ``optional`` field
+    return FieldKind.other if target is not None else FieldKind.required_scalar
 
 
 def _select_path(expr: _Expr) -> Path | None:
@@ -235,19 +278,29 @@ def _children(expr: _Expr, guarded: frozenset[Path]) -> list[tuple[_Expr, frozen
     return []
 
 
-def _linted(expr: _Expr, checked: _Checked) -> bool:
-    if expr.kind != _SELECT or _int(expr.body, 3):
-        return False
-    operand = _expr(_bytes(expr.body, 1))
-    return (checked.types.get(operand.id, ""), _text(expr.body, 2)) in LINTED_FIELDS
+def _refusal_code(expr: _Expr, guarded: frozenset[Path], checked: _Checked) -> str | None:
+    """The code that refuses ``expr``, or None: a select of an optional field no guard decides, or a ``has()`` of
+    a required scalar."""
+    if expr.kind != _SELECT:
+        return None
+    message = checked.types.get(_expr(_bytes(expr.body, 1)).id)
+    if message is None:
+        return None
+    kind = _field_kind(checked.pool, message, _text(expr.body, 2))
+    if _int(expr.body, 3):
+        return PRESENCE_HAS_ON_REQUIRED if kind is FieldKind.required_scalar else None
+    if kind is FieldKind.optional and _select_path(expr) not in guarded:
+        return PRESENCE_UNGUARDED
+    return None
 
 
 def _walk(root: _Expr, checked: _Checked) -> None:
     pending: list[tuple[_Expr, frozenset[Path]]] = [(root, frozenset())]
     while pending:
         expr, guarded = pending.pop()
-        if _linted(expr, checked) and _select_path(expr) not in guarded:
-            checked.refused.append(_start(expr, checked))
+        code = _refusal_code(expr, guarded, checked)
+        if code is not None:
+            checked.refused.append(Refusal(_start(expr, checked), code))
         pending.extend(_children(expr, guarded))
 
 
@@ -258,7 +311,7 @@ def _start(expr: _Expr, checked: _Checked) -> int:
     return checked.positions.get(expr.id, 0)
 
 
-def _checked(payload: bytes) -> tuple[_Expr, _Checked]:
+def _checked(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[_Expr, _Checked]:
     try:
         wrapped = any_pb2.Any.FromString(payload)
     except DecodeError:
@@ -271,13 +324,13 @@ def _checked(payload: bytes) -> tuple[_Expr, _Checked]:
             types[_int(entry, 1)] = _text(kind, _MESSAGE_TYPE)
     source = _fields(_bytes(fields, _SOURCE_INFO))
     positions = {_int(entry, 1): _int(entry, 2) for entry in map(_fields, _messages(source, _POSITIONS))}
-    return _expr(_bytes(fields, _CHECKED_EXPR)), _Checked(types, positions, [])
+    return _expr(_bytes(fields, _CHECKED_EXPR)), _Checked(types, positions, pool, [])
 
 
-def unguarded_reads(payload: bytes) -> tuple[int, ...]:
-    """The code-point offset in its expression of each read of a ``LINTED_FIELDS`` field in ``payload``, the
-    serialized ``google.protobuf.Any`` of a ``cel.expr.CheckedExpr``, that no ``has()`` guards, in source order.
-    Raises ``UnreadableExpression`` when the bytes don't read."""
-    root, checked = _checked(payload)
+def presence_refusals(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Refusal, ...]:
+    """The refusals of ``payload``, the serialized ``google.protobuf.Any`` of a ``cel.expr.CheckedExpr`` whose
+    messages ``pool`` holds, in source order. Raises ``UnreadableExpression`` when the bytes don't read, or name a
+    message or field the pool doesn't hold."""
+    root, checked = _checked(payload, pool)
     _walk(root, checked)
-    return tuple(sorted(checked.refused))
+    return tuple(sorted(checked.refused, key=lambda refusal: refusal.offset))

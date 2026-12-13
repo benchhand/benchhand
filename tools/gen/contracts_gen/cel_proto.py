@@ -26,7 +26,8 @@ CEL type of the schema node         proto3 field
 ``bool``                            property isn't required
 ``wrapper(T)``                      ``google.protobuf.StringValue``, ``Int64Value``, ``DoubleValue``,
                                     ``BoolValue``
-a message                           the message, by its full name
+a message                           the message, by its full name; ``optional`` when the property isn't
+                                    required, so the descriptor says which messages may be absent
 ``list(T)``                         ``repeated T``
 ``map(string, V)``                  ``map<string, V>``
 ==================================  ==================================
@@ -267,7 +268,7 @@ def _field_line(number: int, field: MessageField) -> str:
         declared = f"repeated {leaf}"
     elif cel_type.kind == "map":
         declared = f"map<string, {leaf}>"
-    elif cel_type.kind == "scalar" and not cel_type.nullable and not field.required:
+    elif cel_type.kind in ("scalar", "message") and not cel_type.nullable and not field.required:
         declared = f"optional {leaf}"
     else:
         declared = leaf

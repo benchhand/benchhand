@@ -11,7 +11,7 @@ message BomFacts {
 
 // flow/activation.schema.json#/$defs/ConceptFacts
 message ConceptFacts {
-  .benchhand.contracts.flow.activation.ConceptHandoffFacts handoff = 1;
+  optional .benchhand.contracts.flow.activation.ConceptHandoffFacts handoff = 1;
 }
 
 // flow/activation.schema.json#/$defs/ConceptHandoffFacts
@@ -21,9 +21,9 @@ message ConceptHandoffFacts {
 
 // flow/activation.schema.json#/$defs/CritiqueFacts
 message CritiqueFacts {
-  .benchhand.contracts.flow.activation.CritiqueReview mechanical = 1;
-  .benchhand.contracts.flow.activation.CritiqueReview dfm = 2;
-  .benchhand.contracts.flow.activation.CritiqueFindings findings = 3;
+  optional .benchhand.contracts.flow.activation.CritiqueReview mechanical = 1;
+  optional .benchhand.contracts.flow.activation.CritiqueReview dfm = 2;
+  optional .benchhand.contracts.flow.activation.CritiqueFindings findings = 3;
 }
 
 // flow/activation.schema.json#/$defs/CritiqueFinding

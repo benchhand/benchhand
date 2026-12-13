@@ -13,8 +13,8 @@ generated env YAML.
 ``check`` takes a slot of the flow and looks up the scope that types it in the mapping the caller gives. It
 returns every issue the checker reports, each at its 1-based line and column in code points, and the checked
 output type in CEL's notation. An expression whose output type isn't its slot's gives ``cel.check.output_type``.
-A read of an optional field the presence lint covers (``presence.LINTED_FIELDS``) that no ``has()`` guards gives
-``cel.presence.unguarded`` and no program (FR-031).
+A read of an optional or nullable field that no ``has()`` guards gives ``cel.presence.unguarded``, and a ``has()``
+of a required scalar gives ``cel.presence.has_on_required``; either gives no program (FR-031).
 ``check`` writes nothing and builds no bundle (FR-026).
 
 ``eval`` runs a ``Program`` of ``program`` on an activation that ``activation.typed_activation`` has validated
@@ -54,6 +54,7 @@ from benchhand_core.cel.findings import (
     LATER_ISSUE_MESSAGE,
     LIMIT_EXCEEDED,
     NESTING_MESSAGE,
+    PRESENCE_HAS_ON_REQUIRED,
     PRESENCE_UNGUARDED,
     PROFILE_INVALID,
     UNKNOWN_TYPE,
@@ -63,7 +64,7 @@ from benchhand_core.cel.findings import (
     packaged_file,
     profile_finding,
 )
-from benchhand_core.cel.presence import UnreadableExpression, unguarded_reads
+from benchhand_core.cel.presence import UnreadableExpression, presence_refusals
 from benchhand_core.cel.profile import (
     MAX_ARTIFACT_BYTES,
     PROFILE_SUFFIX,
@@ -342,7 +343,7 @@ class CelHost:
             message = f"this {scope.value} expression gives {output_type}, not {expected}"
             return CheckResult((CheckIssue(CHECK_OUTPUT_TYPE, 1, 1, message),), output_type, None)
         payload = expression_checked.serialize()
-        unguarded = presence_issues(payload, expression)
+        unguarded = presence_issues(payload, expression, loaded.pool)
         if unguarded:
             return CheckResult(unguarded, output_type, None)
         checked = CheckedProgram(name, loaded.profile_digest, payload, ProgramRole.output, _MINT)
@@ -424,23 +425,29 @@ class CelHost:
 
 
 PRESENCE_MESSAGE = "a read of an optional field that no has() guard protects"
+HAS_ON_REQUIRED_MESSAGE = "a has() of a required field, which says nothing about presence"
 UNREADABLE_CHECKED_MESSAGE = "the presence lint can't read the checked expression"
+_PRESENCE_MESSAGES = {PRESENCE_UNGUARDED: PRESENCE_MESSAGE, PRESENCE_HAS_ON_REQUIRED: HAS_ON_REQUIRED_MESSAGE}
 
 
-def presence_issues(payload: bytes, expression: str) -> tuple[CheckIssue, ...]:
-    """The presence lint's refusals of ``expression``, checked into ``payload`` (FR-031): one
-    ``cel.presence.unguarded`` at the start of each unguarded read of a ``presence.LINTED_FIELDS`` field, at its
-    1-based line and column in code points. Bytes the lint can't read give one ``cel.check.failed`` (fail
-    closed)."""
+def presence_issues(
+    payload: bytes, expression: str, pool: descriptor_pool.DescriptorPool
+) -> tuple[CheckIssue, ...]:
+    """The presence lint's refusals of ``expression``, checked into ``payload`` against the scope's descriptor
+    ``pool`` (FR-031): one ``cel.presence.unguarded`` or ``cel.presence.has_on_required`` at the start of each
+    refused read, at its 1-based line and column in code points. Bytes the lint can't read give one
+    ``cel.check.failed`` (fail closed)."""
     try:
-        offsets = unguarded_reads(payload)
+        refusals = presence_refusals(payload, pool)
     except UnreadableExpression:
         return (CheckIssue(CHECK_FAILED, 1, 1, UNREADABLE_CHECKED_MESSAGE),)
     issues = []
-    for offset in offsets:
-        line_start = expression.rfind("\n", 0, offset) + 1
-        line = expression.count("\n", 0, offset) + 1
-        issues.append(CheckIssue(PRESENCE_UNGUARDED, line, offset - line_start + 1, PRESENCE_MESSAGE))
+    for refusal in refusals:
+        line_start = expression.rfind("\n", 0, refusal.offset) + 1
+        line = expression.count("\n", 0, refusal.offset) + 1
+        issues.append(
+            CheckIssue(refusal.code, line, refusal.offset - line_start + 1, _PRESENCE_MESSAGES[refusal.code])
+        )
     return tuple(issues)
 
 
