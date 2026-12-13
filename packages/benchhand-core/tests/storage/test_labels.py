@@ -135,7 +135,9 @@ def test_one_seal_of_a_label_is_no_collision(tmp_path: Path) -> None:
     assert check_label_collisions(layout) == []
 
 
-def test_a_version_folder_with_no_claim_counts_with_a_claim_computed_from_its_manifest(tmp_path: Path) -> None:
+def test_a_version_folder_with_no_claim_counts_with_a_claim_computed_from_its_manifest(
+    tmp_path: Path,
+) -> None:
     """The folder alone is one seal, no collision; a claim of another seal of the label then collides with the
     seal computed from the folder, which the finding names by the path its claim would stand at."""
     layout = ProjectLayout(tmp_path.resolve())
