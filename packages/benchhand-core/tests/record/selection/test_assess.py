@@ -269,8 +269,7 @@ def test_an_open_question_material_to_the_choice_or_safety_keeps_the_recommendat
 
 
 def test_a_missing_fact_no_question_tracks_holds_the_use_case_back(lamp_arm: Path) -> None:
-    """An unknown fact with no question can't be settled, so the use case is not ready; the contract states such a
-    fact with no question and neither flag."""
+    """An unknown fact with no question can't be settled, so the use case is not ready."""
     write_record(lamp_arm, bracket(machined("machined", FIRST_PART, "pass")))
     ready_use_case(lamp_arm)
     edit_yaml(
@@ -287,6 +286,29 @@ def test_a_missing_fact_no_question_tracks_holds_the_use_case_back(lamp_arm: Pat
     assert isinstance(untracked, MissingFact2)
     assert untracked.question is None
     assert report.decisions[0].recommendation.conditional is True
+
+
+def test_a_missing_fact_no_question_tracks_could_change_the_choice_and_safety(lamp_arm: Path) -> None:
+    """FR-008, FR-066: a fact no question tracks has no flags to read, so the report sets both, as the
+    prototype's `could_change_choice_or_safety` does, and the payload still meets its contract."""
+    write_record(lamp_arm, bracket(machined("machined", FIRST_PART, "pass")))
+    ready_use_case(lamp_arm)
+    edit_yaml(
+        lamp_arm / DESIGN / "product.yaml",
+        lambda data: data["use_case"]["environment"].update(
+            uv={"status": "unknown", "reason": "TST: untracked"}
+        ),
+    )
+
+    report = report_of(lamp_arm)
+
+    [untracked] = [m for m in report.use_case.missing if m.fact == "environment.uv"]
+    assert untracked == MissingFact2(fact="environment.uv", material_to_choice=True, safety_relevant=True)
+    dumped = payload(report)
+    assert {"fact": "environment.uv", "material_to_choice": True, "safety_relevant": True} in dumped["use_case"][
+        "missing"
+    ]
+    assert violations(SCHEMA, dumped) == []
 
 
 def test_a_missing_fact_whose_question_is_not_in_the_record_could_change_the_choice(lamp_arm: Path) -> None:
