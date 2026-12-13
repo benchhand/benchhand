@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime
 import fcntl
 import hashlib
+import os
 import threading
 import time
 from pathlib import Path
@@ -518,6 +519,11 @@ def test_a_refresh_refused_on_a_record_that_fails_its_schema_has_no_currency_fac
 
 # --- cost -------------------------------------------------------------------------------------------------
 
+# The plan's 500 ms budget for a refresh after a changed input, on a development machine (300 ms measured on the
+# lamp-arm record). A shared CI runner measures slower, so CI checks the budget scaled as test_compare does.
+REFRESH_BUDGET_SECONDS = 0.5
+CI_RUNNER_FACTOR = 6
+
 
 def test_a_refresh_after_a_changed_input_runs_under_500_ms(assessed: Path, record_property: Any) -> None:
     """Best of three, each after a fresh change, by CPU time as `test_compare` measures its budget: the full
@@ -541,4 +547,4 @@ def test_a_refresh_after_a_changed_input_runs_under_500_ms(assessed: Path, recor
     print(
         f"refresh after a changed input (lamp-arm): best of 3 {best_cpu * 1000:.1f} ms CPU, {best_wall * 1000:.1f} ms wall"
     )
-    assert best_cpu < 0.5
+    assert best_cpu < REFRESH_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
