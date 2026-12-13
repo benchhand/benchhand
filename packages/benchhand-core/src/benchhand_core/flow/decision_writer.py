@@ -76,15 +76,22 @@ _UPDATE_ACTION = "Keep the field the decision file has, or set it; nothing was w
 class GateDecisionError(RecordError):
     """A decision the writer refuses, with its one finding: a code, the decision file's path, the field's JSON
     pointer and the action that fixes it. A refusal of a request (`decision_request`) also carries the calls that
-    fix it, `next_actions`, each one a call of `flow.transition`."""
+    fix it, `next_actions`, each one a call of `flow.transition`, and `related`, a finding on each record item the
+    refusal names, such as each item an approval scope can't fingerprint."""
 
-    def __init__(self, finding: Finding, next_actions: Sequence[EnvelopeNextAction] = ()) -> None:
+    def __init__(
+        self,
+        finding: Finding,
+        next_actions: Sequence[EnvelopeNextAction] = (),
+        related: Sequence[Finding] = (),
+    ) -> None:
         super().__init__(finding.path or "", finding.message, code=finding.code)
         self.finding = finding
         self.next_actions = tuple(next_actions)
+        self.related = tuple(related)
 
     def findings(self) -> list[Finding]:
-        return [self.finding]
+        return [self.finding, *self.related]
 
 
 def _refusal(path: str, code: str, field: str, message: str, action: str) -> GateDecisionError:
