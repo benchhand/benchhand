@@ -249,6 +249,8 @@ _TRACKING_OUTPUT_BYTES = 8 << 20  # check-attr names each path once per attribut
 _IGNORED = 0  # `git check-ignore`: some path is ignored
 _NONE_IGNORED = 1
 _TRACKING_SUBJECT = "git tracking"
+_EXCLUDES_FILE = "core.excludesFile"
+_UNSET = 1  # `git config --get`: the setting isn't set
 _RULE_FILE_CAP = 16 << 20  # bytes; a .gitignore or .gitattributes copied into the scratch tree
 
 
@@ -291,6 +293,14 @@ def _repository(root: Path, environ: Mapping[str, str]) -> tuple[Path, Path]:
     if not root.is_relative_to(top):
         raise GitUnavailable("the project folder isn't inside its repository's work tree")
     return top, Path(lines[1])
+
+
+def _excludes_setting(root: Path, top: Path, environ: Mapping[str, str]) -> tuple[str, ...]:
+    """`-c core.excludesFile=<absolute>` when it is set, resolved against the real work tree, so the scratch tree
+    doesn't move a relative one. A `core.attributesFile` needs none: the managed `.gitattributes` outranks it."""
+    answer = _git_answer(root, ["config", "--path", "--get", _EXCLUDES_FILE], environ, frozenset({0, _UNSET}))
+    value = os.fsdecode(answer).removesuffix("\n")
+    return ("-c", f"{_EXCLUDES_FILE}={top / value}") if value else ()
 
 
 def _rule_file(path: Path) -> bytes | None:
@@ -406,18 +416,21 @@ def check_tracking(
     runs on the project's repository with a scratch work tree outside the project, which holds the managed files as
     rendered for `choice` and a copy of every other `.gitignore` and `.gitattributes` from the repository's top down
     to `sealed/versions/`. The repository's `info/exclude`, `info/attributes` and the user's git settings apply as
-    they are. Nothing is written to the project."""
+    they are, a relative `core.excludesFile` resolved against the real work tree. Nothing is written to the
+    project."""
     try:
         if current_branch(layout.root, environ=environ) is NOT_A_REPOSITORY:
             return ()
         root = layout.root.resolve(strict=True)
         top, git_dir = _repository(root, environ)
+        settings = _excludes_setting(root, top, environ)
         tracked = [*paths, *binaries] if _tracked(choice) else list(paths)
         allowed = dict.fromkeys(binaries, frozenset({"filter=lfs"})) if choice is SealedBinaries.lfs else {}
         with tempfile.TemporaryDirectory(prefix="benchhand-tracking-") as folder:
             scratch = Path(folder).resolve()
             cwd = _would_be_tree(layout, root, top, scratch, choice)
-            git = _ScratchGit(cwd, ("--git-dir", str(git_dir), "--work-tree", str(scratch)))
+            options = (*settings, "--git-dir", str(git_dir), "--work-tree", str(scratch))
+            git = _ScratchGit(cwd, options)
             shadowed = _shadowed(git, tracked, environ)
             converted = _converted(git, tracked, environ, allowed)
     except GitUnavailable as unavailable:

@@ -658,6 +658,20 @@ def test_a_user_rule_in_info_exclude_still_refuses_after_the_choice_changes(layo
     assert _tree(layout.machine) == before
 
 
+def test_a_relative_core_excludes_file_is_read_from_the_real_work_tree(layout: ProjectLayout) -> None:
+    """`core.excludesFile` relative to the work tree names the real one, not the scratch tree's."""
+    _git_project(layout)
+    (layout.root / ".git/local-ignore").write_text("/.benchhand/\n")
+    _git(layout.root, "config", "core.excludesFile", ".git/local-ignore")
+    _build(layout)
+    before = _tree(layout.machine)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.shadowed"]
+    assert _tree(layout.machine) == before
+
+
 def test_a_user_gitattributes_below_benchhand_still_refuses_the_seal(layout: ProjectLayout) -> None:
     """A rule file the seal doesn't manage, deeper than the managed one, outranks it and is judged as it stands."""
     _git_project(layout)
