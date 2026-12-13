@@ -75,7 +75,7 @@ No path a rule can reach is typed `dyn`, and there is no exception list. A real 
 | required `string`, `integer`, `number`, `boolean` | `string`, `int64`, `double`, `bool` | the same |
 | optional scalar | `optional` scalar | the scalar |
 | nullable scalar | `google.protobuf.*Value` wrapper | `wrapper(T)`, null when absent |
-| sealed object | message | message |
+| sealed object | message; `optional` when the property isn't required | message |
 | `additionalProperties: {schema}` | `map<string, V>` | `map(string, V)` |
 | array | `repeated` | `list(T)` |
 | `enum` of strings | `string` | `string`; the values aren't checked |

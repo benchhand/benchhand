@@ -11,7 +11,7 @@ message BomFacts {
 
 // flow/activation.schema.json#/$defs/ConceptFacts
 message ConceptFacts {
-  .benchhand.contracts.flow.activation.ConceptHandoffFacts handoff = 1;
+  optional .benchhand.contracts.flow.activation.ConceptHandoffFacts handoff = 1;
 }
 
 // flow/activation.schema.json#/$defs/ConceptHandoffFacts

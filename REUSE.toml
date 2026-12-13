@@ -144,3 +144,13 @@ path = [".beads/formulas/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "Apache-2.0"
+
+# cel-spec's cel/expr/checked.proto and cel/expr/syntax.proto, vendored byte for byte from cel-expr/cel-spec
+# (github.com/cel-expr/cel-spec, formerly google/cel-spec) at tag v0.25.1, commit
+# 7f3c4c513b42d471d0be9439bf5bde38f45f8404, the version of cel.dev/expr that tools/celcheck/go.mod pins. The
+# generator builds benchhand_contracts/cel/cel-expr.binpb from them (contracts_gen.cel_proto.write_cel_expr_descriptor).
+[[annotations]]
+path = "tools/gen/contracts_gen/cel_expr/cel/expr/*.proto"
+precedence = "override"
+SPDX-FileCopyrightText = "2023 Google LLC"
+SPDX-License-Identifier = "Apache-2.0"

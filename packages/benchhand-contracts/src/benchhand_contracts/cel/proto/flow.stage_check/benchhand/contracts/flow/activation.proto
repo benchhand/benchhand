@@ -113,14 +113,14 @@ message VersionFacts {
   string label = 1;
   optional string manifest_sha256 = 2;
   repeated .benchhand.contracts.flow.activation.FastCheckFacts fast_checks = 3;
-  .benchhand.contracts.flow.activation.ProvisionalChecks provisional_checks = 4;
+  optional .benchhand.contracts.flow.activation.ProvisionalChecks provisional_checks = 4;
   repeated .benchhand.contracts.flow.activation.DrawingFacts drawings = 5;
   repeated string failed = 6;
   repeated .benchhand.contracts.flow.activation.OutputFacts outputs = 7;
   repeated .benchhand.contracts.flow.activation.ExpectedCheckFacts expected_checks = 8;
   repeated .benchhand.contracts.flow.activation.ResultFacts results = 9;
-  .benchhand.contracts.record.product.Frozen frozen = 10;
-  .benchhand.contracts.flow.activation.VersionFindings findings = 11;
+  optional .benchhand.contracts.record.product.Frozen frozen = 10;
+  optional .benchhand.contracts.flow.activation.VersionFindings findings = 11;
 }
 
 // flow/activation.schema.json#/$defs/VersionFindings

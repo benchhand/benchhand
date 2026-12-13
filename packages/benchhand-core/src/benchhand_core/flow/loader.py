@@ -30,7 +30,11 @@ from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequ
 from benchhand_contracts.models.record.common_schema import Stage
 from pydantic import BaseModel
 
-from benchhand_core.cel.findings import PRESENCE_UNGUARDED
+from benchhand_core.cel.findings import (
+    PRESENCE_DYNAMIC_RECEIVER,
+    PRESENCE_HAS_ON_REQUIRED,
+    PRESENCE_UNGUARDED,
+)
 from benchhand_core.flow.cel import (
     CelCheck,
     CelHostUnavailable,
@@ -693,20 +697,22 @@ def _offset(text: str, line: int, column: int) -> int:
     return sum(len(before) + 1 for before in lines[: line - 1]) + column - 1
 
 
-def _unguarded(issue: CelIssue) -> bool:
-    """Whether the checker refused `issue`'s read of an optional fact that no has() guards (spec 002, FR-031)."""
-    return issue.code == PRESENCE_UNGUARDED
-
-
 def _checker_issue(
     document: _Document, found: FoundExpression, slot: ScopeSlot, issue: CelIssue
 ) -> LoadIssue:
-    """The load issue of one issue the checker found in a flow expression: spec 002's `cel.presence.unguarded`
-    when the presence lint refused a read (FR-031), and `flow.load.expression_invalid` otherwise."""
+    """The load issue of one issue the checker found in a flow expression: spec 002's `cel.presence.unguarded` or
+    `cel.presence.has_on_required` when the presence lint refused it (FR-031), and `flow.load.expression_invalid`
+    otherwise."""
     offset = _offset(found.text, issue.line, issue.column)
-    if _unguarded(issue):
+    if issue.code == PRESENCE_UNGUARDED:
         message = f"this {slot.value} expression reads an optional fact that no has() guard protects"
         return document.expression_issue(PRESENCE_UNGUARDED, found, offset, message)
+    if issue.code == PRESENCE_HAS_ON_REQUIRED:
+        message = f"this {slot.value} expression has() a fact that is always present"
+        return document.expression_issue(PRESENCE_HAS_ON_REQUIRED, found, offset, message)
+    if issue.code == PRESENCE_DYNAMIC_RECEIVER:
+        message = f"this {slot.value} expression reads a field of a value whose presence is unknown"
+        return document.expression_issue(PRESENCE_DYNAMIC_RECEIVER, found, offset, message)
     return document.expression_issue(EXPRESSION, found, offset, f"this {slot.value} expression doesn't check")
 
 
@@ -994,6 +1000,12 @@ _CONTRIBUTED_INVALID = "this contributed gate_requirement expression doesn't che
 _CONTRIBUTED_UNGUARDED = (
     "this contributed gate_requirement expression reads an optional fact that no has() guard protects"
 )
+_CONTRIBUTED_HAS_ON_REQUIRED = (
+    "this contributed gate_requirement expression has() a fact that is always present"
+)
+_CONTRIBUTED_DYNAMIC_RECEIVER = (
+    "this contributed gate_requirement expression reads a field of a value whose presence is unknown"
+)
 _CONTRIBUTED_NOT_BOOLEAN = "this contributed gate_requirement expression doesn't give bool"
 _CONTRIBUTED_NO_PROGRAM = (
     "the checker gave no checked program for this contributed gate_requirement expression"
@@ -1007,6 +1019,18 @@ def _requirement_expressions(contribution: Contribution) -> Iterable[tuple[tuple
         for step in PolicyGateRequirements.model_fields:
             for position, expression in enumerate(getattr(requirements, step) or ()):
                 yield ("gates", gate_id, step, position), expression.root
+
+
+def _contributed_issue(issue: Callable[[str, int, str], LoadIssue], text: str, given: CelIssue) -> LoadIssue:
+    """The load issue of one issue the checker found in a contributed requirement's text."""
+    offset = _offset(text, given.line, given.column)
+    if given.code == PRESENCE_UNGUARDED:
+        return issue(PRESENCE_UNGUARDED, offset, _CONTRIBUTED_UNGUARDED)
+    if given.code == PRESENCE_HAS_ON_REQUIRED:
+        return issue(PRESENCE_HAS_ON_REQUIRED, offset, _CONTRIBUTED_HAS_ON_REQUIRED)
+    if given.code == PRESENCE_DYNAMIC_RECEIVER:
+        return issue(PRESENCE_DYNAMIC_RECEIVER, offset, _CONTRIBUTED_DYNAMIC_RECEIVER)
+    return issue(EXPRESSION, offset, _CONTRIBUTED_INVALID)
 
 
 def _requirement_check(
@@ -1023,12 +1047,7 @@ def _requirement_check(
         return source.expression_issue(code, found, offset, message)
 
     if result.issues:
-        return [
-            issue(PRESENCE_UNGUARDED, _offset(text, given.line, given.column), _CONTRIBUTED_UNGUARDED)
-            if _unguarded(given)
-            else issue(EXPRESSION, _offset(text, given.line, given.column), _CONTRIBUTED_INVALID)
-            for given in result.issues
-        ]
+        return [_contributed_issue(issue, text, given) for given in result.issues]
     if result.output_type not in (None, "bool"):
         return [issue(NOT_BOOLEAN, 0, _CONTRIBUTED_NOT_BOOLEAN)]
     if result.program is None:

@@ -244,7 +244,7 @@ def _unknown(result: Evaluation) -> Finding:
 
 
 def test_eval_gives_the_output(host: CelHost) -> None:
-    program = _program(host, ScopeSlot.void_scope, "stage.built_on == voided.version")
+    program = _program(host, ScopeSlot.void_scope, "has(stage.built_on) && stage.built_on == voided.version")
 
     assert host.eval(program, _void()) == Evaluation(True, None)
     assert host.eval(program, _void(built_on="v2")) == Evaluation(False, None)
@@ -1004,8 +1004,14 @@ def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
     ("expression", "message"),
     [
         ("1 / (stage.index - 5) == 0", "the evaluation divided by zero"),
-        ("{'other': true}[stage.built_on]", "the evaluation read a map key that the map doesn't hold"),
-        ("dyn(stage.built_on) < dyn(1)", "no overload of an operator takes the values it got"),
+        (
+            "has(stage.built_on) && {'other': true}[stage.built_on]",
+            "the evaluation read a map key that the map doesn't hold",
+        ),
+        (
+            "has(stage.built_on) && dyn(stage.built_on) < dyn(1)",
+            "no overload of an operator takes the values it got",
+        ),
     ],
     ids=["division_by_zero", "missing_map_key", "type_mismatch"],
 )

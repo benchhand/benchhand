@@ -21,7 +21,10 @@ from typing import Any, NamedTuple
 import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core import flow as flow_package
+from benchhand_core.cel import CelHost
+from benchhand_core.cel.findings import PRESENCE_UNGUARDED
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.limits import file_bound
 from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
@@ -660,12 +663,54 @@ def test_an_absent_late_fact_fails_each_condition_that_reads_it(shipped: Shipped
     assert reading > 0, f"no condition reads {fact}"
 
 
-def test_every_read_of_a_late_fact_is_guarded_with_has(shipped: Shipped) -> None:
-    texts = [r.text for r in _requirements(shipped)] + [g.text for g in _guards(shipped)]
-    for fact in (*LATE_FACTS, SELECTION_CURRENT):
-        for text in texts:
-            if fact in text:
-                assert f"has({fact})" in text, (fact, text)
+_HOST_SCOPES = {ScopeSlot.gate_requirement: "flow.gate", ScopeSlot.edge_guard: "flow.edge"}
+# The bool read of each late fact: the field a rule reads on it.
+LATE_FACT_READS = {
+    "light_review.mechanical": "light_review.mechanical.returned",
+    "light_review.dfm": "light_review.dfm.returned",
+    "light_review.findings": "light_review.findings.items.size() > 0",
+    "critique.mechanical": "critique.mechanical.verdict.present",
+    "critique.dfm": "critique.dfm.verdict.present",
+    "critique.findings": "critique.findings.items.size() > 0",
+    "record.concept.handoff": "record.concept.handoff.checked",
+}
+
+
+def _scope_of(fact: str) -> ScopeSlot:
+    """The slot whose activation holds `fact`: a gate activation has no critique and an edge activation no light
+    review."""
+    return ScopeSlot.edge_guard if fact.startswith("critique.") else ScopeSlot.gate_requirement
+
+
+@pytest.mark.parametrize("fact", LATE_FACT_READS)
+def test_the_presence_lint_refuses_a_bare_read_of_each_late_fact_and_passes_a_guarded_one(fact: str) -> None:
+    host = CelHost(_HOST_SCOPES)
+    read = LATE_FACT_READS[fact]
+
+    bare = host.check(_scope_of(fact), read)
+    guarded = host.check(_scope_of(fact), f"has({fact}) && {read}")
+
+    assert [(issue.code, issue.line, issue.column) for issue in bare.issues] == [(PRESENCE_UNGUARDED, 1, 1)]
+    assert guarded.issues == ()
+
+
+def test_every_shipped_read_of_a_late_fact_passes_the_presence_lint(shipped: Shipped) -> None:
+    """The lint decides it where it covers the field (spec 002, FR-031), so no rule reads one without its has()."""
+    host = CelHost(_HOST_SCOPES)
+    facts = (*LATE_FACTS, SELECTION_CURRENT)
+    reads = [
+        (ScopeSlot.gate_requirement, requirement.text)
+        for requirement in _requirements(shipped)
+        if any(fact in requirement.text for fact in facts)
+    ] + [
+        (ScopeSlot.edge_guard, guard.text)
+        for guard in _guards(shipped)
+        if any(fact in guard.text for fact in facts)
+    ]
+
+    assert reads
+    for slot, text in reads:
+        assert host.check(slot, text).issues == (), text
 
 
 # --- the VOID scope ----------------------------------------------------------------------------------------
