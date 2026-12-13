@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from benchhand_contracts.models.record.product_schema import FlowDefinition
 from benchhand_core.flow.findings import ALIAS_NOT_ALLOWED, CONTRACT, NOT_YAML
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.migrate import Migration, MigrationStatus, migrate, undo
@@ -285,6 +286,17 @@ def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Pat
 
     assert result.status == MigrationStatus.current
     assert "decision.transition_undeclared" not in _codes(result.remaining)
+    # The record's pin picks the revision: only hybrid revision 2's layout_freeze human step requires the
+    # selection-currency fact (spec 013, FR-074).
+    product = yaml.safe_load((root / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    flow = stage_documents.shipped_flow(FlowDefinition.model_validate(product["flow"]["definition"]))
+    (layout_freeze,) = [gate for gate in flow.gates if gate.id == "layout_freeze"]
+    human = [requirement.root for requirement in layout_freeze.requires.human or ()]
+    assert (SELECTION_CURRENT_GUARD in human) is (revision == 2)
+
+
+# hybrid revision 2's layout_freeze human requirement (flow/data/hybrid-2.yaml).
+SELECTION_CURRENT_GUARD = "has(record.selection.current) && record.selection.current"
 
 
 @pytest.mark.parametrize(
