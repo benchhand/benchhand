@@ -436,13 +436,12 @@ func TestTheSameListCompiledUnderTwoRootsGivesTheSameBundleBytes(t *testing.T) {
 	}
 }
 
-// An --out that is the list's own file is refused before anything is written, even for a list saved under a
-// bundle's name and given with --file as a list; the source stays as it was.
+// An --out that is the list's own file is refused before anything is written; the source stays as it was.
 func TestOutNamingTheSourceIsRefusedAndTheSourceKept(t *testing.T) {
 	root := t.TempDir()
-	source := writeFile(t, filepath.Join(root, "x.celbundle.json"), fixtureList(t))
+	source := writeFile(t, filepath.Join(root, "x.celpolicy"), fixtureList(t))
 	code, stdout, _ := runTool("compile", "--scope", dispatchManifest(), "--kind", "dispatch", "--root", root,
-		"--file", "x.celpolicy", "--out", source, source)
+		"--out", source, source)
 	findings := findingLines(t, stdout)
 	if code != 1 || len(findings) != 1 || string(findings[0].Code) != "cel.path.outside_root" {
 		t.Errorf("exit %d, stdout %q; want exit 1 and cel.path.outside_root", code, stdout)
@@ -466,6 +465,28 @@ func TestAFileThatIsNotACelpolicyNameIsRefused(t *testing.T) {
 			args = append(args, "--kind", "dispatch", "--out", filepath.Join(root, "y.celbundle.json"))
 		} else {
 			args = append(args, "--bundle", filepath.Join(root, "y.celbundle.json"))
+		}
+		code, stdout, stderr := runTool(append(args, source)...)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, ".celpolicy") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 naming .celpolicy", command, code, stdout, stderr)
+		}
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 1 {
+		t.Errorf("the folder holds %v; want the source alone", entries)
+	}
+}
+
+// A list file whose own name isn't .celpolicy is refused even when --file carries the right label, for compile
+// and for verify, and nothing is written.
+func TestAListFileNotNamedCelpolicyIsRefusedDespiteAGoodFileLabel(t *testing.T) {
+	root := t.TempDir()
+	source := writeFile(t, filepath.Join(root, "dispatch.yaml"), fixtureList(t))
+	for _, command := range []string{"compile", "verify"} {
+		args := []string{command, "--scope", dispatchManifest(), "--root", root, "--file", "dispatch.celpolicy"}
+		if command == "compile" {
+			args = append(args, "--kind", "dispatch", "--out", filepath.Join(root, "dispatch.celbundle.json"))
+		} else {
+			args = append(args, "--bundle", filepath.Join(root, "dispatch.celbundle.json"))
 		}
 		code, stdout, stderr := runTool(append(args, source)...)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, ".celpolicy") {

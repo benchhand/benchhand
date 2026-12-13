@@ -77,6 +77,15 @@ func listFile(opts options, arg string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
+// checkListPath refuses a list file whose own path doesn't end in .celpolicy, before anything opens it. Standard
+// input has no path to check; --file names it instead.
+func checkListPath(arg string) error {
+	if arg != stdinPath && !strings.HasSuffix(arg, bundle.ListSuffix) {
+		return fmt.Errorf("the list %s isn't a %s file: a list's path ends in %s", arg, bundle.ListSuffix, bundle.ListSuffix)
+	}
+	return nil
+}
+
 // besideList is the bundle's default path, next to the list; a list on standard input has no folder.
 func besideList(arg, flagName string) (string, error) {
 	if arg == stdinPath {
@@ -92,6 +101,9 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 	kind := contracts.RuleListKind(opts.kind)
 	if contracts.ScopeSlots[scope] != contracts.ScopeSlot(kind) {
 		return infrastructure(stderr, fmt.Errorf("the scope %s doesn't hold lists of kind %q: give --kind with the scope's own kind", scope, kind))
+	}
+	if err := checkListPath(arg); err != nil {
+		return infrastructure(stderr, err)
 	}
 	destination, err := compileDestination(opts, arg)
 	if err != nil {
@@ -139,6 +151,9 @@ func runVerify(verified *profile.Verified, opts options, arg string, stdin io.Re
 	kind := contracts.RuleListKind(contracts.ScopeSlots[scope])
 	if _, known := profile.KindOutputType(kind); !known {
 		return infrastructure(stderr, fmt.Errorf("the scope %s doesn't hold rule lists, so it has no bundles", scope))
+	}
+	if err := checkListPath(arg); err != nil {
+		return infrastructure(stderr, err)
 	}
 	path := opts.bundle
 	if path == "" {
