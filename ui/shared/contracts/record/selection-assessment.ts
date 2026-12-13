@@ -2,7 +2,7 @@
 // Source: contracts/record/selection-assessment.tsp
 
 /**
- * A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+ * A use-case fact the record doesn't hold, with the question that tracks it and that question's flags. A fact no question tracks has no flags to read, so it could change the choice and safety: both flags are true (FR-008, FR-066)
  */
 export type MissingFact = MissingFact1 & {
   /**
@@ -24,8 +24,8 @@ export type MissingFact1 =
       [k: string]: unknown;
     }
   | {
-      material_to_choice?: false;
-      safety_relevant?: false;
+      material_to_choice?: true;
+      safety_relevant?: true;
       [k: string]: unknown;
     };
 /**
