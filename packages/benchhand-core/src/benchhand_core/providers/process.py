@@ -161,7 +161,7 @@ class ProviderProcess:
     stdout: IO[bytes]
     stderr: StderrRing
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the host's own inputs to one provider, each keyword-only
         self,
         command: Sequence[str],
         *,
@@ -169,11 +169,14 @@ class ProviderProcess:
         host_variables: Mapping[str, str] | None = None,
         env_passthrough: Iterable[str] = (),
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
+        stderr_sizes: tuple[int, int] | None = None,
     ) -> None:
-        """`env_passthrough` is `providers.env_passthrough` of the settings. Raises what `SupervisedProcess`
-        raises: what `subprocess.Popen` raises when the command cannot be executed, for example
-        FileNotFoundError or PermissionError, and TimeoutError when the supervisor reports nothing in time."""
-        ring_bytes, tail_bytes = STDERR_RING_BYTES, STDERR_TAIL_BYTES
+        """`env_passthrough` is `providers.env_passthrough` of the settings. `stderr_sizes` is the resolved
+        `providers.stderr_ring_bytes` and `providers.stderr_tail_bytes`, in that order (`stderr_sizes` of
+        `config.provider_limits` reads them from the resolved limits); the registry's defaults when None. Raises ValueError when the tail is not positive or does not fit the ring, and what
+        `SupervisedProcess` raises: what `subprocess.Popen` raises when the command cannot be executed, for
+        example FileNotFoundError or PermissionError, and TimeoutError when the supervisor reports nothing in time."""
+        ring_bytes, tail_bytes = stderr_sizes or (STDERR_RING_BYTES, STDERR_TAIL_BYTES)
         _check_sizes(ring_bytes, tail_bytes)
         environment = provider_environment(host_variables or {}, env_passthrough)
         # STUB(bhn-iqe2): none; the swap onto SupervisedProcess's pipes mode is made here.

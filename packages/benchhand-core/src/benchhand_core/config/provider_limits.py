@@ -20,7 +20,7 @@ from benchhand_contracts.models.provider.settings_schema import (
     BenchhandProviderSettingsProvisional as ProviderSettings,
 )
 
-from benchhand_core.config.limits import LimitEntry
+from benchhand_core.config.limits import LimitEntry, ResolvedLimits
 
 OWNER = "010"
 
@@ -60,3 +60,12 @@ The host code reads each one's default through ``ENTRIES`` (``STUB(bhn-ut5o)``: 
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""
+
+
+def stderr_sizes(limits: ResolvedLimits) -> tuple[int, int]:
+    """The resolved ring and tail sizes of a provider's standard error, in bytes (FR-004, FR-072, FR-074), for
+    ``ProviderProcess(stderr_ring_bytes=..., stderr_tail_bytes=...)``."""
+    return (
+        limits.values["providers.stderr_ring_bytes"].value,
+        limits.values["providers.stderr_tail_bytes"].value,
+    )

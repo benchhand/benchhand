@@ -43,7 +43,7 @@ The schema can't say that two `PinnedFile` entries have different names. The man
 
 ### Provider settings
 
-Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.2.0` (`0.2.0` adds `select`). `env_passthrough` is a minor bump in the PR that builds FR-002 (#217), `0.4.0` adds the host timers and bounds of research R9 in one minor bump (bead bhn-mol-psm3.7), and `PinnedManifest` read as its path is a patch (spec 009 FR-078). It stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13); the earlier move to `1.0.0` with the host in Phase 4 is superseded by ADR-0026; see cut 13. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
+Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.4.0` (`0.2.0` adds `select`). `env_passthrough` is a minor bump in the PR that builds FR-002 (#217), `0.4.0` adds the host timers and bounds of research R9 in one minor bump (bead bhn-mol-psm3.7), and `PinnedManifest` read as its path is a patch (spec 009 FR-078). It stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13); the earlier move to `1.0.0` with the host in Phase 4 is superseded by ADR-0026; see cut 13. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
