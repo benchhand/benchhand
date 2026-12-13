@@ -199,13 +199,16 @@ def expected_checks(
 class BundleRow:
     """One obligation's outcome in a bundle, as the bundle reader reads it before any check is matched to the
     bundle. ``due`` and ``in_scope`` are the two scope predicates of FR-072, and ``accepted_not_verified`` is FR-071's
-    effective acceptance of this one row. The matcher puts each into a ``ResultFacts`` of the check that it matched."""
+    effective acceptance of this one row. ``not_assessed`` says the bundle gives the row as not_assessed, which its
+    ``outcome`` reads as unknown (FR-072); only such rows let a bundle claim ``not_assessed``. The matcher puts each
+    into a ``ResultFacts`` of the check that it matched."""
 
     obligation: str
     outcome: ResultOutcome
     due: bool
     in_scope: bool
     accepted_not_verified: bool
+    not_assessed: bool = False
 
 
 # STUB(bhn-2pbd): the sealed-version reader of spec 003 reads each bundle of a version into one of these, and takes
@@ -298,25 +301,29 @@ class _Matched:
     missing_cases: tuple[MissingCase, ...]
 
 
+def _raw(row: BundleRow) -> str:
+    """The outcome the bundle gives ``row``, before a not_assessed row is read as unknown."""
+    return "not_assessed" if row.not_assessed else row.outcome.value
+
+
 def _shown(bundle: SealedBundle) -> str:
-    """The status the rows of ``bundle`` show: fail, else unknown for an unknown or missing row or an incomplete
-    bundle, else pass (the order of FR-021, where a not_assessed row reads unknown, FR-072)."""
-    outcomes = {row.outcome for row in bundle.rows}
-    if ResultOutcome.fail in outcomes:
+    """The status the rows of ``bundle`` show as the bundle gives them: fail, else unknown for an unknown or missing
+    row or an incomplete bundle, else not_assessed for a not_assessed row, else pass (the packet's own rule)."""
+    outcomes = {_raw(row) for row in bundle.rows}
+    if "fail" in outcomes:
         return "fail"
-    if outcomes & {ResultOutcome.unknown, ResultOutcome.missing} or not bundle.complete:
+    if outcomes & {"unknown", "missing"} or not bundle.complete:
         return "unknown"
-    return "pass"
+    return "not_assessed" if "not_assessed" in outcomes else "pass"
 
 
 def inconsistent(bundle: SealedBundle) -> bool:
-    """Whether the status ``bundle`` claims contradicts its rows: it says fail while the rows pass, or pass while a
-    row fails, or any other status than the rows show. A bundle that claims no status isn't judged. A claimed
-    ``not_assessed`` reads unknown, as a not_assessed row does."""
+    """Whether the status ``bundle`` claims contradicts its rows as it gives them, before any row is read: it says
+    fail while the rows pass, or pass while a row fails, or not_assessed while a row is unknown, or any other status
+    than the rows show. A bundle that claims no status isn't judged."""
     if bundle.result is None:
         return False
-    claimed = "unknown" if bundle.result == "not_assessed" else bundle.result
-    return claimed != _shown(bundle)
+    return bundle.result != _shown(bundle)
 
 
 def _counts_for(check: str, bundle: SealedBundle) -> bool:

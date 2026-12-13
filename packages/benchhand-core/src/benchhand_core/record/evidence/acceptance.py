@@ -11,6 +11,7 @@ result bundle with its manifest sha256 and one obligation in it, and the owner's
 - that packet's row for the obligation reads unknown. A row that reads pass, fail or not_assessed is refused, so no
   disposition turns a fail into a pass;
 - the disposition names the built version;
+- the requirement it names governs the obligation: the obligation's own requirement or one its subject names;
 - its decision exists, is an accepted design decision, and its `accepts` scope names the same requirement,
   obligation, version and bundle, and the sha256 of that bundle's manifest as its result.
 
@@ -19,7 +20,7 @@ A refusal is one fixed text. The row still reads unknown whether the disposition
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.evidence.view import JsonMap, items, mapping
@@ -32,6 +33,7 @@ NO_PACKET = "no accepted result bundle of that name and manifest sha256 is seale
 NO_ROW = "the bundle gives no outcome for that obligation"
 NOT_UNKNOWN = "the row doesn't read unknown, and only an unknown row can be accepted as not verified"
 OTHER_VERSION = "the disposition names another version than the one built"
+OTHER_REQUIREMENT = "the requirement it names doesn't govern that obligation"
 NO_DECISION = (
     "its decision is missing, isn't an accepted design decision, or its scope names another requirement, "
     "obligation, version, bundle or result"
@@ -70,10 +72,16 @@ def _scope_matches(scope: JsonMap, disposition: JsonMap, packet: Packet, version
 
 
 def refusal(
-    disposition: JsonMap, packets: Iterable[Packet], acceptances: Mapping[str, JsonMap], version: str
+    disposition: JsonMap,
+    packets: Iterable[Packet],
+    acceptances: Mapping[str, JsonMap],
+    version: str,
+    governing: Collection[str],
 ) -> str | None:
     """Why the `accepted_not_verified` disposition doesn't count, as one fixed text, or None when it counts.
-    `acceptances` holds the `accepts` scope of each accepted design decision (RecordView.acceptances)."""
+    `acceptances` holds the `accepts` scope of each accepted design decision (RecordView.acceptances), and
+    `governing` the requirements that govern the obligation it names, none for an obligation the record doesn't
+    expect."""
     packet = _packet(disposition, packets)
     if packet is None:
         return NO_PACKET
@@ -85,6 +93,8 @@ def refusal(
         return NOT_UNKNOWN
     if disposition.get("version") != version:
         return OTHER_VERSION
+    if disposition.get("requirement") not in governing:
+        return OTHER_REQUIREMENT
     decision = disposition.get("decision")
     scope = acceptances.get(decision) if isinstance(decision, str) else None
     if scope is None or not _scope_matches(scope, disposition, packet, version):
