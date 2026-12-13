@@ -93,6 +93,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
+        "result.retrieve": _placeholder("result.retrieve"),  # STUB(spec 008 T036, result.retrieve's body)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
