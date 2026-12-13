@@ -56,11 +56,11 @@ from benchhand_core.flow.basis import scope_items
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.view import RecordView, mapping
-from benchhand_core.record.finding import Finding
+from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.impact.sides import NoSide, Side, current_side
 from benchhand_core.record.model import Record, as_json
 
-__all__ = ["ItemScope", "item_scope", "side_scope"]
+__all__ = ["SCOPE_ACTION", "ItemScope", "item_scope", "side_scope", "unreadable_finding"]
 
 _ORDER = {kind: index for index, kind in enumerate(ApprovedItemKind)}
 _VALUE_KINDS = frozenset(
@@ -73,6 +73,21 @@ _VALUE_KINDS = frozenset(
 )
 # A cited file's state while the scope asks whether an item relies on it: no sha256 and not ABSENT.
 _PROBE = "unread"
+
+_ITEM_DOCUMENTS = {
+    ApprovedItemKind.concept: documents.manufacturing("selection").path,
+    ApprovedItemKind.envelope: documents.ASSEMBLY.path,
+    ApprovedItemKind.interface: documents.INTERFACES.path,
+    ApprovedItemKind.joint: documents.ASSEMBLY.path,
+}
+_ITEM_UNREADABLE = (
+    "the item's fingerprint can't be computed, because a file it relies on doesn't read or is refused; a finding "
+    "on that file says why when it is refused"
+)
+SCOPE_ACTION = (
+    "Make each named file read again, or fix what its finding names, then repeat the call; nothing was written. "
+    "Don't leave the item out or edit the decision by hand; ask the user when the file can't be restored."
+)
 
 Key = tuple[ApprovedItemKind, str]
 Fingerprints = dict[Key, str]
@@ -229,3 +244,16 @@ def item_scope(root: Path, record: Record) -> ItemScope:
     """The scope of `record`, the current record of the project at `root`, with its model sources and cited files
     as they read now and the project's guideline sets."""
     return side_scope(record, current_side(root, record, shipped_guidelines=None))
+
+
+def unreadable_finding(entry: GateViewIncompleteItem) -> Finding:
+    """The finding on an item the approval scope can't fingerprint, at the file that doesn't read, or else at the
+    document that holds the item, with the item as its subject (FR-069)."""
+    where = entry.path or _ITEM_DOCUMENTS.get(entry.kind) or f"{documents.DESIGN}/parts/{entry.id}/part.yaml"
+    return error(
+        "approval.item_unreadable",
+        where,
+        _ITEM_UNREADABLE,
+        subject=f"{entry.kind.value}:{entry.id}",
+        action=SCOPE_ACTION,
+    )
