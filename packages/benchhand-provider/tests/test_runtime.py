@@ -835,9 +835,10 @@ class Process:
     """The fixture provider as a real process. Every read has a deadline: a reader thread collects frames,
     and a read waits on that queue with a timeout, so a provider that stops answering fails the test."""
 
-    def __init__(self, mode: str, *, reading: bool = True) -> None:
+    def __init__(self, mode: str, *, reading: bool = True, env: dict[str, str] | None = None) -> None:
         self.popen = subprocess.Popen(
             [sys.executable, str(FIXTURE), mode],
+            env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1024,6 +1025,74 @@ def test_the_runtime_refuses_to_start_on_native_windows() -> None:
     assert process.popen.returncode != 0
     assert b"benchhand mcp --container" in err
     assert out == []
+
+
+# The code digest ----------------------------------------------------------------------------------------
+
+
+def test_the_code_digest_is_computed_once_over_many_requests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import benchhand_provider.provider as runtime
+
+    calls: list[tuple[list[Path], str]] = []
+    real = runtime.code_digest
+
+    def counting(roots: Any, env_key: str) -> str:
+        calls.append((list(roots), env_key))
+        return real(roots, env_key)
+
+    monkeypatch.setattr(runtime, "code_digest", counting)
+    monkeypatch.setenv("BENCHHAND_ENV_KEY", "key-9")
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "a.py").write_bytes(b"x")
+    provider = Provider("counted", "0", code_roots=[code])
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.ready()
+    for request_id in range(2, 8):
+        wire.send(_call(request_id, tmp_path))
+        assert "result" in wire.until_reply(request_id)[-1]
+    assert calls == [([code], "key-9")]
+
+
+def test_the_initialize_reply_carries_the_code_digest_and_validates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("BENCHHAND_ENV_KEY", "env-1")
+    code = tmp_path / "code"
+    (code / "a").mkdir(parents=True)
+    (code / "b.txt").write_bytes(b"beta")
+    (code / "a" / "x.txt").write_bytes(b"alpha")
+    provider = Provider("digested", "0", code_roots=[code])
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    expected = "274914c07f8b2c38df5cab6521d27656f69fb27eef5ac4d09e8ca170f058515c"
+    assert reply["result"]["provider"] == {"name": "digested", "version": "0", "codeDigest": expected}
+    assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def test_a_provider_process_digests_the_folder_of_its_script_and_the_host_env_key() -> None:
+    from benchhand_provider.digest import code_digest
+
+    env = {**os.environ, "BENCHHAND_ENV_KEY": "from-host"}
+    process = Process("probe", env=env)
+    process.send(_initialize())
+    reply = process.reply()
+    process.finish()
+    assert reply["result"]["provider"]["codeDigest"] == code_digest([FIXTURE.parent], "from-host")
+    assert contract.check("InitializeResult", reply["result"]) == []
 
 
 # The package ---------------------------------------------------------------------------------------------

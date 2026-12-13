@@ -30,7 +30,7 @@ import queue
 import sys
 import threading
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, NoReturn
@@ -49,6 +49,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 
 from . import contract, framing
+from .digest import ENV_KEY_VARIABLE, code_digest, default_code_roots
 from .cli import CliCommands, CliHandler
 from .context import Context, Request
 from .errors import WINDOWS_REFUSAL, ProtocolError, RuleViolation
@@ -152,8 +153,18 @@ class _Writer:
 class Provider:
     """Register hooks with :meth:`hook` and ``cli`` entries with :meth:`cli`, then call :meth:`run`."""
 
-    def __init__(self, name: str, version: str, options: ProviderOptions | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        version: str,
+        options: ProviderOptions | None = None,
+        *,
+        code_roots: Sequence[Path | str] | None = None,
+    ) -> None:
         self.name, self.version = name, version
+        self.code_roots = tuple(Path(r) for r in code_roots) if code_roots is not None else None
+        """The folders the code digest covers; ``None`` is the package of the entry module (FR-029)."""
+        self._code_digest: str | None = None
         self.options = options or ProviderOptions()
         self._limits(self.options.max_message_bytes)  # fails now on limits initialize can't declare
         self._hooks: dict[str, tuple[HookDecl, _Handler]] = {}
@@ -236,11 +247,16 @@ class Provider:
         for ``stdout`` when it returns."""
         if not self._hooks:
             raise ValueError("register at least one hook before serving")
+        self._code_digest = self._digest_code()  # once per process, before any ``initialize`` reply
         self._writer = _Writer(stdout, self._settle)
         while True:
             status = self._step(stdin)
             if status is not None:
                 return status
+
+    def _digest_code(self) -> str:
+        roots = self.code_roots if self.code_roots is not None else default_code_roots()
+        return code_digest(roots, os.environ.get(ENV_KEY_VARIABLE, ""))
 
     def _step(self, stdin: IO[bytes]) -> int | None:
         """Read and dispatch one message; the exit status once the provider is done.
@@ -381,7 +397,7 @@ class Provider:
         result = InitializeResult.model_validate(
             {
                 "protocolVersion": version,
-                "provider": {"name": self.name, "version": self.version},
+                "provider": {"name": self.name, "version": self.version, "codeDigest": self._code_digest},
                 "hooks": [contract.to_wire(decl) for decl, _ in self._hooks.values()],
                 "features": {
                     "required": list(self.options.required_features),
