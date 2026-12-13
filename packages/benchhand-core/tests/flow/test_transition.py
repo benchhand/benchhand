@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Gate state and the slot activations, and the transition core (spec 001, research R2, R7 to R10; data-model.md,
-"Flow activation" and "State transitions"; FR-008 to FR-013, FR-015, FR-017, FR-018, FR-060; SC-001, SC-009), on the
+"Flow activation" and "State transitions"; FR-008 to FR-018, FR-060, FR-072; SC-001, SC-009), on the
 reference lamp-arm record. The transition cases start at "the transition"; each runs `transition` on a copy of the
 record, through the write boundary and the flow writer, and reads the project back."""
 

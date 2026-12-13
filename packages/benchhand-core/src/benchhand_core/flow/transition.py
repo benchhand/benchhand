@@ -51,6 +51,7 @@ import dataclasses
 import datetime
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
@@ -157,7 +158,7 @@ class TransitionState:
     sealed: dict[str, SealedVersion] = field(default_factory=dict)
     edge: FlowEdge | None = None
     edge_index: int = 0
-    step: str = "human"
+    step: Literal["provisional", "human"] = "human"
     decision: Decision | None = None
 
 
