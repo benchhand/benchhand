@@ -721,8 +721,8 @@ def project_context(tmp_path: Path, *, session: str = "s1") -> CallContext:
     return replace(context(), project_root=folder, session_id=session)
 
 
-def project_store(tools: ReplayTools | None, **limits: int) -> ResultStore:
-    return ResultStore(rows=HandleRows(tools, clock=lambda: NOW), **limits)
+def project_store(tools: ReplayTools | None, *, max_session_results: int = 256) -> ResultStore:
+    return ResultStore(rows=HandleRows(tools, clock=lambda: NOW), max_session_results=max_session_results)
 
 
 def cut_by(
