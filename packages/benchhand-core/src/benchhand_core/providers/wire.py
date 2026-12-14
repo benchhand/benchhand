@@ -40,6 +40,7 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
+from benchhand_core.providers.sinks import EXCERPT_BYTES, cap
 
 # What a search of the bytes can rule out cheaply. Each byte is classed (`_CLASSES`), and a body that holds none
 # of `_MARKERS` has no integer past 2^53 (a run of 16 digits that doesn't follow a `.`), no overflow to infinity
@@ -243,10 +244,11 @@ def violation_failure(
     found: list[ContractViolation], what: str, make: Callable[..., ProviderFailure] | None = None
 ) -> ProviderFailure:
     """The typed failure of `what` breaking the schema, with the schema path (FR-009): by default a received
-    message's, `provider-protocol-violation`."""
+    message's, `provider-protocol-violation`. The validator's message quotes the provider's value, so it is cut
+    to the excerpt bound (`sinks.EXCERPT_BYTES`)."""
     first = found[0]
     return (make or partial(host_failure, PROVIDER_PROTOCOL_VIOLATION))(
-        f"{what} breaks the protocol schema at {first.pointer or '/'}: {first.message}",
+        f"{what} breaks the protocol schema at {first.pointer or '/'}: {cap(first.message, EXCERPT_BYTES)}",
         schema_path=first.schema_path,
         pointer=first.pointer,
     )

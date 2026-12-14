@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.jobs.identity import Unsupported, require_posix
+from benchhand_core.providers import sinks
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
 from benchhand_core.providers.deadlines import Deadlines
@@ -108,7 +109,10 @@ def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
     public = {
         key: value for key, value in result.items() if key != "artifacts"
     }  # the provider's paths stay out
-    return HookOutcome(coverage["status"], coverage.get("reason"), public, artifacts)
+    reason = coverage.get("reason")
+    if isinstance(reason, str):
+        reason = sinks.cap(reason, sinks.ERROR_MESSAGE_BYTES)
+    return HookOutcome(coverage["status"], reason, public, artifacts)
 
 
 class PendingCall:
