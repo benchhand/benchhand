@@ -918,17 +918,21 @@ def test_requests_a_waiting_request_whose_caller_cancels_leaves_the_queue_and_th
 
 
 def test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them(
-    session: Callable[..., Session], release: Release
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    short_close_timers(monkeypatch, 2.0, 0.5)
     each = session(release.config())
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
     waiting = each.connection.call(request_in(4, hold="h4"))
     assert wait_until(lambda: len(hook_ids(each)) == 4)
-    each.connection.close()
+    closing = threading.Thread(target=each.connection.close)
+    closing.start()
     with pytest.raises(ProviderFailure) as raised:
-        waiting.result(timeout=WAIT_SECONDS)
+        waiting.result(timeout=1.0)  # while close still waits 2 s for a slot for shutdown
     assert raised.value.code == "infra.provider.exited"
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
     for future in held:
         with pytest.raises(ProviderFailure):
             future.result(timeout=WAIT_SECONDS)
@@ -1131,18 +1135,28 @@ def test_requests_an_exit_nobody_asked_for_fails_every_pending_request_with_prov
 
 
 class WireLog:
-    """Every frame the host starts to write, in order, seen from the host's side of the pipe. `on_frame` runs
-    just before each write, on the writing thread."""
+    """Every frame whose first bytes reached the host's side of the pipe, in order. `on_frame` runs just before
+    each write, on the writing thread, which holds the write lock; a request refused after it isn't logged."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.frames: list[bytes] = []
         self.on_frame: Callable[[bytes], None] = lambda frame: None
         write_all = connection_module._write_all
 
-        def traced(stream: Any, data: bytes) -> None:
-            self.frames.append(bytes(data))
-            self.on_frame(bytes(data))
-            write_all(stream, data)
+        def traced(stream: Any, data: bytes, start: Callable[[memoryview], int] | None = None) -> None:
+            frame = bytes(data)
+            self.on_frame(frame)
+            if start is None:  # a notification or an answer: nothing gates it
+                self.frames.append(frame)
+                write_all(stream, data)
+                return
+
+            def logged(view: memoryview) -> int:
+                written = start(view)
+                self.frames.append(frame)
+                return written
+
+            write_all(stream, data, logged)
 
         monkeypatch.setattr(connection_module, "_write_all", traced)
 
@@ -1195,19 +1209,163 @@ def test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on
     assert [failure.code for failure in failures] == ["infra.provider.exited"]
 
 
-def test_close_with_every_slot_taken_skips_shutdown_and_sends_exit(
-    session: Callable[..., Session], release: Release
+def test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_sends_exit(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # shutdown would be a fifth pending request on a provider with a maxInFlight of 4 (protocol section 8)
+    shutdown_seconds = 1.0
+    short_close_timers(monkeypatch, shutdown_seconds, 2.0)
     each = session(release.config())
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
     assert wait_until(lambda: len(hook_ids(each)) == 4)
+    started = time.monotonic()
     each.connection.close()
+    assert time.monotonic() - started >= shutdown_seconds  # it waited the timer for a slot to free
     assert each.process.wait(WAIT_SECONDS) == 0  # exit was sent, and the provider ended by itself
     assert each.methods() == ["initialize", "initialized", *["kernel/build"] * 4, "exit"]
     for future in held:
         assert future.exception(WAIT_SECONDS).code == "infra.provider.exited"  # type: ignore[union-attr]
+
+
+def test_close_sends_shutdown_once_a_slot_frees_within_the_shutdown_timer(
+    session: Callable[..., Session], release: Release
+) -> None:
+    # every slot is taken as close begins, and the hook finishes 200 ms later: shutdown still goes (FR-022)
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+    held = each.connection.call(request_in(0, hold="h0"))
+    assert wait_until(lambda: len(hook_ids(each)) == 1)
+    closing = threading.Thread(target=each.connection.close)
+    closing.start()
+    time.sleep(0.2)
+    release.release("h0")
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert each.methods() == ["initialize", "initialized", "kernel/build", "shutdown", "exit"]
+    assert each.process.wait(WAIT_SECONDS) == 0
+
+
+def test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the waiter fails as close begins and the request in flight as it ends: each callback calls close() again,
+    # on the thread that completes the future
+    deadlines = short_close_timers(monkeypatch, 1.0, 0.5)
+    each = session(release.config(fault="ignore-shutdown", with_child=True, **limits(1)))
+    each.connection.start()
+    held = each.connection.call(request_in(0, hold="h0"))
+    waiting = each.connection.call(request_in(1))
+    called_again: list[str] = []
+
+    def close_again(done: Future[Any]) -> None:
+        called_again.append(threading.current_thread().name)
+        each.connection.close()
+
+    held.add_done_callback(close_again)
+    waiting.add_done_callback(close_again)
+    closing = threading.Thread(target=each.connection.close, name="first-close", daemon=True)
+    started = time.monotonic()
+    closing.start()
+    closing.join(deadlines + 5.0)
+    assert not closing.is_alive(), "a callback's close() waited for the close that completed its future"
+    # not the 2 s more of a reader that is joined while it waits in a callback for this close
+    assert time.monotonic() - started < deadlines + 1.5
+    assert wait_until(lambda: len(called_again) == 2)
+    assert called_again[0] == "first-close"  # the waiter fails on the closing thread, as close begins
+    assert waiting.exception(timeout=0).code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert held.exception(timeout=0).code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert_group_killed(each)
+
+
+def test_exit_never_overtakes_shutdown_when_a_hook_holds_the_write_lock_past_the_reply_timer(
+    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch, wire_log: WireLog
+) -> None:
+    shutdown_seconds = 1.0
+    short_close_timers(monkeypatch, shutdown_seconds, 3.0)
+    each = session()
+    each.connection.start()
+    hook_writing, exit_encoded, exit_written = threading.Event(), threading.Event(), threading.Event()
+
+    def hold_the_hook(frame: bytes) -> None:
+        if b'"exit"' in frame:
+            exit_written.set()
+        if b'"kernel/build"' in frame and not hook_writing.is_set():
+            hook_writing.set()
+            # The hook holds the write lock past the reply timer, until exit is on its way (or a while longer).
+            exit_encoded.wait(shutdown_seconds + 0.5)
+            time.sleep(0.2)
+
+    wire_log.on_frame = hold_the_hook
+    encode = wire.encode
+
+    def noting_exit(message: dict[str, Any], envelope: str, payload: Any) -> bytes:
+        if message.get("method") == "exit":
+            exit_encoded.set()
+        return encode(message, envelope, payload)
+
+    monkeypatch.setattr(wire, "encode", noting_exit)
+    transmit = connection_module.Connection._transmit
+
+    def late_shutdown(self: Connection, make: Any, entry: Any) -> None:
+        # shutdown reaches the write lock only after exit is written, or 2 s on: the lock's order can't decide
+        if entry.method == "shutdown":
+            exit_written.wait(shutdown_seconds + 1.0)
+        transmit(self, make, entry)
+
+    monkeypatch.setattr(connection_module.Connection, "_transmit", late_shutdown)
+
+    def call() -> None:
+        with suppress(
+            ProviderFailure
+        ):  # refused or failed: what is checked here is the order of the other two
+            each.connection.call(request_in(0))
+
+    caller = threading.Thread(target=call)
+    caller.start()
+    assert hook_writing.wait(WAIT_SECONDS)
+    closing = threading.Thread(target=each.connection.close)
+    closing.start()
+    closing.join(WAIT_SECONDS)
+    caller.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    assert [name for name in wire_log.methods() if name in ("shutdown", "exit")] == ["shutdown", "exit"]
+    assert each.process.wait(WAIT_SECONDS) == 0  # the provider got both, in order, and ended by itself
+
+
+def test_a_promoted_waiter_registered_as_close_begins_sends_nothing(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the promoted waiter's frame is built, so it would be registered, and close begins before it is written
+    short_close_timers(monkeypatch, 2.0, 0.5)
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+    framing_it, go = threading.Event(), threading.Event()
+    encode_frame = framing.encode_frame
+
+    def held_encode_frame(body: bytes) -> bytes:
+        if threading.current_thread().name == "provider-send" and b'"/project/out/1"' in body:
+            framing_it.set()
+            go.wait(WAIT_SECONDS)
+        return encode_frame(body)
+
+    monkeypatch.setattr(framing, "encode_frame", held_encode_frame)
+    first = each.connection.call(request_in(0, hold="h0"))
+    promoted = each.connection.call(request_in(1))
+    queued = each.connection.call(request_in(2))
+    release.release("h0")
+    assert framing_it.wait(WAIT_SECONDS)
+    closing = threading.Thread(target=each.connection.close)
+    closing.start()
+    assert queued.exception(timeout=WAIT_SECONDS).code == "infra.provider.exited"  # type: ignore[union-attr]
+    go.set()  # close has begun
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    assert first.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert promoted.exception(timeout=WAIT_SECONDS).code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert hook_out_dirs(each) == ["/project/out/0"]
+    assert each.methods()[-2:] == ["shutdown", "exit"]  # its slot came back in time for shutdown
 
 
 def test_concurrent_sends_reach_the_wire_in_the_order_of_their_ids(
@@ -1248,7 +1406,6 @@ def test_a_queued_write_that_fails_as_the_provider_exits_has_one_completer_and_t
     session: Callable[..., Session],
     release: Release,
     monkeypatch: pytest.MonkeyPatch,
-    wire_log: WireLog,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     die = release.folder.parent / "die"
@@ -1271,13 +1428,20 @@ def test_a_queued_write_that_fails_as_the_provider_exits_has_one_completer_and_t
 
     monkeypatch.setattr(connection_module, "Future", TracedFuture)
 
-    def broken_pipe_once_the_end_runs(frame: bytes) -> None:
-        if b'"/project/out/1"' in frame:
-            die.touch()  # the provider exits, and the reader sees its output end
-            assert reader_failing.wait(WAIT_SECONDS)
-            raise BrokenPipeError
+    write_all = connection_module._write_all
 
-    wire_log.on_frame = broken_pipe_once_the_end_runs
+    def broken_pipe_once_the_end_runs(
+        stream: Any, data: bytes, start: Callable[[memoryview], int] | None = None
+    ) -> None:
+        if start is None or b'"/project/out/1"' not in data:
+            write_all(stream, data, start)
+            return
+        start(memoryview(data)[:1])  # one byte out, so the request is registered and the end can reach it
+        die.touch()  # the provider exits, and the reader sees its output end
+        assert reader_failing.wait(WAIT_SECONDS)
+        raise BrokenPipeError
+
+    monkeypatch.setattr(connection_module, "_write_all", broken_pipe_once_the_end_runs)
     first = each.connection.call(request_in(0, hold="h0"))
     queued = each.connection.call(request_in(1))  # waits for the one slot
     with caplog.at_level(logging.ERROR, logger="benchhand.providers"):
@@ -1299,13 +1463,23 @@ def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(
     each.connection.start()
     shutdown_written = threading.Event()
     wire_log.on_frame = when_frame_has(b'"shutdown"', shutdown_written)
+    second_returned: list[float] = []
+
+    def second_close() -> None:
+        each.connection.close()
+        second_returned.append(time.monotonic())
+
     first = threading.Thread(target=each.connection.close)
+    second = threading.Thread(target=second_close)
     started = time.monotonic()
     first.start()
     assert shutdown_written.wait(WAIT_SECONDS)
-    each.connection.close()
-    assert time.monotonic() - started >= 2.0  # it didn't cut the shutdown timer short
+    second.start()
+    second.join(WAIT_SECONDS)
+    first.join(WAIT_SECONDS)
+    assert not second.is_alive()
     assert not first.is_alive()
+    assert second_returned[0] - started >= 2.0  # it didn't cut the shutdown timer short
     assert each.methods()[-2:] == ["shutdown", "exit"]
     assert_group_killed(each)
 

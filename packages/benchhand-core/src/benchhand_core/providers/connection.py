@@ -32,11 +32,17 @@ Each pending request's future has one owner, the path that takes it out of the t
 reader for its answer, the connection's end, or a write that failed. A future is completed only through a guarded
 set, so a path that comes second never raises and the end always fails every request that is left.
 
+A request is registered as the first bytes of its frame go out: that write doesn't block, and it runs under the
+state lock that close takes to begin. So a hook request is on the wire before close begins, or it is refused with
+nothing sent. The rest of the frame is written outside that lock and may block.
+
 `close()` follows protocol section 2: `shutdown` with a reply timer, `exit`, and a kill of the group when the
 provider is still there 2 s later (FR-022). Close stops hook admission and hook transmission at once, and a second
-`close()` waits for the first. `shutdown` is sent only when a `maxInFlight` slot is free; with every slot taken the
-host goes straight to `exit` and the kill rule. The host writes `shutdown` and `exit` on threads of their own and
-only waits for them, so a write that blocks on a provider that stopped reading never holds off the kill (FR-075).
+`close()` waits for the first. `shutdown` takes a `maxInFlight` slot: with every slot taken the host waits for one
+within the shutdown timer, and goes straight to `exit` and the kill rule only when none frees. One thread of its
+own writes `shutdown`, then `exit`, so `exit` never overtakes it; the closing thread only waits, so a write that
+blocks on a provider that stopped reading never holds off the kill (FR-075). Close completes no future while it
+holds its lock: a callback of one may call `close()` again.
 
 Deferred: the byte caps of T013's sinks beyond what the schema already bounds (`$/log` text at 4000 characters,
 `$/progress` messages at 500), and deadlines for a hook request (T011, bhn-mol-psm3.x).
@@ -47,8 +53,11 @@ from __future__ import annotations
 import copy
 import dataclasses
 import logging
+import os
+import select
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -86,6 +95,7 @@ SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-
 EXIT_SECONDS = (
     2.0  # protocol section 2: the wait after `exit` before the group is killed; no setting changes it
 )
+WRITABLE_POLL_SECONDS = 0.05  # how often a request whose first bytes don't fit the pipe checks it again
 REQUEST_QUEUE_LENGTH = ENTRIES["providers.request_queue_length"].default  # FR-075, the registry's entry
 LOG_LEVELS = {
     "debug": logging.DEBUG,
@@ -131,6 +141,7 @@ class _Pending:
     out_dir: str | None = None
     progress: ProgressCallback | None = None
     fraction: float | None = None
+    request_id: int | None = None  # set once it is registered, as its first bytes go out
 
 
 def message_kind(value: Any) -> str | None:
@@ -144,11 +155,34 @@ def message_kind(value: Any) -> str | None:
     return "error" if "error" in value else None
 
 
-def _write_all(stream: IO[bytes], data: bytes) -> None:
+def _write_all(stream: IO[bytes], data: bytes, start: Callable[[memoryview], int] | None = None) -> None:
+    """Write `data` whole. `start`, when given, writes its first bytes and says how many."""
     view = memoryview(data)
+    if start is not None:
+        view = view[start(view) :]
     while view:
         written = stream.write(view)
         view = view[written:]
+
+
+def _write_nonblocking(stream: IO[bytes], view: memoryview) -> int:
+    """Write what the pipe takes now, without waiting: how many bytes, 0 when it is full."""
+    descriptor = stream.fileno()
+    os.set_blocking(descriptor, False)
+    try:
+        return stream.write(view) or 0
+    finally:
+        os.set_blocking(descriptor, True)
+
+
+def _wait_writable(stream: IO[bytes], seconds: float) -> None:
+    poller = select.poll()
+    poller.register(stream.fileno(), select.POLLOUT)
+    poller.poll(seconds * 1000)
+
+
+def _nothing() -> None:
+    return None
 
 
 def _fail(future: Future[Any], failure: ProviderFailure) -> None:
@@ -187,6 +221,7 @@ class Connection:
         self._project_root = project_root
         self._initialize_seconds = initialize_seconds
         self._lock = threading.Lock()
+        self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
         self._write_lock = threading.Lock()  # held from a request's id to the end of its write
         self._close_lock = threading.Lock()  # one close at a time: a second waits for the first
         self._next_id = 1
@@ -279,64 +314,91 @@ class Connection:
 
     def close(self) -> None:
         """Stop the provider and fail what is pending with `provider-exited`. Idempotent, and a second call waits
-        for the first. A provider that is up gets protocol section 2: `shutdown` with a reply timer when a
-        `maxInFlight` slot is free, then `exit`, and its group is killed when it is still there 2 s later (FR-022).
-        From the first call on no hook request is admitted or sent, and the requests that wait for a slot fail at
-        once, with nothing sent. The timers run whether or not a write to the provider blocks."""
-        with self._close_lock:
-            if self._closed:
-                return
-            try:
-                self._close_now()
-            finally:
-                self._closed = True
+        for the first. A provider that is up gets protocol section 2: `shutdown` with a reply timer once a
+        `maxInFlight` slot is free, then `exit`, and its group is killed when it is still there 2 s later
+        (FR-022). From the first call on no hook request is admitted or sent, and the requests that wait for a
+        slot fail at once, with nothing sent. The timers run whether or not a write to the provider blocks.
 
-    def _close_now(self) -> None:
+        No future is completed under the close lock, so a callback of one may call `close()` again: from the
+        waiters that fail at once it runs the handshake itself, and later it returns at once."""
         closed = _closed_failure()
-        graceful, slot_free = self._begin_close(closed)
-        if graceful:
-            self._shutdown(send_shutdown=slot_free)
-        self._end(closed, kill=False, settle=False)
-        self._process.close()
-        if self._reader.is_alive():
-            self._reader.join(READER_JOIN_SECONDS)
+        _fail_unsent(self._begin_close(), closed)
+        owed: list[Callable[[], None]] = []
+        try:
+            with self._close_lock:
+                if self._closed:
+                    return
+                try:
+                    self._close_now(closed, owed)
+                finally:
+                    self._closed = True
+        finally:
+            for settle in owed:
+                settle()
 
-    def _begin_close(self, closed: ProviderFailure) -> tuple[bool, bool]:
-        """The close transition, in one step under the lock: no hook is admitted or sent from here, and the
-        waiters leave the queue and fail. Whether the handshake is due, and whether `shutdown` has a slot: no hook
-        can take one after this, so the answer holds."""
+    def _close_now(self, closed: ProviderFailure, owed: list[Callable[[], None]]) -> None:
+        """The handshake and the end. The failures of the requests that are left go to `owed`, for the caller
+        to settle once it holds no lock."""
         with self._lock:
             graceful = self._ready and self._terminal is None
-            self._closing = True
-            waiting = self._drain_waiters()
-            slot_free = self._admission is not None and self._admission.free
-        _fail_unsent(waiting, closed)
-        return graceful, slot_free
+        if graceful:
+            self._shutdown()
+        _, settle = self._end_owing(closed, kill=False, settle=False)
+        owed.append(settle)
+        self._process.close()
+        if self._reader.is_alive() and threading.current_thread() is not self._reader:
+            self._reader.join(READER_JOIN_SECONDS)
 
-    def _shutdown(self, *, send_shutdown: bool) -> None:
-        """`shutdown`, its reply awaited for the timer, then `exit`, then the process awaited for 2 s before the
-        group is killed. Both messages are written on threads of their own: this thread only waits, so a write
-        that blocks can't hold off the kill. With every slot taken, `shutdown` would be one request too many: the
-        host goes straight to `exit`."""
-        if send_shutdown:
-            reply = self._send_in_background("shutdown")
-            with suppress(ProviderFailure, FutureTimeout):
-                reply.result(timeout=SHUTDOWN_SECONDS)
-        else:
-            log.info("every maxInFlight slot of the provider is taken: exit without shutdown")
-        self._in_background(lambda: self._notify("exit"))
+    def _begin_close(self) -> list[_Waiter]:
+        """The close transition, in one step under the lock that also gates the first bytes of every request: no
+        hook is admitted or sent from here. The waiters that leave the queue, for the caller to fail."""
+        with self._lock:
+            self._closing = True
+            return self._drain_waiters()
+
+    def _shutdown(self) -> None:
+        """`shutdown` once a slot is free, its reply awaited for what is left of the timer, then `exit`, then the
+        process awaited for 2 s before the group is killed. With no slot free for the whole timer, `shutdown`
+        would be one request too many: the host goes straight to `exit`. One thread writes both messages in turn,
+        so `exit` can't overtake `shutdown`; this thread only waits, so a write that blocks can't hold off the
+        kill."""
+        deadline = time.monotonic() + SHUTDOWN_SECONDS
+        reply: Future[Any] | None = Future() if self._wait_for_slot() else None
+        exit_due = threading.Event()
+        self._in_background(lambda: self._send_closing(reply, exit_due))
+        try:
+            if reply is None:
+                log.info(
+                    "no maxInFlight slot of the provider freed within the shutdown timer: exit without shutdown"
+                )
+            else:
+                with suppress(ProviderFailure, FutureTimeout):
+                    reply.result(timeout=max(0.0, deadline - time.monotonic()))
+        finally:
+            exit_due.set()
         try:
             self._process.wait(EXIT_SECONDS)
         except subprocess.TimeoutExpired:
             log.warning("the provider is still up %s s after exit: its group is killed", EXIT_SECONDS)
             self._process.kill()
 
-    def _send_in_background(self, method: str) -> Future[Any]:
-        """Send a request of the host's own on a thread of its own, and return its future at once. A failure to
-        send fails the future."""
-        entry = _Pending(method, Future())
-        self._in_background(lambda: self._transmit(_message_maker(method, None), entry))
-        return entry.future
+    def _wait_for_slot(self) -> bool:
+        """Wait up to the shutdown timer for a free slot: no hook takes one once close has begun, so it stays
+        free. Whether there is one on a connection that hasn't ended."""
+        with self._slot_freed:
+            admission = self._admission
+            assert admission is not None  # set by initialize, which a graceful close follows
+            self._slot_freed.wait_for(lambda: admission.free or self._terminal is not None, SHUTDOWN_SECONDS)
+            return admission.free and self._terminal is None
+
+    def _send_closing(self, reply: Future[Any] | None, exit_due: threading.Event) -> None:
+        """The writer of close: `shutdown` when it has a slot, then `exit` once its reply came or the timer ran
+        out. A failure to send either is the connection's end, which reports it."""
+        if reply is not None:
+            with suppress(ProviderFailure):
+                self._transmit(_message_maker("shutdown", None), _Pending("shutdown", reply))
+        exit_due.wait()
+        self._notify("exit")
 
     @staticmethod
     def _in_background(work: Callable[[], None]) -> None:
@@ -384,12 +446,14 @@ class Connection:
                 self._out_dirs.discard(waiter.out_dir)
 
     def _release(self, out_dir: str | None) -> None:
-        """A request that held a slot is over: give its `outDir` back and hand the slot to the next waiter."""
+        """A request that held a slot is over: give its `outDir` back and hand the slot to the next waiter, or
+        tell a close that waits for one."""
         with self._lock:
             self._out_dirs.discard(out_dir)
             successor = None
             if self._admission is not None and self._terminal is None:
                 successor = self._admission.leave()
+                self._slot_freed.notify_all()
         if successor is not None:
             threading.Thread(
                 target=self._send_queued, args=(successor,), name="provider-send", daemon=True
@@ -408,17 +472,7 @@ class Connection:
         if not waiter.future.set_running_or_notify_cancel():
             self._release(waiter.out_dir)
             return
-        try:
-            self._send_request(waiter)
-        except ProviderFailure:
-            self._release(waiter.out_dir)
-            raise
-
-    def _fail_waiters(self, failure: ProviderFailure) -> None:
-        """Fail every request that waits for a slot with `failure`; nothing was sent for them."""
-        with self._lock:
-            waiting = self._drain_waiters()
-        _fail_unsent(waiting, failure)
+        self._send_request(waiter)
 
     def _drain_waiters(self) -> list[_Waiter]:
         """Every waiter out of the queue, with its `outDir` given back. The caller holds the lock."""
@@ -444,39 +498,50 @@ class Connection:
         return entry.future
 
     def _transmit(self, make: Callable[[int], dict[str, Any]], entry: _Pending) -> None:
-        """Give `entry` the next id, register it and write its request, all under the write lock, so ids reach
-        the wire in increasing order. An id is taken only once the request is encoded, so a refused one leaves no
-        gap. Raises the failure that stops it, with `entry` forgotten and its future failed by its owner."""
-        with self._write_lock:
-            try:
+        """Give `entry` the next id and write its request, all under the write lock, so ids reach the wire in
+        increasing order. The entry is registered, and its id taken, as the first bytes of its frame go out, so a
+        refused request leaves no gap. Raises the failure that stops it, with `entry` forgotten and its future
+        failed by its owner once the write lock is free."""
+        try:
+            with self._write_lock:
                 request_id = self._next_id
                 body = self._encode(make(request_id))
-                self._register(request_id, entry)
-            except ProviderFailure as failure:
-                _fail(entry.future, failure)  # nothing else knows of it yet
-                raise
-            try:
-                self._write_locked(body)
-            except ProviderFailure as failure:
-                self._disown(request_id, failure)
-                raise
+                self._write_locked(body, lambda view: self._start_frame(view, request_id, entry))
+        except ProviderFailure as failure:
+            self._give_up(entry, failure)
+            raise
 
-    def _register(self, request_id: int, entry: _Pending) -> None:
-        """Take `request_id` for `entry`. Raises when the connection ended, or for a hook once close began."""
-        with self._lock:
-            if self._terminal is not None:
-                raise self._terminal
-            if entry.hook and self._closing:
-                raise _closed_failure()
-            self._pending[request_id] = entry
-            self._next_id = request_id + 1
+    def _start_frame(self, view: memoryview, request_id: int, entry: _Pending) -> int:
+        """The first bytes of a request's frame, written without blocking under the state lock, and the request
+        registered in the same step. Close begins under that lock too, so a hook is on the wire before close
+        begins or refused with nothing sent. While the pipe is full it waits, without the lock, and checks again.
+        How many bytes were written. Raises when the connection ended, or for a hook once close began."""
+        stream = self._process.stdin
+        while True:
+            with self._lock:
+                if self._terminal is not None:
+                    raise self._terminal
+                if entry.hook and self._closing:
+                    raise _closed_failure()
+                written = _write_nonblocking(stream, view)
+                if written:
+                    entry.request_id = request_id
+                    self._pending[request_id] = entry
+                    self._next_id = request_id + 1
+                    return written
+            _wait_writable(stream, WRITABLE_POLL_SECONDS)
 
-    def _disown(self, request_id: int, failure: ProviderFailure) -> None:
-        """A write failed: fail its request, unless the connection's end took it out of the table first and owns
-        it."""
-        with self._lock:
-            entry = self._pending.pop(request_id, None)
-        if entry is not None:
+    def _give_up(self, entry: _Pending, failure: ProviderFailure) -> None:
+        """A request that didn't go out whole. A hook gives its slot and `outDir` back first, so a close that
+        waits for a slot gets it, then the future fails, unless the connection's end took the request out of
+        the table first and owns it."""
+        owned = True
+        if entry.request_id is not None:
+            with self._lock:
+                owned = self._pending.pop(entry.request_id, None) is not None
+        if entry.hook:
+            self._release(entry.out_dir)
+        if owned:
             _fail(entry.future, failure)
 
     def _notify(self, method: str) -> None:
@@ -504,10 +569,11 @@ class Connection:
         with self._write_lock:
             self._write_locked(body)
 
-    def _write_locked(self, body: bytes) -> None:
-        """Write one frame; the caller holds the write lock."""
+    def _write_locked(self, body: bytes, start: Callable[[memoryview], int] | None = None) -> None:
+        """Write one frame, its first bytes through `start` when given; the caller holds the write lock."""
+        frame = framing.encode_frame(body)
         try:
-            _write_all(self._process.stdin, framing.encode_frame(body))
+            _write_all(self._process.stdin, frame, start)
         except (BrokenPipeError, ValueError, OSError):
             raise self._ended("the provider closed its input") from None
 
@@ -702,27 +768,44 @@ class Connection:
 
     def _end(self, failure: ProviderFailure, *, kill: bool, settle: bool) -> ProviderFailure:
         """End the connection with `failure`, unless it ended before for another reason: the first reason stays,
-        and is returned. The one that ends it kills the group when asked, adds the stderr tail (after the
-        provider's end, `settle` waits a moment for the reader to deliver what it wrote last) and fails the
-        pending requests."""
+        and is returned. The pending requests fail on this thread, or on a thread of their own while a close
+        runs: a callback of theirs that calls `close()` waits for that close, which may be joining this thread."""
+        first, settle_owed = self._end_owing(failure, kill=kill, settle=settle)
+        if self._closing:
+            threading.Thread(target=settle_owed, name="provider-end", daemon=True).start()
+        else:
+            settle_owed()
+        return first
+
+    def _end_owing(
+        self, failure: ProviderFailure, *, kill: bool, settle: bool
+    ) -> tuple[ProviderFailure, Callable[[], None]]:
+        """End the connection with `failure` unless it ended before. The one that ends it kills the group when
+        asked, adds the stderr tail (after the provider's end, `settle` waits a moment for the reader to deliver
+        what it wrote last) and takes the pending requests and the waiters. The first reason, and what fails
+        them, for the caller to run once it holds no lock."""
         with self._lock:
             existing = self._terminal
             if existing is None:
                 self._terminal = failure
+                self._slot_freed.notify_all()
         if existing is not None:
-            return existing
-        first = failure
+            return existing, _nothing
         if kill and not self._closing:
             self._process.kill()
         if settle:
             self._process.stderr.wait_closed(STDERR_SETTLE_SECONDS)
-        first.stderr_tail = self._process.stderr.tail()
+        failure.stderr_tail = self._process.stderr.tail()
         with self._lock:
             pending, self._pending = self._pending, {}
-        self._fail_waiters(first)
-        for item in pending.values():
-            _fail(item.future, first)
-        return first
+            waiting = self._drain_waiters()
+
+        def fail_all() -> None:
+            _fail_unsent(waiting, failure)
+            for item in pending.values():
+                _fail(item.future, failure)
+
+        return failure, fail_all
 
 
 def _message_maker(method: str, params: Any) -> Callable[[int], dict[str, Any]]:
