@@ -50,6 +50,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, outcome_of
@@ -125,6 +126,19 @@ class ProviderLease:
     _started: bool = False
     _released: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    provider_id: str = (
+        ""  # the provider's manifest name, which a job kind's registration approves (spec 004 FR-054)
+    )
+
+    @property
+    def identity(self) -> ProcessIdentity | None:
+        """The process identity of the provider this lease holds, or None when it holds none."""
+        return None if self._process is None else self._process.connection.identity
+
+    @property
+    def failure(self) -> ProviderFailure | None:
+        """Why the lease holds no provider, or None when it does."""
+        return self._failure
 
     def call(
         self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
@@ -250,11 +264,11 @@ class ManagedProvider:
         while True:
             refused = self._refusal()
             if refused is not None:
-                return ProviderLease(None, None, refused)
+                return ProviderLease(None, None, refused, provider_id=self.name)
             held = self._process
             if held is not None:
                 held.leases += 1
-                return ProviderLease(self, held, None)
+                return ProviderLease(self, held, None, provider_id=self.name)
             if not self._starting and not self._stopping:
                 self._starting = True
                 return None
@@ -295,18 +309,18 @@ class ManagedProvider:
             raise
         if isinstance(started, ProviderFailure):
             self._turn_ends()
-            return ProviderLease(None, None, started)
+            return ProviderLease(None, None, started, provider_id=self.name)
         with self._lock:
             if not self._closed:
                 self._process = _Process(started, leases=1)
                 self._starting, self._spawned = False, None
                 self._changed.notify_all()
-                return ProviderLease(self, self._process, None, _started=True)
+                return ProviderLease(self, self._process, None, _started=True, provider_id=self.name)
         try:
             started.close()
         finally:
             self._turn_ends()
-        return ProviderLease(None, None, _closed_failure(self.name))
+        return ProviderLease(None, None, _closed_failure(self.name), provider_id=self.name)
 
     def _turn_ends(self) -> None:
         with self._lock:
