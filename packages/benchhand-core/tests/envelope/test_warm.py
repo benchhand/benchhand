@@ -9,13 +9,20 @@ from __future__ import annotations
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.envelope.warm import NO_PROVIDER_RAN, WARM_REASON_MAX_CHARS, ProviderUse, warm_report
+from benchhand_core.envelope.warm import NO_PROVIDER_RAN, WARM_REASON_MAX_CHARS, warm_report
+from benchhand_core.providers import ProviderUse as HostProviderUse
 from benchhand_core.record.finding import Finding, Severity
+
+
+def ProviderUse(name: str, *, cold: bool) -> HostProviderUse:  # noqa: N802 - reads as the host's report entry
+    """What spec 010's host reports for a provider that ``started`` for the call, or did not."""
+    return HostProviderUse(name=name, version="1.0.0", code_digest=None, started=cold)
+
 
 COLD = (ProviderUse("freecad", cold=True),)
 
 
-def built(*uses: ProviderUse) -> tuple[bool, str | None]:
+def built(*uses: HostProviderUse) -> tuple[bool, str | None]:
     """The warm part of an ``ok`` envelope the builder made for ``uses``, which the contract accepted."""
     envelope = build(ResultParts(status=EnvelopeStatus.ok, provider_uses=uses))
     return envelope.warm, envelope.warm_reason

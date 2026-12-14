@@ -27,7 +27,10 @@ from typing import Any
 import benchhand_core.providers.deadlines as deadlines_module
 import benchhand_core.providers.residency as residency_module
 import pytest
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.provider_manifest import ProviderManifest
+from benchhand_core.envelope import ResultParts
+from benchhand_core.envelope import build as build_envelope
 from benchhand_core.providers import (
     Connection,
     Deadlines,
@@ -763,3 +766,30 @@ def test_residency_a_hook_no_provider_declares_reports_no_provider_use(
     assert outcome.failure is not None
     assert outcome.failure.code == "provider.hook_missing"
     assert call.uses == ()
+
+
+# ---- spec 008 FR-002, FR-003: the envelope's warm report is driven by the host's report
+
+
+def test_residency_a_call_that_started_the_provider_gives_warm_false_naming_it(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, managed = starter_for(resident=True)
+    call = managed.lease().call(*build(1))
+    call.result(WAIT_SECONDS)
+    envelope = build_envelope(ResultParts(status=EnvelopeStatus.ok, provider_uses=call.uses))
+    assert envelope.warm is False
+    assert envelope.warm_reason == "the synthetic provider started cold"
+
+
+def test_residency_a_call_on_a_running_provider_gives_warm_true_with_no_reason(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, managed = starter_for(resident=True)
+    lease = managed.lease()
+    lease.call(*build(1)).result(WAIT_SECONDS)
+    call = lease.call(*build(2))
+    call.result(WAIT_SECONDS)
+    envelope = build_envelope(ResultParts(status=EnvelopeStatus.ok, provider_uses=call.uses))
+    assert envelope.warm is True
+    assert envelope.warm_reason is None

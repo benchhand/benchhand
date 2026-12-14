@@ -5,11 +5,12 @@
 """Provider discovery: built-in, settings and entry-point manifests, precedence and execution authority (spec 010,
 FR-001, FR-040, FR-042, FR-043, FR-046, FR-053, FR-074; research R13; critique C7; security review S1).
 
-``discover()`` finds three kinds of provider and starts none of them:
+``discover()`` reads what the loader hands over, never a ``benchhand.toml`` itself, and finds three kinds of
+provider and starts none of them:
 
 - the built-in providers, whose manifests are package data of ``benchhand_core.providers.builtin``;
-- the manifests the user's ``benchhand.toml`` lists (``ProviderSettings.manifests``), each a path relative to the
-  file that lists it;
+- the manifest locations spec 009's loader authorized (``LoadedConfig.providers``): those the user's
+  ``benchhand.toml`` lists, each a path relative to the file that lists it;
 - the providers that installed packages register under the entry-point group ``benchhand.providers``. The
   manifest is found through ``importlib.metadata`` (``Distribution.locate_file``) and the entry point is never
   loaded: ``importlib.util.find_spec`` on ``pkg.sub`` would import ``pkg``, so it isn't used (FR-040, FR-042).
@@ -30,30 +31,39 @@ no manifest there and creates nothing for it, and a hook that no runnable provid
 ``infra.provider.unauthorized``, naming each such location with its reason and the fix. The selection
 (``providers.select``, which the loader hands over) narrows the authorized providers after precedence, by the
 manifest's name, and authorizes none: an unselected provider is inert and a hook only it serves gives UNKNOWN with
-``provider.unselected``. A listed location's ``..`` parts are collapsed in the text first; one that collapses
+``provider.unselected``. The loader already refused a location that leaves its root through ``..``. Discovery
+resolves each authorized location again, with its ``..`` parts collapsed in the text first: one that collapses
 inside its root is read at the collapsed path, and one that collapses out of its root, or onto it, is refused.
-``start_provider`` runs ``check_launch`` on a discovered provider before it builds, hashes or spawns anything. A link is followed, even out of the root
+``start_provider`` runs ``check_launch`` on a discovered provider before it builds, hashes or spawns anything. A
+link is followed, even out of the root
 (FR-074; ADR-0026). An entry point's manifest must lie under the server environment's site-packages, links
 followed: one outside it isn't read (``infra.provider.outside_root``).
 """
 
 from __future__ import annotations
 
-import os
 import sysconfig
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.manifest_schema import CliItem
 from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_contracts.provider_manifest import ProviderManifest
 
-from benchhand_core.config.providers import UnauthorizedLocation, UnauthorizedReason
+from benchhand_core.config.load import LoadedConfig
+from benchhand_core.config.providers import (
+    AuthorizedLocation,
+    UnauthorizedLocation,
+    UnauthorizedReason,
+    collapsed_location,
+    resolve_listed,
+)
 from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
 from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, load_manifest
@@ -119,12 +129,14 @@ def _finding(
 class Discovery:
     """What ``discover()`` found. ``providers`` are the runnable ones: authorized and selected. ``unselected`` are
     discovered and inert. ``unauthorized`` is the loader's read-only list, never read. ``findings`` hold every
-    refusal."""
+    refusal. ``settings`` are the merged ``providers`` table the loader gave, the project's values over the
+    user's, or the defaults when no file sets it."""
 
     providers: tuple[DiscoveredProvider, ...]
     unselected: tuple[DiscoveredProvider, ...]
     unauthorized: tuple[UnauthorizedLocation, ...]
     findings: tuple[Finding, ...]
+    settings: ProviderSettings = field(default_factory=ProviderSettings)
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -164,20 +176,6 @@ def _unauthorized(listed: Sequence[UnauthorizedLocation], kind: str, hook_id: st
 
 
 # ---------------------------------------------------------------------------------------------------- authority
-
-
-def collapsed_location(location: str, holder: Path) -> Path | None:
-    """The path a listed location names, as written, or None when it leaves its root: ``holder``, the directory of
-    the file that lists it, for a relative path; the path's own directory for an absolute one, which may hold no
-    ``..``. A relative path's ``..`` parts are collapsed first, so one that climbs out and comes back in is
-    checked where it ends, and that collapsed path is the one to read. The root itself isn't a manifest. Nothing
-    is opened or resolved (FR-074)."""
-    written = Path(location)
-    if written.is_absolute():
-        return None if ".." in written.parts else written
-    top = Path(os.path.abspath(holder))
-    named = Path(os.path.abspath(holder / written))
-    return named if named != top and named.is_relative_to(top) else None
 
 
 def inside_root(location: str, holder: Path) -> bool:
@@ -266,15 +264,20 @@ class _Scan:
             if (folder / MANIFEST_FILE).is_file():
                 self.add(Source.BUILTIN, f"built-in {folder.name}", folder / MANIFEST_FILE)
 
-    def settings(self, settings: ProviderSettings, holder: Path) -> None:
-        for entry in settings.manifests or []:
-            location = entry if isinstance(entry, str) else entry.path
-            label = f"providers.manifests {location}"
-            named = collapsed_location(location, holder)
-            if named is None:
-                self.findings.append(_outside_root(location, label, "the manifest", _CORRECT_FIX))
+    def settings(self, authorized: Iterable[AuthorizedLocation]) -> None:
+        """Read each location the loader authorized, resolved again now, as launch resolves it (FR-074)."""
+        for item in authorized:
+            holder = item.file.parent
+            label = f"providers.manifests {item.location}"
+            try:
+                real = resolve_listed(item.location, holder)
+            except (OSError, RuntimeError, ValueError):
+                self._invalid(label, ManifestInvalid([ManifestProblem("can't be resolved")]))
+                continue
+            if real is None:
+                self.findings.append(_outside_root(item.location, label, "the manifest", _CORRECT_FIX))
             else:
-                self.add(Source.SETTINGS, label, named, location=location, holder=holder)
+                self.read(Source.SETTINGS, label, real, item.location, holder)
 
     def entry_points(self, roots: Sequence[Path]) -> None:
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
@@ -422,27 +425,22 @@ def _select(
     return runnable, inert, findings
 
 
-# STUB(bhn-gicu): spec 009's loader hands over `ProviderLocations` (authorized locations, `unauthorized` and
-# `selected`). Until the swap, discovery takes the user's `ProviderSettings` (its `manifests` are read relative to
-# `holder`, the directory of the file that holds them), the loader's unauthorized list and its selection.
-# `settings.select` is never read: the selection is the loader's handoff, never the merged config.
-def discover(  # noqa: PLR0913 - the sources of one discovery, each keyword-only
-    settings: ProviderSettings,
-    unauthorized: Sequence[UnauthorizedLocation] = (),
+def discover(
+    loaded: LoadedConfig[BenchhandConfig],
     *,
-    holder: Path,
-    selected: frozenset[str] | None = None,
     builtin_root: Path | None = None,
     roots: Sequence[Path] | None = None,
 ) -> Discovery:
     """Find the built-in, listed and registered providers; validate, order and select them; start nothing.
-    ``builtin_root`` and ``roots`` (the site-packages a registered manifest must lie under) default to the
-    installed package data and the server environment's."""
+    ``loaded`` is spec 009's loader output: its ``providers`` handoff gives the authorized locations, the
+    read-only unauthorized list and the selection, and its merged ``providers`` table the settings. The merged
+    ``manifests`` and ``select`` are never read (FR-061). ``builtin_root`` and ``roots`` (the site-packages a
+    registered manifest must lie under) default to the installed package data and the server environment's."""
     from benchhand_core.providers import builtin
 
     scan = _Scan()
     scan.builtin(builtin_root or Path(builtin.__file__).parent)
-    scan.settings(settings, holder)
+    scan.settings(loaded.providers.authorized)
     scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])
     winners, findings = _by_precedence(scan.candidates)
     findings = [*scan.findings, *findings]
@@ -451,5 +449,11 @@ def discover(  # noqa: PLR0913 - the sources of one discovery, each keyword-only
         provider, refused = _with_cli_names(winner)
         named.append(provider)
         findings.extend(refused)
-    runnable, inert, not_selectable = _select(named, selected)
-    return Discovery(tuple(runnable), tuple(inert), tuple(unauthorized), tuple([*findings, *not_selectable]))
+    runnable, inert, not_selectable = _select(named, loaded.providers.selected)
+    return Discovery(
+        tuple(runnable),
+        tuple(inert),
+        loaded.providers.unauthorized,
+        tuple([*findings, *not_selectable]),
+        loaded.config.providers or ProviderSettings(),
+    )

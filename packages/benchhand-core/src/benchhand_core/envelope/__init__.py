@@ -16,7 +16,7 @@ from benchhand_core.envelope.conventions import (
 )
 from benchhand_core.envelope.order import SEVERITY_ORDER, first_actionable_finding, order_findings
 from benchhand_core.envelope.verdict import WEAKEST_FIRST, weakest
-from benchhand_core.envelope.warm import NO_PROVIDER_RAN, ProviderUse, WarmReport, warm_report
+from benchhand_core.envelope.warm import NO_PROVIDER_RAN, WarmReport, warm_report
 
 __all__ = [
     "NO_PROVIDER_RAN",
@@ -24,7 +24,6 @@ __all__ = [
     "SEVERITY_ORDER",
     "WEAKEST_FIRST",
     "LeftOut",
-    "ProviderUse",
     "ResultParts",
     "WarmReport",
     "build",
