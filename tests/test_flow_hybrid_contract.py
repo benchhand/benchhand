@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import violations
-from benchhand_contracts.models.flow.flow_schema import BenchhandFlowDefinitionFlowYamlProvisional
+from benchhand_contracts.models.flow.flow_schema import Flow
 
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 FIXTURES = Path(__file__).parent / "fixtures/flow/prototype-412b5d9"
@@ -52,7 +52,7 @@ def test_the_hybrid_flow_validates() -> None:
 
 
 def test_the_generated_model_reads_the_hybrid_flow() -> None:
-    flow = BenchhandFlowDefinitionFlowYamlProvisional.model_validate(_hybrid())
+    flow = Flow.model_validate(_hybrid())
     assert [phase.id for phase in flow.phases or []] == [
         "brief",
         "choose",

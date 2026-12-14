@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field
 from typing import Annotated
 
 
-class BenchhandProviderCliArgumentsProvisional(ContractModel):
+class ProviderCliArguments(ContractModel):
     """
     Provisional: what the caller of `benchhand <provider> <cmd>` gives, which both input models spread (lead decision 010-Q1). The host chooses the cli/run request's projectRoot and outDir, so the object is closed and names no path
     """

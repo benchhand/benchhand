@@ -156,7 +156,7 @@ class ObligationStatus(ContractModel):
     """
 
 
-class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
+class EvidenceAssessment(ContractModel):
     """
     The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
     """
@@ -189,7 +189,7 @@ class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
     """
     per requirement, part, interface, op:<assembly operation> and product: each evidence level's worst status over its obligations, or not_required where none applies
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     critical: list[CriticalFinding]
     """
     producer findings of severity critical whose outcome is fail or unknown and that no disposition settles

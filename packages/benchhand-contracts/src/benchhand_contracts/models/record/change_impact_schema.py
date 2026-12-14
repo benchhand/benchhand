@@ -104,7 +104,7 @@ class CarryForwardCandidate(ContractModel):
     note: Annotated[str, Field(min_length=1)]
 
 
-class BenchhandChangeImpactFlowImpactPayloadProvisional(ContractModel):
+class ChangeImpact(ContractModel):
     """
     Provisional: the payload of flow.impact, computed and never stored (spec 013, FR-020 to FR-028, FR-056, FR-057, FR-070). It compares an earlier record state with the current one over spec 007's domain fingerprints: the changed domains per subject, the subjects added and removed, the obligations and evidence made stale with their domains, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and the affected parts. Each list and map is sorted by its key and cut at a fixed bound; truncated names each cut list with the count left out, and a reader treats a non-empty truncated as an incomplete result. The in-process result is never cut
     """
@@ -196,4 +196,4 @@ class BenchhandChangeImpactFlowImpactPayloadProvisional(ContractModel):
     """
     Each cut list of this payload, with the count of entries left out
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]

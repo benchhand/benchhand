@@ -241,7 +241,7 @@ class Requirement(ContractModel):
     """
 
 
-class BenchhandRequirementsRecordDesignRequirementsYaml(ContractModel):
+class Requirements(ContractModel):
     """
     Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty.
     """

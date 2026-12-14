@@ -20,7 +20,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.common_schema import ServiceClass
 from benchhand_contracts.models.record.service_scope_schema import (
-    BenchhandServiceClassTableServiceScopeYamlProvisional,
+    ServiceScopeTable,
 )
 from pydantic import ValidationError
 
@@ -54,7 +54,7 @@ def _schema_paths(instance: dict[str, Any]) -> list[str]:
 def test_the_example_table_validates_and_loads_into_the_generated_model() -> None:
     table = _table()
     assert violations(SERVICE_SCOPE_ID, table) == []
-    model = BenchhandServiceClassTableServiceScopeYamlProvisional.model_validate(table)
+    model = ServiceScopeTable.model_validate(table)
     assert model.always_in_scope == ["requirement.", "policy."]
     assert {name.value for name in model.classes} == {"appearance_concept", "safety_critical"}
     assert model.classes[ServiceClass.safety_critical].families == "all"
@@ -73,7 +73,7 @@ def test_an_unknown_evidence_level_is_refused(field: str) -> None:
         f"/classes/appearance_concept/{field}/1"
     ]
     with pytest.raises(ValidationError, match=field):
-        BenchhandServiceClassTableServiceScopeYamlProvisional.model_validate(table)
+        ServiceScopeTable.model_validate(table)
 
 
 @pytest.mark.parametrize("families", ["none", "intent.", {"all": True}, 1, None])
@@ -81,7 +81,7 @@ def test_a_families_value_that_is_neither_a_list_nor_all_is_refused(families: ob
     table = _with_policy("families", families)
     assert _schema_paths(table) == [f"{SERVICE_SCOPE_ID}#/$defs/ServiceClassPolicy/properties/families/anyOf"]
     with pytest.raises(ValidationError, match="families"):
-        BenchhandServiceClassTableServiceScopeYamlProvisional.model_validate(table)
+        ServiceScopeTable.model_validate(table)
 
 
 @pytest.mark.parametrize("prefix", ["Intent.", ".cad", "cad..", "cad.*", ""])

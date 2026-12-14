@@ -33,7 +33,7 @@ PROVENANCE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/pro
 # with getattr, so a renamed branch leaves the package importable and the guard test in
 # tests/test_tool_contracts.py reports it. With no branch found, the root is the open base model, and the
 # schema check still holds every stamp to the contract.
-PROVENANCE_BRANCH_NAMES = ("BenchhandProvenanceStampProvisional1", "BenchhandProvenanceStampProvisional2")
+PROVENANCE_BRANCH_NAMES = ("ProvenanceStamp1", "ProvenanceStamp2")
 
 
 def _published_schema() -> dict[str, Any]:
@@ -49,10 +49,7 @@ def _generated_branches() -> tuple[type[ContractModel], ...]:
 _SCHEMA = _published_schema()
 
 if TYPE_CHECKING:
-    ProvenanceStampBranch: TypeAlias = (
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-    )
+    ProvenanceStampBranch: TypeAlias = provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2
 else:
     ProvenanceStampBranch = reduce(operator.or_, _generated_branches())
 

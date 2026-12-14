@@ -89,7 +89,7 @@ class NoPayload(ContractModel):
     )
 
 
-class BenchhandToolDescriptorProvisional(ContractModel):
+class ToolDescriptor(ContractModel):
     """
     Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only
     """

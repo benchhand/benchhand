@@ -250,7 +250,7 @@ def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     generate(tree, contracts_dir)
     model = (tree / MODELS_OUT / "tool" / "descriptor_schema.py").read_text()
     assert "class BenchhandToolDescriptor(" in model
-    assert "BenchhandToolDescriptorProvisional" not in model
+    assert "ToolDescriptor" not in model
     registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
     assert [entry["descriptor"]["name"] for entry in _widgets(registry)] == ["widget.get", "widget.set"]
 

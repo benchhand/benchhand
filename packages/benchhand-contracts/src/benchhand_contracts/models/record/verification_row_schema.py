@@ -25,7 +25,7 @@ class Result(StrEnum):
     not_applicable = "not_applicable"
 
 
-class BenchhandVerificationMatrixRowDesignVerificationCsv(ContractModel):
+class VerificationRow(ContractModel):
     """
     One design/verification.csv row; the column order is the property order. A file may state both, either or
     neither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived

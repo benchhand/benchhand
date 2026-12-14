@@ -167,7 +167,7 @@ class Environment1(ContractModel):
     """
 
 
-class BenchhandProviderToml(ContractModel):
+class Manifest(ContractModel):
     """
     A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI.
     """

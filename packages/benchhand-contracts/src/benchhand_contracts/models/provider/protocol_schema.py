@@ -563,7 +563,7 @@ class ErrorCodes(RootModel[Any]):
     """
 
 
-class BenchhandProviderProtocol(RootModel[Request | Notification | SuccessResponse | ErrorResponse]):
+class Protocol(RootModel[Request | Notification | SuccessResponse | ErrorResponse]):
     root: Annotated[
         Request | Notification | SuccessResponse | ErrorResponse,
         Field(
@@ -602,7 +602,7 @@ class BenchhandProviderProtocol(RootModel[Request | Notification | SuccessRespon
                     },
                 },
             ],
-            title="benchhand provider protocol",
+            title="Protocol",
         ),
     ]
     """

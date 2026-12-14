@@ -21,10 +21,10 @@ import pytest
 import yaml
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.view_schema import (
-    BenchhandPerPhaseViewDataProvisional,
     IterationsAndCoverageView,
     ObligationsView,
     PacketsView,
+    PhaseView,
     RisksAndOptionsView,
     TrialsView,
 )
@@ -252,7 +252,7 @@ def test_the_helper_definitions_refer_to_their_owners() -> None:
 def test_a_view_of_each_phase_of_the_hybrid_flow_validates_and_reads_as_its_variant(view: str) -> None:
     instance = _view(view)
     assert violations(VIEW_ID, instance) == []
-    parsed = BenchhandPerPhaseViewDataProvisional.model_validate(instance).root
+    parsed = PhaseView.model_validate(instance).root
     assert type(parsed) is VARIANTS[view][1]
     assert parsed.phase.view.value == view
 

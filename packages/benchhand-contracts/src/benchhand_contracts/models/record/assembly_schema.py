@@ -754,7 +754,7 @@ class Joints1(ContractModel):
     torque_path: TorquePath | None = None
 
 
-class BenchhandAssemblyRecordDesignAssemblyYaml(ContractModel):
+class Assembly(ContractModel):
     """
     The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
     """

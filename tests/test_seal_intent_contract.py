@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal, SealIntent, violations
-from benchhand_contracts.models.record.seal_intent_schema import BenchhandSealIntentSealJsonProvisional
+from benchhand_contracts.models.record import seal_intent_schema
 from pydantic import ValidationError
 
 SEAL_INTENT_ID = "https://benchhand.github.io/benchhand/contracts/record/seal-intent.schema.json"
@@ -120,7 +120,7 @@ def test_a_carried_check_missing_a_field_is_refused(field: str) -> None:
 def test_a_carried_check_of_kind_versions_is_refused_by_the_schema_and_the_checked_model() -> None:
     intent = _with_carried(kind="versions")
     assert _pointers(intent) == {"/carried/0/kind"}
-    BenchhandSealIntentSealJsonProvisional.model_validate(intent)  # the generated model drops the not
+    seal_intent_schema.SealIntent.model_validate(intent)  # the generated model drops the not
     with pytest.raises(ContractRefusal, match="/carried/0/kind"):
         SealIntent.model_validate(intent)
 
@@ -142,7 +142,7 @@ def test_a_subject_with_a_nul_is_refused_by_the_pattern_the_generated_model_keep
     intent = _with_carried(subject=subject)
     assert _pointers(intent) == {"/carried/0/subject"}
     with pytest.raises(ValidationError, match="subject"):
-        BenchhandSealIntentSealJsonProvisional.model_validate(intent)
+        seal_intent_schema.SealIntent.model_validate(intent)
     with pytest.raises(ContractRefusal, match="subject"):
         SealIntent.model_validate(intent)
 

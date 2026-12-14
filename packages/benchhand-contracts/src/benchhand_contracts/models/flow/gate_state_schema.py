@@ -21,7 +21,7 @@ class State(Enum):
     void = "void"
 
 
-class BenchhandGateStateProvisional(ContractModel):
+class GateState(ContractModel):
     """
     Provisional: the state of one flow gate. The object is closed
     """

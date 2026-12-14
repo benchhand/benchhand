@@ -28,16 +28,12 @@ from typing import Any, Generic, TypeVar
 import pytest
 from benchhand_contracts import Finding as ContractFinding
 from benchhand_contracts import violations
-from benchhand_contracts.models.envelope.envelope_schema import (
-    BenchhandMcpToolResultEnvelopeProvisional,
-    EnvelopeNextAction,
-    EnvelopeStatus,
-    Verdict,
-)
+from benchhand_contracts.models.envelope import envelope_schema
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
 from benchhand_contracts.models.tool.descriptor_schema import (
-    BenchhandToolDescriptorProvisional,
     StageGateClass,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 from benchhand_contracts.models.version.seal_schema import VersionSealPayload
@@ -325,8 +321,8 @@ def test_the_stand_ins_get_their_generated_models(tools: Tools) -> None:
     tools.call(DESCRIPTOR_TOOL, encoded(_descriptor("example.tool")))
 
     assert [type(call.input) for call in tools.bodies.calls] == [
-        BenchhandMcpToolResultEnvelopeProvisional,
-        BenchhandToolDescriptorProvisional,
+        envelope_schema.Envelope,
+        ToolDescriptor,
     ]
 
 
@@ -346,7 +342,7 @@ def test_an_unknown_argument_is_a_finding_that_quotes_neither_its_name_nor_its_v
 
 def test_a_boolean_sent_as_a_string_is_a_finding_and_never_reaches_the_model_as_false(tools: Tools) -> None:
     sent = VALID_ENVELOPE | {"warm": "false"}
-    lax = BenchhandMcpToolResultEnvelopeProvisional.model_validate(sent)
+    lax = envelope_schema.Envelope.model_validate(sent)
 
     result = tools.call(ENVELOPE_TOOL, encoded(sent))
 
@@ -542,8 +538,8 @@ def test_a_key_reaches_the_body_and_the_digest_leaves_it_out(tools: Tools) -> No
         chain.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE | {KEY_FIELD: key}), context())
 
     first, second = tools.bodies.calls
-    assert isinstance(first.input, BenchhandMcpToolResultEnvelopeProvisional)
-    assert isinstance(second.input, BenchhandMcpToolResultEnvelopeProvisional)
+    assert isinstance(first.input, envelope_schema.Envelope)
+    assert isinstance(second.input, envelope_schema.Envelope)
     assert (first.input.warm_reason, second.input.warm_reason) == ("key-one", "key-two")
     assert digests[0] == digests[1]
     assert first.arguments is not None and second.arguments is not None
@@ -1036,7 +1032,7 @@ def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:
     # flow/guide's GuidePayload is a RootModel of a union; pydantic adds RootModel[...] to the module too.
     guide = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
-    assert input_model(guide).__name__ == "BenchhandGuideRequestProvisional"
+    assert input_model(guide).__name__ == "GuideRequest"
     assert input_model(f"{guide}#/$defs/GuidePayload").__name__ == "GuidePayload"
 
 

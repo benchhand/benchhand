@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
@@ -146,7 +146,7 @@ def _verdict(check: Sequence[Verdict] | None, findings: Sequence[Finding]) -> Ve
     return _held(weakest(check), findings)
 
 
-def _held(verdict: Verdict, findings: Sequence[BenchhandFinding]) -> Verdict:
+def _held(verdict: Verdict, findings: Sequence[finding_schema.Finding]) -> Verdict:
     """``verdict`` held at ``not_assessed`` or weaker when any of ``findings`` says the result left items out
     (FR-005). A verdict already weaker stays as it is."""
     if any(finding.code == ITEMS_LEFT_OUT for finding in findings):
@@ -182,7 +182,9 @@ def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:
     return action.tool == JOB_FOLLOW_UP_TOOL and action.arguments == arguments
 
 
-def _guidance(findings: Sequence[BenchhandFinding], next_actions: Sequence[EnvelopeNextAction]) -> str | None:
+def _guidance(
+    findings: Sequence[finding_schema.Finding], next_actions: Sequence[EnvelopeNextAction]
+) -> str | None:
     """The guidance of an envelope: the first finding, named, with nothing blocks when it isn't an error
     (FR-036), and the chat steps of the first next action that needs the user (FR-013)."""
     sentences: list[str] = []
@@ -197,7 +199,7 @@ def _guidance(findings: Sequence[BenchhandFinding], next_actions: Sequence[Envel
     return " ".join(sentences) or None
 
 
-def _described(finding: BenchhandFinding) -> str:
+def _described(finding: finding_schema.Finding) -> str:
     """A finding by its identity, subject, location and message, each value from outside quoted as data."""
     text = finding.code
     if finding.subject is not None:
@@ -208,7 +210,7 @@ def _described(finding: BenchhandFinding) -> str:
     return f"{text}: {_as_data(finding.message)}"
 
 
-def _location(finding: BenchhandFinding) -> str | None:
+def _location(finding: finding_schema.Finding) -> str | None:
     """Where a finding points, by what it names (FR-036, critique C6): ``path:line:column``, ``path:line``,
     ``path``, the argument's pointer, the ``host_path``, or None for the subject alone."""
     if finding.path is not None:

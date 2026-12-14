@@ -11,7 +11,7 @@ from . import common_schema
 from typing_extensions import TypeAliasType
 
 
-class DrawingIntentDefinitionsSharedByTheProductPartAndInterfaceRecords(RootModel[Any]):
+class Drawing(RootModel[Any]):
     root: Annotated[
         Any,
         Field(
@@ -22,7 +22,7 @@ class DrawingIntentDefinitionsSharedByTheProductPartAndInterfaceRecords(RootMode
                     "shaft": {"PN": "LMP-0005", "feature": "press_band"},
                 }
             ],
-            title="Drawing intent definitions shared by the product, part and interface records",
+            title="Drawing",
         ),
     ]
     """

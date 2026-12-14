@@ -268,7 +268,7 @@ class DesignDecision(ContractModel):
     """
 
 
-class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2(DesignDecision):
+class DecisionFrontMatter2(DesignDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -366,7 +366,7 @@ class GateDecision(ContractModel):
     """
 
 
-class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1(GateDecision):
+class DecisionFrontMatter1(GateDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -381,15 +381,9 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1(GateDecision):
     kind: Literal["gate"]
 
 
-class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
-    RootModel[
-        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2
-    ]
-):
+class DecisionFrontMatter(RootModel[DecisionFrontMatter1 | DecisionFrontMatter2]):
     root: Annotated[
-        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2,
+        DecisionFrontMatter1 | DecisionFrontMatter2,
         Field(
             discriminator="kind",
             examples=[
@@ -565,7 +559,7 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
                     "decision_makers": ["the user"],
                 },
             ],
-            title="benchhand decision record front matter (design/decisions/DR-###-<slug>.md)",
+            title="DecisionFrontMatter",
         ),
     ]
     """

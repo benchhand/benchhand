@@ -864,7 +864,7 @@ class Flow(ContractModel):
     release_purpose: ReleasePurpose | None = None
 
 
-class BenchhandProductRecordDesignProductYaml(ContractModel):
+class Product(ContractModel):
     """
     The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
     """

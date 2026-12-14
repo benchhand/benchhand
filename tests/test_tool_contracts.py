@@ -18,9 +18,9 @@ from typing import Any, cast, get_args
 
 import pytest
 from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
-from benchhand_contracts.models.tool import provenance_schema
-from benchhand_contracts.models.tool.audit_schema import AuditSettings, BenchhandAuditEntryProvisional
-from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
+from benchhand_contracts.models.tool import audit_schema, provenance_schema
+from benchhand_contracts.models.tool.audit_schema import AuditSettings
+from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
 from benchhand_contracts.provenance import PROVENANCE_BRANCH_NAMES, ProvenanceStampBranch
 from pydantic import TypeAdapter, ValidationError
 
@@ -108,9 +108,9 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
 
     assert _schema("tool/descriptor")["x-version"] == "0.2.0"
     assert violations(DESCRIPTOR_ID, descriptor) == []
-    model = BenchhandToolDescriptorProvisional.model_validate(descriptor)
+    model = ToolDescriptor.model_validate(descriptor)
     assert model.cli_command == "benchhand <provider> <admin-cmd>"
-    assert BenchhandToolDescriptorProvisional.model_validate(_descriptor("admin")).cli_command is None
+    assert ToolDescriptor.model_validate(_descriptor("admin")).cli_command is None
 
 
 @pytest.mark.parametrize(
@@ -131,7 +131,7 @@ def test_a_command_line_that_is_not_a_benchhand_command_is_refused(command: str)
 
     assert _pointers(DESCRIPTOR_ID, descriptor) == ["/cli_command"]
     with pytest.raises(ValidationError):
-        BenchhandToolDescriptorProvisional.model_validate(descriptor)
+        ToolDescriptor.model_validate(descriptor)
 
 
 @pytest.mark.parametrize("definition", ["NoArguments", "NoPayload"])
@@ -682,7 +682,7 @@ def test_the_generated_audit_model_alone_accepts_both_a_tool_and_unknown_tool() 
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.AuditEntry runs the
     # schema.
     both, _ = _audit_cases()["both a tool and unknown_tool"]
-    BenchhandAuditEntryProvisional.model_validate(both)
+    audit_schema.AuditEntry.model_validate(both)
     with pytest.raises(ContractRefusal, match="oneOf"):
         AuditEntry.model_validate(both)
 

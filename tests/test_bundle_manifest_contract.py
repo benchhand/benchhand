@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson,
     BundleKind,
+    BundleManifest,
 )
 from jsonschema import Draft202012Validator
 
@@ -142,7 +142,7 @@ def test_an_unbound_bundle_the_prototype_published_validates_with_a_null_version
     manifest = _prototype_concept_screenshot_bundle()
     assert "kind" not in manifest
     assert violations(BUNDLE_MANIFEST_ID, manifest) == []
-    model = BenchhandSealedBundleManifestManifestJson.model_validate(manifest)
+    model = BundleManifest.model_validate(manifest)
     assert model.version_manifest_sha256 is None
 
 
@@ -167,7 +167,7 @@ def test_the_version_example_lists_one_parts_outputs_and_one_assembly_wide_outpu
 def test_a_sealed_version_records_its_path_kind_version_build_digest_binaries_and_part_revisions() -> None:
     manifest = _version_example()
     assert violations(BUNDLE_MANIFEST_ID, manifest) == []
-    model = BenchhandSealedBundleManifestManifestJson.model_validate(manifest)
+    model = BundleManifest.model_validate(manifest)
     assert (model.path, model.kind, model.version) == (
         ".benchhand/sealed/versions/v4",
         BundleKind.versions,
@@ -241,11 +241,9 @@ def test_a_bundle_records_whether_its_check_was_expected_when_it_ran_as_a_boolea
     # spec 001, FR-017 H-4 and FR-072: the record is true, false or absent, and absent counts as expected.
     bound = {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST}
     for recorded in (True, False):
-        manifest = BenchhandSealedBundleManifestManifestJson.model_validate(
-            {**bound, "expected_when_run": recorded}
-        )
+        manifest = BundleManifest.model_validate({**bound, "expected_when_run": recorded})
         assert manifest.expected_when_run is recorded
-    assert BenchhandSealedBundleManifestManifestJson.model_validate(bound).expected_when_run is None
+    assert BundleManifest.model_validate(bound).expected_when_run is None
     assert _pointers({**bound, "expected_when_run": "yes"}) == {"/expected_when_run"}
 
 
@@ -254,10 +252,8 @@ def test_a_bundle_records_the_check_its_run_ran_as_by_the_common_check_id() -> N
     bound = {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST}
     assert _schema()["properties"]["check"]["$ref"] == "../common/check.schema.json#/$defs/check_id"
     for check in ("fea.all_cases", "fea.stale_cases"):
-        assert (
-            BenchhandSealedBundleManifestManifestJson.model_validate({**bound, "check": check}).check == check
-        )
-    assert BenchhandSealedBundleManifestManifestJson.model_validate(bound).check is None
+        assert BundleManifest.model_validate({**bound, "check": check}).check == check
+    assert BundleManifest.model_validate(bound).check is None
     assert _pointers({**bound, "check": "FEA.all_cases"}) == {"/check"}
 
 

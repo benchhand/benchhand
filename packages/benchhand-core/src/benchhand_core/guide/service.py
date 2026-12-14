@@ -42,10 +42,12 @@ import pydantic
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import FlowGuides, FlowStages
-from benchhand_contracts.models.flow.gate_state_schema import BenchhandGateStateProvisional as GateState
-from benchhand_contracts.models.flow.gate_state_schema import State
-from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
-from benchhand_contracts.models.flow.guide_schema import GuideNoProjectPayload, GuideProjectPayload
+from benchhand_contracts.models.flow.gate_state_schema import GateState, State
+from benchhand_contracts.models.flow.guide_schema import (
+    GuideNoProjectPayload,
+    GuideProjectPayload,
+    GuideRequest,
+)
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
 from benchhand_contracts.models.record.common_schema import Stage

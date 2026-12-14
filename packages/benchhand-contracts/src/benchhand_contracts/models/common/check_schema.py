@@ -7,8 +7,8 @@ from typing import Annotated, Any
 from pydantic import Field, RootModel
 
 
-class BenchhandCheckShapes(RootModel[Any]):
-    root: Annotated[Any, Field(examples=["sweep.full"], title="benchhand check shapes")]
+class Check(RootModel[Any]):
+    root: Annotated[Any, Field(examples=["sweep.full"], title="Check")]
     """
     The check shapes every benchhand contract shares. Flow.Activation.CheckId is a bare reference to check_id, and record/bundle-manifest's check refers to it
     """

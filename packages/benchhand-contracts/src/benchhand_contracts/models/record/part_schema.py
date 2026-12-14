@@ -981,7 +981,7 @@ class Intent(ContractModel):
     rationale: Rationale | None = None
 
 
-class BenchhandPartRecordDesignPartsPnPartYaml(ContractModel):
+class Part(ContractModel):
     """
     One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
     """

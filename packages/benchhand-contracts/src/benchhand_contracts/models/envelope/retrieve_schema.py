@@ -11,7 +11,7 @@ from ..tool import provenance_schema
 from ..provider import protocol_schema
 
 
-class BenchhandRetrieveRequestProvisional(ContractModel):
+class RetrieveRequest(ContractModel):
     """
     Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart
     """
@@ -76,9 +76,7 @@ class RetrievedPart(ContractModel):
     The next slice of the saved whole's artifacts, in a leading part after a fallback
     """
     stamp: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {
@@ -146,7 +144,7 @@ class RetrievedPart(ContractModel):
                     "cached": False,
                 },
             ],
-            title="benchhand provenance stamp, provisional",
+            title="ProvenanceStamp",
         ),
     ] = None
     """

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding, Severity
+from benchhand_contracts.models.common.finding_schema import Finding, Severity
 
 SEVERITY_ORDER: tuple[Severity, ...] = (Severity.error, Severity.warning, Severity.info)
 """The severities in the order their findings come in a result."""
@@ -28,7 +28,7 @@ def _rank(severity: object) -> int:
         return len(SEVERITY_ORDER)
 
 
-def order_findings[F: BenchhandFinding](findings: Iterable[F]) -> list[F]:
+def order_findings[F: Finding](findings: Iterable[F]) -> list[F]:
     """Copies of ``findings``, errors first, then warnings, then information findings. The sort is stable, so
     findings of one severity keep the producer's order. The copies are deep, so the result shares no finding
     with the caller."""
@@ -37,7 +37,7 @@ def order_findings[F: BenchhandFinding](findings: Iterable[F]) -> list[F]:
     )
 
 
-def first_actionable_finding[F: BenchhandFinding](findings: Iterable[F]) -> F | None:
+def first_actionable_finding[F: Finding](findings: Iterable[F]) -> F | None:
     """A copy of the finding that comes first after ``order_findings``: the first error, else the first warning,
     else the first information finding. None when there is no finding."""
     first: F | None = None

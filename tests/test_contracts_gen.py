@@ -38,9 +38,11 @@ from contracts_gen.sources import (
     REPO_ROOT,
     SCHEMAS_OUT,
     TYPESCRIPT_OUT,
+    Contract,
     ContractSourceError,
     load_contracts,
     markdown_prose,
+    write_class_named,
 )
 from contracts_gen.typescript import write_typescript
 
@@ -290,6 +292,69 @@ def test_python_models_cover_a_new_schema_without_generator_changes(
     finally:
         for name in [name for name in sys.modules if name.startswith("generated_models")]:
             del sys.modules[name]
+
+
+# A provisional root of the synthetic contract, whose prose title differs from its TypeSpec name.
+GADGET_TYPESPEC = f"""import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget/")
+namespace GeneratorTest.Widget;
+
+/** Provisional: a gadget. */
+@summary("benchhand gadget, provisional")
+@id("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model Gadget {{
+  part: PartNumber;
+}}
+
+@pattern("^[A-Z]{{3}}-[0-9]{{4}}$")
+scalar PartNumber extends string;
+
+@@example(Gadget, #{{ part: "LMP-0003" }});
+"""
+WIDGET_PATH = f"{SYNTHETIC_DIR}/widget.schema.json"
+
+
+@needs_node
+def test_a_generated_root_class_takes_the_typespec_name_and_the_schema_keeps_its_title(
+    contracts_dir: Path, tmp_path: Path
+) -> None:
+    _write_widget(contracts_dir, GADGET_TYPESPEC)
+    schemas, named = tmp_path / "schemas", tmp_path / "named"
+    emitted = write_published_schemas(contracts_dir, schemas)
+    assert emitted.root_names[WIDGET_PATH] == "Gadget"
+    widget = [contract for contract in load_contracts(schemas) if contract.rel_path == WIDGET_PATH]
+    write_class_named(widget, emitted.root_names, named)
+    write_python(widget, named, tmp_path / "models")
+    write_typescript(widget, schemas, tmp_path / "ts", named)
+
+    python = (tmp_path / "models" / "generator_test" / "widget_schema.py").read_text()
+    types = (tmp_path / "ts" / SYNTHETIC_DIR / "widget.ts").read_text()
+    assert re.findall(r"^class (\w+)\(", python, re.M) == ["Gadget"]
+    assert re.findall(r"^export (?:type|interface|enum) (\w+)\b", types, re.M) == ["PartNumber", "Gadget"]
+    published = json.loads((schemas / WIDGET_PATH).read_text())
+    assert (published["title"], published["x-status"]) == ("benchhand gadget, provisional", "provisional")
+    # The validator is compiled from the published schema, so it keeps the published title.
+    assert (
+        '"title":"benchhand gadget, provisional"'
+        in (tmp_path / "ts" / SYNTHETIC_DIR / "widget.validate.js").read_text()
+    )
+
+
+def test_a_root_name_that_a_defs_class_would_also_take_is_refused(tmp_path: Path) -> None:
+    schema = {
+        "$id": "https://benchhand.github.io/benchhand/contracts/demo/size.schema.json",
+        "$defs": {"size_unit": {}},
+    }
+    with pytest.raises(ContractSourceError, match="SizeUnit would name the same class as \\$defs/size_unit"):
+        write_class_named(
+            [Contract("demo/size.schema.json", schema)], {"demo/size.schema.json": "SizeUnit"}, tmp_path
+        )
 
 
 def test_fixtures_hold_valid_examples_and_rejected_mutations(schemas_dir: Path, tmp_path: Path) -> None:

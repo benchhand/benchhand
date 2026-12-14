@@ -7,11 +7,8 @@ from typing import Annotated, Any
 from pydantic import Field, RootModel
 
 
-class BenchhandUrlShapes(RootModel[Any]):
-    root: Annotated[
-        Any,
-        Field(examples=["https://www.skf.com/group/products/productid-625-2Z"], title="benchhand URL shapes"),
-    ]
+class Url(RootModel[Any]):
+    root: Annotated[Any, Field(examples=["https://www.skf.com/group/products/productid-625-2Z"], title="Url")]
     """
     The URL shapes every benchhand contract shares. Records.Common.public_url and Provider.Manifest.HttpsUrl are bare references to https_url
     """

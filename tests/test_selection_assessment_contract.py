@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.selection_assessment_schema import (
-    BenchhandSelectionAssessmentSelectionAssessPayloadProvisional,
+    SelectionAssessment,
 )
 
 SELECTION_ASSESSMENT_ID = (
@@ -57,7 +57,7 @@ def _pointers(instance: dict[str, Any]) -> set[str]:
 def test_the_example_validates_and_loads_into_the_generated_model() -> None:
     assessment = _assessment()
     assert violations(SELECTION_ASSESSMENT_ID, assessment) == []
-    model = BenchhandSelectionAssessmentSelectionAssessPayloadProvisional.model_validate(assessment)
+    model = SelectionAssessment.model_validate(assessment)
     (decision,) = model.decisions
     kinds = [evaluation.subject.kind.value for evaluation in decision.candidates[0].evaluations]
     assert kinds == ["constraint", "requirement"]

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.record.recheck_stamp_schema import BenchhandRecheckStampRecheckJsonProvisional
+from benchhand_contracts.models.record.recheck_stamp_schema import RecheckStamp
 
 RECHECK_STAMP_ID = "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json"
 RECHECK_STAMP_VALIDATOR = (
@@ -48,7 +48,7 @@ def test_the_example_validates_carries_a_manifest_entry_and_loads_into_the_gener
     stamp = _stamp()
     assert violations(RECHECK_STAMP_ID, stamp) == []
     assert set(stamp["manifest"][PART]) == {"blob", "sha256"}
-    model = BenchhandRecheckStampRecheckJsonProvisional.model_validate(stamp)
+    model = RecheckStamp.model_validate(stamp)
     assert model.decision == "DR-004"
 
 

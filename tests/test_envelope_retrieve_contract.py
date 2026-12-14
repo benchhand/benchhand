@@ -20,8 +20,8 @@ from typing import Any, ClassVar
 import pytest
 from benchhand_contracts import ContractRefusal, SchemaCheckedModel, violations
 from benchhand_contracts.models.envelope.retrieve_schema import (
-    BenchhandRetrieveRequestProvisional,
     RetrievedPart,
+    RetrieveRequest,
 )
 from pydantic import BaseModel, ValidationError
 
@@ -229,7 +229,7 @@ REFUSED_PARTS: list[tuple[Any, bool]] = [
 ]
 
 
-class _CheckedRequest(SchemaCheckedModel, BenchhandRetrieveRequestProvisional):
+class _CheckedRequest(SchemaCheckedModel, RetrieveRequest):
     published_schema_id: ClassVar[str] = REQUEST_ID
 
 
@@ -294,7 +294,7 @@ def test_every_validator_holds_the_request_and_the_part(
 @pytest.mark.parametrize(
     ("model", "accepted", "refused"),
     [
-        pytest.param(BenchhandRetrieveRequestProvisional, ACCEPTED_REQUESTS, REFUSED_REQUESTS, id="request"),
+        pytest.param(RetrieveRequest, ACCEPTED_REQUESTS, REFUSED_REQUESTS, id="request"),
         pytest.param(RetrievedPart, ACCEPTED_PARTS, REFUSED_PARTS, id="part"),
     ],
 )

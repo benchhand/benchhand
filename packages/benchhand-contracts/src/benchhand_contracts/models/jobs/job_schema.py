@@ -297,7 +297,7 @@ class JobJournalEntry(ContractModel):
     ]
 
 
-class BenchhandJob(RootModel[JobJournalEntry | JobHandle]):
+class Job(RootModel[JobJournalEntry | JobHandle]):
     root: Annotated[
         JobJournalEntry | JobHandle,
         Field(
@@ -363,7 +363,7 @@ class BenchhandJob(RootModel[JobJournalEntry | JobHandle]):
                     "finishedAt": "2026-03-02T10:41:37Z",
                 },
             ],
-            title="benchhand job",
+            title="Job",
         ),
     ]
     """

@@ -257,7 +257,7 @@ class Candidate(ContractModel):
     preference_scores: Annotated[list[PreferenceScore] | None, Field(min_length=1)] = None
 
 
-class BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml(ContractModel):
+class ManufacturingSelection(ContractModel):
     """
     Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records
     """

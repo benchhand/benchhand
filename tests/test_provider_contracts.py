@@ -22,12 +22,12 @@ import benchhand_contracts
 import pytest
 from benchhand_contracts import ContractRefusal, ProviderManifest, violations
 from benchhand_contracts.models.provider.cli_schema import (
-    BenchhandProviderCliArgumentsProvisional,
     ProviderCliAdminInput,
+    ProviderCliArguments,
     ProviderCliReadInput,
 )
 from benchhand_contracts.models.provider.protocol_schema import CliRunParams, InitializeResult
-from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.middleware import Surface, ToolRegistry
 from benchhand_core.middleware.descriptors import defined_flags
 from pydantic import ValidationError
@@ -197,11 +197,11 @@ def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
     assert examples[6]["stderr_ring_bytes"] == 262_144
     for instance in examples:
         assert violations(SETTINGS, instance) == []
-        BenchhandProviderSettingsProvisional.model_validate(instance)
+        ProviderSettings.model_validate(instance)
 
 
 def test_an_empty_providers_table_takes_the_class_defaults() -> None:
-    settings = BenchhandProviderSettingsProvisional.model_validate({})
+    settings = ProviderSettings.model_validate({})
     assert settings.model_dump(exclude_none=True) == {
         "hook_timeout_s": 300,
         "long_hook_timeout_s": 3600,
@@ -237,7 +237,7 @@ ACCEPTED = {
 @pytest.mark.parametrize("instance", ACCEPTED.values(), ids=ACCEPTED.keys())
 def test_the_settings_schema_and_model_accept(instance: dict[str, Any]) -> None:
     assert violations(SETTINGS, instance) == []
-    BenchhandProviderSettingsProvisional.model_validate(instance)
+    ProviderSettings.model_validate(instance)
 
 
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
@@ -251,7 +251,7 @@ def test_the_settings_schema_refuses(case: Refused) -> None:
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
 def test_the_settings_model_refuses(case: Refused) -> None:
     with pytest.raises(ValidationError):
-        BenchhandProviderSettingsProvisional.model_validate(case.instance)
+        ProviderSettings.model_validate(case.instance)
 
 
 def test_the_settings_schema_refuses_a_selection_that_names_a_provider_twice() -> None:
@@ -709,7 +709,7 @@ CLI_INPUTS = {
     "admin": f"{CLI}#/$defs/ProviderCliAdminInput",
 }
 CLI_MODELS = {
-    "arguments": BenchhandProviderCliArgumentsProvisional,
+    "arguments": ProviderCliArguments,
     "read": ProviderCliReadInput,
     "admin": ProviderCliAdminInput,
 }

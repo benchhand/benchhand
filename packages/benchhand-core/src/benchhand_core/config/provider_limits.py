@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 from benchhand_contracts.models.config.limits_schema import LimitUnit
 from benchhand_contracts.models.provider.settings_schema import (
-    BenchhandProviderSettingsProvisional as ProviderSettings,
+    ProviderSettings,
 )
 
 from benchhand_core.config.limits import LimitEntry, ResolvedLimits

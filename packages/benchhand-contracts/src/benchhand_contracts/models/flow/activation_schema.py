@@ -18,7 +18,7 @@ from ..record import (
 from . import flow_schema
 
 
-class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisional(RootModel[Any]):
+class Activation(RootModel[Any]):
     root: Annotated[
         Any,
         Field(
@@ -66,7 +66,7 @@ class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisi
                     },
                 },
             ],
-            title="benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
+            title="Activation",
         ),
     ]
     """

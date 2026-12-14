@@ -97,7 +97,7 @@ class BenchhandConfig(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    providers: settings_schema.BenchhandProviderSettingsProvisional | None = None
+    providers: settings_schema.ProviderSettings | None = None
     """
     The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
     """

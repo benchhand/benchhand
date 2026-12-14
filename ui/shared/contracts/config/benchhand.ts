@@ -5,7 +5,7 @@
  * Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
  */
 export interface BenchhandConfig {
-  providers?: BenchhandProviderSettingsProvisional;
+  providers?: ProviderSettings;
   flow?: FlowSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
@@ -17,13 +17,13 @@ export interface BenchhandConfig {
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
  */
-export interface BenchhandProviderSettingsProvisional {
+export interface ProviderSettings {
   /**
    * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
    *
    * Items: A manifest file a settings file lists: its path alone, or a PinnedManifest
    *
-   * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
+   * This interface was referenced by `ProviderSettings`'s JSON-Schema
    * via the `definition` "ProviderManifestEntry".
    */
   manifests?: (string | PinnedManifest)[];
@@ -99,7 +99,7 @@ export interface BenchhandProviderSettingsProvisional {
 /**
  * A manifest entry with a sha256, kept so files written before the pin was dropped still parse. The entry is read as its path and the sha256 is ignored: benchhand doesn't compare it with the manifest's bytes. It authorizes only in the user's own file, as a plain path there does
  *
- * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
+ * This interface was referenced by `ProviderSettings`'s JSON-Schema
  * via the `definition` "PinnedManifest".
  */
 export interface PinnedManifest {

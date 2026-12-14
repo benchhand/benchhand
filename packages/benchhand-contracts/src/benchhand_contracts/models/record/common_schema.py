@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 from ..common import quantity_schema
 
 
-class DefinitionsSharedByEveryBenchhandRecordDocument(RootModel[Any]):
+class Common(RootModel[Any]):
     root: Annotated[
         Any,
         Field(
@@ -19,7 +19,7 @@ class DefinitionsSharedByEveryBenchhandRecordDocument(RootModel[Any]):
                 "LMP-0001",
                 "DR-004",
             ],
-            title="Definitions shared by every benchhand record document",
+            title="Common",
         ),
     ]
     """

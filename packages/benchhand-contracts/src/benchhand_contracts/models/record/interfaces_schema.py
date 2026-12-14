@@ -374,7 +374,7 @@ class Interface(ContractModel):
     functional: Functional | None = None
 
 
-class BenchhandInterfacesRecordDesignInterfacesYaml(ContractModel):
+class Interfaces(ContractModel):
     """
     The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.
     """

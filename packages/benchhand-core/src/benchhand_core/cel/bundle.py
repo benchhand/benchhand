@@ -48,14 +48,12 @@ from pathlib import Path
 from typing import Final
 
 from benchhand_contracts.models.cel.bundle_schema import (
-    BenchhandCelRulesBundleProvisional as RulesBundle,
-)
-from benchhand_contracts.models.cel.bundle_schema import (
     CompiledExpression,
     CompileReason,
     OutputType,
     RuleListCompile,
     RuleListKind,
+    RulesBundle,
 )
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.validation import violations
