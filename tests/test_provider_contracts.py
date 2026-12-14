@@ -61,6 +61,22 @@ class Refused(NamedTuple):
     schema_path: str
 
 
+HOST_LIMIT_FIELDS = {
+    "initialize_timeout_s": (60, 1),
+    "shutdown_timeout_s": (5, 1),
+    "stderr_ring_bytes": (65_536, 65_536),
+    "stderr_tail_bytes": (4_096, 1),
+    "build_timeout_s": (900, 1),
+    "build_lock_wait_s": (900, 1),
+    "download_timeout_s": (600, 1),
+    "download_max_bytes": (2_147_483_648, 1),
+    "warm_pool_size": (4, 1),
+    "build_queue_keys": (16, 1),
+    "request_queue_length": (64, 1),
+}
+"""provider/settings 0.4.0's fields for spec 010's host timers and bounds (FR-004, FR-019, FR-022, FR-075): each
+one's default and minimum, from research R9."""
+
 REFUSED = {
     "timeout-key-with-a-space": Refused(
         {"timeouts": {"solver solve": 60}},
@@ -131,7 +147,13 @@ REFUSED = {
         "/long_hook_timeout_s",
         f"{SETTINGS}#/properties/long_hook_timeout_s/minimum",
     ),
-    "unknown-key": Refused({"initialize_timeout_s": 60}, "", f"{SETTINGS}#/additionalProperties"),
+    **{
+        f"{field}-below-its-minimum": Refused(
+            {field: minimum - 1}, f"/{field}", f"{SETTINGS}#/properties/{field}/minimum"
+        )
+        for field, (_, minimum) in HOST_LIMIT_FIELDS.items()
+    },
+    "unknown-key": Refused({"init_timeout_s": 60}, "", f"{SETTINGS}#/additionalProperties"),
     "select-of-a-bad-name": Refused(
         {"select": ["solver-casadi", "Solver"]},
         "/select/1",
@@ -147,9 +169,21 @@ DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]
 model doesn't check, so the loader, which validates against the schema, refuses it."""
 
 
-def test_the_settings_contract_is_provisional_at_0_3_0() -> None:
+def test_the_settings_contract_is_provisional_at_0_4_0() -> None:
     published = _published()
-    assert (published["x-version"], published["x-status"]) == ("0.3.0", "provisional")
+    assert (published["x-version"], published["x-status"]) == ("0.4.0", "provisional")
+
+
+def test_each_host_limit_field_has_its_research_r9_default_and_minimum() -> None:
+    properties = _published()["properties"]
+    for field, (default, minimum) in HOST_LIMIT_FIELDS.items():
+        assert properties[field] == {
+            "type": "integer",
+            "minimum": minimum,
+            "default": default,
+            "description": properties[field]["description"],
+        }, field
+    assert violations(SETTINGS, {field: default for field, (default, _) in HOST_LIMIT_FIELDS.items()}) == []
 
 
 def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
@@ -160,6 +194,7 @@ def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
     assert [type(item) for item in examples[3]["manifests"]] == [str, dict]
     assert set(examples[4]["timeouts"]) == {"solver/solve", "solver-casadi:solver/solve"}
     assert examples[5] == {"env_passthrough": ["HTTPS_PROXY", "SSH_AUTH_SOCK"]}
+    assert examples[6]["stderr_ring_bytes"] == 262_144
     for instance in examples:
         assert violations(SETTINGS, instance) == []
         BenchhandProviderSettingsProvisional.model_validate(instance)
@@ -167,7 +202,21 @@ def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
 
 def test_an_empty_providers_table_takes_the_class_defaults() -> None:
     settings = BenchhandProviderSettingsProvisional.model_validate({})
-    assert settings.model_dump(exclude_none=True) == {"hook_timeout_s": 300, "long_hook_timeout_s": 3600}
+    assert settings.model_dump(exclude_none=True) == {
+        "hook_timeout_s": 300,
+        "long_hook_timeout_s": 3600,
+        "initialize_timeout_s": 60,
+        "shutdown_timeout_s": 5,
+        "stderr_ring_bytes": 65_536,
+        "stderr_tail_bytes": 4_096,
+        "build_timeout_s": 900,
+        "build_lock_wait_s": 900,
+        "download_timeout_s": 600,
+        "download_max_bytes": 2_147_483_648,
+        "warm_pool_size": 4,
+        "build_queue_keys": 16,
+        "request_queue_length": 64,
+    }
 
 
 ACCEPTED = {

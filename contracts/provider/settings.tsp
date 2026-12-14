@@ -12,10 +12,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/provider/settings/")
 namespace Provider.Settings;
 
-/** Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none */
+/** Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, the two class defaults of a hook's deadline, and the host's other timers and bounds (spec 010, FR-004, FR-019, FR-022, FR-075; research R9). A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. Every integer field here is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. A project's value overrides the user's within that range */
 @summary("benchhand provider settings, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model ProviderSettings {
   /** The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's */
@@ -45,6 +45,50 @@ model ProviderSettings {
   /** The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds */
   @minValue(1)
   long_hook_timeout_s?: integer = 3600;
+
+  /** The reply timer of initialize, in seconds (FR-019, protocol §8) */
+  @minValue(1)
+  initialize_timeout_s?: integer = 60;
+
+  /** The reply timer of shutdown, in seconds, before the host sends exit (FR-022, protocol §2) */
+  @minValue(1)
+  shutdown_timeout_s?: integer = 5;
+
+  /** The last bytes of a provider's standard error that the host keeps (FR-004). At least 64 KiB, so the failure tail always fits */
+  @minValue(65536)
+  stderr_ring_bytes?: integer = 65536;
+
+  /** The bytes of standard error that the host shows when a provider fails (FR-004, FR-073). Its ceiling is the ring's minimum */
+  @minValue(1)
+  stderr_tail_bytes?: integer = 4096;
+
+  /** The time one environment build may take, in seconds (FR-075) */
+  @minValue(1)
+  build_timeout_s?: integer = 900;
+
+  /** The time a build waits for another server's build lock on the same key, in seconds (FR-038, FR-075) */
+  @minValue(1)
+  build_lock_wait_s?: integer = 900;
+
+  /** The time one pinned-file download may take, in seconds (FR-075) */
+  @minValue(1)
+  download_timeout_s?: integer = 600;
+
+  /** The bytes one pinned-file download may hold (FR-075) */
+  @minValue(1)
+  download_max_bytes?: integer = 2147483648;
+
+  /** The environment builds that run at once (FR-036, FR-075) */
+  @minValue(1)
+  warm_pool_size?: integer = 4;
+
+  /** The distinct environment keys that may wait for the build pool, across all providers; a build past it gets provider-busy (FR-075) */
+  @minValue(1)
+  build_queue_keys?: integer = 16;
+
+  /** The requests that may wait for one provider, for a maxInFlight slot or for its environment's build; a request past it gets provider-busy (FR-075) */
+  @minValue(1)
+  request_queue_length?: integer = 64;
 }
 
 /** A manifest file a settings file lists: its path alone, or a PinnedManifest */
@@ -105,4 +149,15 @@ scalar ProviderSettingsTimeoutsValue extends integer;
 @@example(
   ProviderSettings,
   #{ env_passthrough: #["HTTPS_PROXY", "SSH_AUTH_SOCK"] }
+);
+@@example(
+  ProviderSettings,
+  #{
+    initialize_timeout_s: 120,
+    shutdown_timeout_s: 10,
+    stderr_ring_bytes: 262144,
+    stderr_tail_bytes: 8192,
+    build_timeout_s: 1800,
+    request_queue_length: 32,
+  }
 );
