@@ -30,8 +30,9 @@ no manifest there and creates nothing for it, and a hook that no runnable provid
 ``infra.provider.unauthorized``, naming each such location with its reason and the fix. The selection
 (``providers.select``, which the loader hands over) narrows the authorized providers after precedence, by the
 manifest's name, and authorizes none: an unselected provider is inert and a hook only it serves gives UNKNOWN with
-``provider.unselected``. At launch ``check_launch`` checks a listed location as written: one whose ``..`` parts
-collapse out of its root, or onto it, is refused with nothing started. A link is followed, even out of the root
+``provider.unselected``. A listed location's ``..`` parts are collapsed in the text first; one that collapses
+inside its root is read at the collapsed path, and one that collapses out of its root, or onto it, is refused.
+``start_provider`` runs ``check_launch`` on a discovered provider before it builds, hashes or spawns anything. A link is followed, even out of the root
 (FR-074; ADR-0026). An entry point's manifest must lie under the server environment's site-packages, links
 followed: one outside it isn't read (``infra.provider.outside_root``).
 """
@@ -165,17 +166,23 @@ def _unauthorized(listed: Sequence[UnauthorizedLocation], kind: str, hook_id: st
 # ---------------------------------------------------------------------------------------------------- authority
 
 
-def inside_root(location: str, holder: Path) -> bool:
-    """Whether a listed location, as written, stays under its configured root: ``holder``, the directory of the
-    file that lists it, for a relative path; the path's own directory for an absolute one, which may hold no
+def collapsed_location(location: str, holder: Path) -> Path | None:
+    """The path a listed location names, as written, or None when it leaves its root: ``holder``, the directory of
+    the file that lists it, for a relative path; the path's own directory for an absolute one, which may hold no
     ``..``. A relative path's ``..`` parts are collapsed first, so one that climbs out and comes back in is
-    checked where it ends, and the root itself isn't a manifest. Nothing is opened or resolved (FR-074)."""
+    checked where it ends, and that collapsed path is the one to read. The root itself isn't a manifest. Nothing
+    is opened or resolved (FR-074)."""
     written = Path(location)
     if written.is_absolute():
-        return ".." not in written.parts
+        return None if ".." in written.parts else written
     top = Path(os.path.abspath(holder))
     named = Path(os.path.abspath(holder / written))
-    return named != top and named.is_relative_to(top)
+    return named if named != top and named.is_relative_to(top) else None
+
+
+def inside_root(location: str, holder: Path) -> bool:
+    """Whether ``collapsed_location`` finds the location inside its root."""
+    return collapsed_location(location, holder) is not None
 
 
 def check_launch(provider: DiscoveredProvider) -> ProviderFailure | None:
@@ -213,14 +220,29 @@ class _Scan:
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
     ) -> None:
-        """Read and validate the manifest at ``path``; a failure is a finding and no candidate."""
+        """Resolve ``path`` once and read that target; a failure is a finding and no candidate."""
+        real = self.resolve(label, path)
+        if real is not None:
+            self.read(source, label, real, location, holder)
+
+    def resolve(self, label: str, path: Path) -> Path | None:
+        """The real path of ``path``, or None, with a finding, for a link loop or a name the OS can't hold."""
         try:
-            real = path.resolve()
+            return path.resolve()
+        except (OSError, RuntimeError, ValueError):
+            self._invalid(label, ManifestInvalid([ManifestProblem("can't be resolved")]))
+            return None
+
+    def read(  # noqa: PLR0913 - one candidate's source, name and place
+        self, source: Source, label: str, real: Path, location: str | None = None, holder: Path | None = None
+    ) -> None:
+        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
+        try:
             manifest = load_manifest(real)
         except ManifestInvalid as invalid:
             self._invalid(label, invalid)
-        except (OSError, RuntimeError, ValueError):  # a link loop or a name the OS can't hold
-            self._invalid(label, ManifestInvalid([ManifestProblem("can't be resolved")]))
+        except (OSError, ValueError):
+            self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
         else:
             cli = tuple(manifest.cli or ())
             self.candidates.append(DiscoveredProvider(manifest, source, label, real, cli, location, holder))
@@ -248,10 +270,11 @@ class _Scan:
         for entry in settings.manifests or []:
             location = entry if isinstance(entry, str) else entry.path
             label = f"providers.manifests {location}"
-            if inside_root(location, holder):
-                self.add(Source.SETTINGS, label, holder / location, location=location, holder=holder)
-            else:
+            named = collapsed_location(location, holder)
+            if named is None:
                 self.findings.append(_outside_root(location, label, "the manifest", _CORRECT_FIX))
+            else:
+                self.add(Source.SETTINGS, label, named, location=location, holder=holder)
 
     def entry_points(self, roots: Sequence[Path]) -> None:
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
@@ -262,12 +285,20 @@ class _Scan:
                 self._invalid(
                     label, ManifestInvalid([ManifestProblem(f"the package has no {MANIFEST_FILE}")])
                 )
-            elif not any(manifest.resolve().is_relative_to(root) for root in roots):
-                self.findings.append(
-                    _outside_root(point.name, label, "the entry point's manifest", _INSTALL_FIX)
-                )
             else:
-                self.add(Source.ENTRY_POINT, label, manifest)
+                self._entry_point(point, label, manifest, roots)
+
+    def _entry_point(
+        self, point: metadata.EntryPoint, label: str, manifest: Path, roots: Sequence[Path]
+    ) -> None:
+        """Resolve the manifest once: the target checked against the roots is the target read."""
+        real = self.resolve(label, manifest)
+        if real is None:
+            return
+        if any(real.is_relative_to(root) for root in roots):
+            self.read(Source.ENTRY_POINT, label, real)
+        else:
+            self.findings.append(_outside_root(point.name, label, "the entry point's manifest", _INSTALL_FIX))
 
 
 def _entry_key(point: metadata.EntryPoint) -> tuple[str, str]:

@@ -28,6 +28,8 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.provider.settings_schema import PinnedManifest, ProviderSettings
 from benchhand_core.config.providers import UnauthorizedLocation, UnauthorizedReason
+from benchhand_core.providers.calls import start_provider
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
 
 OPENED: list[str] = []
@@ -473,7 +475,29 @@ def test_the_selection_is_the_loaders_handoff_never_the_settings_value(tmp_path:
 # ------------------------------------------------------------------------------------------------- launch
 
 
-def test_a_location_with_dot_dot_is_refused_at_discovery_and_at_launch(tmp_path: Path, site: Path) -> None:
+def spawns(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Count the spawn attempts of `start_provider`: each is a command that fails as a missing program would."""
+    attempts: list[list[str]] = []
+
+    def refuse(_self: Any, command: list[str], **_kwargs: Any) -> None:
+        attempts.append(command)
+        raise OSError("no such program")
+
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", refuse)
+    return attempts
+
+
+def launch(provider: discovery_module.DiscoveredProvider) -> object:
+    """The real launch path: `start_provider` with the discovered provider."""
+    return start_provider(
+        provider.manifest, ["no-such-program"], project_root=Path.cwd(), discovered=provider
+    )
+
+
+def test_a_location_with_dot_dot_is_refused_at_discovery_and_at_launch(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = spawns(monkeypatch)
     write_manifest(tmp_path / "outside", "away")
     found = run(tmp_path, site, listed("../outside/benchhand-provider.toml"))
     assert found.providers == ()
@@ -485,17 +509,69 @@ def test_a_location_with_dot_dot_is_refused_at_discovery_and_at_launch(tmp_path:
     (inside,) = run(tmp_path, site, listed("in/benchhand-provider.toml")).providers
     assert check_launch(inside) is None
     moved = dataclasses.replace(inside, location="in/../../outside/benchhand-provider.toml")
-    refusal = check_launch(moved)
-    assert refusal is not None
+    refusal = launch(moved)
+    assert isinstance(refusal, ProviderFailure)
     assert refusal.code == "infra.provider.outside_root"
     assert "inside" in refusal.message
     assert str(tmp_path) not in refusal.message
+    assert attempts == []
+    assert isinstance(launch(inside), ProviderFailure)
+    assert attempts == [["no-such-program"]]
 
 
 def test_a_path_that_climbs_out_and_comes_back_is_checked_where_it_ends(tmp_path: Path, site: Path) -> None:
     write_manifest(tmp_path / "user" / "in", "inside")
     found = run(tmp_path, site, listed("in/../in/benchhand-provider.toml"))
     assert names(found) == ["inside"]
+
+
+def test_a_dot_dot_after_a_link_reads_the_collapsed_path_that_was_checked(tmp_path: Path, site: Path) -> None:
+    """The check collapses `..` in the text; the read must open that same path, not the one the link leads to."""
+    write_manifest(tmp_path / "user" / "in", "collapsed")
+    write_manifest(tmp_path / "elsewhere" / "deep" / "in", "through-the-link")
+    (tmp_path / "user" / "link").symlink_to(tmp_path / "elsewhere" / "deep")
+    found = run(tmp_path, site, listed("link/../in/benchhand-provider.toml"))
+    assert names(found) == ["collapsed"]
+    assert found.providers[0].path == (tmp_path / "user" / "in" / "benchhand-provider.toml").resolve()
+    assert codes(found) == []
+
+
+def test_a_dot_dot_that_collapses_inside_the_root_is_read_and_one_that_escapes_is_refused(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(tmp_path / "user" / "b", "bee")
+    write_manifest(tmp_path / "outside", "away")
+    found = run(
+        tmp_path, site, listed("a/../b/benchhand-provider.toml", "a/../../outside/benchhand-provider.toml")
+    )
+    assert names(found) == ["bee"]
+    assert finding(found, "infra.provider.outside_root").subject == (
+        "providers.manifests a/../../outside/benchhand-provider.toml"
+    )
+
+
+def test_an_entry_point_manifest_is_resolved_once_and_that_target_is_read(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link that changes between two resolutions must not move the read out of site-packages."""
+    register(site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", manifest_text("gamma"))
+    write_manifest(tmp_path / "away", "away")
+    inside = site / "gamma_pkg" / "benchhand-provider.toml"
+    outside = tmp_path / "away" / "benchhand-provider.toml"
+
+    class Flipping(type(Path())):  # type: ignore[misc]
+        """Resolves to the checked target the first time and out of the root the next."""
+
+        calls = 0
+
+        def resolve(self, strict: bool = False) -> Path:
+            type(self).calls += 1
+            return inside.resolve() if type(self).calls == 1 else outside
+
+    monkeypatch.setattr(discovery_module, "_registered_manifest", lambda _point: Flipping(inside))
+    found = run(tmp_path, site)
+    assert names(found) == ["gamma"]
+    assert codes(found) == []
 
 
 def test_the_root_itself_and_an_absolute_path_with_dot_dot_are_refused(tmp_path: Path) -> None:
@@ -506,7 +582,9 @@ def test_the_root_itself_and_an_absolute_path_with_dot_dot_are_refused(tmp_path:
     assert discovery_module.inside_root(str(holder / "a" / "b.toml"), holder)
 
 
-def test_a_link_out_of_the_root_after_load_is_followed_not_refused(tmp_path: Path, site: Path) -> None:
+def test_a_link_out_of_the_root_after_load_is_followed_not_refused(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """FR-074 (ADR-0026): a link is followed, even to a target outside the root; only `..` leaves it."""
     write_manifest(tmp_path / "user" / "in", "inside")
     (inside,) = run(tmp_path, site, listed("in/benchhand-provider.toml")).providers
@@ -514,12 +592,18 @@ def test_a_link_out_of_the_root_after_load_is_followed_not_refused(tmp_path: Pat
     write_manifest(elsewhere, "inside")
     (tmp_path / "user" / "in" / "benchhand-provider.toml").unlink()
     (tmp_path / "user" / "in" / "benchhand-provider.toml").symlink_to(elsewhere / "benchhand-provider.toml")
-    assert check_launch(inside) is None
+    attempts = spawns(monkeypatch)
+    result = launch(inside)
+    assert isinstance(result, ProviderFailure)
+    assert result.code == "infra.provider.spawn_failed"
+    assert len(attempts) == 1
 
 
 def test_no_hash_is_computed_before_a_spawn(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    attempts = spawns(monkeypatch)
+
     def forbidden(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("discovery hashed something")
 
@@ -533,7 +617,11 @@ def test_no_hash_is_computed_before_a_spawn(
     )
     found = run(tmp_path, site, settings)
     assert names(found) == ["alpha", "beta", "gamma"]
-    assert check_launch(found.providers[0]) is None
+    for provider in found.providers:
+        result = launch(provider)
+        assert isinstance(result, ProviderFailure)
+        assert result.code == "infra.provider.spawn_failed"
+    assert len(attempts) == 3
 
 
 def test_discover_is_a_marked_stub_of_the_loader_swap() -> None:
