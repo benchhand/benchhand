@@ -247,6 +247,10 @@ class SupervisedProcess:
         self._close_status()
         return True
 
+    def settled(self) -> bool:
+        """Whether the command's outcome is decided: once it exited."""
+        return self.exited()
+
     def wait(self, timeout: float) -> int:
         """Wait up to `timeout` seconds for the supervisor to end, and reap it. Returns the command's exit status.
         Raises subprocess.TimeoutExpired when it has not ended by then."""

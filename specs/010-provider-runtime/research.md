@@ -186,7 +186,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
   - `terminate(grace)` sends `$/cancelRequest`, waits the grace period, and then kills the provider's group. When the kill ends a resident provider, its other requests fail with `provider-exited` (FR-049).
   - The exit status maps to the job's outcome. A result is `succeeded`, a provider error or a host diagnostic is `failed`, and `request-cancelled` or a kill after a cancel is `cancelled`.
 
-  Each `$/progress` for the request goes to `JobService.report_progress` (FR-048). The tool that starts the job holds the lease, and passes it to the work, which releases it when the request ends. A dropped call or a gone client doesn't end the request (FR-050). The job's `ResultFinaliser` is the calling tool's, and turns the hook result into the envelope (spec 004 data model).
+  Each `$/progress` for the request goes to `JobService.report_progress` (FR-048). The job's launcher takes the lease when spec 004's service launches the work, after the row is confirmed, and the work releases it once, when the request ends. A start that never launches takes none: a replay, a refused kind, a start whose confirmation was dropped, or one the service's close overtook. A dropped call or a gone client doesn't end the request (FR-050). The job's `ResultFinaliser` is the calling tool's, and turns the hook result into the envelope (spec 004 data model).
 - **Rationale**: one job lifecycle, one cancel path and one identity rule, as the lead decided.
 - **Alternatives**: a job kind whose command starts its own provider. FR-047 rules it out, and a resident provider couldn't serve the job.
 
