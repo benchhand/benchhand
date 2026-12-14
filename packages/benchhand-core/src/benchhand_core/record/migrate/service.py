@@ -34,9 +34,14 @@ from pydantic import ValidationError
 
 from benchhand_core.flow.decision_writer import DeclaredEdges, declared_edges
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RECORD_VERSION, SOURCE_VERSIONS, RecordMissingError
+from benchhand_core.record.errors import (
+    RECORD_VERSION,
+    SOURCE_VERSIONS,
+    RecordMissingError,
+    RecordTooLargeError,
+)
 from benchhand_core.record.finding import Finding, Severity, error, info
-from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
+from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
@@ -48,8 +53,8 @@ from benchhand_core.record.rules.stage_documents import (
     shipped_flow,
     stage_outputs,
 )
+from benchhand_core.record.store import read_bounded
 from benchhand_core.record.validate import validate
-from benchhand_core.storage.inside import read_regular
 
 # The prototype product.yaml under hw/, the one file whose record_version picks the rules.
 _LEGACY_PRODUCT = documents.legacy(documents.PRODUCT.path)
@@ -161,9 +166,11 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
         missing = RecordMissingError(documents.LEGACY, f"the project has no {documents.LEGACY}/ directory")
         return None, None, tuple(missing.findings())
     try:
-        data = parse_yaml(read_regular(root / path, MAX_TEXT_BYTES).decode("utf-8"))
+        data = parse_yaml(read_bounded(root / path, path).decode("utf-8"))
     except FileNotFoundError:
         return None, None, tuple(RecordMissingError(path).findings())
+    except RecordTooLargeError as refusal:
+        return None, None, tuple(refusal.findings())
     except (OSError, UnicodeDecodeError, FormatError) as failure:
         return None, None, (_unreadable(path, f"cannot read: {failure}"),)
     found = data.get("record_version") if isinstance(data, dict) else None
@@ -177,7 +184,9 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
 
 def _migrate_file(root: Path, path: str) -> tuple[FileChange | None, list[Finding]]:
     try:
-        before = read_regular(root / path, MAX_TEXT_BYTES).decode("utf-8")
+        before = read_bounded(root / path, path).decode("utf-8")
+    except RecordTooLargeError as refusal:
+        return None, refusal.findings()
     except (OSError, UnicodeDecodeError) as failure:
         return None, [_unreadable(path, f"cannot read: {failure}")]
     rewritten = rewrite(path, before)
@@ -298,6 +307,8 @@ def _validate_copy(
         return tuple(validate(copy, stage_outputs=profile.outputs, edges=profile.edges)), notes
     except ScanError as failure:
         return (), [failure.finding()]
+    except RecordTooLargeError as refusal:
+        return (), refusal.findings()
     finally:
         try:
             shutil.rmtree(directory)
@@ -372,19 +383,27 @@ def _linked(relative: str, what: str) -> Finding:
     )
 
 
-def migrate(
+def migrate(  # noqa: PLR0913  (each limit in force is an argument)
     root: Path,
     *,
     apply: bool = False,
     resume: bool = False,
     max_depth: int | None = None,
     quote_max_chars: int | None = None,
+    yaml_max_bytes: int | None = None,
 ) -> Migration:
     """The dry run of migrating the prototype record under hw/ of the project at `root` to record version 3.
-    `apply` and `resume` refuse with migrate.deprecated and read nothing. `max_depth` and `quote_max_chars` are the
-    run's resolved `assembly.max_depth` and `record.quote_max_chars`, in force for the validation of the copy."""
+    `apply` and `resume` refuse with migrate.deprecated and read nothing. `max_depth`, `quote_max_chars` and
+    `yaml_max_bytes` are the run's resolved `assembly.max_depth`, `record.quote_max_chars` and
+    `record.yaml_max_bytes`, in force from the first read of hw/product.yaml through the validation of the copy."""
     if apply or resume:
         return _refused(None, _deprecated("--resume" if resume else "--apply"))
+    with run_limits.in_force(depth=max_depth, quote=quote_max_chars, yaml_bytes=yaml_max_bytes):
+        return _dry_run(root)
+
+
+def _dry_run(root: Path) -> Migration:
+    """`migrate`'s dry run of the project at `root`, with the run's limits in force."""
     root = root.absolute()
     link = _hw_link(root)
     if link is not None:
@@ -400,10 +419,8 @@ def migrate(
     except FlowUnreadableError as failure:
         return _refused(found, failure.finding())
     if found == RECORD_VERSION:
-        with run_limits.in_force(depth=max_depth, quote=quote_max_chars):
-            return _current(root, profile)
-    with run_limits.in_force(depth=max_depth, quote=quote_max_chars):
-        return _checked(root, found, product, profile).migration
+        return _current(root, profile)
+    return _checked(root, found, product, profile).migration
 
 
 def undo(_backup: Path) -> Migration:  # the --undo BACKUP argument, refused whatever it names
