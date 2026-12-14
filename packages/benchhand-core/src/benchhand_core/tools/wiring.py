@@ -29,6 +29,7 @@ from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
+from benchhand_core.tools.result_retrieve import result_retrieve_body
 from benchhand_core.tools.version_verify import version_verify_body
 
 TOOL_NOT_BUILT = "tool.not_built"
@@ -100,9 +101,12 @@ _rules_compile = built_factory(rules_compile_body)
 """Spec 009's ``rules.compile`` body, over spec 002's compile operation."""
 
 
-def _version_verify(_inputs: RunInputs) -> ToolBody:
-    """Spec 003's ``version.verify`` body. It reads the project root from each call."""
-    return version_verify_body()
+_result_retrieve = built_factory(result_retrieve_body)
+"""Spec 008's ``result.retrieve`` body. It reads the project and the session from each call's context."""
+
+
+_version_verify = built_factory(version_verify_body)
+"""Spec 003's ``version.verify`` body. It reads the project root from each call."""
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
@@ -127,7 +131,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "recheck.verify": _recheck_verify,
         "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
         "record.write_decision": _record_write_decision,
-        "result.retrieve": _placeholder("result.retrieve"),  # STUB(spec 008 T036, result.retrieve's body)
+        "result.retrieve": _result_retrieve,
         "rules.compile": _rules_compile,
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)

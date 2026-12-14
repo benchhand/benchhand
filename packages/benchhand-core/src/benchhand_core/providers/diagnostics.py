@@ -36,6 +36,10 @@ HOST_DIAGNOSTICS: frozenset[str] = frozenset({
 })  # fmt: skip
 """Every name the host raises on its own. No frame the host sends holds one of them (FR-018)."""
 
+# The host's own refusal of a platform. Protocol section 10 doesn't list it: it comes before any provider exists.
+PLATFORM_UNSUPPORTED = "provider-platform-unsupported"
+CONTAINER_FIX = "benchhand mcp --container"
+
 # The names of a provider's own errors and of the host's other UNKNOWN reasons, which give `provider.<name>`.
 HOOK_MISSING = "hook-missing"
 INPUT_UNSUPPORTED = "input-unsupported"

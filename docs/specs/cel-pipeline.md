@@ -253,7 +253,7 @@ Size M. After CP-5 and CP-8.
 - a matching choice with an explanation gives a finding whose text is the explanation's result;
 - a project bundle and a provider bundle at the CP-2 places load.
 
-The block replaces the dyn stand-in in `tests/rule_lists.py` with the typed environment.
+The block replaced the dyn stand-in that evaluated rule lists with the typed environment and the compiled bundles: the stand-in is deleted (FR-034).
 
 ### CP-10: The presence lint
 
