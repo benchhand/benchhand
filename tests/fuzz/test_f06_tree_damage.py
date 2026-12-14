@@ -11,7 +11,7 @@ runnable tool of its family with its seed arguments on a fresh damaged copy, thr
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``) and the ``record`` family (``record.write_decision``) run."""
+(``recheck.verify`` and ``recheck.stamp``) the ``record`` family (``record.write_decision``) and the ``result`` family (``result.retrieve``) run."""
 
 from __future__ import annotations
 
@@ -84,6 +84,10 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         tool == "record.write_decision"
     ):  # a new decision reads no part file and no stamp, so no damage reaches it
         return ExpectedOutcome("ok", ())
+    if (
+        tool == "result.retrieve"
+    ):  # the seed's handle names no saved result in a fresh worker, whatever is damaged
+        return ExpectedOutcome("refused", ("envelope.handle_unknown",))
     raise AssertionError(f"no intended result for {tool}")
 
 
@@ -289,10 +293,11 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_and_record_families_run_on_debug_today(f06_context: TreeContext) -> None:
+def test_only_the_recheck_record_and_result_families_run_on_debug_today(f06_context: TreeContext) -> None:
     assert f06_context.families.runnable == {
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.write_decision",),
+        "result": ("result.retrieve",),
     }
 
 
