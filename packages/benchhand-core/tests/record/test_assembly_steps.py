@@ -37,7 +37,6 @@ from benchhand_core.record.validate import validate
 
 from .test_record_validate import edit, us4_record
 
-
 # --------------------------------------------------------------------------- builds (FR-021 to FR-023)
 
 ASSEMBLY_OPERATION = (
