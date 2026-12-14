@@ -625,9 +625,11 @@ def test_build_checks_the_contract_once_for_100_findings(monkeypatch: pytest.Mon
 
 
 def test_refresh_guidance_checks_the_contract_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plan.md, Performance Goals: refresh_guidance() also costs one schema check of the whole envelope."""
+    """plan.md, Performance Goals: refresh_guidance() also costs one schema check of the whole envelope, when
+    it has something to change: here a finding a step added out of order."""
     findings = [finding(f"f{index}", (ERROR, WARNING, INFO)[index % 3]) for index in range(100)]
-    envelope = build(ResultParts(status=OK, check=[PASS], findings=findings))
+    built = build(ResultParts(status=OK, check=[PASS], findings=findings[1:]))
+    envelope = built.model_copy(update={"findings": [*built.findings, findings[0]]})
     checked: list[str] = []
     check = benchhand_contracts.checked.violations
 
@@ -639,6 +641,35 @@ def test_refresh_guidance_checks_the_contract_once(monkeypatch: pytest.MonkeyPat
     refreshed = refresh_guidance(envelope)
     assert checked == [ENVELOPE_SCHEMA_ID]
     assert len(refreshed.findings) == 100
+
+
+def test_refresh_guidance_of_a_settled_envelope_checks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cut calls refresh_guidance() on every MCP result. One whose findings are in order, whose verdict is held
+    and whose guidance is the derived one comes back equal, with no copy and no schema check of each finding
+    (bhn-nro4: 10,000 findings cut in under 20 ms)."""
+    findings = [finding(f"f{index}", (ERROR, WARNING, INFO)[index % 3]) for index in range(100)]
+    envelope = build(ResultParts(status=OK, check=[PASS], findings=findings))
+    checked: list[str] = []
+    check = benchhand_contracts.checked.violations
+
+    def counted(schema_id: str, instance: Any) -> Sequence[Any]:
+        checked.append(schema_id)
+        return check(schema_id, instance)
+
+    monkeypatch.setattr(benchhand_contracts.checked, "violations", counted)
+    refreshed = refresh_guidance(envelope)
+    assert checked == []
+    assert refreshed == envelope
+    assert refreshed is not envelope
+
+
+def test_refresh_guidance_of_a_stale_guidance_derives_it_again() -> None:
+    """A finding a step added changes the guidance, so the fast path doesn't apply."""
+    envelope = build(ResultParts(status=OK, findings=[finding("i1", INFO)]))
+    stale = envelope.model_copy(update={"findings": [finding("e1", ERROR), *envelope.findings]})
+    refreshed = refresh_guidance(stale)
+    assert refreshed.guidance is not None
+    assert refreshed.guidance.startswith('The first finding blocks: test.e1 on "TST-e1"')
 
 
 def test_first_actionable_finding_copies_the_finding_when_it_is_yielded() -> None:

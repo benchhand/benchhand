@@ -15,15 +15,15 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
 | P2 | 29 | 1 | 2 | 25 | 1 | 0 | 26 | 3 |
-| P3 | 11 | 0 | 1 | 8 | 2 | 0 | 9 | 2 |
+| P3 | 11 | 0 | 1 | 9 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
 | P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
+| **all** | **98** | 7 | 6 | 73 | 11 | 1 | 77 | 21 |
 
-MCP tools: 112 (51 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
+MCP tools: 112 (51 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -93,7 +93,7 @@ MCP tools: 112 (51 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
-| [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
+| [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | planned | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
 | [docs-index](#docs-index) | benchhand's own manual over MCP | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand` | 1 | 1 |
 
 ### P4
@@ -230,7 +230,7 @@ flowchart LR
     machine_profile["Machine capability profile<br/>P3, planned"]:::planned
     interaction_chat_fallbacks["Interaction layer, chat baseline<br/>P3, planned"]:::planned
     gate_packet["Gate packet<br/>P3, planned"]:::planned
-    bounded_results["Bounded results with a retrieve handle<br/>P3, proposed"]:::proposed
+    bounded_results["Bounded results with a retrieve handle<br/>P3, planned"]:::planned
     docs_index["benchhand's own manual over MCP<br/>P3, proposed"]:::proposed
   end
   subgraph phase_P4["P4"]
@@ -452,8 +452,8 @@ flowchart LR
   decision_manifest_hash -.-> scoped_reapproval
   hazards_risk_assessment -.->|proposed| product_docs
   hazards_risk_assessment -.->|no phase| release_packaging
-  bounded_results -.->|proposed| result_envelope
-  bounded_results -.->|proposed| job_service
+  bounded_results -.-> result_envelope
+  bounded_results -.-> job_service
   docs_index -.->|proposed| guide_service
   docs_index -.->|proposed| part_sdk
   standards_parts_data -.->|proposed| record_store
@@ -944,11 +944,10 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (86)
+### Proposals awaiting approval (85)
 
-#### Proposed capabilities (12)
+#### Proposed capabilities (11)
 
-- [bounded-results](#bounded-results) (P3): study: `lane8-agentcad.md section 6, items 1 and 2`
 - [docs-index](#docs-index) (P3): study: `lane8-agentcad.md section 6, item 5`
 - [standards-parts-data](#standards-parts-data) (P4): study: `lane8-agentcad.md section 6, item 7`
 - [step-import](#step-import) (P4): study: `lane8-agentcad.md section 6, item 8`
@@ -1170,14 +1169,6 @@ Which phase builds the hazards and risk-assessment contract? ADR-0022 places it 
 - Pointers: `docs/adr/0022-hazards-risk-assessment.md:11`, `docs/design-plan.md:699`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [hazards-risk-assessment](#hazards-risk-assessment)
-
-### bounded-results
-
-The CAD-libraries study (lane 8, adoption item 1) proposes a bounded envelope with `truncated`, `estimate` and a `retrieve` handle. The envelope contract has none of them, and no tool that retrieves a saved result is named. (catalogue)
-
-- Pointers: `contracts/envelope/envelope.tsp:18`
-- Blocking: yes. Owner: project-owner. Decision needed: Whether to accept the bounded envelope with truncated, estimate and a retrieve handle.
-- Cited by: [bounded-results](#bounded-results)
 
 ### sketch-mode-checks
 
@@ -2506,15 +2497,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Bounded results with a retrieve handle.** Bound large results: mark them truncated with an estimate, save the full result, and return a handle to retrieve it; also idempotency keys on model.build and jobs.start so a lost response can be retried.
 
 - Layer and container: mcp-surface, `containers.md:surface`
-- Phase and status: P3, proposed, deferred
+- Phase and status: P3, planned, deferred
 - Owner: `packages/benchhand`, `contracts`
 - Contracts: `envelope/envelope.schema.json`
 - MCP tools: `result.retrieve`
 - CLI: –
 - Depends on: [result-envelope](#result-envelope), [job-service](#job-service)
 - ADRs: ADR-0018
-- Source: study: `lane8-agentcad.md section 6, items 1 and 2`
-- Open questions: [bounded-results](#bounded-results)
+- Note: Open question bounded-results resolved for this capability by spec 008 (owner clarify and 008-Q3, 2026-11-28). The envelope carries truncated with the left-out counts and the handle that result.retrieve takes. The cut applies on the MCP surface only, bound() keeps the outcome whole and shortens the findings and the payload lists their contract marks x-bounded, and the whole result stays in the session's result store.
+- Source: contract: `contracts/envelope/envelope.tsp:92`
 
 ### docs-index
 
