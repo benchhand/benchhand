@@ -159,7 +159,10 @@ model version_part {
         outputs: #["parts/LMP-0001.step"],
       },
     },
-    carried: #[#{ kind: "analysis", subject: "assembly" }, #{ kind: "checks", subject: "LMP-0001" }],
+    carried: #[
+      #{ kind: "analysis", subject: "assembly" },
+      #{ kind: "checks", subject: "LMP-0001" }
+    ],
   }
 );
 @@example(
