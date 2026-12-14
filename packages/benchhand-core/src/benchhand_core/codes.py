@@ -486,6 +486,7 @@ _OWN: Mapping[str, str] = {
     "provider.protocol_version_unsupported": "the provider answered that it supports no protocol version the host offers",
     "provider.request_cancelled": "a request was cancelled before the provider answered it",
     "provider.required_feature_missing": "the provider answered that the host lacks a feature it requires",
+    "provider.unavailable": "a resident provider crashed twice in the session, so its hooks are UNKNOWN",
     "provider.unselected": "no runnable provider serves the hook, and a provider that does isn't named in providers.select",
     # setup: project setup
     "setup.consent_missing": "setup changes nothing without consent to the plan",
@@ -520,6 +521,8 @@ _OWN: Mapping[str, str] = {
     "chain.audit.failed": "the audit step failed",
     "chain.provenance.failed": "the provenance step failed",
     "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
+    "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
+    "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
 }
 
 CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
@@ -533,7 +536,6 @@ UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
-        "chain.result.over_bound",
         "infra.provider.environment_failed",
         "provider.external_missing",
         "provider.input_unsupported",

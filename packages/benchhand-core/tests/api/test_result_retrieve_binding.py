@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts import Envelope
@@ -76,9 +77,9 @@ def test_body_bound_once(
     runs: list[str] = []
     real = retrieve
 
-    def counting(where: CallContext, handle: str) -> Envelope:
+    def counting(where: CallContext, handle: str, **options: Any) -> Envelope:
         runs.append(handle)
-        return real(where, handle)
+        return real(where, handle, **options)
 
     monkeypatch.setattr("benchhand_core.tools.result_retrieve.retrieve", counting)
     where = context(tmp_path, "s-a")
