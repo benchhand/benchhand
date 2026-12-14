@@ -44,6 +44,7 @@ STOP_MARGIN_SECONDS = (
     5.0  # beyond the grace, for a stuck supervisor to end before it is killed, and again to reap it
 )
 START_SECONDS = 30.0  # for the supervisor to report that the command started; past it the start fails
+START_POLL_SECONDS = 0.1  # one locked slice of the start wait: a concurrent close waits at most this long
 
 
 @dataclass(frozen=True)
@@ -163,7 +164,7 @@ class SupervisedProcess:
                     pipe.close()
 
     def _await_start(self) -> None:
-        line = self._status_line(START_SECONDS)
+        line = self._start_line()
         if line is None:
             raise TimeoutError(f"the supervisor reported nothing within {START_SECONDS:g} s")
         if line == "started":
@@ -175,6 +176,19 @@ class SupervisedProcess:
         if kind == "error" and number.isdecimal() and int(number) > 0:
             raise OSError(int(number), message, self.command[0])
         raise OSError(f"the supervisor ended with status {code} before it started {self.command[0]}")
+
+    def _start_line(self) -> str | None:
+        """The supervisor's first line, read in short slices under `_status_lock`, so a concurrent `kill()` (which
+        `on_spawn` makes possible) never closes the fd mid-read and the fd number is never read once reused. The
+        signal is sent without the lock; only the close waits, for one slice. A report closed meanwhile reads as "":
+        the supervisor ended."""
+        due = time.monotonic() + START_SECONDS
+        while True:
+            remaining = due - time.monotonic()
+            with self._status_lock:
+                line = self._status_line(min(START_POLL_SECONDS, max(0.0, remaining)))
+            if line is not None or remaining <= 0:
+                return line
 
     def _status_line(self, timeout: float) -> str | None:
         """The next line of the supervisor's report, or "" at its end; None when none came within `timeout`
