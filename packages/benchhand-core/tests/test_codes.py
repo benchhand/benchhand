@@ -18,6 +18,8 @@ import benchhand_core
 import pytest
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 from benchhand_core import codes
+from benchhand_core.providers.diagnostics import HOST_DIAGNOSTICS, finding_code
+from benchhand_provider import contract
 
 PACKAGE = Path(benchhand_core.__file__).parent
 
@@ -312,6 +314,50 @@ def test_a_function_takes_its_code_where_the_module_that_defines_it_puts_it(tmp_
         """,
     )
     assert codes.unregistered(tmp_path) == ["area.first", "area.second"]
+
+
+def test_the_registry_holds_each_code_the_provider_host_derives_from_a_protocol_name() -> None:
+    """FR-065: a host diagnostic or a refusal at load is `infra.provider.<name>`, and a provider's own error or a
+    host UNKNOWN reason is `provider.<name>`."""
+    refusals = {"protocol-version-unsupported", "required-feature-missing"}
+    infra = {finding_code(name, infra=True) for name in HOST_DIAGNOSTICS | refusals}
+    own = {finding_code(name, infra=False) for name in [*contract.error_codes(), "hook-missing"]}
+    assert len(infra) == len(HOST_DIAGNOSTICS) + len(refusals)
+    assert sorted((infra | own) - codes.CODES.keys()) == []
+
+
+def test_the_provider_host_emits_derived_codes_the_registry_holds() -> None:
+    used = codes.used_codes(PACKAGE)
+    assert {"infra.provider.timeout", "infra.provider.protocol_violation", "provider.hook_missing"} <= used
+    assert "provider.internal_error" in used
+    assert "invalid-request" not in used
+
+
+def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "emitter.py",
+        """
+        PROVIDER_SLOW = "provider-slow"
+
+        def finding_code(name, *, infra):
+            return name
+
+        def host_failure(diagnostic, message):
+            return Failure(diagnostic, finding_code(diagnostic, infra=True), message)
+
+        def provider_failure(name, message):
+            return Failure(name, finding_code(name, infra=False), message)
+
+        def fail(data, flag):
+            host_failure(PROVIDER_SLOW, "m")
+            provider_failure("hook-gone", "m")
+            provider_failure(data["code"], "m")
+            provider_failure(f"x-{flag}", "m")
+        """,
+    )
+    assert codes.unregistered(tmp_path) == ["infra.provider.slow", "provider.hook_gone"]
+    assert codes.computed(tmp_path) == ["emitter.py:17"]
 
 
 def test_the_module_prints_the_registry_and_the_unregistered_codes_as_json() -> None:
