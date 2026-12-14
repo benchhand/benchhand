@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json",
+  "title": "benchhand runtime shapes, provisional",
+  "description": "Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    "freecad"
+  ],
+  "$defs": {
+    "RuntimeReport": {
+      "description": "What a provider's runtime reports once per process, such as FreeCAD's version and the commit of each addon it loaded. It reports what is installed and pins nothing: the pins are the manifest's. The provider reports it and the host doesn't verify it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "addons"
+      ],
+      "properties": {
+        "name": {
+          "description": "The runtime's name, such as freecad",
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "description": "The runtime's version, as the runtime reports it",
+          "type": "string",
+          "minLength": 1
+        },
+        "addons": {
+          "description": "Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none",
+          "type": "array",
+          "items": {
+            "$ref": "../provider/manifest.schema.json#/$defs/FreecadAddon"
+          }
+        }
+      },
+      "examples": [
+        {
+          "name": "freecad",
+          "version": "1.0.2",
+          "addons": [
+            {
+              "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+              "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+            },
+            {
+              "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+              "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
