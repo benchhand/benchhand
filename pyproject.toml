@@ -69,6 +69,7 @@ pythonpath = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
   "tools/cel_spec",
@@ -96,7 +97,7 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec and tools/eval are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec and tools/eval are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -109,6 +110,7 @@ extraPaths = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
   "tools/cel_spec",
