@@ -96,7 +96,7 @@ def _requirement(line: str) -> tuple[str, str, str, str, list[str]]:
 
 
 def parse_resolved_set(text: str, default_source: str = DEFAULT_SOURCE) -> tuple[ResolvedDistribution, ...]:
-    """The resolved set a lock holds, sorted by name. default_source names the index uv is configured with, for
+    """The resolved set a lock holds, sorted by name. ``default_source`` names the index uv is configured with, for
     a lock that names none. Refuses a distribution without a sha256, a pin that isn't exact, an include, and a
     repeated distribution."""
     options: dict[str, list[str]] = {"index": [], "extra": [], "links": []}

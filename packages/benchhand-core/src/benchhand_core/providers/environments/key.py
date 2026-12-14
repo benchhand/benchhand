@@ -53,11 +53,6 @@ class EnvironmentKey:
         return self.digest
 
 
-def host_platform_tag() -> str:
-    """The platform tag of this interpreter, such as linux-x86_64."""
-    return sysconfig.get_platform()
-
-
 def pinned_files(manifest: ProviderManifest) -> tuple[PinnedFileRef, ...]:
     """The pinned files a manifest lists, as the key and the reuse check read them; none for a ``system`` provider."""
     listed = getattr(manifest.environment, "files", None) or []
@@ -81,7 +76,7 @@ def environment_key(
     resolved: tuple[ResolvedDistribution, ...] | list[ResolvedDistribution],
     files: tuple[PinnedFileRef, ...] | list[PinnedFileRef] = (),
 ) -> EnvironmentKey:
-    """The key of one environment. resolved and files may come in any order. A distribution without a wheel
+    """The key of one environment. ``resolved`` and ``files`` may come in any order. A distribution without a wheel
     hash, or a name that repeats, can't be keyed: the key must tell two wheels apart (FR-030)."""
     if not interpreter_version or not platform_tag:
         raise ValueError("the interpreter version and the platform tag are both part of the key")
