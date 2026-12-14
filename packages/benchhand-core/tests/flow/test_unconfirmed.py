@@ -380,7 +380,9 @@ def test_an_interface_edit_leaves_a_brief_commitments_subset_unchanged_while_the
     assert {kind for kind, _ in listed} == {"interface"}
     commitment = Commitment(kind=CommitmentKind.brief, version="v1", decision=decision.id, basis=list(brief))
     assert changed_items(commitment, [brief_items(after)]) == ()
-    assert set(brief_items(after)) == set(brief)  # the same seven requirements and plans, byte for byte
+    assert sorted(brief_items(after), key=lambda b: b.item) == sorted(
+        brief, key=lambda b: b.item
+    )  # the same seven requirements and plans, byte for byte
     assert len(brief) == 14
 
 
