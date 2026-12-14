@@ -10,7 +10,6 @@ import copy
 import json
 import shutil
 import subprocess
-import sys
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
@@ -21,8 +20,7 @@ from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, vi
 from benchhand_contracts.models.tool import provenance_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings, BenchhandAuditEntryProvisional
 from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
-from benchhand_contracts.provenance import PROVENANCE_BRANCH_NAMES, ProvenanceStampBranch
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
@@ -372,23 +370,20 @@ def test_the_generated_branches_alone_accept_both_a_tool_and_a_tool_digest() -> 
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.ProvenanceStamp runs
     # the schema.
     both, _ = _identity_cases()["both a tool and unknown_tool"]
-    TypeAdapter(ProvenanceStampBranch).validate_python(both)
+    provenance_schema.BenchhandProvenanceStampProvisional.model_validate(both)
     with pytest.raises(ContractRefusal, match="oneOf|valid under each"):
         ProvenanceStamp.model_validate(both)
 
 
-def test_the_stamp_union_names_each_generated_branch_of_the_published_one_of() -> None:
-    """STUB(bhn-dtth): ProvenanceStamp names the generated branches itself, so a rename or a new branch in the
-    generated module fails here, not at an import in production."""
-    missing = [name for name in PROVENANCE_BRANCH_NAMES if getattr(provenance_schema, name, None) is None]
-    assert missing == [], f"contracts_gen no longer generates {missing}: update PROVENANCE_BRANCH_NAMES"
-    branches = get_args(ProvenanceStampBranch)
-    assert len(branches) == len(_schema("tool/provenance")["oneOf"])
-    assert [getattr(provenance_schema, name) for name in PROVENANCE_BRANCH_NAMES] == list(branches)
-    imported = subprocess.run(
-        [sys.executable, "-c", "import benchhand_contracts"], capture_output=True, text=True, check=False
-    )
-    assert imported.returncode == 0, imported.stderr
+def test_the_stamp_wraps_the_generated_root_of_the_published_one_of() -> None:
+    """tool/audit and the envelopes reference tool/provenance, and contracts_gen still writes the file's root."""
+    root = provenance_schema.BenchhandProvenanceStampProvisional
+    assert issubclass(ProvenanceStamp, root)
+    branches = get_args(root.model_fields["root"].annotation)
+    assert [branch.__name__ for branch in branches] == [
+        "BenchhandProvenanceStampProvisional1",
+        "BenchhandProvenanceStampProvisional2",
+    ]
 
 
 def test_the_stamp_root_keeps_the_published_title_and_examples() -> None:
