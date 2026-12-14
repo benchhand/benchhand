@@ -74,6 +74,8 @@ from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import negotiation, wire
 from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.diagnostics import (
+    HOOK_MISSING,
+    INTERNAL_ERROR,
     PROVIDER_EXITED,
     PROVIDER_PROTOCOL_VIOLATION,
     PROVIDER_TIMEOUT,
@@ -130,6 +132,7 @@ class _Waiter:
     future: Future[Any]
     out_dir: str | None
     progress: ProgressCallback | None
+    on_result: Callable[[Any], Any] | None = None
 
 
 @dataclass
@@ -282,7 +285,13 @@ class Connection:
         self._ready = True
         return negotiated
 
-    def call(self, request: HookRequest, *, progress: ProgressCallback | None = None) -> Future[Any]:
+    def call(
+        self,
+        request: HookRequest,
+        *,
+        progress: ProgressCallback | None = None,
+        on_result: Callable[[Any], Any] | None = None,
+    ) -> Future[Any]:
         """Send a hook request and return its future: the validated result, or a `ProviderFailure`. Raises one,
         before anything is sent, when the connection isn't ready or has ended, the provider didn't declare the
         hook, a path isn't absolute or another live request has the `outDir` (FR-005, FR-008, FR-013), the params
@@ -290,14 +299,18 @@ class Connection:
 
         With every slot taken the request waits, and the future is its handle: cancelling it while it waits takes
         it out of the queue with nothing sent. `progress` gets each `$/progress` of the request, in order, on the
-        reader's thread (FR-011)."""
+        reader's thread (FR-011). `on_result` turns the validated result into what the future holds, on the
+        reader's thread as the reply arrives, so it sees the provider's files as they were when it answered
+        (FR-015); a `ProviderFailure` it raises fails the request."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
             name = qualified_hook(self._manifest.name, request.kind, request.hook_id)
-            raise provider_failure("hook-missing", f"the provider didn't declare the hook {name}")
+            raise provider_failure(HOOK_MISSING, f"the provider didn't declare the hook {name}")
         params = _snapshot(request.params)
-        waiter = _Waiter(dataclasses.replace(request, params=params), Future(), out_dir_key(params), progress)
+        waiter = _Waiter(
+            dataclasses.replace(request, params=params), Future(), out_dir_key(params), progress, on_result
+        )
         if self._admit(waiter):
             self._send_admitted(waiter)
         else:
@@ -489,7 +502,14 @@ class Connection:
 
     def _send_request(self, waiter: _Waiter) -> None:
         method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
-        entry = _Pending(method, waiter.future, hook=True, out_dir=waiter.out_dir, progress=waiter.progress)
+        entry = _Pending(
+            method,
+            waiter.future,
+            waiter.on_result,
+            hook=True,
+            out_dir=waiter.out_dir,
+            progress=waiter.progress,
+        )
         self._transmit(lambda request_id: self._request_message(request_id, waiter), entry)
 
     def _send(self, method: str, params: Any, on_result: Callable[[Any], Any] | None = None) -> Future[Any]:
@@ -593,9 +613,7 @@ class Connection:
             self._ended("the provider's output failed")  # closed under us, or the process ended
         except Exception:
             log.exception("the host failed to read a message of the provider")
-            self._stop(
-                provider_failure("internal-error", "the host failed to read a message of the provider")
-            )
+            self._stop(provider_failure(INTERNAL_ERROR, "the host failed to read a message of the provider"))
 
     def _dispatch(self, value: Any, body: bytes) -> None:
         """Route one message, after the transport limits that bind every message, read or not (FR-003). A

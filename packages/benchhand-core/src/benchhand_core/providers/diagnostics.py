@@ -36,6 +36,13 @@ HOST_DIAGNOSTICS: frozenset[str] = frozenset({
 })  # fmt: skip
 """Every name the host raises on its own. No frame the host sends holds one of them (FR-018)."""
 
+# The names of a provider's own errors and of the host's other UNKNOWN reasons, which give `provider.<name>`.
+HOOK_MISSING = "hook-missing"
+INPUT_UNSUPPORTED = "input-unsupported"
+EXTERNAL_MISSING = "external-missing"
+REQUEST_CANCELLED = "request-cancelled"
+INTERNAL_ERROR = "internal-error"
+
 INFRA_PREFIX = "infra.provider."
 PROVIDER_PREFIX = "provider."
 
@@ -79,6 +86,17 @@ class ProviderFailure(Exception):
         self.pointer = pointer
         self.detail = detail
         self.stderr_tail = stderr_tail
+
+    @property
+    def fix(self) -> str | None:
+        """What to do about it, when the provider said (`data.fix` of `external-missing`)."""
+        return (self.detail or {}).get("fix")
+
+    @property
+    def infrastructure(self) -> bool:
+        """Whether this is a start or transport failure, which a tool reports as `error` and the CLI as exit 2,
+        and not a coverage reason (FR-054, FR-065)."""
+        return self.code.startswith(INFRA_PREFIX)
 
     def __str__(self) -> str:
         where = f" (schema path {self.schema_path})" if self.schema_path else ""
