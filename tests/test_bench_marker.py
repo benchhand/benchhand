@@ -14,7 +14,7 @@ HOST_TESTS = "packages/benchhand-core/tests/api/test_provider_host.py"
 
 def collect(*args: str) -> str:
     done = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:xdist", *args],
+        [sys.executable, "-m", "pytest", "--collect-only", "-p", "no:cacheprovider", "-p", "no:xdist", *args],
         cwd=ROOT,
         capture_output=True,
         text=True,
