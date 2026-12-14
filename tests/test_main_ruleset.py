@@ -46,9 +46,9 @@ def test_ci_runs_on_a_merge_queue_entry() -> None:
     ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     triggers = ci[True]  # PyYAML reads the `on:` key as True
 
-    assert "merge_group" in triggers
     # A path filter would skip a run that the required `check` waits for.
-    assert "paths-ignore" not in (triggers["pull_request"] or {})
+    assert triggers["merge_group"] is None
+    assert triggers["pull_request"] is None
     assert "check" in ci["jobs"]
 
 

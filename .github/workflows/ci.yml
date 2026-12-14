@@ -41,7 +41,7 @@ permissions:
 # across the `tests` matrix, and reuse, shards, wheels, provider-conformance, typescript, contracts, go and prose run beside them. The
 # `check` job needs all of them, merges the shard coverage and fails unless every one passed; `check` was the
 # single job before the split, so a branch rule that requires it still gates everything it gated. It does not
-# need `hooks`, which stays a required check of its own.
+# need `hooks`, which is not required (the `main` ruleset requires only `check`).
 
 jobs:
   # The REUSE check; the `hooks` job skips the reuse hook (`just reuse` runs it locally).
