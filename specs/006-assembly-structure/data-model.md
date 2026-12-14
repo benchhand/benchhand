@@ -118,7 +118,6 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.joint_tree` | error | a part that is the child of more than one joint (at the second joint's `child`), or joints that form a parent/child cycle (at the first joint of the cycle); only when every joint end resolves, and the inventory is not refused. A self joint stays `assembly.joint_reference`. Bead bhn-z5nd | FR-058 |
 | `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
-| `assembly.direction_frame` | warning | research R14 | FR-028 |
 
 `existing.base`, `existing.sub_build_member`, `existing.equipment_operated`, `assembly.context_group_without_context`,
 `assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,

@@ -14,9 +14,13 @@ it whole. When more remains it carries ``truncated`` and the handle of the next 
 retrieve call for that part first, then the saved whole's own. It never runs the original call.
 
 A handle that names no saved result, one of another project, one of another session and one of a dropped result get
-the store's refusal, which holds no tool name and no argument, with ``flow.guide`` as the next action. Re-running the
-original call after the session ends is the ``result_handles`` task's (FR-040); until it lands, every refusal
-points to ``flow.guide``."""
+the store's refusal, which holds no tool name and no argument, with ``flow.guide`` as the next action.
+
+A handle the store refuses as expired or unknown is looked up in the ``result_handles`` table (``handle_rows``;
+FR-040). A row that names another project changes nothing: the refusal is the unknown handle's, whatever the store
+said. A row of this project makes the refusal expired, and its next action is the original call with its saved
+arguments when ``HandleRows.replayable`` holds, and ``flow.guide`` with the tool named in its reason when it
+doesn't. With no row, the refusal is the store's. Nothing runs the call: the next action only names it."""
 
 from __future__ import annotations
 
@@ -41,9 +45,13 @@ from benchhand_core.envelope.bounded import (
     retrieve_action,
 )
 from benchhand_core.envelope.builder import ResultParts, build, refresh_guidance
+from benchhand_core.envelope.handle_rows import HandleRow, project_id
 from benchhand_core.envelope.metadata import MetaPart, next_metadata
 from benchhand_core.envelope.store import (
+    EXPIRED_REASON,
+    HANDLE_EXPIRED,
     HANDLE_NOT_SAVED,
+    HANDLE_UNKNOWN,
     NOT_SAVED_REASON,
     Cursor,
     HandleRefused,
@@ -73,16 +81,53 @@ _ACTIONS_SHARE = 4
 _TOO_LARGE_REASON = "The next part of the result doesn't fit the budget, so none is sent. The command line prints the result whole."
 
 
-def _refusal(refused: HandleRefused) -> Envelope:
-    """The refusal of a handle: the same code, reason and next action whatever the cause the store hides."""
+def _guide(reason: str = _GUIDE_REASON) -> EnvelopeNextAction:
+    return EnvelopeNextAction(tool=GUIDE_TOOL, arguments={}, reason=reason, needs_user=False)
+
+
+def _refusal(refused: HandleRefused, action: EnvelopeNextAction | None = None) -> Envelope:
+    """The refusal of a handle: the same code, reason and next action whatever the cause the store hides, unless
+    ``action`` is given, which a saved row of this project gives."""
     where = FindingArgument(pointer="/handle", schema_path=_HANDLE_SCHEMA)
     finding = argument(refused.code, where, "handle", refused.reason)
-    guide = EnvelopeNextAction(tool=GUIDE_TOOL, arguments={}, reason=_GUIDE_REASON, needs_user=False)
     return build(
         ResultParts(
-            status=EnvelopeStatus.refused, reason=refused.reason, findings=[finding], next_actions=[guide]
+            status=EnvelopeStatus.refused,
+            reason=refused.reason,
+            findings=[finding],
+            next_actions=[_guide() if action is None else action],
         )
     )
+
+
+def _replay_action(context: CallContext, store: ResultStore, row: HandleRow) -> EnvelopeNextAction:
+    """The next action of an expired handle whose row names this project: the original call, when it may be offered
+    again, else ``flow.guide`` with the tool named, so the agent can call it again after checking (FR-040)."""
+    if store.rows.replayable(context, row):
+        try:
+            return EnvelopeNextAction(
+                tool=row.tool,
+                arguments=row.arguments,
+                reason=f"run {row.tool} again, as the saved result has expired",
+                needs_user=False,
+            )
+        except ValueError:  # a tool name no contract allows is never a call to offer
+            pass
+    return _guide(
+        f"the saved result of {row.tool} has expired: see where the flow stands, then call it again"
+    )
+
+
+def _refused(context: CallContext, store: ResultStore, handle: str, refused: HandleRefused) -> Envelope:
+    """The envelope for a handle the store refuses, with the saved row of an expired or unknown one applied."""
+    if refused.code not in {HANDLE_EXPIRED, HANDLE_UNKNOWN}:
+        return _refusal(refused)
+    row = store.rows.read(context, handle)
+    if row is None:
+        return _refusal(refused)
+    if context.project_root is None or row.project != project_id(context.project_root):
+        return _refusal(refused)  # a foreign row answers as the store answers any handle it has no entry for
+    return _refusal(HandleRefused(HANDLE_EXPIRED, EXPIRED_REASON), _replay_action(context, store, row))
 
 
 @dataclass
@@ -230,7 +275,7 @@ def retrieve(
     held = process_store() if store is None else store
     found = held.lookup(context, handle)
     if isinstance(found, HandleRefused):
-        return _refusal(found)
+        return _refused(context, held, handle, found)
     tool = found.tool
     if tool is None:  # a whole saved with neither a tool name nor a stamp can't say whose result it is
         return _refusal(HandleRefused(HANDLE_NOT_SAVED, NOT_SAVED_REASON))

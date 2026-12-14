@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""record/bundle-manifest.schema.json 2.0.0 (spec 003, plan Contracts, Changed 1): the bundle's path, kind,
+"""record/bundle-manifest.schema.json 2.1.0 (spec 003, plan Contracts, Changed 1): the bundle's path, kind,
 version, build digest, inputs and binaries (FR-006, FR-007, FR-015, FR-055), each part's rev and outputs
 (FR-054), and the version digest kept apart from the build digest (FR-059). A prototype manifest still
 validates."""
@@ -257,6 +257,28 @@ def test_a_bundle_records_the_check_its_run_ran_as_by_the_common_check_id() -> N
     assert _pointers({**bound, "check": "FEA.all_cases"}) == {"/check"}
 
 
+def test_a_version_manifest_lists_the_check_bundles_it_carries_by_kind_and_subject() -> None:
+    # bhn-grlr9: the durable list `version.verify` checks against; a version is never a carried check.
+    manifest = BundleManifest.model_validate(
+        {**_version_example(), "carried": [{"kind": "analysis", "subject": "assembly"}]}
+    )
+    assert manifest.carried is not None
+    assert [(item.kind.value, item.subject) for item in manifest.carried] == [("analysis", "assembly")]
+    assert BundleManifest.model_validate({**_version_example(), "carried": []}).carried == []
+    assert BundleManifest.model_validate(_prototype_render_bundle()).carried is None
+    assert _schema()["x-version"] == "2.1.0"
+    for bad in (
+        {"kind": "versions", "subject": "v1"},
+        {"kind": "checks", "subject": ".."},
+        {"kind": "checks", "subject": "a/b"},
+        {"kind": "checks"},
+        {"subject": "LMP-0001"},
+    ):
+        assert _pointers({**_version_example(), "carried": [bad]}), bad
+    twice = {"kind": "checks", "subject": "LMP-0001"}
+    assert _pointers({**_version_example(), "carried": [twice, twice]}) == {"/carried"}
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
     instances = [
@@ -275,6 +297,8 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         {"files": {"result.json": DIGEST}, "version_manifest_sha256": DIGEST, "check": "fea stale"},
         _prototype_concept_screenshot_bundle(),
         _kinded_unbound_bundle(),
+        {**_version_example(), "carried": [{"kind": "checks", "subject": "LMP-0001"}]},
+        {**_version_example(), "carried": [{"kind": "versions", "subject": "v1"}]},
     ]
     assert ajv_verdicts(BUNDLE_MANIFEST_VALIDATOR, instances) == [
         True,
@@ -285,6 +309,8 @@ def test_the_ajv_validator_agrees_on_the_new_fields() -> None:
         True,
         True,
         False,
+        False,
+        True,
         False,
         True,
         False,

@@ -120,6 +120,7 @@ from benchhand_core.record.formats import (
     split_front_matter,
 )
 from benchhand_core.record.ignore import is_junk
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
     Assembly,
@@ -137,6 +138,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.record.rules import run_limits
 from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
 from benchhand_core.storage.inside import (
     FileOverCapError,
@@ -157,6 +159,31 @@ MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
 MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
 YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
 CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
+YAML_FILE_BYTES = ENTRIES["record.yaml_max_bytes"]
+"""The registry entry of the size bound of one record YAML file: 1 MiB unless the run resolved another value."""
+
+
+def byte_limit(path: str) -> WorkLimit:
+    """The byte bound of the record file `path`, the one every reader of a record file applies: for a YAML file,
+    `record.yaml_max_bytes` in force (`run_limits.in_force`, else its default; owner decision 2026-12-14), at
+    most the fixed text-read cap, for a YAML file the loader parses (`documents.is_parsed_yaml`); for any other,
+    a supporting `.yaml` file included, `MAX_DOCUMENT_BYTES`. A transaction's recovery reads keep the fixed cap,
+    so a changed setting never strands a journal."""
+    if not documents.is_parsed_yaml(path):
+        return MAX_DOCUMENT_BYTES
+    value = run_limits.yaml_max_bytes(YAML_FILE_BYTES.default)
+    return WorkLimit(YAML_FILE_BYTES.name, min(value, MAX_DOCUMENT_BYTES.value), "bytes")
+
+
+def read_bounded(file: Path, path: str) -> bytes:
+    """The bytes of the regular file `file`, the record file `path`, by `read_regular` up to `byte_limit(path)`:
+    past it RecordTooLargeError naming `path`, before the file is read; a file that isn't regular an OSError, and
+    an absent one FileNotFoundError."""
+    limit = byte_limit(path)
+    try:
+        return read_regular(file, limit.value)
+    except FileOverCapError:
+        raise RecordTooLargeError(path, limit) from None
 
 
 def _bound_limit(bound: str) -> WorkLimit:
@@ -327,12 +354,9 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 
 def _read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
     """The bytes of the record file `path` under `root`, read at the project path `at` when it is given, by
-    `read_regular`: past `MAX_DOCUMENT_BYTES` is RecordTooLargeError, a file that isn't regular an OSError, and
-    an absent one FileNotFoundError. An error names `path`."""
-    try:
-        return read_regular(root / (at or path), MAX_DOCUMENT_BYTES.value)
-    except FileOverCapError:
-        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
+    `read_bounded`: past the file's byte bound (`byte_limit`) is RecordTooLargeError, a file that isn't regular an
+    OSError, and an absent one FileNotFoundError. An error names `path`."""
+    return read_bounded(root / (at or path), path)
 
 
 def _read_failure(failure: OSError) -> str:
@@ -358,13 +382,18 @@ def _decoded(path: str, data: bytes) -> str:
 def read_text(root: Path, path: str, at: str | None = None) -> str:
     """The file's text with its line endings as written; past `MAX_DOCUMENT_BYTES`, RecordTooLargeError. With
     `at`, the file is read there and an error still names `path`."""
+    return _decoded(path, read_bytes(root, path, at))
+
+
+def read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
+    """The file's bytes as `read_text` reads them, for a caller that reports them before it decodes or parses them;
+    the errors are `read_text`'s."""
     try:
-        data = _read_bytes(root, path, at)
+        return _read_bytes(root, path, at)
     except FileNotFoundError:
         raise RecordMissingError(path) from None
     except OSError as failure:
         raise RecordReadError(path, _read_failure(failure)) from None
-    return _decoded(path, data)
 
 
 def decoded_text(path: str, data: bytes) -> str:
@@ -846,8 +875,9 @@ def _check_publishable(path: str, text: str, spec: DocumentSpec | None = None) -
     """Refuse a `text` that the next read of `path` would refuse: past its byte bound with RecordTooLargeError,
     and, given its `spec`, on any error the reader raises when it reads `text` back. A save never writes a file
     it can't read back, since that leaves the record stuck."""
-    if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
-        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
+    limit = byte_limit(path)
+    if len(text.encode("utf-8", "surrogatepass")) > limit.value:
+        raise RecordTooLargeError(path, limit)
     if spec is not None:
         document_from_text(spec, text)
 
@@ -1104,9 +1134,7 @@ def _refuse_past_bounds(root: Path, spec: DocumentSpec) -> None:
     never replaces a file it couldn't read. An absent file, or one that can't be read as text, is replaceable: the
     transaction's own read of it refuses one that isn't a regular file."""
     try:
-        data = read_regular(_target(root, spec.path), MAX_DOCUMENT_BYTES.value)
-    except FileOverCapError:
-        raise RecordTooLargeError(spec.path, MAX_DOCUMENT_BYTES) from None
+        data = read_bounded(_target(root, spec.path), spec.path)
     except OSError:
         return
     try:
@@ -1306,8 +1334,9 @@ class RecordTransaction:
         """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
         resolved now, once (`_destination`), and that destination is the one backed up, written, journalled and
         rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
-        before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
-        a target within that cap to recognise its after-state."""
+        before anything is written, and a `text` past its byte bound (`byte_limit`) with `record.too_large`, since
+        the next read of `path` refuses it. A recovery reads a target within the fixed text cap to recognise its
+        after-state, whatever the bound was when it was staged."""
         self._stage(path, text, _destination)
 
     def _stage(self, path: str, text: str, resolve: Callable[[Path, str], str]) -> str:
@@ -1318,8 +1347,9 @@ class RecordTransaction:
         named = self._named.setdefault(destination, path)
         if named != path:
             raise _path_refused(path, f"resolves to the same file as {named}")
-        if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
-            raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
+        limit = byte_limit(path)
+        if len(text.encode("utf-8")) > limit.value:
+            raise RecordTooLargeError(path, limit)
         self._writes[destination] = text
         return destination
 

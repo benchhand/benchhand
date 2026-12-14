@@ -63,7 +63,7 @@ from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
-from benchhand_core.record.store import decision_from_text, document_from_text
+from benchhand_core.record.store import byte_limit, decision_from_text, document_from_text
 from benchhand_core.storage.inside import FileOverCapError, inside, read_regular
 
 __all__ = [
@@ -176,6 +176,13 @@ def _read(git: RecheckGit, file: TrackedFile) -> bytes:
     return data
 
 
+def _read_product(git: RecheckGit, file: TrackedFile) -> bytes | GitRefusal:
+    """The bytes of a product record's blob, refused with ``recheck.read_limit`` unread past the record YAML bound
+    in force, ``record.yaml_max_bytes`` (``byte_limit``), which the record store's own read applies."""
+    limit = byte_limit(file.path)
+    return git.read(file, max_bytes=limit.value, bound=limit.name)
+
+
 def _flow_of(data: bytes) -> _Flow | None:
     """The flow of the judged product record's bytes, None when the record is unreadable. This is the one boundary
     of that read (fail closed): the bytes must parse to a mapping whose ``flow`` is a mapping. The threshold is
@@ -199,7 +206,10 @@ def _flow_of(data: bytes) -> _Flow | None:
 
 def _judged_flow(git: RecheckGit, snapshot: Snapshot) -> _Flow:
     file = next((file for file in snapshot.files if file.path == documents.PRODUCT.path), None)
-    flow = None if file is None else _flow_of(_read(git, file))
+    data = None if file is None else _read_product(git, file)
+    if isinstance(data, GitRefusal):
+        raise _Stop(data.finding())
+    flow = None if data is None else _flow_of(data)
     if flow is None:
         message = f"{documents.PRODUCT.path} in the judged tree can't be read as a valid product record"
         raise _Stop(_finding(MALFORMED, message, path=documents.PRODUCT.path))
@@ -235,7 +245,7 @@ def _baseline_threshold(git: RecheckGit, commit: str | None) -> Stage | None:
     file = git.file_at(commit, documents.PRODUCT.path)
     if file is None:
         return None
-    data = file if isinstance(file, GitRefusal) else git.read(file)
+    data = file if isinstance(file, GitRefusal) else _read_product(git, file)
     if isinstance(data, GitRefusal) and data.code == READ_LIMIT:
         raise _Stop(data.finding())
     threshold = None if isinstance(data, GitRefusal) else _baseline_of(data)

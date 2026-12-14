@@ -172,13 +172,17 @@ export interface AssemblySettings {
   max_depth?: number;
 }
 /**
- * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
+ * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
  */
 export interface RecordSettings {
   /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
+  /**
+   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
+   */
+  yaml_max_bytes?: number;
 }
 /**
  * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
@@ -226,6 +230,14 @@ export interface EnvelopeSettings {
    * The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
    */
   store_max_session_results?: number;
+  /**
+   * The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_retention_days?: number;
+  /**
+   * The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_max_rows?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
@@ -265,6 +277,10 @@ export interface RecordSettings1 {
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
+  /**
+   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
+   */
+  yaml_max_bytes?: number;
 }
 /**
  * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)

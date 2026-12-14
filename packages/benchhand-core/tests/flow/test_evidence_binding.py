@@ -290,10 +290,10 @@ def _at_freeze(root: Path) -> None:
     )
 
 
-def test_the_design_freeze_edge_is_refused_on_a_changed_digest_and_writes_nothing(
+def test_the_design_freeze_decision_clears_the_evidence_blocker_its_step_listed_by_recording_the_current_digest(
     lamp_arm: Path, intent_flow: LoadedFlow, flow_folder: Path, tmp_path: Path
 ) -> None:
-    _approved(lamp_arm, intent_flow)
+    stored = _approved(lamp_arm, intent_flow)
     # Every gate behind the freeze is off its edge, so only the freeze edge is judged. The first flow keeps the
     # freeze gate's requirements, which the stubbed facts (made parts' outputs never complete) fail; the second
     # drops all but the approval, so they hold.
@@ -309,21 +309,29 @@ def test_the_design_freeze_edge_is_refused_on_a_changed_digest_and_writes_nothin
     )
 
     _flip_a_byte(lamp_arm / INSERT)
-    before = _project(lamp_arm)
 
     hidden = _approve(_state(lamp_arm, stubbed), version="v1", request=_approval_request())
 
-    # The stubbed requirements refuse the step first: this path never reaches the binding there.
+    # The stubbed requirements refuse the step first: this path never reaches the freeze check there.
     assert hidden.status is EnvelopeStatus.refused
     assert hidden.reason and "the human step of gate design_freeze doesn't hold" in hidden.reason
     assert [f.code for f in hidden.findings] == []
 
-    refused = _approve(_state(lamp_arm, holding), version="v1", request=_approval_request())
+    shown = transition(_state(lamp_arm, holding), version="v1", request=_approval_request())
+    assert shown.gate_view is not None
+    assert [b.decision for b in shown.gate_view.evidence_blockers] == ["DR-011"]
+    before = _project(lamp_arm)
 
-    assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
-    assert refused.stage is not None and refused.stage.value == "design_freeze"
-    assert [(f.code, f.subject) for f in refused.findings] == [("approval.evidence_changed", "DR-011")]
-    assert refused.reason and "DR-011" in refused.reason
-    assert refused.next_actions
-    assert _project(lamp_arm) == before
-    assert _stage_of(lamp_arm) == "design_freeze"
+    passed = _approve(_state(lamp_arm, holding), version="v1", request=_approval_request())
+
+    # The blocker is DR-011's digest, which no longer matches. The freeze decision records the current one (FR-061).
+    assert (passed.status, passed.decision_id) == (EnvelopeStatus.ok, "DR-012")
+    assert passed.stage is not None and passed.stage.value == "release"
+    assert passed.findings == ()
+    assert _decision(lamp_arm, "DR-012").evidence_sha256 != stored
+    assert _project(lamp_arm) != before
+    assert _stage_of(lamp_arm) == "release"
+    assert (
+        current_evidence_binding(lamp_arm, _record(lamp_arm), legacy_record=True).state
+        is BindingState.matched
+    )

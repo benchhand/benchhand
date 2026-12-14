@@ -35,6 +35,7 @@ from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.verify import verify_bundle
+from benchhand_core.storage.version_verify import verify_versions
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
@@ -171,7 +172,17 @@ def test_a_seal_publishes_the_version_with_its_record_build_build_json_and_manif
     ]
     raw = (version / "manifest.json").read_bytes()
     manifest = json.loads(raw)
-    assert sorted(manifest) == ["binaries", "build_digest", "files", "kind", "parts", "path", "version"]
+    assert sorted(manifest) == [
+        "binaries",
+        "build_digest",
+        "carried",
+        "files",
+        "kind",
+        "parts",
+        "path",
+        "version",
+    ]
+    assert manifest["carried"] == []
     assert manifest["build_digest"] == _jcs_sha256((version / "build.json").read_bytes()) == digest
     assert sorted(manifest["files"]) == [
         "build.json",
@@ -1052,6 +1063,43 @@ def test_carry_lists_a_kind_and_subject_once_with_the_sealed_build_first(layout:
 
     assert [entry.sealed_path for entry in outcome.carried] == [".benchhand/sealed/checks/v1/LMP-0001"]
     assert outcome.not_carried == ()
+
+
+def test_the_version_manifest_lists_each_carried_check_by_kind_and_subject_and_no_other(
+    layout: ProjectLayout,
+) -> None:
+    older = _build(layout, "job-0", minute=0, result=False)
+    digest = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, digest, "LMP-0001")
+    _check(layout, digest, "assembly", kind=BundleKind.analysis)
+    _check(layout, older, "LMP-0002", job_id="job-0")
+
+    outcome = _sealed(seal.seal(layout))
+
+    manifest = json.loads((layout.sealed_version("v1") / "manifest.json").read_bytes())
+    assert manifest["carried"] == [
+        {"kind": "analysis", "subject": "assembly"},
+        {"kind": "checks", "subject": "LMP-0001"},
+    ]
+    assert [(e.kind.value, e.subject) for e in outcome.carried] == [
+        ("analysis", "assembly"),
+        ("checks", "LMP-0001"),
+    ]
+
+
+def test_version_verify_reports_a_check_folder_removed_from_a_completed_version(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+    _sealed(seal.seal(layout))
+    assert verify_versions(layout) == ()
+
+    shutil.rmtree(layout.sealed(BundleKind.checks) / "v1/LMP-0001")
+
+    assert [(f.code, f.severity.value, f.path) for f in verify_versions(layout)] == [
+        ("version.file_missing", "error", ".benchhand/sealed/checks/v1/LMP-0001/manifest.json")
+    ]
 
 
 def test_carry_reruns_no_check_and_adds_no_staged_result(
