@@ -3224,10 +3224,6 @@ def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_
     assert_the_host_serves_another_provider(tmp_path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="STUB(bhn-a12i8): the host waits for a newline, EOF or the limit before it classifies a lone byte",
-)
 @pytest.mark.parametrize("at", ["initialize", "hook"])
 def test_fake_provider_one_invalid_header_byte_with_standard_output_left_open_is_a_protocol_violation(
     fake: Callable[..., Fake], at: str
