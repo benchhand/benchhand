@@ -158,9 +158,10 @@ class PendingCall:
         return value
 
     def cancel(self) -> bool:
-        """Take the request out of the queue when it still waits for a slot, with nothing sent. Whether it did.
-        A request the provider already has isn't cancelled here: `$/cancel` and the deadline come with the
-        timers (T011)."""
+        """Cancel the request. Through a connection's `cancel` (the `canceller`), one that still waits for a slot
+        leaves the queue with nothing sent, and one the provider has gets `$/cancelRequest` and the cancel grace,
+        then the kill, and ends with `request-cancelled` (FR-020, FR-021). Returns at once: whether the request was
+        still live, False for a call that is over or never had a request. Read the end from `result()`."""
         if self._future is None:
             return False
         return self._canceller(self._future) if self._canceller else self._future.cancel()
@@ -203,7 +204,7 @@ def _send(connection: Connection, request: HookRequest, progress: ProgressCallba
         )
     except ProviderFailure as failure:
         return PendingCall(outcome=failed(failure))
-    return PendingCall(future)
+    return PendingCall(future, canceller=connection.cancel)
 
 
 def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, each keyword-only
