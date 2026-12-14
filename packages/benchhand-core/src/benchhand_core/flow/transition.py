@@ -27,11 +27,13 @@ returns None to go on, or the result that ends the call:
    `gate_view` and a replay next action that carries the fresh digest. An approval that passes confirms every
    entry its view listed (FR-064, FR-065, FR-073);
 6. `_check_requirements`: the edge's guard and the human step's requirements hold, or the call is refused;
-7. `_check_binding`: the design freeze edge only: the latest person's approval still binds to the evidence as it reads
-   now, or the call is refused with `approval.evidence_changed` naming the decision (spec 012, FR-033, FR-065). Any
-   other edge goes on, so the next person's gate is never blocked by a stale earlier approval. STUB(bhn-gtik9):
-   the freeze check that runs after the entries its own approval confirms (FR-061) is plan B9's freeze part, so the
-   freeze edge stays refused while the blocker is listed;
+7. `_check_freeze`: the design freeze edge only: the freeze check runs after the entries the decision of the step
+   confirms, and what remains, an entry the decision doesn't confirm, refuses the call with one `approval.unconfirmed`
+   finding each (spec 012, FR-036, FR-061, FR-064). The decision records the current evidence digest, which clears
+   an evidence blocker it listed. A freeze edge through no gate, which a caller's flow may declare, has no step
+   and no decision: the check runs on the listing of the record as it reads now with nothing confirmed, so any
+   entry, an evidence blocker included, refuses it. Any other edge goes on, so the next person's gate is never
+   blocked by a stale earlier approval;
 8. `_write`: the decision and the stage, through the write boundary, in one record transaction that orders the
    decision with its effect (FR-018). A plain edge needs no approval and writes no decision (FR-009).
 
@@ -74,7 +76,7 @@ from benchhand_core.flow.activation import (
     gate_context,
     read_sealed_version,
 )
-from benchhand_core.flow.approval_scope import item_scope
+from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.decision_request import (
@@ -85,13 +87,14 @@ from benchhand_core.flow.decision_request import (
 )
 from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
-from benchhand_core.flow.evidence_binding import current_evidence_binding
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
+from benchhand_core.flow.freeze_check import check_freeze
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.gates import STAGES, DerivedGate, judged_on
 from benchhand_core.flow.item_states import Selector, item_states
+from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
@@ -167,6 +170,7 @@ class TransitionState:
     edge: FlowEdge | None = None
     edge_index: int = 0
     decision: Decision | None = None
+    listing: Listing | None = None
 
 
 # --- results ------------------------------------------------------------------------------------------------
@@ -365,6 +369,14 @@ def _check_order(call: TransitionState) -> FlowResult | None:
     return _refused(call, reason, [_step_call(call, first, "Take the missing step")], stage_findings(behind))
 
 
+def _listing(call: TransitionState, scope: ItemScope, digest: str | None) -> Listing:
+    """The listing a human gate shows, from the record as read under the lock and its approval `scope`."""
+    assert call.record is not None
+    root = root_path(call.boundary.root)
+    states = item_states(call.record, scope, Selector.of(call.flow, call.cel))
+    return build_listing(root, call.record, states, evidence_sha256=digest, legacy_record=call.legacy_record)
+
+
 def _request_context(call: TransitionState, digest: str | None) -> RequestContext:
     """What the request rules read: the record's gate decisions, the evidence digest, the approval scope, the
     items of the record as read under the lock with their model sources and cited files as they read now, and the
@@ -375,10 +387,7 @@ def _request_context(call: TransitionState, digest: str | None) -> RequestContex
     root = root_path(call.boundary.root)
     decisions = [d.front for d in call.record.decisions.values() if isinstance(d.front, GateDecision)]
     scope = item_scope(root, call.record)
-    states = item_states(call.record, scope, Selector.of(call.flow, call.cel))
-    listing = build_listing(
-        root, call.record, states, evidence_sha256=digest, legacy_record=call.legacy_record
-    )
+    listing = _listing(call, scope, digest)
     version = call.request.version
     sealed = (
         sealed_snapshot(root, call.record, version, legacy_record=call.legacy_record)
@@ -457,8 +466,10 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
     if gate.kind is not Kind.single_human:  # STUB(bhn-glzn): the staged gate's provisional and full steps
         return _refused(call, f"the step of the staged gate {edge.gate} is not taken by this call", ())
     digest = _digest(call)
+    context = _request_context(call, digest)
+    call.listing = context.listing
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
-        call.decision = decision_for_request(_request_context(call, digest), call.request)
+        call.decision = decision_for_request(context, call.request)
     except GateDecisionError as refusal:
         if digest is None and refusal.code == "approval.view_stale":  # no view of evidence that doesn't form
             return _no_evidence(call, edge)
@@ -534,23 +545,41 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
     return _refused(call, reason, (), check.unknown)
 
 
-def _check_binding(call: TransitionState) -> FlowResult | None:
-    """Refuse the design freeze to release edge while the latest person's approval no longer matches the evidence
-    as it reads now: the finding `approval.evidence_changed` names the decision, and nothing is written. Only this
-    edge refuses; ordinary progress to the next person's gate goes on."""
+def _check_freeze(call: TransitionState) -> FlowResult | None:
+    """Refuse the design freeze to release edge while an entry its step listed stays unconfirmed after the entries
+    its own decision confirms (FR-061): one `approval.unconfirmed` finding names each, and nothing is written. Only
+    this edge is checked; ordinary progress to the next person's gate goes on."""
     edge = call.edge
-    assert edge is not None and call.record is not None
+    assert edge is not None
     if (edge.from_, edge.to) != (Stage.design_freeze, Stage.release):
         return None
-    root = root_path(call.boundary.root)
-    found = current_evidence_binding(root, call.record, legacy_record=call.legacy_record)
-    if found.authorises or found.blocker is None:
+    remaining = check_freeze(*_freeze_entries(call))
+    if not remaining:
         return None
-    reason = (
-        f"approval.evidence_changed: the evidence approved by {found.blocker.decision} changed, "
-        f"so the edge {_describe(edge)} is refused"
-    )
-    return _refused(call, reason, found.next_actions, found.findings)
+    named = ", ".join(found.subject or "" for found in remaining)
+    reason = f"approval.unconfirmed: the freeze leaves {named} unconfirmed, so the edge {_describe(edge)} is refused"
+    return _refused(call, reason, [_freeze_action(call, edge)], remaining)
+
+
+def _freeze_entries(call: TransitionState) -> tuple[Listing, GateDecision | None]:
+    """What the freeze step listed and the decision it is about to write. A freeze edge through no gate, which a
+    caller's flow may declare, has neither: the listing is the record's as it reads now and nothing confirms it, so
+    any entry, an evidence blocker included, remains (FR-061, FR-064)."""
+    assert call.edge is not None and call.record is not None
+    if call.edge.gate is None:
+        return _listing(call, item_scope(root_path(call.boundary.root), call.record), None), None
+    assert call.listing is not None and call.decision is not None
+    front = call.decision.front
+    return call.listing, front if isinstance(front, GateDecision) else None
+
+
+def _freeze_action(call: TransitionState, edge: FlowEdge) -> EnvelopeNextAction:
+    """The next step after a refused freeze: a gated one shows the user the gate view and repeats; an ungated one has
+    no step that confirms anything, so the user confirms the entries at a gate first."""
+    if edge.gate is not None:
+        return _step_call(call, edge, "Show the user the gate view, then repeat the step")
+    reason = f"Ask the user to approve the entries the freeze names at a gate, then repeat {_describe(edge)}."
+    return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=True)
 
 
 def _moved_product(call: TransitionState) -> str:
@@ -583,7 +612,7 @@ _STEPS = (
     _resolve_edge,
     _check_approval,
     _check_requirements,
-    _check_binding,
+    _check_freeze,
     _write,
 )
 
@@ -619,6 +648,7 @@ def transition(
         edge=None,
         edge_index=0,
         decision=None,
+        listing=None,
     )
     try:
         with call.boundary.write([PRODUCT]) as session:
