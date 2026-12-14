@@ -127,5 +127,5 @@ class BenchhandConfig(ContractModel):
     """
     envelope: envelope_schema.EnvelopeSettings | None = None
     """
-    The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19)
+    The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)
     """

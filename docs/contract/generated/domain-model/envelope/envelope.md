@@ -110,6 +110,7 @@ The envelope table of benchhand.toml. Each field is a limit in spec 009's limit 
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `result_bound_bytes` | `integer` | no | The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound |
 | `store_max_result_bytes` | `integer` | no | The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048) |
 | `store_max_session_bytes` | `integer` | no | The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048) |
 | `store_max_session_results` | `integer` | no | The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048) |

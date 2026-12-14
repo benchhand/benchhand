@@ -94,9 +94,10 @@ _ENVELOPE = TypeAdapter(Envelope)
 _WELL_FORMED = re.compile(r"[0-9a-f]{32}")
 
 
-def _serialise(whole: Envelope) -> bytes:
-    """The JSON of ``whole`` as bytes, without a text copy beside them."""
-    return _ENVELOPE.dump_json(whole, exclude_none=True)
+def serialise_whole(whole: Envelope) -> bytes:
+    """The JSON of ``whole`` as bytes, without a text copy beside them: the contract's names, and every field that
+    was set, so a ``null`` the contract requires, such as a job's ``idempotencyKey``, stays."""
+    return _ENVELOPE.dump_json(whole, by_alias=True, exclude_unset=True)
 
 
 @dataclass(frozen=True)
@@ -155,7 +156,7 @@ class ResultStore:
         max_result_bytes: int = STORE_RESULT_MAX_BYTES,
         max_session_bytes: int = STORE_SESSION_MAX_BYTES,
         max_session_results: int = STORE_SESSION_MAX_RESULTS,
-        serialise: Serialise = _serialise,
+        serialise: Serialise = serialise_whole,
     ) -> None:
         if max_session_bytes < MARKER_BYTES:
             msg = f"the session budget {max_session_bytes} is under one marker ({MARKER_BYTES} bytes)"
@@ -171,12 +172,16 @@ class ResultStore:
         self._sessions: dict[str, _Session] = {}
         self._counter = 0
 
-    def save(self, context: CallContext, whole: Envelope) -> RetrieveHandle:
+    def save(
+        self, context: CallContext, whole: Envelope, *, serialised: bytes | None = None
+    ) -> RetrieveHandle:
         """Save ``whole`` and return the handle of its first part to retrieve. A result over the one-result
         limit, or one whose save fails, keeps nothing but a marker: its handle is refused as not saved. The
         oldest results are dropped first when the session limits need the room, and only once the save has
-        succeeded, so a failed save never costs a saved result."""
-        data = self._kept(whole)
+        succeeded, so a failed save never costs a saved result. A caller that already holds the store's
+        serialisation of ``whole`` (``serialise_whole``) passes it as ``serialised``, so a large result is
+        serialised once. A store made with a serialiser of its own ignores it and serialises ``whole`` itself."""
+        data = self._kept(whole, serialised)
         with self._lock:
             size = MARKER_BYTES if data is None else len(data)
             if self._max_count < 1:
@@ -234,11 +239,15 @@ class ResultStore:
         with self._lock:
             return len(self._sessions)
 
-    def _kept(self, whole: Envelope) -> bytes | None:
+    def _kept(self, whole: Envelope, serialised: bytes | None) -> bytes | None:
         """The bytes to keep of ``whole``, or None when nothing is kept: it is over the one-result limit or the
         session's, or serialising it failed."""
         try:
-            data = self._serialise(whole)
+            data = (
+                serialised
+                if serialised is not None and self._serialise is serialise_whole
+                else self._serialise(whole)
+            )
         except Exception:  # noqa: BLE001 - FR-048: any failed save keeps a marker only, never a half result.
             return None
         if len(data) > min(self._max_result, self._max_session):
