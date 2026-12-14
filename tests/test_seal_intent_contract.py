@@ -13,12 +13,12 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, SealIntent, violations
 from benchhand_contracts.models.record.seal_intent_schema import BenchhandSealIntentSealJsonProvisional
 from pydantic import ValidationError
@@ -198,11 +198,4 @@ def test_the_ajv_validator_agrees_with_the_schema() -> None:
         _with_carried(subject="assembly\u0000"),
         duplicate,
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(SEAL_INTENT_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False, False, False, False, False]
+    assert ajv_verdicts(SEAL_INTENT_VALIDATOR, instances) == [True, False, False, False, False, False]
