@@ -42,7 +42,6 @@ followed: one outside it isn't read (``infra.provider.outside_root``).
 
 from __future__ import annotations
 
-import os
 import sysconfig
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -58,7 +57,13 @@ from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.config.load import LoadedConfig
-from benchhand_core.config.providers import AuthorizedLocation, UnauthorizedLocation, UnauthorizedReason
+from benchhand_core.config.providers import (
+    AuthorizedLocation,
+    UnauthorizedLocation,
+    UnauthorizedReason,
+    collapsed_location,
+    resolve_listed,
+)
 from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
 from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, load_manifest
@@ -173,20 +178,6 @@ def _unauthorized(listed: Sequence[UnauthorizedLocation], kind: str, hook_id: st
 # ---------------------------------------------------------------------------------------------------- authority
 
 
-def collapsed_location(location: str, holder: Path) -> Path | None:
-    """The path a listed location names, as written, or None when it leaves its root: ``holder``, the directory of
-    the file that lists it, for a relative path; the path's own directory for an absolute one, which may hold no
-    ``..``. A relative path's ``..`` parts are collapsed first, so one that climbs out and comes back in is
-    checked where it ends, and that collapsed path is the one to read. The root itself isn't a manifest. Nothing
-    is opened or resolved (FR-074)."""
-    written = Path(location)
-    if written.is_absolute():
-        return None if ".." in written.parts else written
-    top = Path(os.path.abspath(holder))
-    named = Path(os.path.abspath(holder / written))
-    return named if named != top and named.is_relative_to(top) else None
-
-
 def inside_root(location: str, holder: Path) -> bool:
     """Whether ``collapsed_location`` finds the location inside its root."""
     return collapsed_location(location, holder) is not None
@@ -278,11 +269,15 @@ class _Scan:
         for item in authorized:
             holder = item.file.parent
             label = f"providers.manifests {item.location}"
-            named = collapsed_location(item.location, holder)
-            if named is None:
+            try:
+                real = resolve_listed(item.location, holder)
+            except (OSError, RuntimeError, ValueError):
+                self._invalid(label, ManifestInvalid([ManifestProblem("can't be resolved")]))
+                continue
+            if real is None:
                 self.findings.append(_outside_root(item.location, label, "the manifest", _CORRECT_FIX))
             else:
-                self.add(Source.SETTINGS, label, named, location=item.location, holder=holder)
+                self.read(Source.SETTINGS, label, real, item.location, holder)
 
     def entry_points(self, roots: Sequence[Path]) -> None:
         for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):

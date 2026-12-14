@@ -583,6 +583,15 @@ def test_a_dot_dot_after_a_link_reads_the_collapsed_path_that_was_checked(tmp_pa
     assert names(found) == ["collapsed"]
     assert found.providers[0].path == (tmp_path / "user" / "in" / "benchhand-provider.toml").resolve()
     assert codes(found) == []
+    # The loader deduplicates in the same order: collapse `..`, then follow links. The second entry is another
+    # file with the same name, so both are refused (FR-043), not one dropped as a copy of the first.
+    elsewhere = write_manifest(tmp_path / "elsewhere" / "in", "collapsed")
+    found = run(tmp_path, site, listed("link/../in/benchhand-provider.toml", str(elsewhere)))
+    assert found.providers == ()
+    collision = finding(found, "provider.name_collision")
+    assert collision.severity.value == "error"
+    assert "providers.manifests link/../in/benchhand-provider.toml" in collision.message
+    assert f"providers.manifests {elsewhere}" in collision.message
 
 
 def test_a_dot_dot_that_collapses_inside_the_root_is_read_and_one_that_escapes_is_refused(
