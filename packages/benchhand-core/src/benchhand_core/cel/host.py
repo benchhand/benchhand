@@ -63,7 +63,6 @@ from benchhand_core.cel.findings import (
     UNRECOGNISED_MESSAGE,
     eval_finding,
     issue_message,
-    packaged_file,
     profile_finding,
 )
 from benchhand_core.cel.presence import UnreadableExpression, presence_refusals
@@ -243,8 +242,8 @@ def _pinned_checker(loaded: LoadedScope, engine: CheckerEngine) -> Checker:
     manifest holds none or more than one; the message names the file and quotes no version."""
     pinned = [checker for checker in loaded._manifest.checkers_of_record if checker.engine is engine]
     if len(pinned) != 1:
-        message = f"{packaged_file(loaded.name + PROFILE_SUFFIX)}: {_no_pin(engine)}"
-        raise ScopeRefused([profile_finding(PROFILE_INVALID, loaded.name, message)])
+        file = loaded.name + PROFILE_SUFFIX
+        raise ScopeRefused([profile_finding(PROFILE_INVALID, loaded.name, file, _no_pin(engine))])
     return pinned[0].model_copy(deep=True)
 
 
@@ -554,16 +553,18 @@ def _environment(scope: str, profile: ScopeProfile) -> LoadedScope:
         for file in descriptor_pb2.FileDescriptorSet.FromString(profile.descriptor_set).file:
             pool.Add(file)
     except (DecodeError, TypeError, ValueError, KeyError):
-        message = f"{packaged_file(manifest.descriptor_set.file)}: the descriptor set doesn't load"
-        raise ScopeRefused([profile_finding(PROFILE_INVALID, scope, message)]) from None
+        file, message = manifest.descriptor_set.file, "the descriptor set doesn't load"
+        raise ScopeRefused([profile_finding(PROFILE_INVALID, scope, file, message)]) from None
     unknown = _unknown_types(scope, manifest, pool)
     if unknown:
         raise ScopeRefused(unknown)
     try:
         env = cel.NewEnv(descriptor_pool=pool, config=cel.NewEnvConfigFromYaml(env_config(manifest)))
     except RuntimeError:
-        message = f"{packaged_file(scope + '.profile.json')}: cel-expr-python can't build the environment"
-        raise ScopeRefused([profile_finding(PROFILE_INVALID, scope, message)]) from None
+        message = "cel-expr-python can't build the environment"
+        raise ScopeRefused(
+            [profile_finding(PROFILE_INVALID, scope, scope + PROFILE_SUFFIX, message)]
+        ) from None
     return LoadedScope(scope, profile.profile_digest, pool, env, manifest.model_copy(deep=True))
 
 
@@ -578,10 +579,9 @@ def _unknown_types(
             pool.FindMessageTypeByName(variable.type)
         except KeyError:
             message = (
-                f"{packaged_file(manifest.descriptor_set.file)}: the descriptor set has no message "
-                f"{variable.type}, the type of variable {variable.name}"
+                f"the descriptor set has no message {variable.type}, the type of variable {variable.name}"
             )
-            found.append(profile_finding(UNKNOWN_TYPE, scope, message))
+            found.append(profile_finding(UNKNOWN_TYPE, scope, manifest.descriptor_set.file, message))
     return found
 
 
