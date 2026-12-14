@@ -166,9 +166,10 @@ YAML_FILE_BYTES = ENTRIES["record.yaml_max_bytes"]
 def byte_limit(path: str) -> WorkLimit:
     """The byte bound of the record file `path`, the one every reader of a record file applies: for a YAML file,
     `record.yaml_max_bytes` in force (`run_limits.in_force`, else its default; owner decision 2026-12-14), at
-    most the fixed text-read cap; for any other, `MAX_DOCUMENT_BYTES`. A transaction's recovery reads keep the
-    fixed cap, so a changed setting never strands a journal."""
-    if not path.endswith(".yaml"):
+    most the fixed text-read cap, for a YAML file the loader parses (`documents.is_parsed_yaml`); for any other,
+    a supporting `.yaml` file included, `MAX_DOCUMENT_BYTES`. A transaction's recovery reads keep the fixed cap,
+    so a changed setting never strands a journal."""
+    if not documents.is_parsed_yaml(path):
         return MAX_DOCUMENT_BYTES
     value = run_limits.yaml_max_bytes(YAML_FILE_BYTES.default)
     return WorkLimit(YAML_FILE_BYTES.name, min(value, MAX_DOCUMENT_BYTES.value), "bytes")

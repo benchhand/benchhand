@@ -347,7 +347,7 @@ class _Snapshot:
     path: str
 
     def text(self, rel: str) -> str:
-        limit = byte_limit(rel)
+        limit = byte_limit(f"{documents.DESIGN}/{rel}")
         try:
             data = self.tree.read(f"{self.path}/{rel}", limit.value)
         except FileNotFoundError:

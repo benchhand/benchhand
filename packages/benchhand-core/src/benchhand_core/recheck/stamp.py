@@ -253,10 +253,10 @@ def _read_blobs(
 
 
 def _read_blob(git: RecheckGit, file: TrackedFile, *, record: bool) -> bytes | GitRefusal:
-    """The bytes of ``file``'s blob. A record YAML file listed past the bound in force, ``record.yaml_max_bytes``
+    """The bytes of ``file``'s blob. A record YAML file the loader parses, listed past the bound in force, ``record.yaml_max_bytes``
     (``byte_limit``), is ``recheck.read_limit`` unread, as verify's read of the product record is, so it is never
     fetched or written to scratch; the record store's own load would refuse it anyway."""
-    if not (record and file.path.endswith(".yaml")):
+    if not (record and documents.is_parsed_yaml(file.path)):
         return git.read(file)
     limit = byte_limit(file.path)
     return git.read(file, max_bytes=limit.value, bound=limit.name)
