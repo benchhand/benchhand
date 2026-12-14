@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from md_anchors import anchors
+
 from .specs import (
     INDEX_FILE,
     PAGE_FILE,
@@ -27,8 +29,11 @@ from .specs import (
 
 _SPAN = re.compile(r"`([^`\s]+)`")
 _POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]")
-"""A span that reads as a pointer, a path then a colon and a digit, whether or not it is a well-formed one."""
+_ANCHOR_POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md)#(?P<anchor>[A-Za-z0-9_-]+)$")
+"""A pointer to a heading of a Markdown file: `path.md#anchor`. It survives edits that move lines."""
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md#")
+"""A span that reads as a pointer, a path then a colon and a digit, or a Markdown path then `#`, whether or not
+it is a well-formed one."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -240,7 +245,8 @@ def _sourced(text: str, sources: Sources, repo_root: Path) -> bool:
     if PROPOSAL in text or any(_known_id(token, sources) for token in _ID.findall(text)):
         return True
     return any(
-        _POINTER.match(span) and pointer_problem(repo_root, span) is None for span in _SPAN.findall(text)
+        (_POINTER.match(span) or _ANCHOR_POINTER.match(span)) and pointer_problem(repo_root, span) is None
+        for span in _SPAN.findall(text)
     )
 
 
@@ -376,6 +382,11 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
         return None
     if span.startswith(("/", "~")):
         return f"{span}: a pointer is a path relative to the repository"
+    anchored = _ANCHOR_POINTER.match(span)
+    if anchored:
+        return _anchor_problem(repo_root, span, anchored["path"], anchored["anchor"])
+    if ".md#" in span:
+        return f"{span}: an anchor is letters, digits, `-` and `_`"
     found = _POINTER.match(span)
     if not found:
         return f"{span}: not a `path:line` or `path:first-last` pointer"
@@ -392,4 +403,15 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
         return f"{span}: the range runs backwards"
     if not 1 <= last <= count or first < 1:
         return f"{span}: {found['path']} has {count} lines"
+    return None
+
+
+def _anchor_problem(repo_root: Path, span: str, path: str, anchor: str) -> str | None:
+    if ".." in Path(path).parts:
+        return f"{span}: a pointer stays inside the repository"
+    target = repo_root / path
+    if not target.is_file():
+        return f"{span}: no file {path}"
+    if anchor not in anchors(target.read_text(encoding="utf-8")):
+        return f"{span}: {path} has no heading with the anchor #{anchor}"
     return None
