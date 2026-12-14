@@ -180,12 +180,9 @@ def test_the_flow_list_may_end_in_its_kinds_no_match_value(kind: str, no_match: 
     assert last["output"] == no_match
 
 
-def test_the_prototype_fidelity_list_ends_in_f0_and_no_output_is_none() -> None:
-    # Only the fixture: no schema can refuse "none" in a flow's fidelity list, since the file doesn't say its kind.
-    # The loader refuses a literal "none"; test_merge shows a computed one is UNKNOWN.
-    outputs = [choice["output"] for choice in _prototype_rules("fidelity")["rule"]["match"]]
-    assert outputs[-1] == '"F0"'
-    assert '"none"' not in outputs
+# The values the fixture's fidelity outputs give (F1, F2, F3 and the final F0, and no "none") are asserted on the
+# typed path, by `flow/test_prototype_expressions.py::test_the_prototype_fidelity_list_gives_the_value_of_each_output`.
+# Only the fixture: no schema can refuse "none" in a flow's fidelity list, since the file doesn't say its kind.
 
 
 def test_the_flow_rigor_list_ends_in_no_unmet_requirement() -> None:
