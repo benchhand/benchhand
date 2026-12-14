@@ -1,0 +1,455 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Provider discovery: built-in, settings and entry-point manifests, precedence and execution authority (spec 010,
+FR-001, FR-040, FR-042, FR-043, FR-046, FR-053, FR-074; research R13; critique C7; security review S1).
+
+``discover()`` finds three kinds of provider and starts none of them:
+
+- the built-in providers, whose manifests are package data of ``benchhand_core.providers.builtin``;
+- the manifests the user's ``benchhand.toml`` lists (``ProviderSettings.manifests``), each a path relative to the
+  file that lists it;
+- the providers that installed packages register under the entry-point group ``benchhand.providers``. The
+  manifest is found through ``importlib.metadata`` (``Distribution.locate_file``) and the entry point is never
+  loaded: ``importlib.util.find_spec`` on ``pkg.sub`` would import ``pkg``, so it isn't used (FR-040, FR-042).
+
+Each manifest is validated before anything starts. One that fails stays out with ``infra.provider.manifest_invalid``
+naming the manifest and the schema path of the broken rule (FR-001). No hash of provider code or of a manifest is
+computed here (FR-046).
+
+Precedence (FR-043, A-7): a manifest listed twice by its resolved path is one provider; then the built-in provider
+wins over the settings one, and that over an entry point, and every other provider of the name is refused with
+``provider.name_collision`` naming every source. A tie inside the winning class, two listed manifests or two
+entry points with one name, refuses every tied entry (critique C7). Two ``cli`` entries of one name in a manifest
+are both refused with ``provider.cli_name_taken`` and the provider's other entries stay (FR-053).
+
+Authority (FR-074, security review S1): discovery is inert. Built-in, entry-point and user-listed providers are
+authorized. A location that only a project's file names is on the read-only ``unauthorized`` list: discovery reads
+no manifest there and creates nothing for it, and a hook that no runnable provider serves gives UNKNOWN with
+``infra.provider.unauthorized``, naming each such location with its reason and the fix. The selection
+(``providers.select``, which the loader hands over) narrows the authorized providers after precedence, by the
+manifest's name, and authorizes none: an unselected provider is inert and a hook only it serves gives UNKNOWN with
+``provider.unselected``. A listed location's ``..`` parts are collapsed in the text first; one that collapses
+inside its root is read at the collapsed path, and one that collapses out of its root, or onto it, is refused.
+``start_provider`` runs ``check_launch`` on a discovered provider before it builds, hashes or spawns anything. A link is followed, even out of the root
+(FR-074; ADR-0026). An entry point's manifest must lie under the server environment's site-packages, links
+followed: one outside it isn't read (``infra.provider.outside_root``).
+"""
+
+from __future__ import annotations
+
+import os
+import sysconfig
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from importlib import metadata
+from pathlib import Path, PurePosixPath
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.provider.manifest_schema import CliItem
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
+from benchhand_contracts.provider_manifest import ProviderManifest
+
+from benchhand_core.config.providers import UnauthorizedLocation, UnauthorizedReason
+from benchhand_core.providers.calls import HookOutcome, failed, missing_hook
+from benchhand_core.providers.diagnostics import ProviderFailure, host_failure, provider_failure
+from benchhand_core.providers.manifests import MANIFEST_FILE, ManifestInvalid, ManifestProblem, load_manifest
+
+ENTRY_POINT_GROUP = "benchhand.providers"
+"""The entry-point group an installed package registers its provider under."""
+
+_INSTALL_FIX = (
+    "install the provider into the same environment as benchhand (uv tool install --with <provider> benchhand) "
+    "or use a non-editable build"
+)
+_TRUST_FIX = "add the location to providers.manifests in the user's benchhand.toml"
+_CORRECT_FIX = "correct the location in providers.manifests of the user's benchhand.toml"
+
+
+class Source(StrEnum):
+    """Where a provider was found, in the order of precedence."""
+
+    BUILTIN = "builtin"
+    SETTINGS = "settings"
+    ENTRY_POINT = "entry-point"
+
+
+_PRECEDENCE: tuple[Source, ...] = (Source.BUILTIN, Source.SETTINGS, Source.ENTRY_POINT)
+
+
+@dataclass(frozen=True)
+class DiscoveredProvider:
+    """A validated manifest and where it came from. ``cli`` holds the entries FR-053 keeps."""
+
+    manifest: ProviderManifest
+    source: Source
+    label: str
+    """How a finding names the source: never a host path (FR-065)."""
+    path: Path
+    """The manifest file, as its real path."""
+    cli: tuple[CliItem, ...] = ()
+    location: str | None = None
+    """For a listed manifest, the location as the file wrote it."""
+    holder: Path | None = None
+    """For a listed manifest, the directory of the file that lists it."""
+
+    @property
+    def name(self) -> str:
+        return self.manifest.name
+
+    def serves(self, kind: str, hook_id: str) -> bool:
+        return any(hook.kind.value == kind and hook.id == hook_id for hook in self.manifest.hooks)
+
+
+def _finding(
+    code: str, severity: str, message: str, subject: str | None = None, action: str | None = None
+) -> Finding:
+    fields = {"code": code, "severity": severity, "message": message}
+    if subject:
+        fields["subject"] = subject
+    if action:
+        fields["action"] = action
+    return Finding.model_validate(fields)
+
+
+@dataclass(frozen=True)
+class Discovery:
+    """What ``discover()`` found. ``providers`` are the runnable ones: authorized and selected. ``unselected`` are
+    discovered and inert. ``unauthorized`` is the loader's read-only list, never read. ``findings`` hold every
+    refusal."""
+
+    providers: tuple[DiscoveredProvider, ...]
+    unselected: tuple[DiscoveredProvider, ...]
+    unauthorized: tuple[UnauthorizedLocation, ...]
+    findings: tuple[Finding, ...]
+
+    def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
+        """The runnable providers that declare the hook."""
+        return tuple(provider for provider in self.providers if provider.serves(kind, hook_id))
+
+    def unserved_hook(self, kind: str, hook_id: str) -> HookOutcome:
+        """The UNKNOWN of a hook that no runnable provider serves: ``provider.unselected`` when an unselected
+        provider serves it, else ``infra.provider.unauthorized`` when a project's file names a location that
+        stays unstarted, else ``provider.hook_missing`` (FR-016, FR-074)."""
+        if self.serving(kind, hook_id):
+            raise ValueError(f"a runnable provider serves {kind}/{hook_id}")
+        for provider in self.unselected:
+            if provider.serves(kind, hook_id):
+                return failed(_unselected(provider, kind, hook_id))
+        if self.unauthorized:
+            return failed(_unauthorized(self.unauthorized, kind, hook_id))
+        return missing_hook(kind, hook_id)
+
+
+def _unselected(provider: DiscoveredProvider, kind: str, hook_id: str) -> ProviderFailure:
+    return provider_failure(
+        "unselected",
+        f"no runnable provider serves {kind}/{hook_id}: {provider.name} serves it, but providers.select "
+        "doesn't name it",
+        detail={"fix": f"add {provider.name} to providers.select in the project's benchhand.toml"},
+    )
+
+
+def _unauthorized(listed: Sequence[UnauthorizedLocation], kind: str, hook_id: str) -> ProviderFailure:
+    each = "; ".join(f"{item.location} (named in {item.display}: {item.reason.value})" for item in listed)
+    project_only = any(item.reason is UnauthorizedReason.PROJECT_ONLY for item in listed)
+    return host_failure(
+        "unauthorized",
+        f"no runnable provider serves {kind}/{hook_id}, and these provider locations stay unstarted: {each}",
+        detail={"fix": _TRUST_FIX if project_only else _CORRECT_FIX},
+    )
+
+
+# ---------------------------------------------------------------------------------------------------- authority
+
+
+def collapsed_location(location: str, holder: Path) -> Path | None:
+    """The path a listed location names, as written, or None when it leaves its root: ``holder``, the directory of
+    the file that lists it, for a relative path; the path's own directory for an absolute one, which may hold no
+    ``..``. A relative path's ``..`` parts are collapsed first, so one that climbs out and comes back in is
+    checked where it ends, and that collapsed path is the one to read. The root itself isn't a manifest. Nothing
+    is opened or resolved (FR-074)."""
+    written = Path(location)
+    if written.is_absolute():
+        return None if ".." in written.parts else written
+    top = Path(os.path.abspath(holder))
+    named = Path(os.path.abspath(holder / written))
+    return named if named != top and named.is_relative_to(top) else None
+
+
+def inside_root(location: str, holder: Path) -> bool:
+    """Whether ``collapsed_location`` finds the location inside its root."""
+    return collapsed_location(location, holder) is not None
+
+
+def check_launch(provider: DiscoveredProvider) -> ProviderFailure | None:
+    """The refusal of a listed provider whose location, as written, leaves its root, or None. Run it before a
+    provider's first start: a refusal starts nothing (FR-074). A link is followed, so one that points out of the
+    root is no refusal. Built-in and registered providers have no location to check."""
+    if provider.location is None or provider.holder is None:
+        return None
+    if inside_root(provider.location, provider.holder):
+        return None
+    return host_failure(
+        "outside-root",
+        f"the manifest of {provider.name} leaves its root through .., so the provider isn't started",
+        detail={"fix": _CORRECT_FIX},
+    )
+
+
+def provider_roots() -> tuple[Path, ...]:
+    """The server environment's site-packages, resolved now, links followed: the root a registered manifest must
+    lie under."""
+    paths = (sysconfig.get_paths()[key] for key in ("purelib", "platlib"))
+    return tuple(dict.fromkeys(Path(path).resolve() for path in paths))
+
+
+# --------------------------------------------------------------------------------------------------- reading
+
+
+class _Scan:
+    """The candidates and findings of the three sources, before precedence."""
+
+    def __init__(self) -> None:
+        self.candidates: list[DiscoveredProvider] = []
+        self.findings: list[Finding] = []
+
+    def add(  # noqa: PLR0913 - one candidate's source, name and place
+        self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
+    ) -> None:
+        """Resolve ``path`` once and read that target; a failure is a finding and no candidate."""
+        real = self.resolve(label, path)
+        if real is not None:
+            self.read(source, label, real, location, holder)
+
+    def resolve(self, label: str, path: Path) -> Path | None:
+        """The real path of ``path``, or None, with a finding, for a link loop or a name the OS can't hold."""
+        try:
+            return path.resolve()
+        except (OSError, RuntimeError, ValueError):
+            self._invalid(label, ManifestInvalid([ManifestProblem("can't be resolved")]))
+            return None
+
+    def read(  # noqa: PLR0913 - one candidate's source, name and place
+        self, source: Source, label: str, real: Path, location: str | None = None, holder: Path | None = None
+    ) -> None:
+        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
+        try:
+            manifest = load_manifest(real)
+        except ManifestInvalid as invalid:
+            self._invalid(label, invalid)
+        except (OSError, ValueError):
+            self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
+        else:
+            cli = tuple(manifest.cli or ())
+            self.candidates.append(DiscoveredProvider(manifest, source, label, real, cli, location, holder))
+
+    def _invalid(self, label: str, invalid: ManifestInvalid) -> None:
+        for problem in invalid.problems:
+            rule = problem.rule
+            where = f" (schema path {problem.schema_path})" if problem.schema_path else ""
+            self.findings.append(
+                _finding(
+                    "infra.provider.manifest_invalid",
+                    "error",
+                    f"the provider manifest {label} is invalid and stays out of use: {rule}{where}",
+                    subject=label,
+                    action="fix the manifest so it matches the provider/manifest schema",
+                )
+            )
+
+    def builtin(self, root: Path) -> None:
+        for folder in sorted(root.iterdir()) if root.is_dir() else []:
+            if (folder / MANIFEST_FILE).is_file():
+                self.add(Source.BUILTIN, f"built-in {folder.name}", folder / MANIFEST_FILE)
+
+    def settings(self, settings: ProviderSettings, holder: Path) -> None:
+        for entry in settings.manifests or []:
+            location = entry if isinstance(entry, str) else entry.path
+            label = f"providers.manifests {location}"
+            named = collapsed_location(location, holder)
+            if named is None:
+                self.findings.append(_outside_root(location, label, "the manifest", _CORRECT_FIX))
+            else:
+                self.add(Source.SETTINGS, label, named, location=location, holder=holder)
+
+    def entry_points(self, roots: Sequence[Path]) -> None:
+        for point in sorted(metadata.entry_points(group=ENTRY_POINT_GROUP), key=_entry_key):
+            dist = point.dist.name if point.dist else "unknown"
+            label = f"entry point {point.name} of {dist}"
+            manifest = _registered_manifest(point)
+            if manifest is None:
+                self._invalid(
+                    label, ManifestInvalid([ManifestProblem(f"the package has no {MANIFEST_FILE}")])
+                )
+            else:
+                self._entry_point(point, label, manifest, roots)
+
+    def _entry_point(
+        self, point: metadata.EntryPoint, label: str, manifest: Path, roots: Sequence[Path]
+    ) -> None:
+        """Resolve the manifest once: the target checked against the roots is the target read."""
+        real = self.resolve(label, manifest)
+        if real is None:
+            return
+        if any(real.is_relative_to(root) for root in roots):
+            self.read(Source.ENTRY_POINT, label, real)
+        else:
+            self.findings.append(_outside_root(point.name, label, "the entry point's manifest", _INSTALL_FIX))
+
+
+def _entry_key(point: metadata.EntryPoint) -> tuple[str, str]:
+    return (point.name, point.dist.name if point.dist else "")
+
+
+def _outside_root(name: str, label: str, what: str, fix: str) -> Finding:
+    return _finding(
+        "infra.provider.outside_root",
+        "error",
+        f"{what} of {name} lies outside its root, so it isn't read",
+        subject=label,
+        action=fix,
+    )
+
+
+def _registered_manifest(point: metadata.EntryPoint) -> Path | None:
+    """The manifest of a registered package: ``benchhand-provider.toml`` in the entry point's module folder, or in
+    the nearest parent package that has one, found from the distribution's metadata. No module is imported."""
+    if point.dist is None:
+        return None
+    parts = point.module.split(".")
+    while parts:
+        candidate = Path(str(point.dist.locate_file(PurePosixPath(*parts, MANIFEST_FILE))))
+        if candidate.is_file():
+            return candidate
+        parts.pop()
+    return None
+
+
+# ------------------------------------------------------------------------------------------------ precedence
+
+
+def _distinct(candidates: Iterable[DiscoveredProvider]) -> list[DiscoveredProvider]:
+    """The candidates in precedence order, with a repeat of one manifest file, by its real path, dropped."""
+    ordered = sorted(candidates, key=lambda candidate: _PRECEDENCE.index(candidate.source))
+    seen: set[Path] = set()
+    kept: list[DiscoveredProvider] = []
+    for candidate in ordered:
+        if candidate.path not in seen:
+            seen.add(candidate.path)
+            kept.append(candidate)
+    return kept
+
+
+def _collision(name: str, group: list[DiscoveredProvider]) -> tuple[DiscoveredProvider | None, Finding]:
+    """The winner of providers sharing a name, or None for a tie in the winning class, and the finding that names
+    every source."""
+    top = [item for item in group if item.source is group[0].source]
+    sources = ", ".join(item.label for item in group)
+    if len(top) > 1:
+        what = f"every {group[0].source.value} provider of that name is refused, and so are the others"
+        winner = None
+    else:
+        what = f"{group[0].label} is used and the others are refused"
+        winner = group[0]
+    finding = _finding(
+        "provider.name_collision",
+        "warning" if winner else "error",
+        f"the provider name {name} is used by {sources}: {what}",
+        subject=name,
+        action="rename the provider in its manifest, or remove all but one source",
+    )
+    return winner, finding
+
+
+def _by_precedence(candidates: list[DiscoveredProvider]) -> tuple[list[DiscoveredProvider], list[Finding]]:
+    groups: dict[str, list[DiscoveredProvider]] = {}
+    for candidate in _distinct(candidates):
+        groups.setdefault(candidate.name, []).append(candidate)
+    winners: list[DiscoveredProvider] = []
+    findings: list[Finding] = []
+    for name, group in groups.items():
+        if len(group) == 1:
+            winners.append(group[0])
+            continue
+        winner, finding = _collision(name, group)
+        findings.append(finding)
+        if winner:
+            winners.append(winner)
+    return winners, findings
+
+
+def _with_cli_names(provider: DiscoveredProvider) -> tuple[DiscoveredProvider, list[Finding]]:
+    """``provider`` without the ``cli`` entries whose name repeats in its manifest (FR-053)."""
+    counts = Counter(item.name for item in provider.cli)
+    repeated = [name for name, count in counts.items() if count > 1]
+    findings = [
+        _finding(
+            "provider.cli_name_taken",
+            "error",
+            f"the provider {provider.name} lists the cli entry {name} {counts[name]} times, so none of them is mounted",
+            subject=provider.name,
+            action="give each cli entry of the manifest its own name",
+        )
+        for name in repeated
+    ]
+    kept = tuple(item for item in provider.cli if counts[item.name] == 1)
+    return replace(provider, cli=kept), findings
+
+
+def _select(
+    providers: list[DiscoveredProvider], selected: frozenset[str] | None
+) -> tuple[list[DiscoveredProvider], list[DiscoveredProvider], list[Finding]]:
+    """Split ``providers`` by the selection, by manifest name, and name the selected names no provider has."""
+    if selected is None:
+        return providers, [], []
+    runnable = [provider for provider in providers if provider.name in selected]
+    inert = [provider for provider in providers if provider.name not in selected]
+    known = {provider.name for provider in providers}
+    findings = [
+        _finding(
+            "settings.provider_not_selectable",
+            "warning",
+            f"providers.select names {name}, which no authorized provider has",
+            subject=name,
+            action="select a provider the user's benchhand.toml or an installed package provides, or remove the name",
+        )
+        for name in sorted(selected - known)
+    ]
+    return runnable, inert, findings
+
+
+# STUB(bhn-gicu): spec 009's loader hands over `ProviderLocations` (authorized locations, `unauthorized` and
+# `selected`). Until the swap, discovery takes the user's `ProviderSettings` (its `manifests` are read relative to
+# `holder`, the directory of the file that holds them), the loader's unauthorized list and its selection.
+# `settings.select` is never read: the selection is the loader's handoff, never the merged config.
+def discover(  # noqa: PLR0913 - the sources of one discovery, each keyword-only
+    settings: ProviderSettings,
+    unauthorized: Sequence[UnauthorizedLocation] = (),
+    *,
+    holder: Path,
+    selected: frozenset[str] | None = None,
+    builtin_root: Path | None = None,
+    roots: Sequence[Path] | None = None,
+) -> Discovery:
+    """Find the built-in, listed and registered providers; validate, order and select them; start nothing.
+    ``builtin_root`` and ``roots`` (the site-packages a registered manifest must lie under) default to the
+    installed package data and the server environment's."""
+    from benchhand_core.providers import builtin
+
+    scan = _Scan()
+    scan.builtin(builtin_root or Path(builtin.__file__).parent)
+    scan.settings(settings, holder)
+    scan.entry_points([root.resolve() for root in (roots if roots is not None else provider_roots())])
+    winners, findings = _by_precedence(scan.candidates)
+    findings = [*scan.findings, *findings]
+    named: list[DiscoveredProvider] = []
+    for winner in winners:
+        provider, refused = _with_cli_names(winner)
+        named.append(provider)
+        findings.extend(refused)
+    runnable, inert, not_selectable = _select(named, selected)
+    return Discovery(tuple(runnable), tuple(inert), tuple(unauthorized), tuple([*findings, *not_selectable]))
