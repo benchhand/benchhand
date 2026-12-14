@@ -29,6 +29,8 @@ from benchhand_contracts.models.jobs.tools_schema import JobResult, JobStartInpu
 from pydantic import ValidationError
 
 from benchhand_core.jobs.errors import (
+    JOURNAL_UNAVAILABLE,
+    UNVERIFIABLE,
     ExecutableNotApproved,
     JobResultTooLarge,
     JobUnverifiable,
@@ -55,9 +57,7 @@ JOBS_START_TOOL = "jobs.start"
 JOBS_CANCEL_TOOL = "jobs.cancel"
 JOBS_RESULT_TOOL = "jobs.result"
 UNKNOWN_JOB = "jobs.unknown_job"
-UNVERIFIABLE = "jobs.unverifiable"  # the code of JobUnverifiable
 JOURNAL_BUSY = "jobs.journal_busy"
-JOURNAL_UNAVAILABLE = "jobs.journal_unavailable"  # the code of JournalUnavailableRefusal
 
 # The errors the finding table answers `refused`; every other one it answers `error`.
 _REFUSALS = (
