@@ -24,7 +24,9 @@ from benchhand_core.providers.environments.key import (
 from benchhand_core.providers.environments.pep508 import MarkerError, check_marker
 
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
-_EXTRAS = r"(?:\s*\[[^\]]*\])?"
+_EXTRAS = r"(?:\s*\[(?P<extras>[^\]]*)\])?"
+_EXTRA = re.compile(rf"^{_NAME}$")
+"""One PEP 508 extra: an identifier, the same shape as a project name."""
 _VERSION = (
     r"(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
     r"(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?"
@@ -32,9 +34,20 @@ _VERSION = (
 """A normalised PEP 440 version, as uv writes one: no wildcard, no range."""
 _PIN = re.compile(rf"^(?P<name>{_NAME}){_EXTRAS}\s*==\s*(?P<version>{_VERSION})$")
 _DIRECT = re.compile(rf"^(?P<name>{_NAME}){_EXTRAS}\s*@\s*(?P<url>\S+)$")
+_DIRECT_HEAD = re.compile(rf"^{_NAME}{_EXTRAS}\s*@")
+_MARKER_AFTER_SPACE = re.compile(r"\s;")
+"""Where a direct reference's marker starts: PEP 508 needs whitespace before the ``;``, since a URL may hold one."""
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 _HASH = re.compile(r"^--hash=sha256:([0-9a-f]{64})$")
 _OPTIONS = re.compile(r"\s--")
 """Where a requirement's options start: ``--`` after whitespace, the token boundary uv writes."""
+_DIRECTIVE = {
+    "--index-url": "--index-url",
+    "-i": "--index-url",
+    "--extra-index-url": "--extra-index-url",
+    "--find-links": "--find-links",
+    "-f": "--find-links",
+}
 _INDEX_OPTIONS = {
     "--index-url": "index",
     "-i": "index",
@@ -82,6 +95,8 @@ def _split_option(line: str) -> tuple[str, str]:
     value = value.strip()
     if option not in _INDEX_OPTIONS or not value or len(value.split()) != 1:
         raise ResolvedSetError(f"a lock line has an option the key can't cover: {option[:40]}")
+    if _is_relative(value):
+        raise ResolvedSetError(f"a lock names a relative {_DIRECTIVE[option]}: use an absolute path or a URL")
     return option, value
 
 
@@ -95,9 +110,42 @@ def _hashes(options: str) -> list[str]:
     return hashes
 
 
+def _is_relative(location: str) -> bool:
+    """True when ``location`` is a path or ``file:`` URL that depends on the directory uv runs in. A URL of any
+    other scheme names its own host and is not relative."""
+    if not _SCHEME.match(location):
+        return not location.startswith("/")
+    if not location.lower().startswith("file:"):
+        return False
+    rest = location[5:]
+    if rest.startswith("//"):
+        host, slash, _ = rest[2:].partition("/")
+        return not slash or host not in ("", "localhost")
+    return not rest.startswith("/")
+
+
+def _extras(raw: str | None) -> tuple[str, ...]:
+    """The requirement's extras, normalised and sorted; refused unless each is a PEP 508 identifier."""
+    if raw is None or not raw.strip():
+        return ()
+    names = [part.strip() for part in raw.split(",")]
+    if not all(_EXTRA.match(name) for name in names):
+        raise ResolvedSetError(f"a lock line has extras PEP 508 doesn't allow: {raw[:40]}")
+    return tuple(sorted({_normalise(name) for name in names}))
+
+
 def _marker(requirement: str) -> tuple[str, str]:
-    """The requirement before its ``;`` and the marker after it, checked; '' when there is no ``;``."""
-    head, semicolon, marker = requirement.partition(";")
+    """The requirement before its marker and the marker, checked; '' when there is none. A direct reference's
+    marker starts at the first ``;`` that follows whitespace, so a ``;`` inside its URL stays in the URL."""
+    if _DIRECT_HEAD.match(requirement):
+        found = _MARKER_AFTER_SPACE.search(requirement)
+        head, semicolon, marker = (
+            (requirement[: found.start()], ";", requirement[found.end() :])
+            if found
+            else (requirement, "", "")
+        )
+    else:
+        head, semicolon, marker = requirement.partition(";")
     if not semicolon:
         return head.strip(), ""
     marker = marker.strip()
@@ -108,7 +156,7 @@ def _marker(requirement: str) -> tuple[str, str]:
     return head.strip(), marker
 
 
-_Entry = tuple[str, str, str, str, list[str]]
+_Entry = tuple[str, tuple[str, ...], str, str, str, list[str]]
 
 
 def _requirement(line: str) -> _Entry:
@@ -120,9 +168,12 @@ def _requirement(line: str) -> _Entry:
     head, marker = _marker(head)
     pin, direct = _PIN.match(head), _DIRECT.match(head)
     if pin:
-        return _normalise(pin["name"]), pin["version"], "", marker, hashes
+        return _normalise(pin["name"]), _extras(pin["extras"]), pin["version"], "", marker, hashes
     if direct:
-        return _normalise(direct["name"]), "", direct["url"], marker, hashes
+        if _is_relative(direct["url"]):
+            raise ResolvedSetError("a lock names a relative direct file: URL: use an absolute path")
+        extras = _extras(direct["extras"])
+        return _normalise(direct["name"]), extras, "", direct["url"], marker, hashes
     raise ResolvedSetError(f"a lock line isn't an exact pin or a direct URL: {head[:60]}")
 
 
@@ -151,14 +202,14 @@ def parse_resolved_set(text: str, *, default_index: str) -> tuple[ResolvedDistri
         entries.append(_requirement(line))
     source = _index_source(options, default_index)
     resolved: dict[tuple[str, str], ResolvedDistribution] = {}
-    for name, version, url, marker, hashes in entries:
+    for name, extras, version, url, marker, hashes in entries:
         if not hashes:
             raise ResolvedSetError(f"the lock pins {name} without a sha256 hash")
         if (name, marker) in resolved:
             raise ResolvedSetError(f"the lock names {name} twice")
         origin: Source = DirectSource(url) if url else source
         resolved[(name, marker)] = ResolvedDistribution(
-            name, version, tuple(sorted(set(hashes))), origin, marker
+            name, version, tuple(sorted(set(hashes))), origin, marker, extras
         )
     return tuple(resolved[key] for key in sorted(resolved))
 

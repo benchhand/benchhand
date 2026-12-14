@@ -56,8 +56,16 @@ def test_key_is_the_sha256_of_the_canonical_json_of_every_input() -> None:
         '"interpreter":"3.12.3",'
         '"platform":"linux-x86_64",'
         '"resolved":['
-        '{"marker":"","name":"meshio","sha256":["' + B + '"],"source":' + SOURCE_JSON + ',"version":"5.3.5"},'
-        '{"marker":"","name":"numpy","sha256":["' + A + '"],"source":' + SOURCE_JSON + ',"version":"2.1.0"}'
+        '{"extras":[],"marker":"","name":"meshio","sha256":["'
+        + B
+        + '"],"source":'
+        + SOURCE_JSON
+        + ',"version":"5.3.5"},'
+        '{"extras":[],"marker":"","name":"numpy","sha256":["'
+        + A
+        + '"],"source":'
+        + SOURCE_JSON
+        + ',"version":"2.1.0"}'
         "]}"
     )
     assert key().digest == hashlib.sha256(expected_json.encode()).hexdigest()
@@ -71,12 +79,12 @@ def test_key_holds_each_source_as_typed_ordered_fields() -> None:
     resolved = (replace(MESHIO, source=mirrored), replace(NUMPY, source=direct))
     expected_json = (
         '{"files":[],"interpreter":"3.12.3","platform":"linux-x86_64","resolved":['
-        '{"marker":"","name":"meshio","sha256":["'
+        '{"extras":[],"marker":"","name":"meshio","sha256":["'
         + B
         + '"],"source":{"default_index":"https://index.test/simple",'
         '"extra_indexes":["https://b.test/simple","https://a.test/simple"],"find_links":["/w"],"type":"index"},'
         '"version":"5.3.5"},'
-        '{"marker":"","name":"numpy","sha256":["' + A + '"],"source":{"type":"url",'
+        '{"extras":[],"marker":"","name":"numpy","sha256":["' + A + '"],"source":{"type":"url",'
         '"url":"https://files.test/numpy-2.1.0-py3-none-any.whl"},"version":"2.1.0"}]}'
     )
     assert key(resolved=resolved, files=()).digest == hashlib.sha256(expected_json.encode()).hexdigest()
@@ -361,7 +369,9 @@ def test_a_relative_source_directive_is_refused_and_names_the_directive(line: st
     assert str(refusal.value) == RELATIVE.format(directive=directive)
 
 
-@pytest.mark.parametrize("url", ["file:wheels/meshio.whl", "file://./wheels/meshio.whl", "file://wheels/m.whl"])
+@pytest.mark.parametrize(
+    "url", ["file:wheels/meshio.whl", "file://./wheels/meshio.whl", "file://wheels/m.whl"]
+)
 def test_a_relative_direct_file_url_is_refused(url: str) -> None:
     with pytest.raises(ResolvedSetError) as refusal:
         parse(f"meshio @ {url} --hash=sha256:{B}\n")

@@ -47,13 +47,15 @@ Source = IndexSource | DirectSource
 @dataclass(frozen=True)
 class ResolvedDistribution:
     """One distribution of the resolved set: its normalised name, its exact version ('' for a direct URL), the
-    sha256 of each wheel the install accepts, the source it comes from and the environment marker ('' for none)."""
+    sha256 of each wheel the install accepts, the source it comes from, the environment marker ('' for none) and the
+    requested extras, normalised and sorted."""
 
     name: str
     version: str
     sha256: tuple[str, ...]
     source: Source
     marker: str = ""
+    extras: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ def _distribution_value(dist: ResolvedDistribution) -> dict[str, JsonValue]:
         "sha256": hashes,
         "source": _source_value(dist.source),
         "marker": dist.marker,
+        "extras": [*sorted(set(dist.extras))],
     }
 
 

@@ -128,7 +128,7 @@ def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:
         return "the marker can't be read"
     try:
         recorded = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_members)
-    except ValueError:
+    except (ValueError, RecursionError, MemoryError):
         return "the marker isn't one unambiguous key"
     if not isinstance(recorded, dict) or set(recorded) != {"key"} or not isinstance(recorded["key"], str):
         return "the marker isn't one unambiguous key"
