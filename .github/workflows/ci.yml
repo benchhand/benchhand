@@ -6,8 +6,11 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: ci
-# Pull requests run everything; `main` gets no push run. Work lands on `main` as a squash merge of a pull request,
-# whose run already tested that tree, so a push run would repeat it. The nightly run tests `main` as it stands, so a
+# Pull requests run everything; `main` gets no push run. Work lands on `main` through the merge queue
+# (.github/rulesets/main.json, docs/tooling.md): the queue builds the squash commit on a temporary branch and runs
+# this workflow on it (`merge_group`), so what lands is the tree that was tested, with the PRs ahead of it in. A push
+# run would repeat that. `merge_group` takes no path filter, so the pull request trigger has none either: a required
+# `check` that a skipped run never reports would block a pull request that only touches `reference/**`. The nightly run tests `main` as it stands, so a
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
 # on demand. release-candidate.yml calls it (`workflow_call`) on every candidate tag, so a candidate's commit passes
@@ -16,7 +19,7 @@ name: ci
 # job here tests the candidate's commit. A commit taken from an input would be one CodeQL cannot trust.
 on:
   pull_request:
-    paths-ignore: ["reference/**"]
+  merge_group:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:

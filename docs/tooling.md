@@ -146,7 +146,7 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 ## What CI runs, and what it doesn't
 
-`ci.yml` runs on every pull request, except one that changes only `reference/**`, nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs no CI, because it lands a squash merge of a pull request that CI already ran. Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+`ci.yml` runs on every pull request, on every merge queue entry (`merge_group`), nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs no CI, because it lands a squash commit of the merge queue, which CI already ran on that tree (see "Merge queue"). Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
 
 ### CI run time
 
@@ -185,6 +185,16 @@ The release workflows run on `main` and on tags, not on pull requests ([docs/rel
 - `release-candidate.yml` runs on that tag. It builds and checks the candidate, adopts release-please's unpublished release, attaches the assets and publishes it.
 - `pr-title.yml` fails a pull request whose title isn't a Conventional Commit, because release-please reads only those subjects. A hold goes on a label.
 - `release-docs.yml` and `release-provenance.yml` are for stable releases (`bhn-bn3w.1`).
+
+## Merge queue
+
+Two pull requests that were each green broke `main` together twice (#477 with #480, and #496's rename). A "require up to date" rule would make every author rebase and wait in turn. A merge queue instead builds each entry on top of the ones ahead of it and tests that tree before it lands (owner decision 2026-12-14).
+
+- **The ruleset:** `.github/rulesets/main.json` is the ruleset of `main`. It has a merge queue (squash, up to 3 entries building at once, one entry merged at a time) and two required status checks: `check`, the CI gate, and `license/cla`. `hooks` is not required. `tests/test_main_ruleset.py` checks the file.
+- **CI on the queue:** `ci.yml` has a `merge_group` trigger, so the queue's temporary branch gets the same run as a pull request. `prose` runs for pull requests only; `check` accepts its skip on a queue entry. `merge_group` takes no path filter, so the pull request trigger has none either.
+- **Applying it:** a file in the repository changes nothing by itself, and the ruleset must go on only after the `merge_group` trigger is on `main`: with the queue on and no `merge_group` run, no entry ever gets its `check`. A repository admin runs `gh api --method POST repos/benchhand/benchhand-next/rulesets --input .github/rulesets/main.json`, or `--method PUT .../rulesets/<id>` to update the ruleset that exists. The bypass list stays empty.
+- **Landing:** a pull request lands by joining the queue, not by a direct squash merge: `gh pr merge <number>` (with no `--squash`, `--auto` or `--admin`) adds it, and the queue merges it when its entry is green. `delivery_land` is a tool outside this repository; it must call the same and wait for the merge. Until it does, land with `gh pr merge`.
+- **Open risk:** `license/cla` is a status that cla-assistant.io sets on the pull request. If it isn't reported for a queue entry's commit, entries wait for it until `check_response_timeout_minutes` (60) and fail. If that happens, drop `license/cla` from the entry's required checks and ask the owner.
 
 ## Skipping regeneration when nothing changed: not done
 
@@ -231,7 +241,7 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Commit messages | platevault cocogitto; astro-up `semantic-pr` | conventional-pre-commit `--strict` at commit-msg, plus a CI check over the PR range | None; the log already follows `type(scope): subject` | Recommend only: add a commit-msg hook and a CI check, once the owner confirms the scopes. |
 | Supply chain and provenance | slopvac `release-provenance.yml`, SHA-checked mise installs | `actions/attest-build-provenance`, OIDC publishing, SBOM | No releases yet | `mise.lock` checksums added. Provenance and SBOM are recommend only until there is a release. |
 | Dependabot or Renovate | slopvac and harness-plugins use Renovate | One updater, with cooldowns and action-pin updates | None | Added Renovate, since both peers use it. It updates the action SHAs, `uv.lock`, the pnpm lockfiles, `mise.toml` and the pins in provider manifests. See [Dependency updates](#dependency-updates). |
-| Required check | astro-up and slopvac have a gate job | one `ci-gate` job as the only required check | `check` job; `paths-ignore: reference/**` on the PR trigger | Recommend only: a `ci-gate` job (`re-actors/alls-green`) and branch protection naming it. The `paths-ignore` on the trigger would block merges once the check is required. |
+| Required check | astro-up and slopvac have a gate job | one `ci-gate` job as the only required check | `check` job | The `check` job is the gate, and the `main` ruleset requires it (see "Merge queue"). The `paths-ignore: reference/**` on the PR trigger is gone: a required check that a skipped run never reports would block a pull request that only changes `reference/**`. |
 
 ## Trivy against osv-scanner and gitleaks
 
@@ -257,7 +267,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 - **`reference/`:** the prototype is the owner's, so one table entry covers it. Its 3MF and W3C schema files keep BSD-2-Clause and the W3C licence, as in the owner's `benchhand-test-src`.
 - **Package metadata:** `license = "MPL-2.0"` and `license-files = ["LICENSE"]` (PEP 639) in the five package `pyproject.toml` files and the workspace root, with `hatchling>=1.27`, which supports PEP 639. Each package has its own `LICENSE`, a regular file with the root file's bytes, because hatchling reads only files inside the package directory, and a symlink turns into a text file holding its target path where `core.symlinks` is false. `tests/test_package_licences.py` checks that each copy is not a symlink and equals the root file, and (marked `wheel`) that a wheel built from each package's unpacked sdist, with no workspace around it, holds `licenses/LICENSE` with the same bytes. The whitespace fixers skip every `LICENSE`. `license` is also set in `research/cel-neutral/py/pyproject.toml` and in the four `package.json` files.
 - **Enforcement:** `just reuse` runs `reuse lint` and is part of `just check`. The `reuse` hook comes from `fsfe/reuse-tool` at `v6.3.0`. `fsfe/reuse-action` v6.0.0, pinned by SHA, runs in the CI `check` job, and the `hooks` job skips the hook so the check runs once. `"pipx:reuse"` 6.3.0 with the `charset-normalizer` extra is in `mise.toml`, and `mise.lock` pins it with a uv lock under `.mise/locks/`, which is committed.
-- **Required job:** `main` has no branch protection yet, so no job is required. The REUSE step sits in `check`, which a required `ci-gate` would need anyway.
+- **Required job:** the `main` ruleset requires `check` and `license/cla` (see "Merge queue"). The REUSE step sits in `check`.
 
 ## CLA
 
@@ -280,7 +290,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 
 ## Left for the owner
 
-- A `ci-gate` job, and branch protection that names it. See the `paths-ignore` note in the table.
+- Applying `.github/rulesets/main.json` to the repository, after the `merge_group` trigger is on `main` (see "Merge queue"), and teaching `delivery_land` to land through the queue.
 - ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, weekly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
