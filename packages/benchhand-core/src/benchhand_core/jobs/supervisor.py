@@ -12,8 +12,7 @@ nothing but stay in it, then starts the command in that group, so everything the
 stays there. The supervisor reaps the anchor only after it has killed the group. Until then the
 anchor, alive or a zombie, holds the group id, so no signal to the group can reach another process.
 
-The supervisor reports on the status fd: `group <id>` as soon as the anchor leads the group, so that its owner can kill
-the group itself should the supervisor stall, then whether the command started: `started`, or
+The supervisor reports on the status fd whether the command started: `started`, or
 `error <errno> <message>` when it could not be executed. It then waits for the command and reports when the command
 has ended, before the group's cleanup, which may take the rest of the grace: the owner learns that the command itself
 is over while the supervisor is still ending its helpers. The report is `exited <status>` when the supervisor saw the
@@ -317,7 +316,6 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, start: Start) ->
     piped = output == PIPES
     log_max_bytes = 0 if piped else int(output.removeprefix(LOG_PREFIX))
     anchor = _fork_anchor(status_fd, piped=piped)
-    _report(status_fd, f"group {anchor}")
     try:
         child = _start_command(command, anchor, logged=not piped, environment=environment)
     except OSError as error:

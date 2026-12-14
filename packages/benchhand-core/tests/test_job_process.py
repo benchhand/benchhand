@@ -474,11 +474,12 @@ def test_a_kill_during_the_start_read_never_lets_the_start_read_a_reused_descrip
             os.close(fd)
 
 
-def test_a_kill_of_a_supervisor_that_stalls_after_the_command_started_ends_the_group_before_it_returns(
+def test_a_kill_of_a_supervisor_that_stalls_signals_only_the_supervisor_and_its_anchor_ends_the_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The supervisor stops itself once the command runs, so it never acts on the kill. Its anchor would end the
-    group at its next poll, up to 0.25 s after the kill returned; the owner kills the group itself."""
+    """The supervisor stops itself once the command runs, so it never acts on the kill. The owner signals the
+    supervisor's pid alone: the group id is not its to signal, as the supervisor reaps the anchor that pins it before
+    it joins its log writer. The anchor ends the group on its next poll, after the kill returned (the accepted gap)."""
     from benchhand_core.jobs import process as process_module
 
     wrapper, marker = tmp_path / "wrapper.py", tmp_path / "command.pid"
@@ -498,12 +499,16 @@ def test_a_kill_of_a_supervisor_that_stalls_after_the_command_started_ends_the_g
     monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
     monkeypatch.setattr(process_module, "STOP_MARGIN_SECONDS", 0.3)
     command = python(f"import os, time; open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(60)")
+    signalled: list[int] = []
+    monkeypatch.setattr(os, "killpg", lambda group, sig: signalled.append(group))
     process = SupervisedProcess(command, cwd=tmp_path, env=os.environ, output=None)
     assert wait_until(marker.exists, STARTUP_SECONDS)
     pid = int(marker.read_text())
     try:
-        process.kill()
-        assert not running(pid), "the command outlived the kill that returned"
+        assert process.kill() == -signal.SIGKILL
+        assert signalled == [], "the owner signalled a process group"
+        monkeypatch.undo()
+        assert wait_until(lambda: not running(pid), STARTUP_SECONDS), "the anchor left the group running"
     finally:
         with suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)

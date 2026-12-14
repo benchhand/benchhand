@@ -62,7 +62,6 @@ class SupervisedProcess:
     provider_id: None = None
     _command_over = False
     _ended_on_its_own: bool | None = None  # what the supervisor said of the command's end, once it did
-    _group: int | None = None  # the command's process group, once the supervisor said which
 
     def __init__(  # noqa: PLR0913 - the command's own inputs, each keyword-only
         self,
@@ -195,16 +194,8 @@ class SupervisedProcess:
 
     def _status_line(self, timeout: float) -> str | None:
         """The next line of the supervisor's report, or "" at its end; None when none came within `timeout`
-        seconds. The `group` line is taken, not returned. The caller holds `_status_lock`, or is the constructor."""
+        seconds. The caller holds `_status_lock`, or is the constructor."""
         due = time.monotonic() + timeout
-        while True:
-            line = self._raw_line(due)
-            if line is None or not line.startswith("group "):
-                return line
-            number = line.removeprefix("group ")
-            self._group = int(number) if number.isdecimal() and int(number) > 1 else None
-
-    def _raw_line(self, due: float) -> str | None:
         while b"\n" not in self._status_buffer:
             fd = self._status_fd
             if fd is None:
@@ -286,8 +277,8 @@ class SupervisedProcess:
     def kill(self, timeout: float | None = None) -> int:
         """Have the supervisor kill the group now, with no TERM and no grace: it is sent SIGUSR1.
         Returns the command's exit status. Bounded:
-        a supervisor that has not ended within STOP_MARGIN_SECONDS is stalled: the group is killed from here, and the
-        supervisor is killed too. `timeout`, when given, is the budget of the whole call, which each of its waits
+        a supervisor that has not ended within STOP_MARGIN_SECONDS is killed itself, and its anchor kills the group.
+        `timeout`, when given, is the budget of the whole call, which each of its waits
         takes what is left of. Raises subprocess.TimeoutExpired when the supervisor outlives that. Idempotent."""
         due = time.monotonic() + (STOP_MARGIN_SECONDS * 2 if timeout is None else timeout)
         try:
@@ -303,20 +294,11 @@ class SupervisedProcess:
                 self._popen.send_signal(KILL_SIGNAL)  # a no-op once the supervisor is reaped
                 return self._popen.wait(timeout=_within(STOP_MARGIN_SECONDS, due))
             except subprocess.TimeoutExpired:
-                self._kill_stalled()
+                # A stalled supervisor is killed alone: the group's id is not ours to signal, since the supervisor
+                # reaps the anchor, which pins it, before it joins its log writer. Accepted gap: the anchor kills the
+                # group asynchronously, at its next poll after the supervisor is gone.
+                self._popen.kill()
         return self._popen.wait(timeout=_within(STOP_MARGIN_SECONDS, due))
-
-    def _kill_stalled(self) -> None:
-        """A supervisor that doesn't end is killed, and so is the group, here: its anchor would do it only at its
-        next poll. The group goes first, while the supervisor, which holds the anchor unreaped, still keeps the group
-        id from being reused."""
-        with self._status_lock:
-            self._read_exit(0.0)  # the group's id, if it was reported and not read yet
-            group = self._group
-        if group is not None:
-            with suppress(OSError):
-                os.killpg(group, signal.SIGKILL)
-        self._popen.kill()
 
     def terminate(self, grace_seconds: float | None = None) -> int:
         """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the
@@ -334,7 +316,10 @@ class SupervisedProcess:
                 self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
                 return self._popen.wait(timeout=grace + STOP_MARGIN_SECONDS)
             except subprocess.TimeoutExpired:
-                self._kill_stalled()
+                # A stalled supervisor is killed alone: the group's id is not ours to signal, since the supervisor
+                # reaps the anchor, which pins it, before it joins its log writer. Accepted gap: the anchor kills the
+                # group asynchronously, at its next poll after the supervisor is gone.
+                self._popen.kill()
         return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
 
 

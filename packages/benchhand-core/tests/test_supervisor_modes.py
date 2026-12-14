@@ -93,13 +93,6 @@ def supervise(
     return supervisor, bytes(status)
 
 
-def reported(status: bytes) -> list[bytes]:
-    """The lines of the supervisor's report after its `group <id>` line, which names a process group of its own."""
-    first, *rest = status.splitlines()
-    assert first.startswith(b"group ") and first[6:].isdigit()
-    return rest
-
-
 def test_provider_mode_execs_exactly_the_payload_never_the_supervisors_environment(
     tmp_path: Path, started: list[subprocess.Popen[bytes]]
 ) -> None:
@@ -108,7 +101,7 @@ def test_provider_mode_execs_exactly_the_payload_never_the_supervisors_environme
     env = {**payload, "SOME_OTHER_NAME": "s", ENVIRONMENT_VARIABLE: json.dumps(payload)}
     supervisor, status = supervise(started, python(PRINTER, str(marker)), env, provider=True)
     assert supervisor.returncode == 0
-    assert reported(status) == [b"started", b"exited 0"]
+    assert status == b"started\nexited 0\n"
     assert marker.read_text().split() == sorted(payload)
 
 
@@ -118,7 +111,7 @@ def test_provider_mode_starts_a_command_with_an_empty_environment(
     marker = tmp_path / "ran"
     env = {**PATH_ONLY, ENVIRONMENT_VARIABLE: "{}"}
     supervisor, status = supervise(started, python(f"open({str(marker)!r}, 'w')"), env, provider=True)
-    assert reported(status) == [b"started", b"exited 0"]
+    assert status == b"started\nexited 0\n"
     assert supervisor.returncode == 0
     assert marker.exists()
 
@@ -130,7 +123,7 @@ def test_a_job_whose_environment_names_the_payload_variable_inherits_it_unchange
     env = {**PATH_ONLY, "BENCHHAND_JOB_MARK": "m", ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
     supervisor, status = supervise(started, python(PRINTER, str(marker)), env, provider=False)
     assert supervisor.returncode == 0
-    assert reported(status) == [b"started", b"exited 0"]
+    assert status == b"started\nexited 0\n"
     names = set(marker.read_text().split())
     assert {"BENCHHAND_JOB_MARK", ENVIRONMENT_VARIABLE, "PATH"} <= names
 
@@ -300,19 +293,29 @@ def test_the_supervisor_reports_an_end_it_signalled_first_as_ended(
     """The command asks its supervisor for the kill, and lives on: the group is killed, not the command's own end."""
     code = "import os, signal, time; os.kill(os.getppid(), signal.SIGUSR1); time.sleep(60)"
     _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
-    assert reported(status) == [
-        b"started",
-        b"ended -15",
-    ]  # the supervisor's TERM, sent just before its KILL, got there first
+    # the supervisor's TERM, sent just before its KILL, got there first
+    assert status == b"started\nended -15\n"
 
 
 def test_the_supervisor_reports_an_exit_it_saw_before_it_acted_on_the_kill_as_exited(
     started: list[subprocess.Popen[bytes]],
 ) -> None:
-    """The kill request is in, but the command ended before the supervisor looked at it: its exit, with status 3."""
-    code = "import os, signal; os.kill(os.getppid(), signal.SIGUSR1); os._exit(3)"
+    """The kill request is in, but the command had ended before the supervisor looked at it: its exit, with status 3.
+    The command forks a helper that waits until the command is gone (its parent changes, which happens as the command
+    becomes a zombie) and only then sends the kill request: the exit precedes the request, whatever the scheduling."""
+    code = (
+        "import os, signal, time\n"
+        "me, supervisor = os.getpid(), os.getppid()\n"
+        "if os.fork() == 0:\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "    while os.getppid() == me:\n"
+        "        time.sleep(0.001)\n"
+        "    os.kill(supervisor, signal.SIGUSR1)\n"
+        "    os._exit(0)\n"
+        "os._exit(3)\n"
+    )
     _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
-    assert reported(status) == [b"started", b"exited 3"]
+    assert status == b"started\nexited 3\n"
 
 
 def main_await_start(popen: Any, read_fd: int, program: str) -> None:
