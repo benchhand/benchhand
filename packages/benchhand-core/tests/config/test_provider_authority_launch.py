@@ -24,7 +24,6 @@ from pathlib import Path
 import benchhand_core.providers.process as process_module
 import pytest
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.providers import Connection, ProviderFailure, start_provider
 from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, discover
@@ -93,18 +92,10 @@ def _load(
 
 
 def _discover(tmp_path: Path, loaded: LoadedConfig[BenchhandConfig]) -> Discovery:
-    """Spec 010's discovery, handed what the loader hands it: the merged settings (the user's manifests alone), the
-    unauthorized list and the selection, with no built-in provider and no site-packages."""
+    """Spec 010's discovery, handed what the loader hands it, with no built-in provider and no site-packages."""
     (tmp_path / "builtin").mkdir(exist_ok=True)
     (tmp_path / "site").mkdir(exist_ok=True)
-    return discover(
-        loaded.config.providers or ProviderSettings(),
-        loaded.providers.unauthorized,
-        holder=_user_dir(tmp_path),
-        selected=loaded.providers.selected,
-        builtin_root=tmp_path / "builtin",
-        roots=[tmp_path / "site"],
-    )
+    return discover(loaded, builtin_root=tmp_path / "builtin", roots=[tmp_path / "site"])
 
 
 def _launch(tmp_path: Path, provider: DiscoveredProvider) -> Connection | ProviderFailure:

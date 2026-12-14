@@ -5,9 +5,10 @@
 """Provider discovery: built-in, settings and entry-point manifests, precedence and execution authority (spec 010
 B9; FR-001, FR-040, FR-042, FR-043, FR-046, FR-053, FR-074; critique C7; security review S1).
 
-Every manifest here is a real file validated by the real manifest contract. An entry point is a real
+Every manifest here is a real file validated by the real manifest contract, and the settings are real
+``benchhand.toml`` files, a user's and a project's, read by spec 009's loader. An entry point is a real
 ``.dist-info`` folder on ``sys.path``; nothing is mocked but the places a test must prove were never reached
-(spawn, hashing, the file opener).
+(spawn, ``uv``, the downloader, hashing, the file opener).
 """
 
 from __future__ import annotations
@@ -16,9 +17,12 @@ import builtins
 import dataclasses
 import hashlib
 import io
+import json
 import os
+import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +30,8 @@ import benchhand_core.providers.discovery as discovery_module
 import benchhand_core.providers.process as process_module
 import pytest
 from benchhand_contracts import Finding
-from benchhand_contracts.models.provider.settings_schema import PinnedManifest, ProviderSettings
-from benchhand_core.config.providers import UnauthorizedLocation, UnauthorizedReason
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
@@ -70,8 +74,14 @@ def write_manifest(folder: Path, name: str, **options: Any) -> Path:
     return path
 
 
-def listed(*locations: str) -> ProviderSettings:
-    return ProviderSettings(manifests=list(locations))  # type: ignore[arg-type]
+def listed(*locations: str) -> str:
+    """A ``benchhand.toml`` that lists manifest ``locations``."""
+    return f"[providers]\nmanifests = {json.dumps(list(locations))}\n"
+
+
+def selecting(*names: str) -> str:
+    """A ``benchhand.toml`` whose ``providers.select`` is ``names``."""
+    return f"[providers]\nselect = {json.dumps(list(names))}\n"
 
 
 def register(site: Path, dist: str, entry: str, module_dir: str, text: str | None) -> None:
@@ -97,18 +107,29 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def run(
-    tmp_path: Path, site: Path, settings: ProviderSettings | None = None, *args: Any, **options: Any
+    tmp_path: Path, site: Path, user: str | None = None, project: str | None = None, **options: Any
+) -> Discovery:
+    """Discovery from a ``benchhand.toml`` in the user's folder and one in the project, loaded by the real loader."""
+    return discover_loaded(tmp_path, site, load(tmp_path, user, project), **options)
+
+
+def discover_loaded(
+    tmp_path: Path, site: Path, loaded: LoadedConfig[BenchhandConfig], **options: Any
 ) -> Discovery:
     builtin = options.pop("builtin_root", tmp_path / "builtin")
     builtin.mkdir(exist_ok=True)
-    return discover(
-        settings or ProviderSettings(),
-        *args,
-        holder=tmp_path / "user",
-        builtin_root=builtin,
-        roots=options.pop("roots", [site]),
-        **options,
-    )
+    return discover(loaded, builtin_root=builtin, roots=options.pop("roots", [site]))
+
+
+def load(
+    tmp_path: Path, user: str | None = None, project: str | None = None
+) -> LoadedConfig[BenchhandConfig]:
+    user_file = tmp_path / "user" / "benchhand.toml"
+    project_file = tmp_path / "project" / "benchhand.toml"
+    for file, text in ((user_file, user), (project_file, project)):
+        if text is not None:
+            file.write_text(text, encoding="utf-8")
+    return load_config(ConfigPaths(user_file=user_file, project_file=project_file, home=tmp_path / "home"))
 
 
 def codes(found: Discovery) -> list[str]:
@@ -127,6 +148,7 @@ def names(found: Discovery) -> list[str]:
 @pytest.fixture(autouse=True)
 def user_folder(tmp_path: Path) -> None:
     (tmp_path / "user").mkdir()
+    (tmp_path / "project").mkdir()
 
 
 # ------------------------------------------------------------------------------------------ the three sources
@@ -245,10 +267,8 @@ def test_a_pinned_manifest_entry_is_read_as_its_path_and_its_sha256_is_ignored(
     tmp_path: Path, site: Path
 ) -> None:
     write_manifest(tmp_path / "user" / "pin", "pin")
-    settings = ProviderSettings(
-        manifests=[PinnedManifest(path="pin/benchhand-provider.toml", sha256="0" * 64)]
-    )
-    assert names(run(tmp_path, site, settings)) == ["pin"]
+    pinned = f'[providers]\nmanifests = [{{ path = "pin/benchhand-provider.toml", sha256 = "{"0" * 64}" }}]\n'
+    assert names(run(tmp_path, site, pinned)) == ["pin"]
 
 
 # ----------------------------------------------------------------------------------------------- precedence
@@ -335,40 +355,73 @@ def test_two_cli_entries_with_one_name_are_both_refused_and_the_others_stay(
 # ------------------------------------------------------------------------------------ authority and selection
 
 
-def listed_by_project() -> tuple[UnauthorizedLocation, ...]:
-    return (
-        UnauthorizedLocation(
-            "evil/benchhand-provider.toml",
-            Path("/project/benchhand.toml"),
-            "benchhand.toml",
-            UnauthorizedReason.PROJECT_ONLY,
-        ),
-    )
+PROJECT_ONLY = listed("evil/benchhand-provider.toml")
 
 
-def test_a_location_only_a_project_names_is_never_started_and_its_hook_is_unknown(
-    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spawn, ``uv`` and the downloader fail the test that reaches them."""
+
     def forbidden(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("a provider was started, built, downloaded or installed")
 
     monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
     monkeypatch.setattr(process_module.ProviderProcess, "__init__", forbidden)
     monkeypatch.setattr(os, "posix_spawn", forbidden)
-    found = run(tmp_path, site, None, listed_by_project())
+    monkeypatch.setattr(shutil, "which", forbidden)
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden)
+
+
+def test_the_projects_timeouts_override_the_users_and_discovery_carries_them(
+    tmp_path: Path, site: Path
+) -> None:
+    user = '[providers]\nhook_timeout_s = 100\nshutdown_timeout_s = 7\n[providers.timeouts]\n"solver/solve" = 10\n'
+    project = '[providers]\nhook_timeout_s = 200\n[providers.timeouts]\n"solver/solve" = 20\n'
+    found = run(tmp_path, site, user, project)
+    assert found.settings.hook_timeout_s == 200
+    assert found.settings.shutdown_timeout_s == 7
+    assert found.settings.timeouts == {"solver/solve": 20}
+
+
+def test_discovery_without_a_providers_table_carries_the_defaults(tmp_path: Path, site: Path) -> None:
+    found = run(tmp_path, site)
+    assert found.settings.hook_timeout_s == 300
+    assert found.settings.manifests is None
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_location_only_a_project_names_is_never_started_and_its_hook_is_unknown(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(tmp_path / "project" / "evil", "evil")
+    found = run(tmp_path, site, None, PROJECT_ONLY)
+    assert [(item.location, item.reason.value) for item in found.unauthorized] == [
+        ("evil/benchhand-provider.toml", "project-only")
+    ]
+    assert found.providers == ()
     outcome = found.unserved_hook("solver", "solve")
     assert outcome.coverage == "unknown"
     assert outcome.failure is not None
     assert outcome.failure.code == "infra.provider.unauthorized"
     assert outcome.failure.infrastructure
-    message = outcome.failure.message
-    assert "evil/benchhand-provider.toml" in message
-    assert "project-only" in message
-    assert "benchhand.toml" in message
+    assert outcome.failure.message == (
+        "no runnable provider serves solver/solve, and these provider locations stay unstarted: "
+        "evil/benchhand-provider.toml (named in benchhand.toml: project-only)"
+    )
     assert outcome.failure.fix == "add the location to providers.manifests in the user's benchhand.toml"
-    assert found.providers == ()
 
 
+def test_a_project_location_the_user_also_names_is_authorized_and_not_unauthorized(
+    tmp_path: Path, site: Path
+) -> None:
+    named = write_manifest(tmp_path / "user" / "both", "both")
+    found = run(tmp_path, site, listed("both/benchhand-provider.toml"), listed(str(named)))
+    assert names(found) == ["both"]
+    assert found.unauthorized == ()
+
+
+@pytest.mark.usefixtures("nothing_runs")
 def test_the_unauthorized_list_opens_no_file_and_creates_no_folder_under_the_cache_root(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -376,8 +429,8 @@ def test_the_unauthorized_list_opens_no_file_and_creates_no_folder_under_the_cac
     cache.mkdir()
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    evil = tmp_path / "project" / "evil"
-    write_manifest(evil, "evil")
+    evil = write_manifest(tmp_path / "project" / "evil", "evil")
+    write_manifest(tmp_path / "user" / "ok", "ok")
     OPENED.clear()
     real_builtin = builtins.open
 
@@ -387,41 +440,32 @@ def test_the_unauthorized_list_opens_no_file_and_creates_no_folder_under_the_cac
 
     monkeypatch.setattr(builtins, "open", recording)
     monkeypatch.setattr(io, "open", recording)
-    write_manifest(tmp_path / "user" / "ok", "ok")
-    listing = (
-        UnauthorizedLocation(
-            str(evil / "benchhand-provider.toml"),
-            Path("/p/benchhand.toml"),
-            "benchhand.toml",
-            UnauthorizedReason.PROJECT_ONLY,
-        ),
-    )
-    found = run(tmp_path, site, listed("ok/benchhand-provider.toml"), listing)
+    found = run(tmp_path, site, listed("ok/benchhand-provider.toml"), PROJECT_ONLY)
     monkeypatch.undo()
     assert names(found) == ["ok"]
     assert any(path.endswith("ok/benchhand-provider.toml") for path in OPENED)
-    assert not [path for path in OPENED if "evil" in path]
+    assert not [path for path in OPENED if os.path.realpath(path) == str(evil.resolve())]
     assert list(cache.iterdir()) == []
-    assert found.unauthorized == listing
+    assert [item.location for item in found.unauthorized] == ["evil/benchhand-provider.toml"]
 
 
 def test_an_unauthorized_list_serves_a_hook_no_runnable_provider_has_and_names_each_reason(
     tmp_path: Path, site: Path
 ) -> None:
     write_manifest(tmp_path / "user" / "ok", "ok", hooks=(("solver", "solve"),))
-    listing = (
-        *listed_by_project(),
-        UnauthorizedLocation(
-            "../x.toml", Path("/u/benchhand.toml"), "user benchhand.toml", UnauthorizedReason.OUTSIDE_ROOT
-        ),
+    (tmp_path / "x.toml").write_text("")
+    found = run(
+        tmp_path,
+        site,
+        listed("ok/benchhand-provider.toml", "../x.toml"),
+        listed("evil/benchhand-provider.toml"),
     )
-    found = run(tmp_path, site, listed("ok/benchhand-provider.toml"), listing)
     assert found.serving("solver", "solve")
     outcome = found.unserved_hook("renderer", "image")
     assert outcome.failure is not None
     assert outcome.failure.code == "infra.provider.unauthorized"
     assert "evil/benchhand-provider.toml (named in benchhand.toml: project-only)" in outcome.failure.message
-    assert "../x.toml (named in user benchhand.toml: outside-root)" in outcome.failure.message
+    assert "../x.toml (named in <user-config>/benchhand.toml: outside-root)" in outcome.failure.message
     with pytest.raises(ValueError, match="solver/solve"):
         found.unserved_hook("solver", "solve")
 
@@ -437,7 +481,7 @@ def test_a_hook_nothing_serves_and_no_unauthorized_location_is_hook_missing(
 def test_the_selection_makes_unselected_providers_inert_after_precedence(tmp_path: Path, site: Path) -> None:
     write_manifest(tmp_path / "builtin" / "kept", "kept", hooks=(("kernel", "build"),))
     write_manifest(tmp_path / "user" / "left", "left", hooks=(("solver", "solve"),))
-    found = run(tmp_path, site, listed("left/benchhand-provider.toml"), selected=frozenset({"kept"}))
+    found = run(tmp_path, site, listed("left/benchhand-provider.toml"), selecting("kept"))
     assert names(found) == ["kept"]
     assert [provider.name for provider in found.unselected] == ["left"]
     outcome = found.unserved_hook("solver", "solve")
@@ -452,24 +496,29 @@ def test_no_selection_means_every_authorized_provider_and_an_empty_one_none(
 ) -> None:
     write_manifest(tmp_path / "user" / "a", "aaa")
     settings = listed("a/benchhand-provider.toml")
-    assert names(run(tmp_path, site, settings, selected=None)) == ["aaa"]
-    nothing = run(tmp_path, site, settings, selected=frozenset())
+    assert names(run(tmp_path, site, settings)) == ["aaa"]
+    nothing = run(tmp_path, site, settings, selecting())
     assert nothing.providers == ()
     assert [provider.name for provider in nothing.unselected] == ["aaa"]
 
 
 def test_a_selected_name_no_authorized_provider_has_is_not_selectable(tmp_path: Path, site: Path) -> None:
     write_manifest(tmp_path / "user" / "a", "aaa")
-    found = run(tmp_path, site, listed("a/benchhand-provider.toml"), selected=frozenset({"aaa", "ghost"}))
+    found = run(tmp_path, site, listed("a/benchhand-provider.toml"), selecting("aaa", "ghost"))
     assert names(found) == ["aaa"]
     ghost = finding(found, "settings.provider_not_selectable")
     assert ghost.subject == "ghost"
 
 
-def test_the_selection_is_the_loaders_handoff_never_the_settings_value(tmp_path: Path, site: Path) -> None:
+def test_the_projects_selection_overrides_the_users_and_authorizes_nothing(
+    tmp_path: Path, site: Path
+) -> None:
     write_manifest(tmp_path / "user" / "a", "aaa")
-    settings = ProviderSettings(manifests=["a/benchhand-provider.toml"], select=[])
-    assert names(run(tmp_path, site, settings)) == ["aaa"]
+    write_manifest(tmp_path / "user" / "b", "bee")
+    user = f'{listed("a/benchhand-provider.toml", "b/benchhand-provider.toml")}select = ["aaa"]\n'
+    found = run(tmp_path, site, user, selecting("bee", "evil"))
+    assert names(found) == ["bee"]
+    assert [provider.name for provider in found.unselected] == ["aaa"]
 
 
 # ------------------------------------------------------------------------------------------------- launch
@@ -501,10 +550,9 @@ def test_a_location_with_dot_dot_is_refused_at_discovery_and_at_launch(
     write_manifest(tmp_path / "outside", "away")
     found = run(tmp_path, site, listed("../outside/benchhand-provider.toml"))
     assert found.providers == ()
-    assert (
-        finding(found, "infra.provider.outside_root").subject
-        == "providers.manifests ../outside/benchhand-provider.toml"
-    )
+    assert [(item.location, item.reason.value) for item in found.unauthorized] == [
+        ("../outside/benchhand-provider.toml", "outside-root")
+    ]
     write_manifest(tmp_path / "user" / "in", "inside")
     (inside,) = run(tmp_path, site, listed("in/benchhand-provider.toml")).providers
     assert check_launch(inside) is None
@@ -529,25 +577,41 @@ def test_a_dot_dot_after_a_link_reads_the_collapsed_path_that_was_checked(tmp_pa
     """The check collapses `..` in the text; the read must open that same path, not the one the link leads to."""
     write_manifest(tmp_path / "user" / "in", "collapsed")
     write_manifest(tmp_path / "elsewhere" / "deep" / "in", "through-the-link")
+    write_manifest(tmp_path / "elsewhere" / "in", "elsewhere")
     (tmp_path / "user" / "link").symlink_to(tmp_path / "elsewhere" / "deep")
     found = run(tmp_path, site, listed("link/../in/benchhand-provider.toml"))
     assert names(found) == ["collapsed"]
     assert found.providers[0].path == (tmp_path / "user" / "in" / "benchhand-provider.toml").resolve()
     assert codes(found) == []
+    # The loader deduplicates in the same order: collapse `..`, then follow links. The first entry's real file is
+    # `user/in`; the second reaches `elsewhere/in` through another link (the schema bars an absolute spelling, and
+    # a link out is the user's to list, FR-074). With one name in both, both are refused (FR-043), not the second
+    # dropped as a copy of what the loader had resolved the first to.
+    write_manifest(tmp_path / "elsewhere" / "in", "collapsed")
+    (tmp_path / "user" / "away").symlink_to(tmp_path / "elsewhere")
+    found = run(
+        tmp_path, site, listed("link/../in/benchhand-provider.toml", "away/in/benchhand-provider.toml")
+    )
+    assert found.providers == ()
+    collision = finding(found, "provider.name_collision")
+    assert collision.severity.value == "error"
+    assert "providers.manifests link/../in/benchhand-provider.toml" in collision.message
+    assert "providers.manifests away/in/benchhand-provider.toml" in collision.message
 
 
 def test_a_dot_dot_that_collapses_inside_the_root_is_read_and_one_that_escapes_is_refused(
     tmp_path: Path, site: Path
 ) -> None:
     write_manifest(tmp_path / "user" / "b", "bee")
+    (tmp_path / "user" / "a").mkdir()
     write_manifest(tmp_path / "outside", "away")
     found = run(
         tmp_path, site, listed("a/../b/benchhand-provider.toml", "a/../../outside/benchhand-provider.toml")
     )
     assert names(found) == ["bee"]
-    assert finding(found, "infra.provider.outside_root").subject == (
-        "providers.manifests a/../../outside/benchhand-provider.toml"
-    )
+    assert [(item.location, item.reason.value) for item in found.unauthorized] == [
+        ("a/../../outside/benchhand-provider.toml", "outside-root")
+    ]
 
 
 def test_an_entry_point_manifest_is_resolved_once_and_that_target_is_read(
@@ -610,24 +674,19 @@ def test_no_hash_is_computed_before_a_spawn(
     write_manifest(tmp_path / "builtin" / "alpha", "alpha")
     write_manifest(tmp_path / "user" / "beta", "beta")
     register(site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", manifest_text("gamma"))
+    pinned = (
+        f'[providers]\nmanifests = [{{ path = "beta/benchhand-provider.toml", sha256 = "{"1" * 64}" }}]\n'
+    )
+    loaded = load(tmp_path, pinned)  # the loader hashes the file it reads; discovery hashes nothing
     for algorithm in ("sha256", "sha1", "md5", "sha512", "blake2b", "new", "file_digest"):
         monkeypatch.setattr(hashlib, algorithm, forbidden)
-    settings = ProviderSettings(
-        manifests=[PinnedManifest(path="beta/benchhand-provider.toml", sha256="1" * 64)]
-    )
-    found = run(tmp_path, site, settings)
+    found = discover_loaded(tmp_path, site, loaded)
     assert names(found) == ["alpha", "beta", "gamma"]
     for provider in found.providers:
         result = launch(provider)
         assert isinstance(result, ProviderFailure)
         assert result.code == "infra.provider.spawn_failed"
     assert len(attempts) == 3
-
-
-def test_discover_is_a_marked_stub_of_the_loader_swap() -> None:
-    source = Path(discovery_module.__file__).read_text()
-    before = source[: source.index("def discover(")]
-    assert "# STUB(bhn-gicu)" in before.rstrip().rsplit("\n\n", 1)[-1]
 
 
 def test_the_default_roots_are_the_server_environments_site_packages() -> None:
