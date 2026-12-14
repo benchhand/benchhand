@@ -15,6 +15,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 ## Rules
 
 - Port a prototype test case only if it guards behaviour benchhand still has. Don't port tests of prototype internals.
+- List the expected accept and reject cases of a check literally in the test, one row per case, whatever the check reads. Never compute them from the production schema, enum, flow or stage order the check uses: a change there then changes the expectation with it and the test can't fail. When a doc says a check always runs, a test pins that, and the doc names each exception.
 - Don't test generated code, third-party libraries, or a mock against itself.
 - Prefer one API test that drives a real path over several unit tests that each mock a neighbour.
 - A test that needs FreeCAD, a CAD kernel or Chromium belongs with the end-to-end tests, unless it's a provider's own conformance test.

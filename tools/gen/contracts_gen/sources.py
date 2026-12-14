@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .ref_cycles import describe, find_ref_cycle
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS_DIR = "contracts"
 SCHEMA_SUFFIX = ".schema.json"
@@ -126,6 +128,9 @@ def load_contracts(schemas_dir: Path) -> list[Contract]:
         contracts.append(Contract(rel_path, schema))
     if not contracts:
         raise ContractSourceError(f"no *{SCHEMA_SUFFIX} files under {schemas_dir}")
+    cycle = find_ref_cycle({contract.rel_path: contract.schema for contract in contracts})
+    if cycle is not None:
+        raise ContractSourceError(describe(cycle))
     return contracts
 
 

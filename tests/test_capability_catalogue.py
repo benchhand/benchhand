@@ -15,7 +15,13 @@ import pytest
 import yaml
 from capability_catalogue import checks
 from capability_catalogue.catalogue import Catalogue, CatalogueError, load_catalogue
-from capability_catalogue.checks import check_catalogue, check_registry, cli_named, tool_named
+from capability_catalogue.checks import (
+    check_catalogue,
+    check_registry,
+    cli_named,
+    pointer_problem,
+    tool_named,
+)
 from capability_catalogue.cli import CATALOGUE_FILE, OUTPUT_FILE, REPO_ROOT, run
 from capability_catalogue.coverage import check_prototype_commands
 from capability_catalogue.render import render_page
@@ -146,6 +152,47 @@ def _surface(**fields: Any) -> dict[str, Any]:
         "sources": [{"kind": "plan", "ref": "docs/design-plan.md:345"}],
     }
     return {**surface, "baseline": ["jobs.status"], **fields}
+
+
+FLOW = "docs/contract/flow.md"
+TRANSITION = f"{FLOW}#decided-2026-11-27-one-transition-tool"
+
+
+def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": TRANSITION})
+    assert [p for p in _problems(data) if TRANSITION in p] == []
+
+
+@pytest.mark.parametrize(
+    ("ref", "message"),
+    [
+        (f"{FLOW}#rule-lists", f"{FLOW}#rule-lists doesn't name flow.record_decision"),
+        (f"{FLOW}#decided-2026-11-27", f"{FLOW} has no heading with the anchor #decided-2026-11-27"),
+        (FLOW, f"its {FLOW} needs a path:LINE or a path#anchor"),
+    ],
+)
+def test_a_contract_source_cited_by_anchor_must_resolve_and_name_the_tool(ref: str, message: str) -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": ref})
+    assert any(message in problem for problem in _problems(data)), _problems(data)
+
+
+@pytest.mark.parametrize(
+    ("page", "anchor", "resolves"),
+    [
+        ("## [Scope](reference.md)\n", "scope", True),
+        ("## [Scope](reference.md)\n", "scopereferencemd", False),
+        ("# Real\n~~~\n## Hidden\n~~~\n", "hidden", False),
+        ("# Gate-1\n## Gate\n## Gate\n", "gate-2", True),
+        ("# Gate-1\n## Gate\n## Gate\n", "gate-3", False),
+    ],
+)
+def test_a_pointer_anchor_resolves_as_github_renders_it(
+    tmp_path: Path, page: str, anchor: str, resolves: bool
+) -> None:
+    (tmp_path / "page.md").write_text(page, encoding="utf-8")
+    assert (pointer_problem(tmp_path, f"page.md#{anchor}") is None) is resolves
 
 
 def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_path: Path) -> None:

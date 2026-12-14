@@ -112,7 +112,24 @@ def test_the_shipped_flow_gives_the_data_model_stage_outputs() -> None:
     assert SHIPPED_OUTPUTS == DATA_MODEL_STAGE_OUTPUTS
 
 
-@pytest.mark.parametrize("stage", list(Stage))
+@pytest.mark.parametrize(
+    "stage",
+    [
+        Stage.ground,
+        Stage.intent,
+        Stage.specify,
+        Stage.concept,
+        Stage.layout,
+        Stage.parts,
+        Stage.detail,
+        Stage.bom,
+        Stage.analysis,
+        Stage.critique,
+        Stage.reconcile,
+        Stage.design_freeze,
+        Stage.release,
+    ],
+)
 def test_the_lamp_arm_record_gives_no_finding_at_any_stage_on_the_shipped_flow(
     lamp_arm: Path, stage: Stage
 ) -> None:
@@ -2450,13 +2467,30 @@ def test_an_explicit_occurrence_of_a_part_with_no_record_is_unknown_and_not_cate
     assert codes == ["assembly.unknown_part"]
 
 
-def test_the_template_placeholder_is_covered_by_no_parts_from_the_parts_stage_on(template: Path) -> None:
-    parts_stage = SHIPPED_OUTPUTS["parts/"]
-    order = list(Stage)
-    for stage in order:
-        findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
-        expected = ["record.no_parts"] if order.index(stage) >= order.index(parts_stage) else []
-        assert [finding.code for finding in findings] == expected
+@pytest.mark.parametrize(
+    ("stage", "codes"),
+    [
+        (Stage.ground, []),
+        (Stage.intent, []),
+        (Stage.specify, []),
+        (Stage.concept, []),
+        (Stage.layout, ["record.no_parts"]),
+        (Stage.parts, ["record.no_parts"]),
+        (Stage.detail, ["record.no_parts"]),
+        (Stage.bom, ["record.no_parts"]),
+        (Stage.analysis, ["record.no_parts"]),
+        (Stage.critique, ["record.no_parts"]),
+        (Stage.reconcile, ["record.no_parts"]),
+        (Stage.design_freeze, ["record.no_parts"]),
+        (Stage.release, ["record.no_parts"]),
+    ],
+)
+def test_the_template_placeholder_is_covered_by_no_parts_from_the_layout_stage_on(
+    template: Path, stage: Stage, codes: list[str]
+) -> None:
+    """The expected findings are listed by stage, not derived from the shipped flow or the stage order."""
+    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
+    assert [finding.code for finding in findings] == codes
 
 
 PART_BREAKS = {

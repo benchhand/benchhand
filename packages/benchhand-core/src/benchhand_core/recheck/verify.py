@@ -8,7 +8,9 @@ R11).
 
 ``verify`` reads one ``RecheckGit`` snapshot: the index tree in staged mode, HEAD's tree in committed mode. It
 reads the product record, with its flow and its flow profile pin, from that tree's ``design/product.yaml`` and
-checks it and that tree's decision files against their contracts (FR-035), and reads the baseline's threshold
+checks it and that tree's decision files against their contracts (FR-035; below the threshold too, with one
+exception: a product record whose ``flow.recheck_from`` is missing or names no stage is not checked against its
+contract, because its verdict already fails with ``recheck.threshold_missing``), and reads the baseline's threshold
 from the baseline commit's product record, never from the working tree. The stamp itself is tool state
 outside the record, so it is read from its file. The record files that changed are the paths whose blob id
 differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
