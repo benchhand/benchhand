@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,7 @@ import textwrap
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
@@ -36,6 +37,7 @@ from benchhand_core.cel.bundle import (
     load_bundle,
 )
 from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
+from benchhand_core.codes import CODES
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -1056,6 +1058,7 @@ class TestCompileToolOrigin:
             tmp_path / "bin" / "benchhand-celcheck",
         ]
         built = checkout / "benchhand-celcheck"
+        made_checkout = not checkout.exists()
         made = not built.exists()
         if made:
             checkout.mkdir(parents=True, exist_ok=True)
@@ -1074,8 +1077,11 @@ class TestCompileToolOrigin:
             with pytest.raises(CompileRefused) as raised:
                 celcompile.find_celcheck(project.root)
         finally:
+            # Remove only what this test made: a checkout that was there before holds other files.
             if made:
-                shutil.rmtree(checkout)
+                built.unlink(missing_ok=True)
+            if made_checkout:
+                checkout.rmdir()
         (found,) = raised.value.findings
         assert found.code == "infra.celcheck.missing"
         assert VARIABLE in found.message
@@ -1161,6 +1167,44 @@ class TestCompileBounds:
         load_bundle(host, project.source, compiler=compiler)
         assert compiler.calls == [CompileReason.missing]
 
+    def test_a_tool_that_finishes_just_past_the_deadline_is_refused(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The tool writes all of its output and exits, but the host is only back at its wait after the deadline,
+        # so output at EOF and an exited child must not read as success.
+        finish = "sys.stdout.write('done'); sys.stdout.flush()"
+        select(monkeypatch, fake_tool(tmp_path / "tool", finish, real=celcheck))
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 0.5)
+        wait = celcompile._wait  # noqa: SLF001
+
+        def late(process: subprocess.Popen[bytes], deadline: float) -> object:
+            if "compile" in cast("list[str]", process.args):
+                time.sleep(1.5)  # the tool has finished and the deadline has passed when the host looks
+            return wait(process, deadline)
+
+        monkeypatch.setattr(celcompile, "_wait", late)
+
+        found = only(refused_load(host, project))
+
+        assert found.code == "cel.compile.timeout"
+
+    def test_a_child_that_outlives_its_kill_is_not_waited_for(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        class Stuck:
+            pid = 2**22 + 1  # no such process group
+            stdout = None
+
+            def kill(self) -> None:
+                pass
+
+            def wait(self, timeout: float | None = None) -> int:
+                if timeout is None:
+                    raise AssertionError("the wait after the kill has no bound")
+                raise subprocess.TimeoutExpired("tool", timeout)
+
+        monkeypatch.setattr(celcompile, "KILL_WAIT_SECONDS", 0.01)
+
+        celcompile._kill(Stuck())  # type: ignore[arg-type]  # noqa: SLF001
+
     def test_output_at_the_bound_is_accepted(
         self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1230,6 +1274,36 @@ class TestCompileDiagnostics:
             ("cel.check.failed", "design/rules/dispatch.celpolicy", 4, 9),
         ]
         assert "SECRET-IN-SOURCE" not in json.dumps([f.model_dump(mode="json") for f in refused.findings])
+
+    def test_an_unknown_code_of_a_tool_is_not_relayed(
+        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sentinel = "cel.leak.SECRET-IN-SOURCE"
+        known = {"code": "cel.check.failed", "line": 2, "column": 3}
+        lines = [{"code": sentinel, "line": 1, "column": 1}, known]
+        refuse = "".join(f"print(json.dumps({line!r}))\n" for line in lines) + "sys.exit(1)"
+        select(monkeypatch, fake_tool(tmp_path / "tool", refuse))
+
+        refused = refused_load(host, project)
+
+        assert [(f.code, f.line, f.column) for f in refused.findings] == [
+            ("cel.compile.failed", None, None),
+            ("cel.check.failed", 2, 3),
+        ]
+        assert "SECRET-IN-SOURCE" not in json.dumps([f.model_dump(mode="json") for f in refused.findings])
+
+    def test_the_relayable_codes_are_the_registry_and_the_tools(self) -> None:
+        tool = {
+            code
+            for path in (REPO_ROOT / "tools" / "celcheck").rglob("*.go")
+            if not path.name.endswith("_test.go")
+            for code in re.findall(r'"(cel\.[a-z_]+\.[a-z_]+)"', path.read_text(encoding="utf-8"))
+        }
+        registered = {code for code in CODES if code.startswith("cel.")}
+
+        assert tool <= celcompile.COMPILE_CODES
+        assert celcompile.COMPILE_CODES <= tool | registered
+        assert {"cel.compile.failed", "cel.compile.timeout"} <= registered
 
 
 class TestCompileSameOperation:

@@ -22,7 +22,7 @@ The tool runs from a direct argument list, in a fresh working folder, with an en
 ``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
 process group, the compile is refused and nothing is evaluated. Its error stream goes to ``/dev/null``: it is
 never read, so it is cut at no bytes and can't reach a finding (FR-048, FR-049). A refusal relays the tool's
-finding codes and line and column, and its text is the host's own."""
+finding codes, when they are known compile codes, and line and column, and its text is the host's own."""
 
 from __future__ import annotations
 
@@ -77,6 +77,37 @@ SELECT_ACTION = (
 )
 MAX_RELAYED = 50
 """The most tool findings one refusal relays."""
+KILL_WAIT_SECONDS: Final = 2.0
+"""How long the host waits for a killed child to be reaped before it gives up on it."""
+
+COMPILE_CODES: Final = frozenset(
+    {
+        "cel.bundle.malformed",
+        "cel.bundle.missing",
+        "cel.bundle.payload_mismatch",
+        "cel.bundle.stale",
+        "cel.bundle.wrong_list",
+        "cel.check.failed",
+        "cel.check.output_type",
+        COMPILE_FAILED,
+        "cel.descriptor_set.mismatch",
+        "cel.extension.unsupported",
+        LIMIT_EXCEEDED,
+        "cel.option.unsupported",
+        PATH_OUTSIDE_ROOT,
+        "cel.policy.excluded_feature",
+        "cel.policy.explanation",
+        "cel.policy.slot_type",
+        "cel.presence.dynamic_receiver",
+        "cel.presence.has_on_required",
+        "cel.presence.unguarded",
+        "cel.profile.invalid",
+        "cel.profile.not_canonical",
+        "cel.profile.unknown_type",
+    }
+)
+"""The codes a compile tool's refusal may carry: the registry's ``cel.`` codes that the tool emits and the
+``cel.policy.`` codes only the tool defines. A code outside it is never relayed (FR-049)."""
 
 
 def find_celcheck(project: Path | None = None, environ: Mapping[str, str] | None = None) -> Path:
@@ -182,33 +213,52 @@ def _run(argv: list[str], stdin: bytes, work: Path) -> _Ran:
 
 
 def _wait(process: subprocess.Popen[bytes], deadline: float) -> _Ran:
+    """Read the child's output to its end and reap it, all before ``deadline``. Once the deadline has passed the
+    compile is refused as a timeout, even when the output is complete and the child has exited (FR-048)."""
+    gathered = _gather(process, deadline)
+    if isinstance(gathered, _Ran):
+        return gathered
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return _Ran(_Outcome.timeout)
+    try:
+        code = process.wait(remaining)
+    except subprocess.TimeoutExpired:
+        return _Ran(_Outcome.timeout)
+    if time.monotonic() >= deadline:
+        return _Ran(_Outcome.timeout)
+    return _Ran(_Outcome.done, code, bytes(gathered))
+
+
+def _gather(process: subprocess.Popen[bytes], deadline: float) -> bytearray | _Ran:
+    """The child's whole output, or the ``_Ran`` that ends the wait: a timeout or output past its bound."""
     assert process.stdout is not None
     collected = bytearray()
     with selectors.DefaultSelector() as selector:
         selector.register(process.stdout, selectors.EVENT_READ)
         while True:
-            if not selector.select(max(0.0, deadline - time.monotonic())):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining) or time.monotonic() >= deadline:
                 return _Ran(_Outcome.timeout)
             chunk = os.read(process.stdout.fileno(), 65536)
             if not chunk:
-                break
+                return collected
             collected += chunk
             if len(collected) > MAX_OUTPUT_BYTES:
                 return _Ran(_Outcome.output)
-    try:
-        code = process.wait(max(0.0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        return _Ran(_Outcome.timeout)
-    return _Ran(_Outcome.done, code, bytes(collected))
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
-    """End the child's process group, so nothing it started outlives it, and reap it."""
+    """End the child's process group, so nothing it started outlives it, and reap it. The wait is bounded: a child
+    that is stuck in the kernel (a hung file system) isn't waited for, and the compile is refused anyway."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         process.kill()
-    process.wait()
+    try:
+        process.wait(KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass  # still there: the refusal stands and nothing blocks on it
     if process.stdout is not None:
         process.stdout.close()
 
@@ -365,7 +415,7 @@ def _tool_finding(line: bytes) -> _ToolFinding | None:
         document = json.loads(line)
     except ValueError:
         return None
-    if not isinstance(document, dict) or not isinstance(document.get("code"), str):
+    if not isinstance(document, dict) or document.get("code") not in COMPILE_CODES:
         return None
     where = {name: document[name] for name in ("line", "column") if type(document.get(name)) is int}
     return _ToolFinding(document["code"], where)
