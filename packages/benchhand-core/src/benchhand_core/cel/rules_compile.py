@@ -58,9 +58,9 @@ from benchhand_core.cel.compile import (
     CELCHECK_VERSION,
     COMPILE_FAILED,
     VERSION_ACTION,
-    _manifest,
     compile_rule_list,
     find_celcheck,
+    profile_files,
     tool_is_of_record,
 )
 from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
@@ -110,10 +110,11 @@ def run_rules_compile(root: str, context: CallContext, report: ToolReport) -> En
     target = _target(root, context)
     if isinstance(target, Finding):
         return _envelope([], [target])
-    refused = _tool_refused(target, context)
+    profiles: dict[str, bool] = {}
+    refused = _tool_refused(target, context, report, profiles)
     if refused is not None:
         return _stopped((refused,))
-    run = _Run(target, report)
+    run = _Run(target, report, profiles)
     files, findings = _walk(target)
     run.findings.extend(findings)
     for file in sorted(files):
@@ -196,20 +197,43 @@ def _invalid(message: str) -> Finding:
     return _note(Severity.error, ROOT_INVALID, message, _ROOT_ACTION)
 
 
-def _tool_refused(target: _Target, context: CallContext) -> Finding | None:
+def _tool_refused(
+    target: _Target, context: CallContext, report: ToolReport, profiles: dict[str, bool]
+) -> Finding | None:
     """The finding that stops the run before the walk: no trusted tool, or one whose ``version`` isn't a checker
     of record of every rule-list scope (FR-045). A selected build must lie outside the root's origin folder and
-    the loaded project both."""
+    the loaded project both. The check reads each scope's profile, so each file it reads goes into the stamp
+    first (FR-058), and ``profiles`` says for each scope whether the stamp names them."""
     try:
         tool = find_celcheck(target.base)
         if context.project_root is not None:
             find_celcheck(context.project_root)
     except CompileRefused as refused:
         return refused.findings[0]
-    if tool_is_of_record(tool, (f"rule_list.{kind.value}" for kind in RuleListKind)):
+    scopes = [f"rule_list.{kind.value}" for kind in RuleListKind]
+    for scope in scopes:
+        # the profiles share one folder, so the first one outside every root refuses the rest, and the chain
+        # keeps a single finding for it
+        profiles[scope] = all(profiles.values()) and _report_profile(report, scope)
+    if tool_is_of_record(tool, scopes):
         return None
     message = "the compile tool isn't a checker of record for the rule-list scopes"
     return _note(Severity.error, CELCHECK_VERSION, message, VERSION_ACTION)
+
+
+def _report_profile(report: ToolReport, scope: str) -> bool:
+    """Name each packaged file of the scope's profile in the stamp, and say whether the stamp names them all.
+    A file that no root of the call holds can't be stamped, and the chain's finding for the refused input says
+    so too."""
+    for path in profile_files(scope):
+        try:
+            with report.open_input(path) as handle:
+                handle.read(MAX_ARTIFACT_BYTES + 1)
+        except InputOutsideRoots:
+            return False
+        except OSError:
+            pass  # the compile reads the file itself and refuses what it can't use
+    return True
 
 
 def _stopped(findings: tuple[Finding, ...]) -> Envelope:
@@ -273,15 +297,15 @@ def _is_link(folder: Path, target: _Target, findings: list[Finding]) -> bool:
 
 @dataclass
 class _Run:
-    """The state of one run: the compile of each list so far, its findings, the scopes whose manifest the stamp
-    already names, and the refusal that ended the run, if one did."""
+    """The state of one run: the compile of each list so far, its findings, whether the stamp names each scope's
+    profile files, and the refusal that ended the run, if one did."""
 
     target: _Target
     report: ToolReport
+    profiles: dict[str, bool]
     entries: list[RuleListCompile] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     stopped: tuple[Finding, ...] | None = None
-    _manifests: dict[str, bool] = field(default_factory=dict)
 
     def compile(self, file: str) -> None:
         """Compile ``file``, add its entry or its findings, and set ``stopped`` when the tool can't run."""
@@ -294,7 +318,7 @@ class _Run:
         text = self._read(source)
         if text is None:
             return
-        if not self._report_manifest(source):
+        if not self.profiles.get(source.scope, False):
             place = source.list_place
             message = f"{place.name}: the profile manifest of {source.scope} lies under no root of the call"
             self.findings.append(_finding(source, place, MANIFEST_UNREPORTED, message, _MANIFEST_ACTION))
@@ -318,23 +342,6 @@ class _Run:
                 _finding(source, place, COMPILE_FAILED, f"{place.name}: the list can't be read")
             )
         return None
-
-    def _report_manifest(self, source: RuleListSource) -> bool:
-        """Name the scope's profile manifest in the stamp, once, and say whether the stamp names it. One that no
-        root of the call holds can't be stamped, and the chain's finding for the refused input says so too."""
-        if source.scope not in self._manifests:
-            self._manifests[source.scope] = self._read_manifest(source)
-        return self._manifests[source.scope]
-
-    def _read_manifest(self, source: RuleListSource) -> bool:
-        try:
-            with self.report.open_input(_manifest(source)) as handle:
-                handle.read(MAX_ARTIFACT_BYTES + 1)
-        except InputOutsideRoots:
-            return False
-        except OSError:
-            pass  # the compile reads the manifest itself and refuses what it can't use
-        return True
 
 
 def _kind(file: str) -> RuleListKind | None:

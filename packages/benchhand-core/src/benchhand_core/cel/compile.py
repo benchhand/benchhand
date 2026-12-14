@@ -311,7 +311,18 @@ def compile_rule_list(source: RuleListSource, text: bytes, reason: CompileReason
 
 def _manifest(source: RuleListSource) -> Path:
     """The packaged manifest of the list's scope, which the tool reads with its descriptor set beside it."""
-    return Path(str(PACKAGED_PROFILES)) / f"{source.scope}.profile.json"
+    return profile_files(source.scope)[0]
+
+
+def profile_files(scope: str) -> tuple[Path, ...]:
+    """The packaged files of ``scope``'s profile that a check of the scope reads: the manifest first, then the
+    descriptor set it names, which is left out when the manifest doesn't verify (the read of it refuses)."""
+    manifest = Path(str(PACKAGED_PROFILES)) / f"{scope}.profile.json"
+    try:
+        descriptor = read_scope_profile(PACKAGED_PROFILES, scope).manifest.descriptor_set.file
+    except ScopeRefused:
+        return (manifest,)
+    return manifest, manifest.with_name(descriptor)
 
 
 def _bundle_name(source: RuleListSource) -> str:

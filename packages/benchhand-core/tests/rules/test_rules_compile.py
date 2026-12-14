@@ -578,12 +578,22 @@ def test_compile_diagnostic_has_no_raw_stderr(tmp_path: Path, monkeypatch: pytes
 # --- the stamp (FR-058) ---------------------------------------------------------------------------------------
 
 
+PROFILE_FILES = [
+    ("package", f"cel/rule_list.{kind.value}.{extension}")
+    for kind in RuleListKind
+    for extension in ("profile.json", "binpb")
+]
+"""The manifest and descriptor set of each rule-list scope, which the version preflight reads, in the order it reads."""
+
+
 def stamped(report: ToolReport) -> list[tuple[str | None, str]]:
     report.freeze()
     return [(item.root.value if item.root is not None else None, item.path) for item in report.inputs]
 
 
-def test_the_stamp_lists_each_list_and_the_manifest_under_its_root(tmp_path: Path, selected: Path) -> None:
+def test_the_stamp_lists_each_profile_file_and_each_list_under_its_root(
+    tmp_path: Path, selected: Path
+) -> None:
     provider = tmp_path / "provider"
     listing(provider, "dispatch.celpolicy")
     listing(provider, "sub/dispatch.celpolicy")
@@ -593,8 +603,8 @@ def test_the_stamp_lists_each_list_and_the_manifest_under_its_root(tmp_path: Pat
 
     assert envelope.status == EnvelopeStatus.ok
     assert stamped(report) == [
+        *PROFILE_FILES,
         ("provider", "dispatch.celpolicy"),
-        ("package", "cel/rule_list.dispatch.profile.json"),
         ("provider", "sub/dispatch.celpolicy"),
     ]
     assert report.refusals == []
@@ -613,10 +623,7 @@ def test_the_stamp_names_a_project_list_by_its_project_path(tmp_path: Path, sele
 
     _envelope, report = compile_root("design/rules", context)
 
-    assert stamped(report) == [
-        (None, "design/rules/dispatch.celpolicy"),
-        ("package", "cel/rule_list.dispatch.profile.json"),
-    ]
+    assert stamped(report) == [*PROFILE_FILES, (None, "design/rules/dispatch.celpolicy")]
 
 
 def test_a_manifest_outside_every_root_refuses_its_lists(tmp_path: Path, selected: Path) -> None:
@@ -660,11 +667,7 @@ def test_the_tool_runs_through_the_chain_and_stamps_every_profile_file_it_read(
     assert [b["file"] for b in bundles_of(result)] == ["dispatch.celpolicy"]
     assert result.provenance is not None
     inputs = result.provenance.model_dump(mode="json", exclude_none=True)["inputs"]
-    expected = [
-        ("package", f"cel/rule_list.{kind.value}.{extension}")
-        for kind in RuleListKind
-        for extension in ("profile.json", "binpb")
-    ] + [("provider", "dispatch.celpolicy")]
+    expected = [*PROFILE_FILES, ("provider", "dispatch.celpolicy")]
     assert sorted((i["root"], i["path"]) for i in inputs) == sorted(expected)
     for item in inputs:
         if item["root"] == "package":
