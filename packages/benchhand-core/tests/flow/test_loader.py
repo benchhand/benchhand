@@ -788,6 +788,15 @@ def test_a_flow_that_sets_the_reapproval_scope_loads_with_its_checked_program(fl
     assert load.flow.program("/reapproval_scope") is not None
 
 
+def test_a_checked_reapproval_scope_with_no_program_is_refused_at_load(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    load = _load(flow_folder, cel=TypedCel({"true": CelCheck((), "bool", None)}))
+    assert load.flow is None
+    issue = _only(load, loader.EXPRESSION)
+    assert issue.pointer == "/reapproval_scope"
+    assert issue.message == "the checker gave no checked program for this approval_scope_selector expression"
+
+
 def test_a_reapproval_scope_that_doesnt_check_is_refused_at_its_pointer(flow_folder: Path) -> None:
     text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true &&"\n\nrules:\n')
     issue = _only(_load(flow_folder), loader.EXPRESSION)
