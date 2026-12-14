@@ -28,6 +28,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, Protocol
 
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
+
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, ExactEnvironment, SupervisedProcess
 
@@ -218,6 +220,11 @@ class ProviderProcess:
     @property
     def pid(self) -> int:
         return self._process.pid
+
+    @property
+    def identity(self) -> ProcessIdentity:
+        """The supervisor's pid and start identity, which the row of a provider-backed job records."""
+        return self._process.identity
 
     def wait(self, timeout: float) -> int:
         """Wait up to `timeout` seconds for the provider to end. Returns its status (a negative status is the
