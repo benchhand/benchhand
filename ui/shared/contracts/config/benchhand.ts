@@ -10,6 +10,7 @@ export interface BenchhandConfig {
   jobs?: JobSettings;
   assembly?: AssemblySettings;
   record?: RecordSettings;
+  records?: RecordsSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
   envelope?: EnvelopeSettings;
@@ -181,6 +182,15 @@ export interface RecordSettings {
   quote_max_chars?: number;
 }
 /**
+ * The records table, the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak)
+ */
+export interface RecordsSettings {
+  /**
+   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026)
+   */
+  yaml_max_bytes?: number;
+}
+/**
  * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
  */
 export interface ChainSettings {
@@ -265,6 +275,15 @@ export interface RecordSettings1 {
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
+}
+/**
+ * The records table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; owner decision 2026-12-14)
+ */
+export interface RecordsSettings1 {
+  /**
+   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026)
+   */
+  yaml_max_bytes?: number;
 }
 /**
  * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)

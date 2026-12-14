@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.16.0",
+  "x-version": "0.17.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -27,6 +27,10 @@
     "record": {
       "description": "The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)",
       "$ref": "#/$defs/RecordSettings"
+    },
+    "records": {
+      "description": "The records table, the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak)",
+      "$ref": "#/$defs/RecordsSettings"
     },
     "chain": {
       "description": "The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)",
@@ -123,6 +127,19 @@
           "type": "integer",
           "minimum": 1,
           "default": 120
+        }
+      }
+    },
+    "RecordsSettings": {
+      "description": "The records table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; owner decision 2026-12-14)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "yaml_max_bytes": {
+          "description": "The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026)",
+          "type": "integer",
+          "minimum": 1024,
+          "default": 1048576
         }
       }
     },

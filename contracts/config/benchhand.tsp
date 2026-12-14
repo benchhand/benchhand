@@ -20,7 +20,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.16.0")
+@extension("x-version", "0.17.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -37,6 +37,9 @@ model BenchhandConfig {
 
   /** The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) */
   record?: RecordSettings;
+
+  /** The records table, the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak) */
+  records?: RecordsSettings;
 
   /** The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) */
   chain?: ChainSettings;
@@ -79,6 +82,13 @@ model RecordSettings {
   /** The most characters of a quote a finding shows (spec 007, FR-040) */
   @minValue(1)
   quote_max_chars?: integer = 120;
+}
+
+/** The records table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; owner decision 2026-12-14) */
+model RecordsSettings {
+  /** The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026) */
+  @minValue(1024)
+  yaml_max_bytes?: integer = 1048576;
 }
 
 /** The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21) */

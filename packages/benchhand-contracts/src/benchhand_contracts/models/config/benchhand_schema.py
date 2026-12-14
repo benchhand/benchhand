@@ -69,6 +69,21 @@ class RecordSettings(ContractModel):
     """
 
 
+class RecordsSettings(ContractModel):
+    """
+    The records table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; owner decision 2026-12-14)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    yaml_max_bytes: Annotated[int, Field(ge=1024)] = 1048576
+    """
+    The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026)
+    """
+
+
 class ChainSettings(ContractModel):
     """
     The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
@@ -117,6 +132,10 @@ class BenchhandConfig(ContractModel):
     record: RecordSettings | None = None
     """
     The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
+    """
+    records: RecordsSettings | None = None
+    """
+    The records table, the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak)
     """
     chain: ChainSettings | None = None
     """

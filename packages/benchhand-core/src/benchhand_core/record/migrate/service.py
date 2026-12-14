@@ -379,10 +379,12 @@ def migrate(
     resume: bool = False,
     max_depth: int | None = None,
     quote_max_chars: int | None = None,
+    yaml_max_bytes: int | None = None,
 ) -> Migration:
     """The dry run of migrating the prototype record under hw/ of the project at `root` to record version 3.
-    `apply` and `resume` refuse with migrate.deprecated and read nothing. `max_depth` and `quote_max_chars` are the
-    run's resolved `assembly.max_depth` and `record.quote_max_chars`, in force for the validation of the copy."""
+    `apply` and `resume` refuse with migrate.deprecated and read nothing. `max_depth`, `quote_max_chars` and
+    `yaml_max_bytes` are the run's resolved `assembly.max_depth`, `record.quote_max_chars` and
+    `records.yaml_max_bytes`, in force for the reads and the validation of the copy."""
     if apply or resume:
         return _refused(None, _deprecated("--resume" if resume else "--apply"))
     root = root.absolute()
@@ -400,9 +402,9 @@ def migrate(
     except FlowUnreadableError as failure:
         return _refused(found, failure.finding())
     if found == RECORD_VERSION:
-        with run_limits.in_force(depth=max_depth, quote=quote_max_chars):
+        with run_limits.in_force(depth=max_depth, quote=quote_max_chars, yaml_bytes=yaml_max_bytes):
             return _current(root, profile)
-    with run_limits.in_force(depth=max_depth, quote=quote_max_chars):
+    with run_limits.in_force(depth=max_depth, quote=quote_max_chars, yaml_bytes=yaml_max_bytes):
         return _checked(root, found, product, profile).migration
 
 

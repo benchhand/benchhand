@@ -120,6 +120,7 @@ from benchhand_core.record.formats import (
     split_front_matter,
 )
 from benchhand_core.record.ignore import is_junk
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
     Assembly,
@@ -137,6 +138,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.record.rules import run_limits
 from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
 from benchhand_core.storage.inside import (
     FileOverCapError,
@@ -157,6 +159,17 @@ MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
 MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
 YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
 CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
+YAML_FILE_BYTES = ENTRIES["records.yaml_max_bytes"]
+"""The registry entry of the size bound of one record YAML file: 1 MiB unless the run resolved another value."""
+
+
+def _byte_limit(path: str) -> WorkLimit:
+    """The byte bound of the record file `path`: for a YAML file, `records.yaml_max_bytes` in force (owner
+    decision 2026-12-14), at most the fixed text-read cap; for any other, `MAX_DOCUMENT_BYTES`."""
+    if not path.endswith(".yaml"):
+        return MAX_DOCUMENT_BYTES
+    value = run_limits.yaml_max_bytes(YAML_FILE_BYTES.default)
+    return WorkLimit(YAML_FILE_BYTES.name, min(value, MAX_DOCUMENT_BYTES.value), "bytes")
 
 
 def _bound_limit(bound: str) -> WorkLimit:
@@ -327,12 +340,13 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 
 def _read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
     """The bytes of the record file `path` under `root`, read at the project path `at` when it is given, by
-    `read_regular`: past `MAX_DOCUMENT_BYTES` is RecordTooLargeError, a file that isn't regular an OSError, and
+    `read_regular`: past the file's byte bound (`_byte_limit`) is RecordTooLargeError, a file that isn't regular an OSError, and
     an absent one FileNotFoundError. An error names `path`."""
+    limit = _byte_limit(path)
     try:
-        return read_regular(root / (at or path), MAX_DOCUMENT_BYTES.value)
+        return read_regular(root / (at or path), limit.value)
     except FileOverCapError:
-        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
+        raise RecordTooLargeError(path, limit) from None
 
 
 def _read_failure(failure: OSError) -> str:
@@ -846,8 +860,9 @@ def _check_publishable(path: str, text: str, spec: DocumentSpec | None = None) -
     """Refuse a `text` that the next read of `path` would refuse: past its byte bound with RecordTooLargeError,
     and, given its `spec`, on any error the reader raises when it reads `text` back. A save never writes a file
     it can't read back, since that leaves the record stuck."""
-    if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
-        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
+    limit = _byte_limit(path)
+    if len(text.encode("utf-8", "surrogatepass")) > limit.value:
+        raise RecordTooLargeError(path, limit)
     if spec is not None:
         document_from_text(spec, text)
 
@@ -1103,10 +1118,11 @@ def _refuse_past_bounds(root: Path, spec: DocumentSpec) -> None:
     """RecordTooLargeError when the file at `spec` is past a work bound, before anything is replaced, so a save
     never replaces a file it couldn't read. An absent file, or one that can't be read as text, is replaceable: the
     transaction's own read of it refuses one that isn't a regular file."""
+    limit = _byte_limit(spec.path)
     try:
-        data = read_regular(_target(root, spec.path), MAX_DOCUMENT_BYTES.value)
+        data = read_regular(_target(root, spec.path), limit.value)
     except FileOverCapError:
-        raise RecordTooLargeError(spec.path, MAX_DOCUMENT_BYTES) from None
+        raise RecordTooLargeError(spec.path, limit) from None
     except OSError:
         return
     try:

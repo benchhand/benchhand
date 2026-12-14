@@ -31,8 +31,8 @@ from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
 from benchhand_core.record.finding import Severity
 
-RECORD_TABLE = "record"
-"""The table whose every key a refusal leaves its limits unknown (``_leaves_unknown``)."""
+RECORD_TABLES = ("record", "records")
+"""The tables whose every key a refusal leaves their limits unknown (``_leaves_unknown``)."""
 
 DEFAULT_CEILING_FACTOR = 16
 """An entry's ceiling is this many times its default unless it states its own (ADR-0024, decision 7)."""
@@ -312,7 +312,7 @@ def limit_refusals(
     never quotes the value:
 
     - a value or key the loader refused at the limit or below it, at the table or document that holds it, or
-      anywhere in the ``[record]`` table for a limit of that table, quoted, wrong-typed, malformed or misspelt
+      anywhere in the ``[record]`` or ``[records]`` table for a limit of that table, quoted, wrong-typed, malformed or misspelt
       (PR #184 review r3), from ``ConfigLayer.refusals`` (``_leaves_unknown``);
     - a value the resolver refused as out of the limit's range, from ``ResolvedLimits.by_limit``.
 
@@ -341,7 +341,7 @@ def _leaves_unknown(parts: KeyPath, key_path: tuple[str, str]) -> bool:
 
     - the limit itself, or anything below it;
     - an ancestor of the limit: the table that holds it, or the whole document;
-    - anything in the ``[record]`` table when the limit is one of its own, since a key of it that the contract
+    - anything in the ``[record]`` or ``[records]`` table when the limit is one of its own, since a key of it that the contract
       doesn't declare may be a bound spelt wrong.
 
     Another table's refusal is the limit's only when it is at the limit's own path. A key there that is no limit,
@@ -349,4 +349,4 @@ def _leaves_unknown(parts: KeyPath, key_path: tuple[str, str]) -> bool:
     however it is malformed; the loader's finding reports it and the command runs."""
     if key_path[: len(parts)] == parts or parts[: len(key_path)] == key_path:
         return True
-    return key_path[0] == RECORD_TABLE and parts[:1] == key_path[:1]
+    return key_path[0] in RECORD_TABLES and parts[:1] == key_path[:1]

@@ -5,7 +5,8 @@
 """The record rules' limits, declared for the limit registry (ADR-0024): spec 006's assembly nesting depth (FR-055;
 research R21), a field of the ``assembly`` table in ``benchhand.toml``, and spec 007's quote length (FR-040;
 research R16), a field of the ``record`` table. The record's read bounds are fixed constants in
-``record/formats.py`` and ``record/store.py`` (ADR-0026), not settings.
+``record/formats.py`` and ``record/store.py`` (ADR-0026), not settings. The one setting of a record file's size is
+the owner's ``records.yaml_max_bytes`` (decision of 2026-12-14): the most bytes of one record YAML file the host parses.
 
 Each entry's default and minimum come from its generated field in ``config/benchhand``. Each ceiling is derived
 (ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for a nesting depth. Each layer overrides the
@@ -18,10 +19,12 @@ from types import MappingProxyType
 from benchhand_contracts.models.config.benchhand_schema import (
     AssemblySettings,
     RecordSettings,
+    RecordsSettings,
 )
 from benchhand_contracts.models.config.limits_schema import LimitUnit
 
 from benchhand_core.config.limits import LimitEntry
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 ASSEMBLY_OWNER = "006"
 RECORD_OWNER = "007"
@@ -29,6 +32,8 @@ RECORD_OWNER = "007"
 LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("assembly.max_depth", ASSEMBLY_OWNER, AssemblySettings, LimitUnit.levels),
     LimitEntry("record.quote_max_chars", RECORD_OWNER, RecordSettings, LimitUnit.chars),
+    # The ceiling is the fixed text-read cap: a record file is never read past it, so a larger value would do nothing.
+    LimitEntry("records.yaml_max_bytes", RECORD_OWNER, RecordsSettings, LimitUnit.bytes, MAX_TEXT_BYTES),
 )
 """Spec 006's nesting depth of its research R21, then spec 007's quote length. The registry loads them; this
 module registers nothing."""
