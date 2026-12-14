@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import AssemblySettings
-from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
     SETTINGS_LIMIT_OUT_OF_RANGE,
@@ -47,7 +47,7 @@ USER_DISPLAY = "~/.config/benchhand/benchhand.toml"
 HOOK = LimitEntry(
     name="providers.hook_timeout_s",
     owner="010",
-    settings=BenchhandProviderSettingsProvisional,
+    settings=ProviderSettings,
     unit=LimitUnit.seconds,
 )
 """Default 300 and minimum 1 from the generated field, so the derived ceiling is 4800."""
@@ -102,7 +102,7 @@ def _resolve(
     loaded = load_config(
         _paths(tmp_path, user, project),
         schema_id=SETTINGS_ID,
-        model=BenchhandProviderSettingsProvisional,
+        model=ProviderSettings,
         limit_paths=limit_paths,
     )
     layers = [_as_providers_table(layer) for layer in loaded.layers]
@@ -241,7 +241,7 @@ def test_an_under_minimum_limit_never_reaches_the_merged_config(tmp_path: Path) 
     loaded = load_config(
         _paths(tmp_path, user="hook_timeout_s = 0\n"),
         schema_id=SETTINGS_ID,
-        model=BenchhandProviderSettingsProvisional,
+        model=ProviderSettings,
         limit_paths=[("hook_timeout_s",)],
     )
 
@@ -261,7 +261,7 @@ def test_a_limit_of_the_wrong_type_keeps_its_contract_finding(tmp_path: Path, te
     loaded = load_config(
         _paths(tmp_path, user=f"hook_timeout_s = {text}\n"),
         schema_id=SETTINGS_ID,
-        model=BenchhandProviderSettingsProvisional,
+        model=ProviderSettings,
         limit_paths=[("hook_timeout_s",)],
     )
     found, resolved = _resolve(tmp_path, user=f"hook_timeout_s = {text}\n")
@@ -279,7 +279,7 @@ def test_only_a_minimum_is_left_to_the_registry(tmp_path: Path) -> None:
     loaded = load_config(
         _paths(tmp_path, user="manifests = 5\n"),
         schema_id=SETTINGS_ID,
-        model=BenchhandProviderSettingsProvisional,
+        model=ProviderSettings,
         limit_paths=[("manifests",)],
     )
 
@@ -359,6 +359,7 @@ MOVED_LIMITS = {
     # spec 007, research R16
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
     # spec 008, research R19
+    "envelope.result_bound_bytes": (20_000, 16_384, 320_000, LimitUnit.bytes),
     "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),
     "envelope.store_max_session_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes),
     "envelope.store_max_session_results": (256, 1, 4096, LimitUnit.entries),

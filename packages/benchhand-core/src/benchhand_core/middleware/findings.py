@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import TypeGuard
 
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common import finding_schema
 
 from benchhand_core.envelope.order import order_findings
 from benchhand_core.record.finding import Finding, Severity
@@ -71,14 +71,14 @@ def chain_finding(code: str, severity: Severity, subject: str, message: str) -> 
     return Finding(code=code, severity=severity, subject=subject, message=message)
 
 
-def holds_findings(value: object) -> TypeGuard[list[BenchhandFinding]]:
+def holds_findings(value: object) -> TypeGuard[list[finding_schema.Finding]]:
     """Whether ``value`` is a list of findings, as every envelope's ``findings`` is but a malformed body result's."""
-    return isinstance(value, list) and all(isinstance(item, BenchhandFinding) for item in value)
+    return isinstance(value, list) and all(isinstance(item, finding_schema.Finding) for item in value)
 
 
 def place_findings(
-    present: Sequence[BenchhandFinding], added: Sequence[Finding], placement: Placement
-) -> list[BenchhandFinding]:
+    present: Sequence[finding_schema.Finding], added: Sequence[Finding], placement: Placement
+) -> list[finding_schema.Finding]:
     """The findings ``present`` with ``added`` placed by ``placement``. Before the cut, spec 008's builder orders
     them (``order_findings``): errors, then warnings, then information findings, each severity in the order the
     findings came, so a warning a step adds on a refused call follows the refusal's findings (FR-061). The chain
@@ -93,12 +93,12 @@ def place_findings(
 
 
 def place_owned(
-    present: Sequence[BenchhandFinding],
+    present: Sequence[finding_schema.Finding],
     present_owners: Sequence[str | None],
     added: Sequence[Finding],
     added_owners: Sequence[str | None],
     placement: Placement,
-) -> tuple[list[BenchhandFinding], list[str | None]]:
+) -> tuple[list[finding_schema.Finding], list[str | None]]:
     """``place_findings`` with each finding's owner carried along. After the cut and for outbound validation the
     finding object carries it, so two equal findings keep their own owners. Before the cut the builder returns
     copies, so ``owners_after`` matches them by value. Each owner list is aligned with its findings."""
@@ -112,7 +112,9 @@ def place_owned(
 
 
 def owners_after(
-    before: Sequence[BenchhandFinding], owners: Sequence[str | None], after: Sequence[BenchhandFinding]
+    before: Sequence[finding_schema.Finding],
+    owners: Sequence[str | None],
+    after: Sequence[finding_schema.Finding],
 ) -> list[str | None]:
     """The owner of each of ``after``, whose findings were copied from ``before`` and may have moved or dropped.
     Equal findings have equal severity, so a stable order keeps them in step; a finding made since has no owner."""
@@ -126,7 +128,7 @@ def owners_after(
     return owned
 
 
-def _identity(finding: BenchhandFinding) -> str:
+def _identity(finding: finding_schema.Finding) -> str:
     """A key that equal findings share. The text of the fields, not JSON, so a finding holding a lone surrogate,
     which a malformed body result can, still has one."""
     return repr(finding.model_dump())

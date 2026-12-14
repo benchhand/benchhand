@@ -9,13 +9,14 @@ from . import job_schema
 from typing import Annotated, Any
 
 
-class BenchhandJobIdInputProvisional(ContractModel):
+class JobIdInput(ContractModel):
     """
     Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand job id input, provisional",
         populate_by_name=True,
     )
     job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]

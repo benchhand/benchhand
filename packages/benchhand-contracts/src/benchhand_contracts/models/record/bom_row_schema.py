@@ -16,13 +16,14 @@ class MakeBuy(Enum):
     none_type_none = None
 
 
-class BenchhandEbomRowDesignBomCsv(ContractModel):
+class BomRow(ContractModel):
     """
     One design/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand EBOM row (design/bom.csv)",
         populate_by_name=True,
     )
     level: Annotated[int, Field(ge=0)]

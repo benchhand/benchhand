@@ -45,8 +45,8 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson,
     BundleKind,
+    BundleManifest,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from pydantic import ValidationError
@@ -245,7 +245,7 @@ class SealedBundle:
         object.__setattr__(self, "rows", tuple(self.rows))
         object.__setattr__(self, "options", MappingProxyType(copy.deepcopy(dict(self.options))))
 
-    def with_manifest(self, manifest: BenchhandSealedBundleManifestManifestJson) -> SealedBundle:
+    def with_manifest(self, manifest: BundleManifest) -> SealedBundle:
         """This bundle with the run facts its validated ``manifest`` records: the version manifest it is bound to,
         the check its run ran as and whether that check was expected when it ran (``record/bundle-manifest``
         1.2.0). A fact the manifest doesn't record is None, so a bundle without a check that matches several

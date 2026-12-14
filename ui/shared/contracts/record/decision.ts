@@ -4,10 +4,8 @@
 /**
  * The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
  */
-export type BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd =
-  BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd1 &
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd2;
-export type BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd1 = GateDecision | DesignDecision;
+export type DecisionFrontMatter = DecisionFrontMatter1 & DecisionFrontMatter2;
+export type DecisionFrontMatter1 = GateDecision | DesignDecision;
 /**
  * A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void the user names carries their approval, and the engine's own VOIDs carry none; that a void's approval isn't channel auto is a validation rule (spec 012, FR-047). A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule. The writer fills transition, scope and evidence_sha256 (spec 012, FR-015, FR-024 and FR-032); a gate decision in the 2.0.0 shape has none of them and authorises no transition (FR-063)
  */
@@ -317,7 +315,7 @@ export interface PolicyScope {
   before: string;
   after: string;
 }
-export interface BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd2 {
+export interface DecisionFrontMatter2 {
   /**
    * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */

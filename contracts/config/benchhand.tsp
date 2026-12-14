@@ -20,7 +20,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.15.0")
+@extension("x-version", "0.16.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -44,7 +44,7 @@ model BenchhandConfig {
   /** The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) */
   audit?: Tool.Audit.AuditSettings;
 
-  /** The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19) */
+  /** The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) */
   envelope?: Envelope.Envelope.EnvelopeSettings;
 }
 

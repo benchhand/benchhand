@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
+from benchhand_contracts.models.envelope.envelope_schema import Envelope
 
 NO_PROVIDER_RAN = "no provider ran"
 """The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (FR-003)."""
@@ -22,7 +22,7 @@ NO_PROVIDER_RAN = "no provider ran"
 
 def _max_length(field: str) -> int:
     """The ``maxLength`` the envelope contract sets on ``field``, read from the generated model."""
-    metadata = BenchhandMcpToolResultEnvelopeProvisional.model_fields[field].metadata
+    metadata = Envelope.model_fields[field].metadata
     return next(item.max_length for item in metadata if getattr(item, "max_length", None) is not None)
 
 

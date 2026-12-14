@@ -23,10 +23,10 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_core.middleware import (
     BoundTool,
@@ -58,8 +58,8 @@ class StepBroke(RuntimeError):
     """What a stand-in step raises, with the seed in its message."""
 
 
-def descriptor() -> BenchhandToolDescriptorProvisional:
-    return BenchhandToolDescriptorProvisional(
+def descriptor() -> ToolDescriptor:
+    return ToolDescriptor(
         name=TOOL,
         title="Example",
         description="An example tool.",

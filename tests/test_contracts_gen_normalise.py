@@ -198,12 +198,26 @@ def test_a_required_order_must_name_the_required_properties() -> None:
 def test_the_source_reads_keyword_orders_and_refuses_other_namespace_extensions() -> None:
     namespace = {"baseUri": f"{BASE_URI}demo/widget/", "extensions": {"x-keyword-order": ["required"]}}
     source = Source.from_json(
-        {"declarations": [{"id": ROOT_ID, "file": "demo/widget.tsp"}], "namespaces": [namespace]}
+        {
+            "declarations": [{"id": ROOT_ID, "name": "Widget", "file": "demo/widget.tsp"}],
+            "namespaces": [namespace],
+        }
     )
-    assert source == Source([ROOT_ID], {"demo/widget.schema.json": ["required"]})
+    assert source == Source(
+        [ROOT_ID], {"demo/widget.schema.json": ["required"]}, {"demo/widget.schema.json": "Widget"}
+    )
     namespace["extensions"] = {"x-version": "1.0.0"}
     with pytest.raises(NormaliseError, match="x-version would be lost"):
         Source.from_json({"declarations": [], "namespaces": [namespace]})
     namespace["extensions"] = {"x-keyword-order": ["nope"]}
     with pytest.raises(NormaliseError, match="must list keywords"):
         Source.from_json({"declarations": [], "namespaces": [namespace]})
+
+
+def test_the_source_names_each_contract_root_and_refuses_a_root_without_a_name() -> None:
+    defs = {"id": _def("widget", "Colour"), "name": "Colour", "file": "demo/widget.tsp"}
+    root = {"id": ROOT_ID, "name": "Widget", "file": "demo/widget.tsp"}
+    source = Source.from_json({"declarations": [root, defs], "namespaces": []})
+    assert source.root_names == {"demo/widget.schema.json": "Widget"}
+    with pytest.raises(NormaliseError, match="the root declaration has no TypeSpec name, None"):
+        Source.from_json({"declarations": [{"id": ROOT_ID, "file": "demo/widget.tsp"}], "namespaces": []})

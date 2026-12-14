@@ -4,13 +4,12 @@
 /**
  * Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
  */
-export type BenchhandProvenanceStampProvisional = BenchhandProvenanceStampProvisional1 &
-  BenchhandProvenanceStampProvisional2;
-export type BenchhandProvenanceStampProvisional1 = {
+export type ProvenanceStamp = ProvenanceStamp1 & ProvenanceStamp2;
+export type ProvenanceStamp1 = {
   [k: string]: unknown;
 };
 
-export interface BenchhandProvenanceStampProvisional2 {
+export interface ProvenanceStamp2 {
   /**
    * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
    */
