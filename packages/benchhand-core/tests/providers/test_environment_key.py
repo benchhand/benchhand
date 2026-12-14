@@ -378,6 +378,18 @@ def test_a_relative_direct_file_url_is_refused(url: str) -> None:
     assert str(refusal.value) == "a lock names a relative direct file: URL: use an absolute path"
 
 
+@pytest.mark.parametrize("default_index", ["./simple", "simple", "../simple", "file:simple"])
+def test_a_relative_configured_default_index_is_refused(default_index: str) -> None:
+    with pytest.raises(ResolvedSetError) as refusal:
+        parse(PIN, default_index=default_index)
+    assert str(refusal.value) == "the configured default index is relative: use an absolute path or a URL"
+
+
+def test_an_absolute_configured_default_index_is_the_source() -> None:
+    [only] = parse(PIN, default_index="/srv/simple")
+    assert only.source == IndexSource("/srv/simple", (), ())
+
+
 def test_absolute_paths_and_urls_stay_accepted_as_sources() -> None:
     [only] = parse(
         "--index-url https://index.test/simple\n--extra-index-url file:///extra\n"

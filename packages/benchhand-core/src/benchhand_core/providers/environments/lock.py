@@ -185,6 +185,10 @@ def _index_source(options: dict[str, list[str]], default_index: str) -> IndexSou
     effective = options["index"][0] if options["index"] else default_index
     if not effective:
         raise ResolvedSetError("the lock names no index and no configured default index was given")
+    if not options["index"] and _is_relative(
+        effective
+    ):  # a relative default names another index per working folder
+        raise ResolvedSetError("the configured default index is relative: use an absolute path or a URL")
     return IndexSource(effective, tuple(options["extra"]), tuple(options["links"]))
 
 
