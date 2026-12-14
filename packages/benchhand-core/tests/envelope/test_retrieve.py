@@ -574,9 +574,9 @@ def test_a_handle_the_store_refuses_gives_the_stores_refusal() -> None:
 
 
 def test_a_part_is_sized_in_utf8_bytes_not_characters() -> None:
-    """A next action whose reason is 4,930 emoji is 4,930 characters of JSON but over 19,000 bytes: the retrieved
+    """A next action whose reason is 4,800 emoji is under the 5,000-character quota but over 19,000 bytes: the retrieved
     part's own next actions count bytes, so no part is sent over the budget."""
-    emoji = action(0, reason="\U0001f600" * 4_930)
+    emoji = action(0, reason="\U0001f600" * 4_800)
     whole = fallback_whole(actions=[emoji], findings=5)
     store, handle, _ = cut(whole, 2_000)
 
