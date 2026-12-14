@@ -3612,15 +3612,15 @@ tools:
   - name: record.write_decision
     capability: record-ops
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: record/write-decision.schema.json
+    output: record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: specs/012-decisions-approvals/spec.md:569
+      kind: contract
+      ref: contracts/record/write-decision.tsp:19
     note: 'Writes and updates a design decision (retitle, status change,
       supersede) through spec 012''s decision writer; flow.transition writes
       the gate decisions. Owner: the Phase 3 typed record operations spec,

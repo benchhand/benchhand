@@ -489,7 +489,13 @@ def _verified(
     return UpdateOutcome(read, (), tuple(rewrites))
 
 
-def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpdate) -> UpdateOutcome:
+Refuse = Callable[[Decision], Finding | None]
+"""A check of the decision as the update reads it under the lock: the finding that refuses the update, or None."""
+
+
+def _update(
+    boundary: WriteBoundary, session: WriteSession, update: DecisionUpdate, refuse: Refuse | None = None
+) -> UpdateOutcome:
     files = session.state.files
     held = _decision_paths(files)
     paths = held.get(update.decision_id, [])
@@ -502,9 +508,23 @@ def _update(boundary: WriteBoundary, session: WriteSession, update: DecisionUpda
     old_name = PurePosixPath(old_path).name
     try:
         current = decision_from_text(old_name, decoded_text(old_path, data))
+        refusal = None if refuse is None else refuse(current)
+        if refusal is not None:
+            return UpdateOutcome(None, (refusal,))
         updated = _updated(current, update, _readable_replacements(files, held, update))
-    except RecordError as refusal:
-        return UpdateOutcome(None, _fixed_findings(refusal.findings(), old_path))
+    except RecordError as failure:
+        return UpdateOutcome(None, _fixed_findings(failure.findings(), old_path))
+    return _commit(boundary, session, (old_path, updated), files)
+
+
+def _commit(
+    boundary: WriteBoundary,
+    session: WriteSession,
+    change: tuple[str, Decision],
+    files: Mapping[str, bytes | None],
+) -> UpdateOutcome:
+    """Commit `updated`, the replacement of the decision file `old_path`, with the rewrites of the links to it."""
+    old_path, updated = change
     new_path = documents.decision_path(updated.file_name)
     rewrites = _rewrites(files, old_path, new_path) if new_path != old_path else {}
     outcome = session.commit_update(old_path, updated, rewrites)
@@ -602,7 +622,9 @@ def _own_field_refusal(update: DecisionUpdate) -> UpdateOutcome | None:
     return UpdateOutcome(None, findings)
 
 
-def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOutcome:
+def update_decision(
+    boundary: WriteBoundary, update: DecisionUpdate, *, refuse: Refuse | None = None
+) -> UpdateOutcome:
     """Change one decision as `update` says, through `boundary`: a retitle, a status change, a slug rename, a
     rewrite of its body and front-matter fields, or any of them at once, in one write session and one record
     transaction under the project lock. A slug that
@@ -615,13 +637,16 @@ def update_decision(boundary: WriteBoundary, update: DecisionUpdate) -> UpdateOu
     (`flow.write.conflict`), a record write that fails, and the files the rename reads past `MAX_LINKED_FILES` or
     `MAX_LINKED_BYTES`. An update that was committed but could not be read back says so (`UpdateOutcome`).
     A refusal's findings carry the code and the field location, and a fixed message, never a value. A rewrite
-    whose `fields` name a key with its own update field is refused first, before any file is listed or read."""
+    whose `fields` name a key with its own update field is refused first, before any file is listed or read.
+
+    `refuse` checks the decision as the update reads it, under the lock and through the bounded reader, once it
+    reads: a finding from it refuses the update with that finding as it stands, and nothing is written."""
     refused = _own_field_refusal(update)
     if refused is not None:
         return refused
     try:
         with boundary.write(_listing(update), read=_budgeted_reader()) as session:
-            return _update(boundary, session, update)
+            return _update(boundary, session, update, refuse)
     except JournalRefusedError as refusal:
         return UpdateOutcome(None, _finding(refusal))
     except SnapshotReadError as failure:
