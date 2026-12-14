@@ -136,7 +136,7 @@ class _BoundedLoader(_StrictLoader):
         node = super().compose_node(parent, index)
         self.open.pop()
         self.composed[id(node)] = (shape.height + 1, shape.aliases)
-        self._add(shape.height + 1, shape.aliases)
+        self._attach(shape.height + 1, shape.aliases)
         return node
 
     def _count_alias(self, anchor: str | None) -> None:
@@ -152,9 +152,9 @@ class _BoundedLoader(_StrictLoader):
         self.alias_uses += 1 + aliases
         if self.alias_uses > MAX_YAML_ALIASES:
             raise TooLarge("max_aliases")
-        self._add(height, 1 + aliases)
+        self._attach(height, 1 + aliases)
 
-    def _add(self, height: int, aliases: int) -> None:
+    def _attach(self, height: int, aliases: int) -> None:
         """Add a composed child to the collection that holds it."""
         if self.open:
             holder = self.open[-1]

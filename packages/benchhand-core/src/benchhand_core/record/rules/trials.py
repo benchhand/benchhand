@@ -103,10 +103,10 @@ def _unread(index: int, trial_id: str, side: str, read: SealUnread, *at: str) ->
     return error(code, TRIALS, message, pointer=location, subject=trial_id)
 
 
-def _unknown(index: int, trial_id: str, side: str, reason: str, *at: str) -> Finding:
+def _unknown(code: str, index: int, trial_id: str, side: str, reason: str, *at: str) -> Finding:
     message = f"the trial at trials/{index} names {reason}; a trial of an unknown {side} never counts"
     location = pointer("trials", index, *at)
-    return error(f"trial.{side}_unknown", TRIALS, message, pointer=location, subject=trial_id)
+    return error(code, TRIALS, message, pointer=location, subject=trial_id)
 
 
 def _revision_findings(index: int, trial: Trial, version: VersionSeal | SealUnread) -> Iterator[Finding]:
@@ -114,7 +114,9 @@ def _revision_findings(index: int, trial: Trial, version: VersionSeal | SealUnre
         yield _unread(index, trial.id, "revision", version, "revision")
     elif version.sha256 != trial.revision.manifest_sha256:
         reason = "a revision whose manifest_sha256 isn't the verified version digest of its version"
-        yield _unknown(index, trial.id, "revision", reason, "revision", "manifest_sha256")
+        yield _unknown(
+            "trial.revision_unknown", index, trial.id, "revision", reason, "revision", "manifest_sha256"
+        )
 
 
 def _specimen_findings(
@@ -126,10 +128,21 @@ def _specimen_findings(
         yield _unread(index, trial.id, "specimen", bundle, "specimen", "made_from")
     elif bundle.sha256 != made_from.manifest_sha256:
         reason = "a specimen whose bundle manifest sha256 isn't the verified sha256 of that bundle"
-        yield _unknown(index, trial.id, "specimen", reason, "specimen", "made_from", "manifest_sha256")
+        yield _unknown(
+            "trial.specimen_unknown",
+            index,
+            trial.id,
+            "specimen",
+            reason,
+            "specimen",
+            "made_from",
+            "manifest_sha256",
+        )
     elif isinstance(version, VersionSeal) and bundle.version_manifest_sha256 != version.sha256:
         reason = "a specimen made from a bundle that isn't bound to the trial's version"
-        yield _unknown(index, trial.id, "specimen", reason, "specimen", "made_from", "bundle")
+        yield _unknown(
+            "trial.specimen_unknown", index, trial.id, "specimen", reason, "specimen", "made_from", "bundle"
+        )
 
 
 def _text_findings(index: int, trial: Trial) -> Iterator[Finding]:

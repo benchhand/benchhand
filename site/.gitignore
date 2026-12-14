@@ -1,9 +1,10 @@
 # Written by scripts/sync-docs.mjs before each build; the sources live elsewhere in the repo.
 /src/content/docs/reference/contracts/
 /public/contracts/
-# Written by scripts/python-api.mjs and scripts/cli-reference.mjs.
+# Written by scripts/python-api.mjs, scripts/cli-reference.mjs and scripts/codes-reference.mjs.
 /src/content/docs/reference/python-api/
 /src/content/docs/reference/cli.md
+/src/content/docs/reference/codes.md
 /.cache/
 .astro/
 dist/
