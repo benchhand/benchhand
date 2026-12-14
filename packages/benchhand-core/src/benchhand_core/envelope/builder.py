@@ -22,7 +22,7 @@ from __future__ import annotations
 import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.common import finding_schema
@@ -34,8 +34,10 @@ from benchhand_contracts.models.provider.protocol_schema import Artifact
 from benchhand_core.envelope.order import is_ordered, order_findings
 from benchhand_core.envelope.verdict import weakest
 from benchhand_core.envelope.warm import warm_report
-from benchhand_core.providers.residency import ProviderUse
 from benchhand_core.record.finding import Finding, Severity
+
+if TYPE_CHECKING:  # not at run time: the providers package reaches the middleware, which imports the envelope
+    from benchhand_core.providers.residency import ProviderUse
 
 QUOTE_MAX_CHARS = 200
 """The most characters of one quoted value in guidance, a fixed constant (FR-051; security cut: no setting)."""

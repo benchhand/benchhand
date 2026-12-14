@@ -13,10 +13,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.envelope.envelope_schema import Envelope
 
-from benchhand_core.providers.residency import ProviderUse
+if TYPE_CHECKING:  # not at run time: the providers package reaches the middleware, which imports this module
+    from benchhand_core.providers.residency import ProviderUse
+
 
 NO_PROVIDER_RAN = "no provider ran"
 """The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (FR-003)."""
