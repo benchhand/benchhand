@@ -72,7 +72,6 @@ CLOSE_JOIN_SECONDS = (
 )
 
 
-
 class Starter(Protocol):
     """Starts the provider's process and negotiates, with the host's deadline scheduler: the ready connection, or
     the start failure as a value. It tells `on_spawn` how to kill the process's group as soon as the supervisor runs,
@@ -229,7 +228,9 @@ class ManagedProvider:
         self._crashes = 0
         self._unavailable = False
         self._closed = False
-        self._scheduler_owed = False  # a close that is over leaves the scheduler's close to the last start or stop
+        self._scheduler_owed = (
+            False  # a close that is over leaves the scheduler's close to the last start or stop
+        )
         self._close_due = 0.0  # when the close's deadline falls, once one runs
 
     @property

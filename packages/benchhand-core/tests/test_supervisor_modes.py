@@ -300,7 +300,10 @@ def test_the_supervisor_reports_an_end_it_signalled_first_as_ended(
     """The command asks its supervisor for the kill, and lives on: the group is killed, not the command's own end."""
     code = "import os, signal, time; os.kill(os.getppid(), signal.SIGUSR1); time.sleep(60)"
     _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
-    assert reported(status) == [b"started", b"ended -15"]  # the supervisor's TERM, sent just before its KILL, got there first
+    assert reported(status) == [
+        b"started",
+        b"ended -15",
+    ]  # the supervisor's TERM, sent just before its KILL, got there first
 
 
 def test_the_supervisor_reports_an_exit_it_saw_before_it_acted_on_the_kill_as_exited(

@@ -243,7 +243,7 @@ class Watch(NamedTuple):
     stopping: list[float]
     owner_gets_grace: bool
     termed: list[bool]  # whether the group got its TERM: a second one would cut a helper's cleanup short
-    signalled: list[bool]  # whether the wait signalled the group at all: the command's end is then not its own
+    signalled: list[bool]  # the wait signalled the group: the command's end is then not its own
 
 
 def _wait_for(child: subprocess.Popen[bytes], watch: Watch) -> int:
@@ -328,7 +328,9 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, start: Start) ->
         _release_stdio()  # before "started": the command has its own copies, and ours would hold the pipes open
     _report(status_fd, "started")
     reader = None if piped else _start_copy(child, log_max_bytes)
-    watch = Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider, termed=[], signalled=[])
+    watch = Watch(
+        owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider, termed=[], signalled=[]
+    )
     code = _wait_for(child, watch)
     # the command is over; what follows is the group's cleanup
     _report(status_fd, f"{'ended' if watch.signalled else 'exited'} {code}")
