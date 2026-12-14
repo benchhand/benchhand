@@ -29,11 +29,14 @@ from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts.provider_manifest import ProviderManifest
 
+from benchhand_core.jobs.identity import Unsupported, require_posix
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
 from benchhand_core.providers.diagnostics import (
+    CONTAINER_FIX,
     HOOK_MISSING,
     INTERNAL_ERROR,
+    PLATFORM_UNSUPPORTED,
     PROVIDER_OUTPUT_INVALID,
     PROVIDER_SPAWN_FAILED,
     REQUEST_CANCELLED,
@@ -74,6 +77,21 @@ def failed(failure: ProviderFailure) -> HookOutcome:
 def missing_hook(kind: str, hook_id: str) -> HookOutcome:
     """The host's own UNKNOWN for a hook that no available provider declares (FR-016, SC-008)."""
     return failed(provider_failure(HOOK_MISSING, f"no available provider declares the hook {kind}/{hook_id}"))
+
+
+def platform_refusal() -> ProviderFailure | None:
+    """The host's refusal when this platform can't run a provider, or None. Providers run under the job service's
+    process groups, which native Windows lacks, so nothing is started there; the fix is the container (FR-069,
+    research R18)."""
+    try:
+        require_posix()
+    except Unsupported as exc:
+        return host_failure(
+            PLATFORM_UNSUPPORTED,
+            f"providers don't run natively on this platform: {exc}",
+            detail={"fix": CONTAINER_FIX},
+        )
+    return None
 
 
 def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
@@ -157,7 +175,10 @@ def call_hook(
     connections: Iterable[Connection], request: HookRequest, *, progress: ProgressCallback | None = None
 ) -> PendingCall:
     """Send `request` to the first connection whose provider declared the hook. With none, or with a request the
-    connection refuses before sending, the call is complete already, with UNKNOWN coverage and the failure."""
+    connection refuses before sending, the call is complete already, with UNKNOWN coverage and the failure. On a
+    platform that can't run providers every call is, with `infra.provider.platform_unsupported` (FR-069)."""
+    if (refusal := platform_refusal()) is not None:
+        return PendingCall(outcome=failed(refusal))
     for connection in connections:
         try:
             declared = (request.kind, request.hook_id) in connection.negotiated.hooks
@@ -190,9 +211,12 @@ def start_provider(  # noqa: PLR0913 - the manifest, command and the keyword-onl
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
-    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`).
-    A provider found by discovery is passed as `discovered`: its launch check runs first, and a refusal is the
+    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`). On a platform
+    that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
+    A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
     value returned with nothing built, hashed or spawned (FR-074)."""
+    if (refusal := platform_refusal()) is not None:
+        return refusal
     if discovered is not None:
         from benchhand_core.providers.discovery import check_launch  # noqa: PLC0415 - discovery imports this module
 
