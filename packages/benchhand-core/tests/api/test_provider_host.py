@@ -759,7 +759,13 @@ def test_connection_the_providers_package_defines_no_model_of_any_kind_except_cl
 CI_RUNNER_FACTOR = 6
 
 
+# SC-002's number, 5 ms for a 60 KiB message, is a benchmark: `just bench` runs it serially, on a developer machine.
+# The suite runs under pytest-xdist on shared runners, where a wall-time budget that tight fails from load alone,
+# so it keeps only a sanity bound some 50 times the budget, which still catches a quadratic or a re-read loop.
 HOST_BUDGET_SECONDS = 0.005
+
+
+SANITY_BOUND_SECONDS = 0.250
 
 
 def best_of(work: Callable[[], object], runs: int = 25) -> float:
@@ -795,16 +801,22 @@ def message_work() -> tuple[Callable[[], None], Callable[[], None]]:
     return send, receive
 
 
+@pytest.mark.bench
 def test_connection_host_overhead_for_a_60_kib_message_is_under_5_ms() -> None:
     send, receive = message_work()
     sending, receiving = best_of(send), best_of(receive)
     print(f"host overhead for a 59 KiB message: {sending * 1000:.2f} ms out, {receiving * 1000:.2f} ms in")
-    # The 5 ms goal is for a developer machine; shared CI runners are slower (as test_compare's CI_RUNNER_FACTOR)
-    budget = HOST_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
-    assert sending < budget
-    assert receiving < budget
+    assert sending < HOST_BUDGET_SECONDS
+    assert receiving < HOST_BUDGET_SECONDS
 
 
+def test_connection_host_overhead_for_a_60_kib_message_is_under_the_250_ms_sanity_bound() -> None:
+    send, receive = message_work()
+    assert best_of(send) < SANITY_BOUND_SECONDS
+    assert best_of(receive) < SANITY_BOUND_SECONDS
+
+
+@pytest.mark.bench
 def test_connection_host_overhead_measure_still_fails_when_framing_is_10_times_slower() -> None:
     send, receive = message_work()
 
