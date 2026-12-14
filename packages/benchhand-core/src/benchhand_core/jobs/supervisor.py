@@ -13,7 +13,9 @@ stays there. The supervisor reaps the anchor only after it has killed the group.
 anchor, alive or a zombie, holds the group id, so no signal to the group can reach another process.
 
 The supervisor reports on the status fd whether the command started: `started`, or
-`error <errno> <message>` when it could not be executed. It then waits for the command and kills
+`error <errno> <message>` when it could not be executed. It then waits for the command and reports `exited <status>`
+when the command has ended, before the group's cleanup, which may take the rest of the grace: the owner learns that
+the command itself is over while the supervisor is still ending its helpers. It kills
 the whole group when the command ends, when its owner ends, however abruptly, and `grace` seconds
 after it was asked to stop; at the first request it sends TERM to the group. It exits with the
 command's status, or dies of the same signal. Should the supervisor itself be killed outright, the
@@ -317,10 +319,11 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, start: Start) ->
     if piped:
         _release_stdio()  # before "started": the command has its own copies, and ours would hold the pipes open
     _report(status_fd, "started")
-    os.close(status_fd)
     reader = None if piped else _start_copy(child, log_max_bytes)
     watch = Watch(owner, grace_seconds, anchor, stopping, owner_gets_grace=start.provider, termed=[])
     code = _wait_for(child, watch)
+    _report(status_fd, f"exited {code}")  # the command is over; what follows is the group's cleanup
+    os.close(status_fd)
     if start.provider:
         _wind_down(watch)
     _end_group(anchor)  # closes the pipe's write end in every process of the group
