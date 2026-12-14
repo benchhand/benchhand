@@ -14,10 +14,10 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_core.middleware import (
     CallContext,
@@ -36,9 +36,9 @@ READ, WRITE, JOB = "synthetic.read", "synthetic.write", "synthetic.job"
 TOOLS = (READ, WRITE, JOB)
 
 
-def descriptor(name: str, access: Access, mode: ExecutionMode) -> BenchhandToolDescriptorProvisional:
+def descriptor(name: str, access: Access, mode: ExecutionMode) -> ToolDescriptor:
     read = access is Access.read
-    return BenchhandToolDescriptorProvisional(
+    return ToolDescriptor(
         name=name,
         title=name,
         description=f"The synthetic tool {name}.",
@@ -50,7 +50,7 @@ def descriptor(name: str, access: Access, mode: ExecutionMode) -> BenchhandToolD
     )
 
 
-def synthetic_descriptors() -> tuple[BenchhandToolDescriptorProvisional, ...]:
+def synthetic_descriptors() -> tuple[ToolDescriptor, ...]:
     return (
         descriptor(READ, Access.read, ExecutionMode.sync),
         descriptor(WRITE, Access.write, ExecutionMode.sync),

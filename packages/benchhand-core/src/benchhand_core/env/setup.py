@@ -40,8 +40,13 @@ from typing import Protocol, runtime_checkable
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.env.setup_schema import BenchhandSetupArgumentsProvisional as SetupInput
-from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep, StepKind, StepState
+from benchhand_contracts.models.env.setup_schema import (
+    SetupInput,
+    SetupResult,
+    SetupStep,
+    StepKind,
+    StepState,
+)
 from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256

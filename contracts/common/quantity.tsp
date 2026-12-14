@@ -14,7 +14,7 @@ namespace Common.Quantity;
 @summary("benchhand quantity and unit table")
 @id("https://benchhand.github.io/benchhand/contracts/common/quantity.schema.json")
 @extension("x-version", "1.0.0")
-union Quantity {
+union QuantityTable {
   unknown,
 }
 
@@ -177,7 +177,7 @@ model quantity {
   units: units;
 }
 
-@@example(Quantity, #{ value: 3, units: "mm" });
+@@example(QuantityTable, #{ value: 3, units: "mm" });
 @@example(quantity, #{ value: 3, units: "mm" });
 @@example(quantity, #{ lower: 20, upper: 60, units: "deg_C" });
 @@example(units, "N_m");

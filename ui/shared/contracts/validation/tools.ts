@@ -4,7 +4,7 @@
 /**
  * Provisional: the payload of evidence.digest (spec 007, FR-028, FR-044; data-model.md, "Phase 3 tool contracts"). It holds the acceptance digest of one sealed version and the inventory of the files hashed into it. evidence_sha256 is the sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON, as record/evidence-assessment's formed acceptance has it. A refusal carries no digest, so this payload is only ever whole. The $defs hold the arguments of the three tools, each with its descriptor
  */
-export interface BenchhandEvidenceDigestPayloadAndSpec007SToolArgumentsProvisional {
+export interface EvidenceDigest {
   /**
    * The acceptance digest of the version
    */
