@@ -647,7 +647,9 @@ def chain() -> Any:
     return build_chain(Inputs(), defined_flags=flags, enabled_flags=())[1]
 
 
-def test_the_tool_runs_through_the_chain(tmp_path: Path, selected: Path, chain: Any) -> None:
+def test_the_tool_runs_through_the_chain_and_stamps_every_profile_file_it_read(
+    tmp_path: Path, selected: Path, chain: Any
+) -> None:
     provider = tmp_path / "provider"
     listing(provider, "dispatch.celpolicy")
     arguments = json.dumps({"root": str(provider)}).encode()
@@ -658,7 +660,13 @@ def test_the_tool_runs_through_the_chain(tmp_path: Path, selected: Path, chain: 
     assert [b["file"] for b in bundles_of(result)] == ["dispatch.celpolicy"]
     assert result.provenance is not None
     inputs = result.provenance.model_dump(mode="json", exclude_none=True)["inputs"]
-    assert sorted((i["root"], i["path"]) for i in inputs) == [
-        ("package", "cel/rule_list.dispatch.profile.json"),
-        ("provider", "dispatch.celpolicy"),
-    ]
+    expected = [
+        ("package", f"cel/rule_list.{kind.value}.{extension}")
+        for kind in RuleListKind
+        for extension in ("profile.json", "binpb")
+    ] + [("provider", "dispatch.celpolicy")]
+    assert sorted((i["root"], i["path"]) for i in inputs) == sorted(expected)
+    for item in inputs:
+        if item["root"] == "package":
+            data = (PACKAGE / item["path"]).read_bytes()
+            assert item["sha256"] == hashlib.sha256(data).hexdigest()
