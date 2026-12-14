@@ -250,7 +250,7 @@ def item_states(record: Record, scope: ItemScope, selector: Selector | None = No
         else status
         for key, status in own.items()
     }
-    unread = [incomplete[key] for key in _sorted(key for key in incomplete if key in base)]
+    unread = [incomplete[key] for key in _sorted(incomplete)]
     findings = [unreadable_finding(entry) for entry in unread]
     findings += [*scope.causes] if unread else []
     findings += [_selector_finding(key) for key in _sorted(failed)]

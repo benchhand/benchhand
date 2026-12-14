@@ -431,12 +431,12 @@ issues-sync *args:
 # regenerate docs/architecture/capabilities.md from it. Offline and fast. Its prototype commands are checked against
 # the committed prototype-inventory.json, which `inventory` keeps current, so no copy of the prototype is needed.
 capabilities *args:
-    PYTHONPATH=tools/catalogue:tools/inventory:tools/map uv run python -m capability_catalogue {{args}}
+    PYTHONPATH=tools/anchors:tools/catalogue:tools/inventory:tools/map uv run python -m capability_catalogue {{args}}
 
 # Check the capability specs (docs/specs/*.md) against their front-matter schema, the catalogue and the issue
 # register, and with `--write` regenerate docs/specs/phase-2.md from them. Offline and fast.
 specs *args:
-    PYTHONPATH=tools/specs uv run python -m capability_specs {{args}}
+    PYTHONPATH=tools/anchors:tools/specs uv run python -m capability_specs {{args}}
 
 # Regenerate tools/eval/inventory/sources.json: one source item for each user story, acceptance scenario, edge case, FR
 # and SC of specs 001 to 016, each issue of the register, each bullet of the design plan's Verification section and each

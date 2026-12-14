@@ -162,7 +162,11 @@ def test_a_restored_fingerprint_returns_the_item_to_approved(tmp_path: Path, hyb
 
     (root / INTERFACES).write_text(original, encoding="utf-8")
 
-    assert set(_statuses(root).values()) == {"approved"}
+    assert _statuses(root) == {
+        ("interface", "IF-001"): "approved",
+        ("interface", "IF-002"): "approved",
+        ("part", "PRT-0001"): "approved",
+    }
 
 
 def test_an_approved_item_that_is_gone_is_removed_with_no_fingerprint_and_the_others_stay(
@@ -315,7 +319,7 @@ def test_a_second_change_after_a_re_approval_compares_with_the_re_approval(
     assert _statuses(root)[("interface", "IF-001")] == "changed_since_approval"
     _approved(root, hybrid, item_scope(root, _read(root)))
     assert baselines(_read(root))[(ApprovedItemKind.interface, "IF-001")].decision == "DR-002"
-    assert set(_statuses(root).values()) == {"approved"}
+    assert _statuses(root)[("interface", "IF-001")] == "approved"
 
     _edit_interface(root, "IF-001", "Second change.")
 
@@ -504,7 +508,11 @@ def test_a_never_approved_item_that_does_not_read_is_incomplete_scope_and_no_sta
         ("joint", "J-009", INSERT),
         ("part", "LMP-0010", INSERT),
     ]
-    assert found.findings == ()
+    # FR-069: a never-approved item that doesn't read gets the finding too, with no approval at all to hold.
+    assert [(f.code, f.path, f.subject) for f in found.findings] == [
+        ("approval.item_unreadable", INSERT, "joint:J-009"),
+        ("approval.item_unreadable", INSERT, "part:LMP-0010"),
+    ]
 
 
 # --- the cost ------------------------------------------------------------------------------------------------
