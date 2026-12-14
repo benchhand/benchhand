@@ -626,3 +626,50 @@ def test_a_migrated_gate_the_migration_wrote_migrates_again_unchanged(tmp_path: 
     assert "migrated_gate:" in decision.read_text(encoding="utf-8")
     again = migrate(root)
     assert again.refusals == () and again.changes == ()
+
+
+def _two_level(root: Path) -> Path:
+    """A copy of the lamp-arm record whose arm subassembly nests in the base subassembly: two levels deep."""
+    _copy(LAMP_ARM_HW, root)
+    path = root / "hw" / "assembly.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "  - id: arm_sub\n" in text
+    path.write_text(
+        text.replace("  - id: arm_sub\n", "  - id: arm_sub\n    parent: base_sub\n"), encoding="utf-8"
+    )
+    return root
+
+
+def test_migrate_validates_its_copy_against_the_depth_limit_it_is_given(tmp_path: Path) -> None:
+    root = _two_level(tmp_path / "project")
+
+    default = migrate(root)
+    lowered = migrate(root, max_depth=1)
+
+    assert "assembly.too_large" not in _codes(default.remaining)
+    assert lowered.status == MigrationStatus.refused
+    [refusal] = [item for item in lowered.remaining if item.code == "assembly.too_large"]
+    assert "past the limit of 1 (assembly.max_depth)" in refusal.message
+
+
+def test_migrate_validates_its_copy_against_the_quote_limit_it_is_given(tmp_path: Path) -> None:
+    """A finding names an evidence path only within `record.quote_max_chars`; past it, only "the evidence path"."""
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    matrix = root / "hw" / "verification.csv"
+    lines = matrix.read_text(encoding="utf-8").splitlines()
+    lines[1] = 'REQ-001,T,"Measure head travel.",pass,docs/no-such-evidence.txt'
+    matrix.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    default = migrate(root)
+    lowered = migrate(root, quote_max_chars=5)
+
+    named = [
+        item.message for item in default.remaining if "evidence docs/no-such-evidence.txt" in item.message
+    ]
+    assert len(named) == 1, [item.message for item in default.remaining]
+    [hidden] = [
+        item.message
+        for item in lowered.remaining
+        if item.message.startswith("row 0 (line 2): the evidence path")
+    ]
+    assert "no-such-evidence" not in hidden

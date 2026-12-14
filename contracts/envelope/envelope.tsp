@@ -18,7 +18,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -113,6 +113,21 @@ model EnvelopeTruncation {
 
   /** The handle that result.retrieve takes to return the next part */
   handle: RetrieveHandle;
+}
+
+/** The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19) */
+model EnvelopeSettings {
+  /** The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048) */
+  @minValue(1)
+  store_max_result_bytes?: integer = 16777216;
+
+  /** The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048) */
+  @minValue(1)
+  store_max_session_bytes?: integer = 67108864;
+
+  /** The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048) */
+  @minValue(1)
+  store_max_session_results?: integer = 256;
 }
 
 /** An estimate of what the part shown leaves out */

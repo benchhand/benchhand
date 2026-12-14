@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Protocol
 
-from benchhand_core.middleware.chain import Chain, ToolBody
+from benchhand_core.middleware.chain import Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.registry import REGISTRY_FOLDER, ToolRegistry
 
 if TYPE_CHECKING:
@@ -59,8 +59,10 @@ def build_chain(
     defined_flags: Collection[str],
     enabled_flags: Collection[str],
     folder: Traversable = REGISTRY_FOLDER,
+    slots: ChainSlots | None = None,
 ) -> tuple[ToolRegistry, Chain]:
-    """The registry in ``folder`` with every factory of the wiring bound to ``inputs``, and its chain. Raises what
+    """The registry in ``folder`` with every factory of the wiring bound to ``inputs``, and its chain over ``slots``
+    (the run's argument bounds and audit settings, spec 009 FR-072). Raises what
     ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
     # Imported here, not at the top: the wiring imports tool bodies, which import this package.
     from benchhand_core.tools import wiring  # noqa: PLC0415
@@ -69,4 +71,4 @@ def build_chain(
     registry = ToolRegistry.load(
         bodies, defined_flags=defined_flags, enabled_flags=enabled_flags, folder=folder
     )
-    return registry, registry.chain()
+    return registry, registry.chain(slots)
