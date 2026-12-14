@@ -18,6 +18,7 @@ import logging
 import os
 import pkgutil
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -29,15 +30,19 @@ from typing import Any
 
 import benchhand_core.providers as providers
 import benchhand_core.providers.connection as connection_module
+import benchhand_core.providers.deadlines as deadlines_module
 import pytest
 from benchhand_contracts import Finding, validate
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.providers import (
     Connection,
+    DeadlinePolicy,
+    Deadlines,
     HookOutcome,
     HookRequest,
     ProviderFailure,
     ProviderProcess,
+    SettingsRefused,
     call_hook,
     diagnostics,
     failure_finding,
@@ -47,6 +52,7 @@ from benchhand_core.providers import (
     wire,
 )
 from benchhand_provider import contract, framing
+from deadline_support import load_policy
 from job_support import Pids, running, wait_until
 from pydantic import BaseModel
 
@@ -60,7 +66,10 @@ KILLED_SECONDS = 15.0  # for a killed group to be gone
 
 
 def manifest(
-    *hooks: tuple[str, str], needs: dict[str, bool] | None = None, protocol: tuple[int, int] = (1, 1)
+    *hooks: tuple[str, str],
+    needs: dict[str, bool] | None = None,
+    protocol: tuple[int, int] = (1, 1),
+    timeouts: dict[str, int] | None = None,
 ) -> ProviderManifest:
     declared = hooks or (BUILD,)
     return ProviderManifest.model_validate(
@@ -73,6 +82,7 @@ def manifest(
             "command": ["python", "synthetic_provider.py"],
             "environment": {"kind": "system"},
             "needs": needs or {"freecad": False, "chromium": False, "network": False},
+            **({"timeouts": timeouts} if timeouts else {}),
         }
     )
 
@@ -273,7 +283,7 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
         "protocolVersion": 1,
         "minProtocolVersion": 1,
         "host": {"name": "benchhand", "version": "0"},
-        "capabilities": {"hooks": ["kernel"], "features": ["project-root", "progress"]},
+        "capabilities": {"hooks": ["kernel"], "features": ["project-root", "progress", "cancel"]},
         "limits": {"maxMessageBytes": 16777216, "maxInFlight": 16},
         "projectRoot": str(each.log.parent),
     }
@@ -1030,6 +1040,9 @@ def test_requests_progress_for_an_unknown_id_and_a_decreasing_fraction_are_dropp
     with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
         future = each.connection.call(request_in(0, before_result=before), progress=seen.append)
         assert future.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+        assert wait_until(
+            lambda: len(seen) == 4
+        )  # progress is delivered off the reader, maybe after the result
     assert [(item.get("fraction"), item.get("stage")) for item in seen] == [
         (0.5, None),
         (0.5, None),
@@ -1582,6 +1595,462 @@ def test_a_queued_request_sends_the_params_it_was_called_with(
     assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1"]
 
 
+# ---- FR-019 to FR-021, FR-023, FR-064: deadlines, cancel, grace and kill (critique C2; security review S6)
+
+TWO_HOOKS = [{"kind": "kernel", "id": "build"}, {"kind": "kernel", "id": "export"}]
+GRACE = 5.0  # protocol section 8: the cancel grace
+
+
+def export_in(number: int, hold: str, **input_fields: Any) -> HookRequest:
+    """A kernel/export request, held like `request_in`'s."""
+    return HookRequest(
+        "kernel",
+        "export",
+        {
+            "projectRoot": "/project",
+            "outDir": f"/project/out/{number}",
+            "input": {**input_fields, "hold": hold},
+        },
+    )
+
+
+def cancels(each: Session) -> list[int]:
+    """The ids of the `$/cancelRequest` notifications the provider received."""
+    return [body["params"]["id"] for body in each.bodies() if body.get("method") == "$/cancelRequest"]
+
+
+def two_hooks(release: Release, in_flight: int, **timeouts: int) -> tuple[dict[str, Any], ProviderManifest]:
+    """The config and manifest of a provider with kernel/build and kernel/export, `in_flight` slots and the
+    manifest's deadlines `timeouts` by method (`kernel/build` as `build`)."""
+    named = {f"kernel/{name}": seconds for name, seconds in timeouts.items()}
+    config = release.config(
+        reply={"hooks": TWO_HOOKS, "limits": {"maxMessageBytes": 1048576, "maxInFlight": in_flight}}
+    )
+    return config, manifest(BUILD, EXPORT, timeouts=named)
+
+
+def raised_failure(future: Future[Any], timeout: float = KILLED_SECONDS) -> ProviderFailure:
+    with pytest.raises(ProviderFailure) as raised:
+        future.result(timeout=timeout)
+    return raised.value
+
+
+def test_timeout_a_hung_hook_gets_a_cancel_at_its_deadline_and_provider_timeout_after_the_grace_with_the_whole_group_gone(
+    session: Callable[..., Session], release: Release
+) -> None:
+    """The oracle `test_process_lifecycle.py:174`: a timeout ends the whole family before it reports."""
+    each = session(release.config(with_child=True), manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    started = time.monotonic()
+    future = each.connection.call(request_in(1, hold="never"))
+    assert wait_until(lambda: cancels(each) == [2], 4.0), each.methods()  # initialize is 1, the hook 2
+    assert 0.9 <= time.monotonic() - started < 2.5
+    failure = raised_failure(future)
+    elapsed = time.monotonic() - started
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert 1.0 + GRACE - 0.2 <= elapsed < 1.0 + GRACE + 1.0
+    assert each.process.wait(0) != 0  # the group was gone before the failure was reported
+    assert wait_until(lambda: not running(each.child_pid()), KILLED_SECONDS), "the provider's child lived"
+
+
+def test_cancel_a_provider_that_honours_the_cancel_ends_the_request_cancelled_and_stays_up(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config())
+    each.connection.start()
+    future = each.connection.call(request_in(1, hold="never", on_cancel="cancelled"))
+    assert wait_until(lambda: "kernel/build" in each.methods())
+    started = time.monotonic()
+    assert each.connection.cancel(future)
+    failure = raised_failure(future)
+    assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
+    assert time.monotonic() - started < 2.0
+    assert cancels(each) == [2]
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.3)  # the provider was not killed
+    release.release("again")
+    assert each.connection.call(request_in(2, hold="again")).result(timeout=WAIT_SECONDS)["coverage"] == {
+        "status": "pass"
+    }
+
+
+def test_cancel_a_provider_that_cannot_stop_is_killed_when_the_grace_ends_and_the_request_ends_cancelled(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config(with_child=True))
+    each.connection.start()
+    future = each.connection.call(request_in(1, hold="never"))
+    assert wait_until(lambda: "kernel/build" in each.methods())
+    started = time.monotonic()
+    assert each.connection.cancel(future)
+    failure = raised_failure(future)
+    elapsed = time.monotonic() - started
+    assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
+    assert GRACE - 0.2 <= elapsed < GRACE + 1.0
+    assert each.process.wait(0) != 0
+    assert wait_until(lambda: not running(each.child_pid()), KILLED_SECONDS)
+
+
+def test_cancel_a_request_that_waits_for_a_slot_leaves_the_queue_and_nothing_is_sent_for_it(
+    session: Callable[..., Session], release: Release
+) -> None:
+    config, declared = two_hooks(release, 1)
+    each = session(config, declared)
+    each.connection.start()
+    holder = each.connection.call(request_in(1, hold="h1"))
+    waiting = each.connection.call(export_in(2, "h2"))
+    assert each.connection.cancel(waiting)
+    assert waiting.cancelled()
+    release.release("h1", "h2")
+    holder.result(timeout=WAIT_SECONDS)
+    time.sleep(0.3)
+    assert "kernel/export" not in each.methods()
+    assert cancels(each) == []
+
+
+def test_timeout_a_request_queued_behind_a_full_max_in_flight_whose_deadline_passes_is_failed_unsent(
+    session: Callable[..., Session], release: Release
+) -> None:
+    config, declared = two_hooks(release, 1, build=60, export=1)
+    each = session(config, declared)
+    each.connection.start()
+    holder = each.connection.call(request_in(1, hold="h1"))
+    started = time.monotonic()
+    waiting = each.connection.call(export_in(2, "h2"))
+    failure = raised_failure(waiting, 5.0)
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert 0.9 <= time.monotonic() - started < 2.5
+    release.release("h1", "h2")
+    assert holder.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}  # the holder is untouched
+    time.sleep(0.3)
+    assert each.methods() == ["initialize", "initialized", "kernel/build"]  # no export, no cancel
+    assert cancels(each) == []
+
+
+def test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_unsent(
+    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    each = session({}, manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    transmit = connection_module.Connection._transmit
+
+    def late(self: Connection, make: Callable[[int], dict[str, Any]], entry: Any) -> None:
+        if entry.hook:
+            time.sleep(
+                1.5
+            )  # the host is slow to write: the deadline passes with a slot held, before any byte
+        transmit(self, make, entry)
+
+    monkeypatch.setattr(connection_module.Connection, "_transmit", late)
+    with pytest.raises(ProviderFailure) as raised:  # a request that couldn't be sent is raised by the call
+        each.connection.call(request_in(1))
+    assert (raised.value.diagnostic, raised.value.code) == ("provider-timeout", "infra.provider.timeout")
+    time.sleep(0.3)
+    assert each.methods() == ["initialize", "initialized"]  # nothing was sent, not even a cancel
+
+
+class Clock:
+    """A monotonic clock that moves only when the test moves it, for the timers of one `Deadlines`."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.deadlines = Deadlines(clock=lambda: self.now)
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+        self.deadlines.wake()
+
+
+def test_timeout_the_slot_wait_counts_against_the_deadline_from_the_call(
+    session: Callable[..., Session], release: Release
+) -> None:
+    # On a clock that moves only when told: the export is called at 0 with a deadline of 1 s and gets its slot
+    # at 0.6. At 1.1 the deadline from the call has passed; one restarted at the send would be due at 1.6.
+    clock = Clock()
+    config, declared = two_hooks(release, 1, build=60, export=1)
+    each = session(config, declared, deadlines=clock.deadlines)
+    each.connection.start()
+    holder = each.connection.call(request_in(1, hold="h1"))
+    waiting = each.connection.call(export_in(2, "never"))
+    clock.advance(0.6)
+    release.release("h1")
+    holder.result(timeout=WAIT_SECONDS)
+    assert wait_until(lambda: "kernel/export" in each.methods()), each.methods()  # sent at 0.6
+    time.sleep(0.3)
+    assert cancels(each) == []  # its deadline isn't due yet
+    clock.advance(0.5)
+    assert wait_until(lambda: cancels(each) == [3], 4.0), each.methods()  # at 1.1, the deadline from the call
+    clock.advance(GRACE)
+    failure = raised_failure(waiting)
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+
+
+def test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_ends_with_provider_timeout(
+    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch, wire_log: WireLog
+) -> None:
+    # The request's first bytes went out, and the rest of its frame holds the write lock on a provider that
+    # reads nothing: its cancel waits behind it, the grace runs out and the kill breaks the pipe under the write.
+    grace = 0.5
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", grace)
+    each = session({"fault": "deaf", "with_child": True}, manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    writing = threading.Event()
+    wire_log.on_frame = when_frame_has(b'"kernel/build"', writing)
+    raised: list[ProviderFailure] = []
+
+    def call() -> None:
+        try:
+            each.connection.call(request_in(0, pad="a" * 900_000))  # far past the 64 KiB a pipe holds
+        except ProviderFailure as failure:
+            raised.append(failure)
+
+    started = time.monotonic()
+    caller = threading.Thread(target=call, daemon=True)
+    caller.start()
+    assert writing.wait(WAIT_SECONDS)
+    caller.join(KILLED_SECONDS)
+    assert not caller.is_alive(), "the blocked write outlived the kill"
+    assert [(failure.diagnostic, failure.code) for failure in raised] == [
+        ("provider-timeout", "infra.provider.timeout")
+    ]  # its own outcome, not the provider-exited of the broken pipe
+    assert 1.0 + grace - 0.2 <= time.monotonic() - started < 1.0 + grace + 2.0
+    assert_group_killed(each)
+
+
+def test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_fails_unsent_at_its_deadline(
+    session: Callable[..., Session],
+    release: Release,
+    monkeypatch: pytest.MonkeyPatch,
+    wire_log: WireLog,
+) -> None:
+    short_close_timers(monkeypatch, 0.5, 0.5)
+    config, declared = two_hooks(release, 4, build=60, export=1)
+    each = session({**config, "fault": "deaf", "with_child": True}, declared)
+    each.connection.start()
+    writing = threading.Event()
+    wire_log.on_frame = when_frame_has(b'"kernel/build"', writing)
+    raised: dict[str, ProviderFailure] = {}
+
+    def call(name: str, request: HookRequest) -> None:
+        try:
+            each.connection.call(request)
+        except ProviderFailure as failure:
+            raised[name] = failure
+
+    blocking = threading.Thread(target=call, args=("build", request_in(0, pad="a" * 900_000)), daemon=True)
+    blocking.start()
+    assert writing.wait(
+        WAIT_SECONDS
+    )  # the build's partial frame holds the write lock, its deadline 60 s away
+    started = time.monotonic()
+    waiting = threading.Thread(target=call, args=("export", export_in(1, "never")), daemon=True)
+    waiting.start()
+    waiting.join(4.0)
+    assert not waiting.is_alive(), "the export waited for the write lock past its deadline"
+    assert 0.9 <= time.monotonic() - started < 2.5
+    assert (raised["export"].diagnostic, raised["export"].code) == (
+        "provider-timeout",
+        "infra.provider.timeout",
+    )
+    assert wire_log.methods() == ["initialize", "initialized", "kernel/build"]  # no export, no cancel
+    assert blocking.is_alive()  # the build is untouched: the provider wasn't killed for the export
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.1)
+    each.connection.close()
+    blocking.join(WAIT_SECONDS)
+    assert raised["build"].diagnostic == "provider-exited"
+
+
+def test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel_and_nothing_is_killed(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grace = 0.5
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", grace)
+    each = session(release.config())
+    each.connection.start()
+    entered = threading.Event()
+
+    def slow(_: dict[str, Any]) -> None:
+        entered.set()
+        time.sleep(grace + 1.0)  # past the grace
+
+    progress = {"jsonrpc": "2.0", "method": "$/progress", "params": {"id": "@id", "fraction": 0.1}}
+    request = request_in(1, hold="never", on_cancel="cancelled", before_result=[progress])
+    future = each.connection.call(request, progress=slow)
+    assert entered.wait(WAIT_SECONDS)
+    assert each.connection.cancel(future)
+    failure = raised_failure(future, grace + 0.5)  # before the callback returns
+    assert (failure.diagnostic, failure.message) == ("request-cancelled", "stopped")  # the provider's answer
+    assert cancels(each) == [2]
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(grace + 1.5)  # past the grace and the callback: the provider was not killed
+    release.release("again")
+    assert each.connection.call(request_in(2, hold="again")).result(timeout=WAIT_SECONDS)["coverage"] == {
+        "status": "pass"
+    }
+
+
+def test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_for_each_other_hold_off_neither(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grace = 0.5
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", grace)
+    config, declared = two_hooks(release, 4, build=60, export=1)
+    each = session(config, declared)
+    each.connection.start()
+    other = each.connection.call(request_in(1, hold="never"))
+    hung = each.connection.call(export_in(2, "never"))
+    waited: list[BaseException | None] = []
+    other.add_done_callback(lambda _: waited.append(hung.exception(timeout=10.0)))
+    hung.add_done_callback(lambda _: waited.append(other.exception(timeout=10.0)))
+    started = time.monotonic()
+    own = raised_failure(hung, 1.0 + grace + 3.0)
+    assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
+    assert time.monotonic() - started < 1.0 + grace + 2.0
+    displaced = raised_failure(other, 1.0)
+    assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
+    assert wait_until(lambda: len(waited) == 2, 2.0)
+
+
+def test_timeout_a_reply_that_arrives_during_the_grace_is_kept(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config(), manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    started = time.monotonic()
+    future = each.connection.call(request_in(1, hold="never", on_cancel="result", cancel_delay=1.0))
+    result = future.result(timeout=GRACE + 3.0)
+    elapsed = time.monotonic() - started
+    assert result["coverage"] == {"status": "pass"}
+    assert 1.9 <= elapsed < 3.5  # the cancel at 1 s, the reply 1 s later
+    assert cancels(each) == [2]
+    time.sleep(GRACE - 1.0 + 0.5)  # past the end of the grace
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.1)  # the provider was not killed after its reply
+
+
+def test_timeout_a_second_in_flight_request_on_the_killed_provider_fails_provider_exited(
+    session: Callable[..., Session], release: Release
+) -> None:
+    config, declared = two_hooks(release, 4, build=60, export=1)
+    each = session(config, declared)
+    each.connection.start()
+    started = time.monotonic()
+    other = each.connection.call(request_in(1, hold="never"))
+    hung = each.connection.call(export_in(2, "never"))
+    own = raised_failure(hung)
+    assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
+    assert 1.0 + GRACE - 0.2 <= time.monotonic() - started < 1.0 + GRACE + 1.0
+    displaced = raised_failure(other, 1.0)
+    assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
+
+
+def test_timeout_a_provider_whose_progress_callback_blocks_is_still_killed_on_time(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config(), manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    entered, unblock = threading.Event(), threading.Event()
+
+    def blocked(_: dict[str, Any]) -> None:
+        entered.set()
+        unblock.wait(60.0)
+
+    progress = {"jsonrpc": "2.0", "method": "$/progress", "params": {"id": "@id", "fraction": 0.1}}
+    started = time.monotonic()
+    future = each.connection.call(request_in(1, hold="never", before_result=[progress]), progress=blocked)
+    try:
+        assert entered.wait(WAIT_SECONDS)  # the callback is stuck
+        failure = raised_failure(future)
+        assert failure.diagnostic == "provider-timeout"
+        assert 1.0 + GRACE - 0.2 <= time.monotonic() - started < 1.0 + GRACE + 1.0
+        assert cancels(each) == [2]  # the cancel went out though the reader was stuck
+        assert each.process.wait(0) != 0
+    finally:
+        unblock.set()
+
+
+def test_timeout_progress_does_not_extend_a_deadline(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    each = session(release.config(), manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    seen: list[float] = []
+    started = time.monotonic()
+    future = each.connection.call(
+        request_in(1, hold="never", ticks=True), progress=lambda params: seen.append(params["fraction"])
+    )
+    assert wait_until(lambda: cancels(each) == [2], 4.0)
+    assert 0.9 <= time.monotonic() - started < 2.0  # at the deadline, though progress kept coming
+    assert len(seen) >= 3
+    assert raised_failure(future).diagnostic == "provider-timeout"
+
+
+def test_timeout_an_answered_request_is_never_cancelled_after_its_deadline(
+    session: Callable[..., Session],
+) -> None:
+    each = session({}, manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    each.connection.call(request_in(1)).result(timeout=WAIT_SECONDS)
+    time.sleep(1.6)
+    assert cancels(each) == []
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.1)
+
+
+def test_timeout_a_malformed_providers_timeouts_override_refuses_the_call_and_sends_nothing(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    policy = load_policy(tmp_path, user='[providers.timeouts]\n"kernel/build" = "soon"\n')
+    each = session({}, deadlines=Deadlines(policy), initialize_seconds=30.0)
+    each.connection.start()
+    with pytest.raises(SettingsRefused) as raised:
+        each.connection.call(request_in(1))  # not the class default of 300 s
+    assert raised.value.code == "settings.invalid_value"
+    assert "soon" not in raised.value.message
+    time.sleep(0.2)
+    assert each.methods() == ["initialize", "initialized"]
+
+
+def test_timeout_an_override_over_its_class_ceiling_refuses_the_call_and_sends_nothing(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    policy = load_policy(tmp_path, project='[providers.timeouts]\n"synthetic:kernel/build" = 4801\n')
+    each = session({}, deadlines=Deadlines(policy), initialize_seconds=30.0)
+    each.connection.start()
+    with pytest.raises(SettingsRefused) as raised:
+        each.connection.call(request_in(1))
+    assert raised.value.code == "settings.limit_out_of_range"
+    time.sleep(0.2)
+    assert each.methods() == ["initialize", "initialized"]
+
+
+def test_timeout_the_deadline_of_an_override_applies_over_the_manifests(
+    session: Callable[..., Session], release: Release, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    policy = load_policy(tmp_path, user='[providers.timeouts]\n"synthetic:kernel/build" = 1\n')
+    each = session(release.config(), manifest(timeouts={"kernel/build": 3000}), deadlines=Deadlines(policy))
+    each.connection.start()
+    started = time.monotonic()
+    future = each.connection.call(request_in(1, hold="never"))
+    assert raised_failure(future).diagnostic == "provider-timeout"
+    assert 1.4 <= time.monotonic() - started < 3.0
+
+
+def test_timeout_initialize_gets_the_timer_of_its_policy_and_a_provider_that_never_answers_is_killed(
+    session: Callable[..., Session],
+) -> None:
+    each = session({"fault": "hang", "with_child": True}, deadlines=Deadlines(DeadlinePolicy(initialize_s=1)))
+    started = time.monotonic()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    assert raised.value.diagnostic == "provider-timeout"
+    assert 0.9 <= time.monotonic() - started < 3.0
+    assert_group_killed(each)
+
+
 # ---- FR-014 to FR-017, FR-065: the outcome of a hook call
 
 FINDING_SCHEMA = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
@@ -2119,3 +2588,57 @@ def test_failure_every_host_diagnostic_and_provider_reason_derives_a_registered_
         "provider.internal_error",
     ]
     assert not [code for code in (*infra, *reasons) if code not in CODES]
+
+
+# ---- FR-019 to FR-021, FR-065: a deadline's end through the hook outcome, as a value
+
+
+def held_out_request(tmp_path: Path, kind_and_id: tuple[str, str], **input_fields: Any) -> HookRequest:
+    """A held request whose `outDir` is a real folder beneath `tmp_path`, named after its hook."""
+    out = tmp_path / f"out-{kind_and_id[1]}"
+    out.mkdir(exist_ok=True)
+    params = {"projectRoot": str(tmp_path), "outDir": str(out), "input": {"hold": "never", **input_fields}}
+    return HookRequest(*kind_and_id, params)
+
+
+def test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing(
+    session: Callable[..., Session], release: Release, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    config, declared = two_hooks(release, 4, build=60, export=1)
+    each = session(config, declared)
+    each.connection.start()
+    other = call_hook([each.connection], held_out_request(tmp_path, BUILD))
+    hung = call_hook([each.connection], held_out_request(tmp_path, EXPORT))
+    own, displaced = hung.result(timeout=KILLED_SECONDS), other.result(timeout=KILLED_SECONDS)
+    for outcome, diagnostic in ((own, "provider-timeout"), (displaced, "provider-exited")):
+        assert outcome.failure is not None
+        assert (outcome.coverage, outcome.failure.diagnostic) == ("unknown", diagnostic)
+        assert outcome.failure.infrastructure
+        assert (outcome.result, outcome.artifacts) == (None, ())
+    assert each.process.wait(0) != 0  # the grace ran out and the group was killed
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["regular", "symlink"])
+def test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified(
+    session: Callable[..., Session], release: Release, tmp_path: Path, linked: bool
+) -> None:
+    (tmp_path / "elsewhere.bin").write_bytes(b"data")
+    made = (
+        {"op": "symlink", "path": "@out/a.bin", "target": str(tmp_path / "elsewhere.bin")}
+        if linked
+        else write("@out/a.bin", "data")
+    )
+    config = release.config(setup=[made], result={"artifacts": [listing("@out/a.bin", b"data")]})
+    each = session(config, manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    request = held_out_request(tmp_path, BUILD, on_cancel="result", cancel_delay=0.5)
+    outcome = call_hook([each.connection], request).result(timeout=GRACE + 3.0)
+    assert cancels(each) == [2]  # the reply came after the cancel, within the grace
+    if linked:
+        assert assert_output_invalid(outcome).message.startswith("the artifact path part 'a.bin' is a link")
+    else:
+        assert (outcome.failure, outcome.coverage) == (None, "pass")
+        assert [(a.name, a.data) for a in outcome.artifacts] == [("a.bin", b"data")]
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.1)  # a provider that answered within the grace is not killed

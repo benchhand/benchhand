@@ -299,6 +299,7 @@ _OWN: Mapping[str, str] = {
     "cel.compile.failed": "the compile tool refused a rule list, or published a bundle that isn't the list's",
     "cel.compile.timeout": "the compile tool ran past its fixed time and was killed",
     "cel.descriptor_set.mismatch": "a descriptor set's SHA-256 differs from the one its profile manifest records",
+    "cel.dispatch.unknown": 'a dispatch list gave "unknown", so its obligation has no handler and its coverage is unknown',
     "cel.eval.unknown": "a CEL evaluation gave no value, so its result is unknown",
     "cel.extension.unsupported": "a profile names an extension that the CEL engine's inventory lacks",
     "cel.limit.exceeded": "a CEL expression or profile file is past a fixed bound",
