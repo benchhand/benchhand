@@ -59,6 +59,7 @@ from .test_cut_seam import (
     failing_check,
     fallback_bytes,
     finding,
+    heavy_actions,
     joined,
     later_steps,
     over_the_kept_parts,
@@ -138,10 +139,6 @@ def unsaved(envelope: Envelope) -> tuple[int, int, int]:
     return (0, 0, 0) if match is None else (int(match[1]), int(match[2]), int(match[3]))
 
 
-def unsaved_errors(envelope: Envelope) -> int:
-    return unsaved(envelope)[0]
-
-
 # --- P0: the final envelope stays within the bound ------------------------------------------------------------
 
 
@@ -193,12 +190,12 @@ def test_a_validation_error_per_broken_item_past_the_reserve_is_cut_again_and_ev
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
 
 
-def test_validation_errors_past_the_reserve_on_a_cut_part_give_the_fallback_that_shows_or_counts_each(
+def test_validation_errors_on_a_whole_the_cut_saves_are_saved_with_it_and_each_is_shown_or_retrieved(
     tmp_path: Path,
 ) -> None:
-    """The result is cut, and the part shown holds the whole payload, whose 70 broken bundles give 70 errors, more
-    than the reserve holds. The fallback goes out: it shows the errors that fit and counts the rest, and the handle
-    returns every saved finding from the start, the ones the cut part showed too."""
+    """Review round 3: the result is over the budget, and its 70 broken bundles give 70 errors, more than the reserve
+    holds. The whole is validated before the cut saves it, so the saved whole holds the 70 errors before the 300
+    findings, none marked ``after_cut``, and the handle returns each one the part didn't show."""
     ctx, store = context(project=tmp_path), ResultStore()
     found = [finding(n) for n in range(300)]
     body = compile_result(70, broken=70, found=found)
@@ -208,15 +205,16 @@ def test_validation_errors_past_the_reserve_on_a_cut_part_give_the_fallback_that
     assert compile_violations(sent) == []
     assert size(sent) <= RESULT_BOUND_BYTES
     assert sent.status is EnvelopeStatus.error
-    shown = invalid_findings(sent)
-    assert all(item.after_cut is True for item in shown)
-    assert 0 < len(shown) < 70
-    assert len(shown) + unsaved_errors(sent) == 70
+    assert [item for item in invalid_findings(sent) if item.after_cut] == []
     saved = saved_whole(store, ctx, sent_handle(sent))
-    assert len(saved.findings) == 300
-    assert sent.truncated is not None
-    assert sent.truncated.left_out.findings.error == 300
-    assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
+    assert len(invalid_findings(saved)) == 70
+    assert saved.findings[:70] == invalid_findings(saved)
+    assert len(saved.findings) == 370
+    assert [item for item in saved.findings if item.after_cut] == []
+    parts = retrieved_parts(store, ctx, sent_handle(sent))
+    shown = [item for part in [sent, *parts] for item in invalid_findings(part) if not item.after_cut]
+    assert len(shown) == 70
+    assert joined(sent, parts) == [wire(i) for i in saved.findings]
 
 
 def holds_a_bundle(envelope: Envelope) -> bool:
@@ -227,9 +225,9 @@ def holds_a_bundle(envelope: Envelope) -> bool:
 def test_the_bundles_validation_withholds_on_a_refit_are_in_no_retrieved_part_and_no_saved_whole(
     tmp_path: Path,
 ) -> None:
-    """Review round 2: the 70 broken bundles the part showed are withheld, and the refit's fallback rewinds the
-    handle to the saved whole's start. The saved whole holds the findings and none of the bundles, so no retrieved
-    part returns one, and the whole says it is an error."""
+    """Review rounds 2 and 3: the 70 broken bundles are withheld from the whole before the cut saves it. The saved
+    whole holds the findings, with validation's 70 errors, and none of the bundles, so no retrieved part returns one,
+    and the whole says it is an error."""
     ctx, store = context(project=tmp_path), ResultStore()
     body = compile_result(70, broken=70, found=[finding(n) for n in range(300)])
     assert holds_a_bundle(body)
@@ -239,7 +237,8 @@ def test_the_bundles_validation_withholds_on_a_refit_are_in_no_retrieved_part_an
     assert sent.payload is None
     assert not holds_a_bundle(sent)
     saved = saved_whole(store, ctx, sent_handle(sent))
-    assert len(saved.findings) == 300
+    assert len(saved.findings) == 370
+    assert len(invalid_findings(saved)) == 70
     assert saved.payload is None
     assert saved.status is EnvelopeStatus.error
     parts = retrieved_parts(store, ctx, sent_handle(sent))
@@ -270,6 +269,35 @@ def test_the_bundles_validation_withholds_from_a_cut_part_that_fits_leave_the_sa
     assert joined(sent, parts) == [wire(i) for i in saved.findings]
 
 
+def test_a_bad_bundle_the_initial_fallback_omits_is_never_retrieved_and_its_finding_is(
+    tmp_path: Path,
+) -> None:
+    """Review round 3: the next actions the cut keeps whole are over the budget, so the call is sent as the fallback,
+    which shows no payload, and outbound validation after the cut sees no broken bundle. The whole is validated
+    before it is saved, so the saved whole holds no payload and the bundle's ``result_invalid`` error, and no
+    retrieved part returns the bundle."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    payload = {"bundles": [bundle(n, broken=n == 1) for n in range(3)]}
+    body = build(ResultParts(status=EnvelopeStatus.ok, payload=payload, next_actions=heavy_actions()))
+    assert len(compile_violations(body)) == 1
+
+    sent = call(chain_of(returning(body), compile_steps(with_later=False), store), ctx)
+
+    assert sent.payload is None
+    assert sent.status is EnvelopeStatus.error
+    saved = saved_whole(store, ctx, sent_handle(sent))
+    assert saved.payload is None
+    assert saved.status is EnvelopeStatus.error
+    assert compile_violations(saved) == []
+    parts = retrieved_parts(store, ctx, sent_handle(sent))
+    assert parts
+    assert [part for part in [sent, *parts] if holds_a_bundle(part)] == []
+    returned = [item for part in [sent, *parts] for item in invalid_findings(part)]
+    assert len(returned) == 1
+    assert "at /payload/bundles/1/sha256 " in returned[0].message
+    assert joined(sent, parts) == [wire(i) for i in saved.findings]
+
+
 def test_the_largest_fallback_that_counts_unsaved_findings_still_fits_the_least_bound_with_the_reserve() -> (
     None
 ):
@@ -282,10 +310,14 @@ def test_the_largest_fallback_that_counts_unsaved_findings_still_fits_the_least_
     assert fallback_bytes() - plain + counting + CHAIN_RESERVE_BYTES < MINIMUM_BOUND
 
 
-# --- P1: outbound validation's repairs carry after_cut ---------------------------------------------------------
+# --- P1: outbound validation's repairs carry after_cut, unless the saved whole holds them ------------------------
 
 
-def test_the_errors_a_real_validation_repair_writes_after_the_cut_carry_after_cut(tmp_path: Path) -> None:
+def test_the_errors_a_real_validation_repair_writes_before_the_cut_saves_the_whole_are_saved_and_unmarked(
+    tmp_path: Path,
+) -> None:
+    """Review round 3: a result the cut saves is repaired before it is saved, so the repairs are in the saved whole,
+    first, and carry no ``after_cut``; the part shows them first, and the join gives the saved whole."""
     ctx, store = context(project=tmp_path), ResultStore()
     found = [finding(n) for n in range(300)]
     body = compile_result(3, broken=2, found=found)
@@ -296,11 +328,10 @@ def test_the_errors_a_real_validation_repair_writes_after_the_cut_carry_after_cu
     assert sent.truncated is not None
     repairs = invalid_findings(sent)
     assert len(repairs) == 2
-    assert all(item.after_cut is True for item in repairs)
     assert sent.findings[:2] == repairs
-    assert [item for item in sent.findings[2:] if item.after_cut] == []
+    assert [item for item in sent.findings if item.after_cut] == []
     saved = saved_whole(store, ctx, sent_handle(sent))
-    assert invalid_findings(saved) == []
+    assert invalid_findings(saved) == repairs
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
 
 

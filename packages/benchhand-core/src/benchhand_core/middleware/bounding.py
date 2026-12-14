@@ -19,13 +19,16 @@ holds. So the chain measures the final envelope (``fits``) and, when it is over,
 that was never cut is saved whole with every finding and cut, and one already cut or sent as the fallback becomes the
 fallback, which shows as many of the later findings as fit and counts the rest. What outbound validation withholds
 from a cut part, such as the payload of a result that broke its output contract, leaves the saved whole too
-(``withhold``), before any refit rewinds the handle to its start, so no retrieve call returns it. Last, ``enforce`` sends
+(``withhold``). A whole the cut saves (``saves``) is validated before the cut, so the store keeps no part outbound
+validation didn't see, even one the part or the fallback leaves out; ``withhold`` still applies to what the check
+of the part removes, before any refit rewinds the handle to its start, so no retrieve call returns it. Last, ``enforce`` sends
 ``chain.result.cut_failed`` in place of anything still over, so no MCP result leaves the chain over the bound."""
 
 from __future__ import annotations
 
+import copy
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from benchhand_contracts import violations
@@ -164,6 +167,40 @@ def _sent(call: CallState, envelope: Envelope, store: ResultStore | None, budget
 def _tool_name(call: CallState) -> str | None:
     """The name of the tool that ran, from its descriptor; None for a call to an unknown tool."""
     return None if call.descriptor is None else call.descriptor.name
+
+
+def saves(call: CallState, bound_bytes: int, *, send: bool) -> bool:
+    """Whether the cut saves the call's envelope for retrieval: it is sent through the MCP surface and, as the cut
+    refreshes it, is over ``bound_bytes`` less the chain's reserve. The chain then validates the whole before the
+    cut, so the store keeps nothing outbound validation didn't pass (spec 011 FR-037)."""
+    from benchhand_core.envelope import bounded  # noqa: PLC0415 - it imports this package
+
+    envelope = call.envelope
+    if envelope is None or not send:
+        return False
+    try:
+        return bounded.saves(_rebuilt(envelope) or envelope, call.context, bound_bytes - CHAIN_RESERVE_BYTES)
+    except ValueError:  # the builder refuses it, so the cut saves nothing: it fails
+        return False
+
+
+def stamp_bytes(call: CallState, stamp: Callable[[CallState], None]) -> int:
+    """The bytes ``stamp``, the provenance step's outbound pass, adds to an envelope of ``call``. It stamps a bare
+    envelope on a copy of the call, so the call keeps no change; the stamp holds no part of the envelope, so it adds
+    the same bytes to any. A stamp that fails adds none here: the chain gives the call its warning in its place."""
+    from benchhand_core.envelope.store import serialise_whole  # noqa: PLC0415 - it imports this package
+
+    bare = Envelope(status=EnvelopeStatus.ok, warm=True, findings=[], next_actions=[])
+    probe = copy.copy(call)
+    probe.envelope, probe.added, probe.added_owners, probe.finding_owners = bare, [], [], []
+    try:
+        stamp(probe)
+    except Exception:  # noqa: BLE001 - the stamp's own failure is the provenance step's to report
+        return 0
+    stamped = probe.envelope
+    if stamped is None:
+        return 0
+    return max(0, len(serialise_whole(stamped)) - len(serialise_whole(bare)))
 
 
 # --- the final envelope ----------------------------------------------------------------------------------------

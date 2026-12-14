@@ -9,7 +9,10 @@ skips every inbound step and the body (``dispatch``). The six steps sit in a fix
 audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
-provenance and audit (FR-063). Then audit, cache and telemetry commit, in that order, on the final envelope; a
+provenance and audit (FR-063). A result the cut saves for retrieval is first checked by outbound validation, so the
+saved whole holds only what passed, with the repairs; the part is checked again after the cut (FR-037). Each body
+is told the chain's store and the bytes its stamped reply may take (``CallState.reply``). Then audit, cache and
+telemetry commit, in that order, on the final envelope; a
 warning a commit adds is placed after the cut, carries ``after_cut: true`` on a call that was cut, and the
 envelope is validated once more. After outbound validation and again before telemetry commits, the envelope is
 measured against the run's result bound, and cut again when the steps after the cut made it too large
@@ -39,7 +42,7 @@ from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.finaliser import ChainResultFinaliser
-from benchhand_core.middleware.findings import Placement, holds_findings, place_owned
+from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES, Placement, holds_findings, place_owned
 from benchhand_core.middleware.parse import DEFAULT_BOUNDS, ArgumentBounds
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
@@ -51,6 +54,7 @@ from benchhand_core.middleware.step import (
     Envelope,
     JsonObject,
     RefusedArgument,
+    ReplyBound,
     Step,
     ToolReport,
     ValidationStep,
@@ -215,6 +219,7 @@ class Chain:
         else:
             call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
         call.make_job_finaliser = self._make_job_finaliser
+        call.reply = self._reply(call)
         run = _Run(call)
         if isinstance(dispatched, DispatchRefused):
             call.envelope = dispatched.envelope.model_copy(deep=True)
@@ -227,6 +232,17 @@ class Chain:
         self._outbound(run)
         self._commit(run)
         return _envelope(call).model_copy(deep=True)
+
+    def _reply(self, call: CallState) -> ReplyBound:
+        """What a body of ``call`` is told of the reply: the chain's store, and the cut's budget less the stamp the
+        provenance step adds, measured when the body asks."""
+        provenance = self._steps.provenance
+
+        def stamp_bytes() -> int:
+            return bounding.stamp_bytes(call, provenance.outbound)
+
+        budget = self._result_bound - CHAIN_RESERVE_BYTES
+        return ReplyBound(store=self._store, budget=budget, stamp_bytes=stamp_bytes)
 
     def _finalise_pass(self, call: CallState) -> Envelope:
         """Run the outbound steps and commit on ``call``, a job's final result, without the cut, and return its
@@ -256,6 +272,11 @@ class Chain:
         # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
+        if refresh and bounding.saves(run.call, self._result_bound, send=run.send):
+            # The cut saves the whole for retrieval, so the whole is checked against the tool's contract first, and
+            # the saved whole holds only what passed, with the repairs (FR-037). The part is checked again below.
+            _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+            refresh = bounding.refreshes(run.call)
         bounding.cut(
             run.call, refresh=refresh, send=run.send, store=self._store, bound_bytes=self._result_bound
         )

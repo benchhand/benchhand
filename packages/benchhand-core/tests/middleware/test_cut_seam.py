@@ -52,6 +52,7 @@ from benchhand_core.middleware import (
     StageCheckUnavailable,
     Surface,
     ToolSchemas,
+    bounding,
     failures,
     findings,
     validation,
@@ -222,7 +223,9 @@ class Adds:
 
 @dataclass
 class AddingValidation:
-    """The real validation step, which also adds ``adds`` on its first outbound pass."""
+    """The real validation step, which also adds ``adds`` on its first outbound pass after the cut: the pass in which
+    the chain checks a whole before the cut saves it, one with no handle and no finding marked ``after_cut``, adds
+    nothing."""
 
     inner: ContractValidation
     adds: Sequence[Finding] = ()
@@ -235,7 +238,16 @@ class AddingValidation:
         return self.inner.inbound(call)
 
     def outbound(self, call: CallState) -> None:
+        envelope = call.envelope
+        before_cut = (
+            envelope is not None
+            and envelope.truncated is None
+            and not any(item.after_cut for item in envelope.findings)
+            and bounding.saves(call, RESULT_BOUND_BYTES, send=True)
+        )
         self.inner.outbound(call)
+        if before_cut:
+            return
         self.passes += 1
         if self.passes == 1:
             for item in self.adds:
