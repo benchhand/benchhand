@@ -15,6 +15,7 @@ from types import MappingProxyType
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
+from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -83,6 +84,12 @@ def _record_write_decision(_inputs: RunInputs) -> ToolBody:
     return record_write_decision_body()
 
 
+def _rules_compile(_inputs: RunInputs) -> ToolBody:
+    """Spec 009's ``rules.compile`` body, over spec 002's compile operation. It reads the project root from each
+    call."""
+    return rules_compile_body()
+
+
 def _version_verify(_inputs: RunInputs) -> ToolBody:
     """Spec 003's ``version.verify`` body. It reads the project root from each call."""
     return version_verify_body()
@@ -111,7 +118,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
         "record.write_decision": _record_write_decision,
         "result.retrieve": _placeholder("result.retrieve"),  # STUB(spec 008 T036, result.retrieve's body)
-        "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
+        "rules.compile": _rules_compile,
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)

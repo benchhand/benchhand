@@ -426,6 +426,11 @@ _OWN: Mapping[str, str] = {
     "recheck.stray_file": "untracked files stand under design/",
     "recheck.threshold_missing": "flow.recheck_from is missing or names no stage",
     "recheck.threshold_raised": "flow.recheck_from is later than the baseline's",
+    # rules: the rules.compile tool (spec 009, FR-043)
+    "rules.compile.kind_unknown": "a rule list's file name isn't one of the four rule-list kinds, so no compile can say its kind",
+    "rules.compile.manifest_unreported": "a scope's profile manifest lies under no root of the call, so its lists aren't compiled",
+    "rules.compile.no_lists": "the root holds no rule list, so nothing was compiled",
+    "rules.compile.root_invalid": "the root of a rules compile isn't a directory under design/rules/, the package or the provider",
     # selection: the selection of a design choice
     "selection.assessment_stale": "the recorded selection assessment isn't of the current inputs",
     "selection.choice_eliminated": "the recorded final choice is eliminated by a mandatory constraint",
