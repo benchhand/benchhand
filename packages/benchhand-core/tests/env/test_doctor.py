@@ -1004,7 +1004,7 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
         """
         import json, sys
         from pathlib import Path
-        from benchhand_core.env import DoctorService, phase3_sources
+        from benchhand_core.env import ConfigCheck, DoctorService, phase3_sources
         environ, root = json.loads(sys.argv[1]), Path(sys.argv[2])
         sources = phase3_sources(environ=environ, config=ConfigCheck([]), project_root=root, provider_names=["k"])
         before = {name.split(".")[0] for name in sys.modules}
