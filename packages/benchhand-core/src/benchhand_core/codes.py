@@ -167,7 +167,6 @@ _OWN: Mapping[str, str] = {
     "assembly.coupling": "the couplings of the joints form a cycle",
     "assembly.cure_unsourced": "a hold's cure time or temperature isn't a known fact with a datasheet source",
     "assembly.customer_group": "customer-furnished equipment is in a scene group, where it is existing or reference and has none",
-    "assembly.direction_frame": "a step's direction is an axis of the assembly frame, but of none of its receiving part's model axes",
     "assembly.envelope_conflict": "a tool_access entry has both envelope and envelope_part",
     "assembly.envelope_part_unknown": "a tool_access entry's envelope_part names no part of the record",
     "assembly.final_assembly_repeated": "more than one subassembly is marked final_assembly",
