@@ -250,6 +250,9 @@ class Connection:
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
         self._write_lock = threading.Lock()  # held from a request's id to the end of its write
         self._close_lock = threading.Lock()  # one close at a time: a second waits for the first
+        self._turn_over = threading.Condition(self._lock)  # the send of a queued request that had its turn ended
+        self._handoffs = 0  # the slots handed to queued requests so far: the next one's turn to send
+        self._turn = 0  # the turn that sends now: queued requests reach the wire in the order they queued
         self._next_id = 1
         self._closed = False
         self._admission: Admission[_Waiter] | None = None
@@ -605,20 +608,31 @@ class Connection:
         with self._lock:
             self._out_dirs.discard(out_dir)
             successor = None
+            turn = self._handoffs
             if self._admission is not None and self._terminal is None:
                 successor = self._admission.leave()
                 self._slot_freed.notify_all()
+            if successor is not None:
+                self._handoffs += 1
         if successor is not None:
             threading.Thread(
-                target=self._send_queued, args=(successor,), name="provider-send", daemon=True
+                target=self._send_queued, args=(successor, turn), name="provider-send", daemon=True
             ).start()
 
-    def _send_queued(self, waiter: _Waiter) -> None:
+    def _send_queued(self, waiter: _Waiter, turn: int) -> None:
         """Send a waiter that was given a slot, on a thread of its own: the reader mustn't block on a write while
-        the provider blocks on writing to it. A failure has completed the future already, through the path that
-        owns it."""
-        with suppress(ProviderFailure):
-            self._send_admitted(waiter)
+        the provider blocks on writing to it. The threads take their turns, so that the requests reach the wire
+        in the order they queued, whichever thread the scheduler runs first. A failure has completed the future
+        already, through the path that owns it."""
+        with self._turn_over:
+            self._turn_over.wait_for(lambda: self._turn == turn)
+        try:
+            with suppress(ProviderFailure):
+                self._send_admitted(waiter)
+        finally:
+            with self._turn_over:
+                self._turn += 1
+                self._turn_over.notify_all()
 
     def _send_admitted(self, waiter: _Waiter) -> None:
         """Send a request that holds a slot. A waiter cancelled in the instant before gives its slot on; a

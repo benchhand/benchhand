@@ -946,6 +946,32 @@ def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_onc
     assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]  # nothing was sent for the ninth
 
 
+def test_requests_the_queued_requests_reach_the_wire_in_the_order_they_queued_though_their_send_threads_run_in_reverse(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each freed slot sends its successor on a thread of its own. The scheduler may run those in any order, so the
+    # test makes the earliest-queued request's thread the latest to start: 0.4 s for out/4, 0.1 s for out/7.
+    original = connection_module.Connection._send_queued
+
+    def late_for_the_early(self: Any, waiter: Any, *rest: Any) -> None:
+        number = int(waiter.out_dir.rsplit("/", 1)[1])
+        time.sleep((8 - number) * 0.1)
+        original(self, waiter, *rest)
+
+    monkeypatch.setattr(connection_module.Connection, "_send_queued", late_for_the_early)
+    each = session(release.config())  # four slots
+    each.connection.start()
+    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(8)]
+    assert wait_until(lambda: len(hook_ids(each)) == 4)
+    release.release("h0", "h1", "h2", "h3")
+    assert wait_until(lambda: len(hook_ids(each)) == 8)
+    release.release("h4", "h5", "h6", "h7")
+    for future in futures:
+        future.result(timeout=WAIT_SECONDS)
+    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]
+    assert hook_ids(each) == list(range(2, 10))
+
+
 def test_requests_a_waiting_request_whose_caller_cancels_leaves_the_queue_and_the_next_waiter_takes_the_free_slot(
     session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
