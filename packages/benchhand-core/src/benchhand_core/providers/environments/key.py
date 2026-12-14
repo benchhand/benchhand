@@ -15,7 +15,6 @@ resolved set, which is sorted here.
 
 from __future__ import annotations
 
-import sysconfig
 from dataclasses import dataclass
 
 from benchhand_contracts import ProviderManifest
