@@ -837,6 +837,18 @@ def test_a_stream_that_ends_inside_a_split_body_is_a_framing_error() -> None:
         framing.read_frame(stream, lambda: 1024)
 
 
+def test_one_invalid_header_byte_is_a_framing_error_before_any_newline_arrives() -> None:
+    # The write end stays open and nothing follows the byte: a reader that waited for a newline would block.
+    read_end, write_end = os.pipe()
+    try:
+        os.write(write_end, b"{")
+        with os.fdopen(read_end, "rb", buffering=0) as stream, pytest.raises(framing.FramingError) as caught:
+            framing.read_frame(cast(IO[bytes], stream), lambda: 1024)
+    finally:
+        os.close(write_end)
+    assert str(caught.value) == "byte 0x7b can't begin a header line"
+
+
 # Process rules ------------------------------------------------------------------------------------------
 
 
