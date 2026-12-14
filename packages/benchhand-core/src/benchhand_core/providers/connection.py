@@ -292,7 +292,7 @@ class Connection:
         """A request that waits is judged now, so that its failure is its caller's at once and not a surprise
         when a slot frees. The id is a stand-in: the real one is assigned when it is sent."""
         try:
-            self._encode(self._request_message(0, waiter))
+            self._encode(self._request_message(1, waiter))
         except ProviderFailure:
             self._withdraw(waiter, None)
             raise

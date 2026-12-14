@@ -18,6 +18,7 @@ import pkgutil
 import re
 import statistics
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import benchhand_core.providers as providers
+import benchhand_core.providers.connection as connection_module
 import pytest
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.providers import (
@@ -787,3 +789,331 @@ def test_connection_a_message_with_a_lone_surrogate_or_an_unsafe_integer_is_stil
         with pytest.raises(ProviderFailure) as raised:
             wire.accept(value, body, "SuccessResponse", wire.result_payload("kernel/build"))
         assert raised.value.code == "infra.provider.protocol_violation"
+
+
+# ---- FR-010 to FR-013, FR-022, FR-023, FR-075: the requests of a ready connection
+
+MAX_IN_FLIGHT = 16  # protocol section 8
+WAIT_SECONDS = 10.0
+
+
+def request_in(number: int, hold: str | None = None, **input_fields: Any) -> HookRequest:
+    """A kernel/build request with an outDir of its own; with `hold`, the provider answers it once the file of
+    that name is in its release folder."""
+    given = {**input_fields, **({"hold": hold} if hold else {})}
+    return HookRequest(
+        "kernel", "build", {"projectRoot": "/project", "outDir": f"/project/out/{number}", "input": given}
+    )
+
+
+class Release:
+    """The folder a synthetic provider watches for the names of the held requests it may answer."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        folder.mkdir()
+
+    def config(self, **more: Any) -> dict[str, Any]:
+        return {"release": str(self.folder), **more}
+
+    def release(self, *names: str) -> None:
+        for name in names:
+            (self.folder / name).touch()
+
+
+@pytest.fixture
+def release(tmp_path: Path) -> Release:
+    return Release(tmp_path / "release")
+
+
+def hook_ids(each: Session) -> list[int]:
+    return sorted(body["id"] for body in each.bodies() if body.get("method") == "kernel/build")
+
+
+def hook_out_dirs(each: Session) -> list[str]:
+    return [body["params"]["outDir"] for body in each.bodies() if body.get("method") == "kernel/build"]
+
+
+def limits(in_flight: int) -> dict[str, Any]:
+    return {"reply": {"limits": {"maxMessageBytes": 1048576, "maxInFlight": in_flight}}}
+
+
+def test_requests_a_declared_max_in_flight_of_20_is_capped_at_16() -> None:
+    reply = {
+        "protocolVersion": 1,
+        "provider": {"name": "synthetic", "version": "1.0.0"},
+        "hooks": [{"kind": "kernel", "id": "build"}],
+        "features": {"required": [], "optional": []},
+        "limits": {"maxInFlight": 20},
+        "needs": {"freecad": False, "chromium": False, "network": False},
+    }
+    assert negotiation.accept_reply(manifest(), reply, 1 << 20).max_in_flight == MAX_IN_FLIGHT
+
+
+def test_requests_a_17th_concurrent_request_waits_for_a_slot(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config(**limits(16)))
+    assert each.connection.start().max_in_flight == MAX_IN_FLIGHT
+    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(17)]
+    assert wait_until(lambda: len(hook_ids(each)) == MAX_IN_FLIGHT)
+    time.sleep(0.3)
+    assert len(hook_ids(each)) == MAX_IN_FLIGHT
+    assert not futures[16].done()
+    release.release("h0")
+    assert wait_until(lambda: len(hook_ids(each)) == MAX_IN_FLIGHT + 1)
+    assert hook_out_dirs(each)[-1] == "/project/out/16"
+    release.release(*(f"h{n}" for n in range(17)))
+    for future in futures:
+        assert future.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+
+
+def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_once_with_provider_busy_and_nothing_is_sent(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection_module, "REQUEST_QUEUE_LENGTH", 4)
+    each = session(release.config())  # the synthetic provider's maxInFlight is 4
+    each.connection.start()
+    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(8)]
+    assert wait_until(lambda: len(hook_ids(each)) == 4)
+    started = time.monotonic()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(request_in(8, hold="h8"))
+    assert time.monotonic() - started < 1.0
+    assert raised.value.code == "infra.provider.busy"
+    assert raised.value.diagnostic == "provider-busy"
+    release.release(*(f"h{n}" for n in range(9)))
+    for future in futures:
+        future.result(timeout=WAIT_SECONDS)
+    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]  # nothing was sent for the ninth
+
+
+def test_requests_a_waiting_request_whose_caller_cancels_leaves_the_queue_and_the_next_waiter_takes_the_free_slot(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection_module, "REQUEST_QUEUE_LENGTH", 2)
+    each = session(release.config())
+    each.connection.start()
+    held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
+    first, second = (each.connection.call(request_in(n, hold=f"h{n}")) for n in (4, 5))
+    with pytest.raises(ProviderFailure):  # the queue of 2 is full
+        each.connection.call(request_in(6, hold="h6"))
+    assert first.cancel()
+    third = each.connection.call(request_in(7, hold="h7"))  # the cancelled waiter's place is free at once
+    release.release("h0")
+    assert wait_until(lambda: "/project/out/5" in hook_out_dirs(each))
+    release.release("h1", "h2", "h3", "h4", "h5", "h7")
+    for future in (*held, second, third):
+        future.result(timeout=WAIT_SECONDS)
+    assert first.cancelled()
+    assert "/project/out/4" not in hook_out_dirs(each)  # nothing was sent for the cancelled waiter
+    assert hook_out_dirs(each)[:4] == [f"/project/out/{n}" for n in range(4)]
+    assert sorted(hook_out_dirs(each)[4:]) == ["/project/out/5", "/project/out/7"]
+
+
+def test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config())
+    each.connection.start()
+    held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
+    waiting = each.connection.call(request_in(4, hold="h4"))
+    assert wait_until(lambda: len(hook_ids(each)) == 4)
+    each.connection.close()
+    with pytest.raises(ProviderFailure) as raised:
+        waiting.result(timeout=WAIT_SECONDS)
+    assert raised.value.code == "infra.provider.exited"
+    for future in held:
+        with pytest.raises(ProviderFailure):
+            future.result(timeout=WAIT_SECONDS)
+    assert "/project/out/4" not in hook_out_dirs(each)
+
+
+def test_requests_ids_count_up_from_1_and_never_repeat_across_50_requests(
+    session: Callable[..., Session],
+) -> None:
+    each = session()
+    each.connection.start()
+    futures = [each.connection.call(request_in(n)) for n in range(50)]
+    for number, future in enumerate(futures):
+        assert future.result(timeout=WAIT_SECONDS)["output"]["received"]["outDir"] == f"/project/out/{number}"
+    ids = [body["id"] for body in each.bodies() if "id" in body and "method" in body]
+    assert sorted(ids) == list(range(1, 52))  # initialize is 1, and the 50 hook requests follow
+
+
+def test_requests_a_response_to_an_unknown_id_is_logged_and_ignored(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each = session({"fault": "stray-response"})
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        each.connection.start()
+        assert wait_until(
+            lambda: "the provider answered request 99, which isn't pending: ignored" in caplog.text
+        )
+        assert each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)["coverage"] == {
+            "status": "pass"
+        }
+
+
+def test_requests_progress_for_an_unknown_id_and_a_decreasing_fraction_are_dropped_and_the_request_completes(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    def progress(request_id: Any, **fields: Any) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "method": "$/progress", "params": {"id": request_id, **fields}}
+
+    before = [
+        progress("@id", fraction=0.5, message="half"),
+        progress(4242, fraction=0.6),
+        progress("@id", fraction=0.3),
+        progress("@id", fraction=0.5),
+        progress("@id", stage="packing"),
+        progress("@id", fraction=0.9),
+    ]
+    each = session()
+    each.connection.start()
+    seen: list[dict[str, Any]] = []
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        future = each.connection.call(request_in(0, before_result=before), progress=seen.append)
+        assert future.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert [(item.get("fraction"), item.get("stage")) for item in seen] == [
+        (0.5, None),
+        (0.5, None),
+        (None, "packing"),
+        (0.9, None),
+    ]
+    assert seen[0]["id"] == 2
+    assert "progress for request 4242, which isn't in flight, is dropped" in caplog.text
+    assert "progress of request 2 fell from 0.5 to 0.3: dropped" in caplog.text
+
+
+def test_requests_log_notifications_reach_the_mcp_sink_only_with_a_client_logging_level(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    def note(level: str, text: str) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "method": "$/log", "params": {"level": level, "message": text}}
+
+    before = [note("debug", "low"), note("error", "h\u00e9llo")]
+    sink: list[tuple[str, str]] = []
+    each = session(mcp_log=lambda level, text: sink.append((level, text)))
+    each.connection.start()
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        each.connection.call(request_in(0, before_result=before)).result(timeout=WAIT_SECONDS)
+    assert sink == []  # no logging level set by the client
+    records = [record for record in caplog.records if record.getMessage().startswith("provider synthetic: ")]
+    assert [(record.provider_log_level, record.provider_log_bytes) for record in records] == [  # type: ignore[attr-defined]
+        ("debug", 3),
+        ("error", 6),
+    ]
+    assert [record.getMessage() for record in records][1] == "provider synthetic: h\u00e9llo"
+    each.connection.set_client_log_level("warning")
+    each.connection.call(request_in(1, before_result=before)).result(timeout=WAIT_SECONDS)
+    assert sink == [("error", "h\u00e9llo")]  # from the level up
+    with pytest.raises(ValueError, match="unknown logging level"):
+        each.connection.set_client_log_level("loud")
+
+
+def test_requests_an_unknown_notification_method_is_logged_once_over_three_sends(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    note = {"jsonrpc": "2.0", "method": "x-vendor/note", "params": {}}
+    cancel = {"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 1}}
+    each = session({"after_initialized": [note, note, note, cancel, cancel, cancel]})
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        each.connection.start()
+        each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)
+    assert caplog.text.count("'x-vendor/note'") == 1
+    assert caplog.text.count("'$/cancelRequest'") == 1
+
+
+def test_requests_a_request_from_the_provider_gets_invalid_request(session: Callable[..., Session]) -> None:
+    each = session({"fault": "ask"})
+    each.connection.start()
+    each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)
+    assert wait_until(lambda: any("error" in body for body in each.bodies()))
+    answer = next(body for body in each.bodies() if "error" in body)
+    assert answer["id"] == 7
+    assert answer["error"]["code"] == -32600
+    assert answer["error"]["data"] == {"code": "invalid-request"}
+
+
+def test_requests_a_request_with_a_relative_path_is_refused_before_it_is_sent(
+    session: Callable[..., Session],
+) -> None:
+    each = session()
+    each.connection.start()
+    for name in ("projectRoot", "outDir"):
+        params = {"projectRoot": "/project", "outDir": "/project/out", "input": {}, name: "relative/dir"}
+        with pytest.raises(ProviderFailure) as raised:
+            each.connection.call(HookRequest("kernel", "build", params))
+        assert raised.value.code == "provider.invalid_params"
+        assert raised.value.pointer == f"/{name}"
+    assert each.wait_for_methods(2) == ["initialize", "initialized"]
+    assert each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)  # the slots were given back
+    assert len(hook_ids(each)) == 1
+
+
+def test_requests_two_concurrent_requests_cannot_share_an_out_dir(
+    session: Callable[..., Session], release: Release
+) -> None:
+    each = session(release.config())
+    each.connection.start()
+    first = each.connection.call(request_in(0, hold="a"))
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.call(request_in(0, hold="b"))
+    assert raised.value.code == "provider.invalid_params"
+    assert "/project/out/0" in raised.value.message
+    second = each.connection.call(request_in(1, hold="b"))
+    release.release("a", "b")
+    first.result(timeout=WAIT_SECONDS)
+    second.result(timeout=WAIT_SECONDS)
+    assert each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)  # free again once it is answered
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1", "/project/out/0"]
+
+
+def test_requests_a_clean_shutdown_sends_shutdown_then_exit(session: Callable[..., Session]) -> None:
+    each = session()
+    each.connection.start()
+    each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)
+    started = time.monotonic()
+    each.connection.close()
+    assert time.monotonic() - started < 3.0
+    assert each.wait_for_methods(5) == ["initialize", "initialized", "kernel/build", "shutdown", "exit"]
+    assert each.process.wait(WAIT_SECONDS) == 0
+
+
+def test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later(
+    session: Callable[..., Session],
+) -> None:
+    each = session({"fault": "ignore-shutdown", "with_child": True})
+    each.connection.start()
+    child = each.child_pid()
+    started = time.monotonic()
+    closing = threading.Thread(target=each.connection.close)
+    closing.start()
+    assert wait_until(lambda: "exit" in each.methods(), 8.0)
+    exit_after = time.monotonic() - started
+    assert 4.9 <= exit_after < 6.0
+    assert running(child)
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    killed_after = time.monotonic() - started
+    assert 6.9 <= killed_after < 9.0
+    assert wait_until(lambda: not running(child), KILLED_SECONDS)
+    assert each.methods()[-2:] == ["shutdown", "exit"]
+
+
+def test_requests_an_exit_nobody_asked_for_fails_every_pending_request_with_provider_exited_and_a_tail_of_4_kib(
+    session: Callable[..., Session], release: Release, tmp_path: Path
+) -> None:
+    die = tmp_path / "die"
+    each = session(release.config(die=str(die), stderr_bytes=10000))
+    each.connection.start()
+    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(6)]  # 4 in flight, 2 waiting
+    assert wait_until(lambda: len(hook_ids(each)) == 4)
+    die.touch()
+    for future in futures:
+        with pytest.raises(ProviderFailure) as raised:
+            future.result(timeout=KILLED_SECONDS)
+        assert raised.value.code == "infra.provider.exited"
+        assert raised.value.diagnostic == "provider-exited"
+        assert raised.value.stderr_tail == b"x" * 4096
