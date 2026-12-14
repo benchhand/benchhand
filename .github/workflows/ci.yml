@@ -204,7 +204,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         with:
-          mise-tools: go
+          mise-tools: buf go
       - name: The compile tool's Go tests
         run: just test-go
       - name: The compile tool builds

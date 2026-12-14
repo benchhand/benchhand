@@ -773,12 +773,12 @@
 - id: S011-FR-049
   kind: cited
   test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_known_tools_stamp_holds_its_name_version_contracts_and_digest
-  bound_sha256: 3b49a48f2b7eceb9cefa2fc6d5fd4029d6b30d89d03cc7ad95dc38ddac86c020
+  bound_sha256: ce78f65d52f40880a58073f04fb2a3c921e99fdb09bf440afd83903831ff19b5
 
 - id: S011-FR-050
   kind: cited
   test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_identical_calls_on_unchanged_files_give_equal_stamps
-  bound_sha256: d5b0ddf6b363389ae216ddb0350e5786f3bab3211e1bc48ae82cba8e58429ed5
+  bound_sha256: cfb352fd80a6b7b98a41eba2fbd0f285d4c41624fb80f9cb45350b99bae28cce
 
 - id: S011-FR-051
   kind: cited

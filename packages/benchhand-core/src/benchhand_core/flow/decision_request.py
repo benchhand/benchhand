@@ -93,6 +93,7 @@ from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 
 TRANSITION_TOOL = "flow.transition"
+GUIDE_TOOL = "flow.guide"
 
 _APPROVAL_MISSING = "the gate's human step needs the user's approval, and the request carries none"
 _VOID_APPROVAL_MISSING = "a VOID the user names needs the user's approval, and the request carries none"
@@ -702,6 +703,7 @@ def provisional_for_request(context: RequestContext, request: TransitionRequest)
 
 __all__ = [
     "CHECKS_TOOL",
+    "GUIDE_TOOL",
     "TRANSITION_TOOL",
     "RequestContext",
     "decision_for_request",

@@ -31,6 +31,29 @@ class EnvelopeStatus(Enum):
     error = "error"
 
 
+class EnvelopeSettings(ContractModel):
+    """
+    The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    store_max_result_bytes: Annotated[int, Field(ge=1)] = 16777216
+    """
+    The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+    """
+    store_max_session_bytes: Annotated[int, Field(ge=1)] = 67108864
+    """
+    The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+    """
+    store_max_session_results: Annotated[int, Field(ge=1)] = 256
+    """
+    The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+    """
+
+
 class EnvelopeLeftOutFindings(ContractModel):
     """
     How many findings of each severity the part shown leaves out
@@ -179,10 +202,29 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
                     ],
                     "providers": [
                         {
+                            "name": "cad-app-freecad",
+                            "version": "1.0.0",
+                            "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                            "runtime": {
+                                "name": "freecad",
+                                "version": "1.0.2",
+                                "addons": [
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                                        "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+                                    },
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                                        "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                                    },
+                                ],
+                            },
+                        },
+                        {
                             "name": "kicad-drc",
                             "version": "1.4.2",
                             "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
-                        }
+                        },
                     ],
                     "cached": False,
                 },

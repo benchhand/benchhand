@@ -672,21 +672,21 @@ their calls, and compare the envelopes.
     validation refused has no arguments digest;
   - the sha256 of each input file the tool reports it read, by project-relative path, or for a file outside the
     project by its named root and a path relative to that root (FR-065);
-  - each provider the call used, with its name, its version and its code digest when the provider reports one.
-    A policy provider whose contribution file the flow engine applied counts as a provider, not as an input
-    file;
+  - each provider the call used, with its name, its version, its code digest when the provider reports one, and
+    its runtime report when its process sent one (spec 015, FR-033). A policy provider whose contribution file
+    the flow engine applied counts as a provider, not as an input file;
   - whether a result came from the cache.
 
   (Source: owner, 2026-11-28; design plan §5, the JCS rule; edit-loop gain 1; ledgers 004-Q5 and 001-M10,
   analyze S3.)
-- **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes and the
-  same provider code MUST give equal stamps. Whatever fills the cache MUST store the miss's stamp with its
-  answer, because the body doesn't run on a hit and reports no inputs. The cache stores at commit, on the final
-  stamped envelope, so the stored envelope keeps that call's chain warnings. A hit's stamp is that stamp with `cached`
-  true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain
-  added on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes.
-  Time and call id go in the audit entry, not in the stamp. (Source: provider
-  protocol, "Reproducible"; analyze C9.)
+- **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes, the same
+  provider code and the same runtime report MUST give equal stamps, and a different runtime version or addon
+  commit a different one (spec 015, FR-053). Whatever fills the cache MUST store the miss's stamp with its answer,
+  because the body doesn't run on a hit and reports no inputs. The cache stores at commit, on the final stamped
+  envelope, so the stored envelope keeps that call's chain warnings. A hit's stamp is that stamp with `cached`
+  true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain added
+  on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes. Time and
+  call id go in the audit entry, not in the stamp. (Source: provider protocol, "Reproducible"; analyze C9.)
 - **FR-051**: A tool MUST report each input file it read and each provider it called through the step
   interface. The provenance step MUST NOT guess inputs from paths, and MUST hash a file only inside the roots of
   FR-065. For a `seal`, `freeze` or `release` tool, the input digests MUST hash the bytes, never a fingerprint

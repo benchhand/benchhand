@@ -84,6 +84,7 @@ if TYPE_CHECKING:  # flow.decisions imports this module for its update operation
 _CHANGED = "this file changed after the call read it"
 _LINKED = "this decision file is a link, and an update neither renames nor replaces what a link points to"
 _INDEX_LINKED = "the decision index is a link, and a write there would reach the file it points to"
+_ID_MOVED = "the decision id the transaction allocated is not the one the effects were made for"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
 _MIGRATED_GATE_UPDATE = (
@@ -107,9 +108,10 @@ def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...
 class _ConflictError(Exception):
     """The re-check found `paths`, files the call read, changed since: the transaction's body stops."""
 
-    def __init__(self, paths: list[str]) -> None:
+    def __init__(self, paths: list[str], *, id_moved: bool = False) -> None:
         super().__init__("a file the flow write read changed since")
         self.paths = paths
+        self.id_moved = id_moved
 
 
 class _LinkedError(Exception):
@@ -193,7 +195,7 @@ def _settle_held(root: Path, lock: ProjectLock) -> tuple[Finding, ...]:
 
 def _hold_lock(stack: contextlib.ExitStack, at: ProjectAnchor) -> ProjectLock:
     try:
-        return stack.enter_context(record_lock(at.path, busy_code=BUSY))
+        return stack.enter_context(record_lock(at.path, code=BUSY))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -234,10 +236,13 @@ class WriteSession:
         self._open = True
         self._index: DecisionIndex | None = None
 
-    def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
+    def commit(
+        self, decision: Decision, effects: Mapping[str, str], *, expect_id: str | None = None
+    ) -> WriteOutcome:
         """Write `decision`, with the next decision id, and each effect's new text, by `effects`' project path, in
         one record transaction, with the decision index regenerated in it. Each effect is a flow effect document
-        the call read. A file the call read that
+        the call read. A caller whose effects cite the decision's id passes it as `expect_id`: when the id
+        the transaction allocates is another, the commit gives `flow.write.conflict` and writes nothing. A file the call read that
         changed by the time the decision is rendered, or a file at the decision's new name, gives
         `flow.write.conflict`, and a design decision with a migrated_gate trace, which only
         record migrate writes, `flow.write.migrated_gate`; then nothing is written."""
@@ -247,7 +252,7 @@ class WriteSession:
         _check_effects(self.state, effects)
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
             return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
-        return self._guarded(lambda: self._write(decision, effects))
+        return self._guarded(lambda: self._write(decision, effects, expect_id))
 
     def commit_effects(self, effects: Mapping[str, str]) -> WriteOutcome:
         """Write each effect's new text, by its project path, in one record transaction and no decision: a plain
@@ -301,7 +306,11 @@ class WriteSession:
             return WriteOutcome(write())
         except _ConflictError as conflict:  # raised in the transaction's body: nothing is written
             return WriteOutcome(
-                None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
+                None,
+                tuple(
+                    error(CONFLICT, safe_path(path), _ID_MOVED if conflict.id_moved else _CHANGED)
+                    for path in conflict.paths
+                ),
             )
         except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
@@ -390,12 +399,14 @@ class WriteSession:
             self._refuse_changed()  # last, just before the transaction takes its snapshot, as `_write` does
         return ""
 
-    def _write(self, decision: Decision, effects: Mapping[str, str]) -> str:
+    def _write(self, decision: Decision, effects: Mapping[str, str], expect_id: str | None = None) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
         self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
             key = transaction.allocate_decision_id()
+            if expect_id is not None and key != expect_id:
+                raise _ConflictError([documents.DECISIONS_DIR], id_moved=True)
             path, text = self._boundary.writer.render(_with_id(decision, key))
             _check_decision_path(path, key)
             transaction.create(path, text)

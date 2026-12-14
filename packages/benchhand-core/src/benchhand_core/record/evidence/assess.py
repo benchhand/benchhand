@@ -269,17 +269,25 @@ _REFUSED_MESSAGES = {
 }
 
 
-def _refused_code(
-    entry: JsonMap, decided: Mapping[str, object], expected: Mapping[str, object]
-) -> str | None:
-    """The finding code for an entry whose named obligation it may not credit, else None: a row the record
-    decides (006 FR-059) or one the record does not expect (FR-060). One entry gets at most one code."""
+def _refuse_unusable(
+    state: _State,
+    entry: JsonMap,
+    decided: Mapping[str, object],
+    expected: Mapping[str, object],
+    at: tuple[int, str],
+) -> bool:
+    """Refuse an entry whose named obligation it may not credit, and say whether it did: a row the record decides
+    (006 FR-059) or one the record does not expect (FR-060). One entry gets at most one refusal."""
     named = entry.get("obligation")
     if not named:
-        return None
+        return False
     if named in decided:
-        return "evidence.record_decided"
-    return None if named in expected else "evidence.unexpected_obligation"
+        _refuse_entry(state, "evidence.record_decided", *at)
+    elif named not in expected:
+        _refuse_entry(state, "evidence.unexpected_obligation", *at)
+    else:
+        return False
+    return True
 
 
 def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
@@ -329,9 +337,7 @@ def _ledger_sources(state: _State) -> None:
         ident = str(entry.get("id"))
         judged = judgements[index]
         state.findings.extend(judged.findings)
-        refused = _refused_code(entry, decided, state.by_id)
-        if refused:
-            _refuse_entry(state, refused, index, ident)
+        if _refuse_unusable(state, entry, decided, state.by_id, (index, ident)):
             continue
         targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]

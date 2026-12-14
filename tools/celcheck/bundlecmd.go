@@ -15,7 +15,6 @@ import (
 
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/bundle"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/policy"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
 )
 
@@ -116,7 +115,7 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 	if err != nil {
 		return loadFailure(err, stdout, stderr)
 	}
-	compiled, err := policy.Compile(built, scope, arg, found.file, found.source, kind)
+	compiled, err := compileList(verified, built, found, arg, kind)
 	if err != nil {
 		return loadFailure(err, stdout, stderr)
 	}

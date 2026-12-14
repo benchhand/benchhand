@@ -43,6 +43,7 @@ import "./common/cel.tsp";
 import "./common/check.tsp";
 import "./common/finding.tsp";
 import "./common/quantity.tsp";
+import "./common/runtime.tsp";
 import "./common/url.tsp";
 import "./config/benchhand.tsp";
 import "./config/limits.tsp";
