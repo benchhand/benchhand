@@ -29,6 +29,9 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `child`: a file; a child that sleeps is started and its pid written there;
 - `release`: a folder; a hook request whose `input.hold` is a name is answered once the file of that name is in
   it, and until then other requests are read and answered;
+  A held request's `input` may also say what `$/cancelRequest` does: `on_cancel` is `"cancelled"` (answers
+  `request-cancelled` at once) or `"result"` (answers its result `cancel_delay` seconds later); with neither the
+  cancel is ignored, as by a provider that can't stop. `ticks` makes it send `$/progress` every 0.1 s while held;
 - `die`: a file; once it exists the provider writes `stderr_bytes` bytes (default 4) of `x` to standard error and
   exits with status 5;
 - `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
@@ -58,6 +61,7 @@ FAULT = CONFIG.get("fault")
 OUT = sys.stdout.buffer
 LOG = Path(CONFIG["log"])
 SEND_LOCK = threading.Lock()
+HELD: dict[int, dict[str, Any]] = {}  # the held requests that are unanswered, by id
 
 
 def send(message: dict[str, Any] | list[Any]) -> None:
@@ -185,6 +189,7 @@ def on_hook(message: dict[str, Any]) -> None:
             before = {**before, "params": {**params, "id": message["id"]}}
         send(before)
     if "hold" in given:
+        HELD[message["id"]] = message
         threading.Thread(target=answer_when_released, args=(message,), daemon=True).start()
         return
     send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
@@ -195,9 +200,39 @@ def on_hook(message: dict[str, Any]) -> None:
 
 def answer_when_released(message: dict[str, Any]) -> None:
     name = Path(CONFIG["release"]) / message["params"]["input"]["hold"]
-    while not name.exists():
+    next_tick = 0.0
+    ticks = 0
+    while not name.exists() and message["id"] in HELD:
         time.sleep(0.01)
-    send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
+        if message["params"]["input"].get("ticks") and time.monotonic() > next_tick:
+            ticks += 1
+            next_tick = time.monotonic() + 0.1
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "$/progress",
+                    "params": {"id": message["id"], "fraction": min(ticks / 1000, 1)},
+                }
+            )
+    if HELD.pop(message["id"], None) is not None:
+        send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
+
+
+def on_cancel(message: dict[str, Any]) -> None:
+    held = HELD.get(message["params"]["id"])
+    if held is None:
+        return
+    given = held["params"]["input"]
+    if given.get("on_cancel") == "cancelled" and HELD.pop(held["id"], None) is not None:
+        error = {"code": -32005, "message": "stopped", "data": {"code": "request-cancelled"}}
+        send({"jsonrpc": "2.0", "id": held["id"], "error": error})
+    elif given.get("on_cancel") == "result":
+        threading.Timer(given.get("cancel_delay", 0), answer_now, args=(held,)).start()
+
+
+def answer_now(held: dict[str, Any]) -> None:
+    if HELD.pop(held["id"], None) is not None:
+        send({"jsonrpc": "2.0", "id": held["id"], "result": hook_result(held["params"])})
 
 
 def die_when_told() -> None:
@@ -237,6 +272,14 @@ def before_reading() -> None:
         Path(CONFIG["ready"]).touch()
 
 
+def on_other(message: dict[str, Any]) -> None:
+    """A cancel, or a hook request."""
+    if message.get("method") == "$/cancelRequest":
+        on_cancel(message)
+    elif message.get("method") is not None and "id" in message:
+        on_hook(message)
+
+
 def main() -> None:
     before_reading()
     stdin = sys.stdin.buffer
@@ -258,8 +301,8 @@ def main() -> None:
         elif method == "exit":
             if FAULT != "ignore-shutdown":
                 return
-        elif method is not None and "id" in message:
-            on_hook(message)
+        else:
+            on_other(message)
 
 
 main()
