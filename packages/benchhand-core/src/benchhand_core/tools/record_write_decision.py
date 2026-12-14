@@ -22,11 +22,11 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Decision as CommonDecision
 from benchhand_contracts.models.record.write_decision_schema import (
-    BenchhandRecordWriteDecisionArgumentsProvisional as Arguments,
-)
-from benchhand_contracts.models.record.write_decision_schema import (
     DesignDecisionStatus,
     RecordWriteDecisionPayload,
+)
+from benchhand_contracts.models.record.write_decision_schema import (
+    RecordWriteDecisionArguments as Arguments,
 )
 
 from benchhand_core.envelope.builder import ResultParts, build
