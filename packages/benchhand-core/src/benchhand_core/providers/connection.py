@@ -668,7 +668,7 @@ class Connection:
             if not any(launch):
                 break
         _fail_unsent(
-            stranded, host_failure(INTERNAL_ERROR, "the host couldn't start a thread to send the request")
+            stranded, provider_failure(INTERNAL_ERROR, "the host couldn't start a thread to send the request")
         )
 
     def _run_sender(self) -> None:
