@@ -43,7 +43,7 @@ Beside the manifest the generator writes `benchhand_contracts/cel/<scope>.declar
 
 Declarations are trusted installed-wheel data. Generation and the drift check keep them consistent with the scope file. The profile digest doesn't cover them, so it neither authenticates their contents nor detects one replaced after install (spec 003, FR-063).
 
-`Cel.Profile` also defines `ScopeName` and `VariableName`, which the scope file and the bundle refer to. Contracts don't refer to each other in a cycle, because datamodel-codegen generates wrong models from a cross-file reference cycle.
+`Cel.Profile` also defines `ScopeName` and `VariableName`, which the scope file and the bundle refer to. Contracts don't refer to each other in a cycle, because datamodel-codegen generates wrong models from a cross-file reference cycle. The generator refuses such a cycle between definitions of two schemas before it runs datamodel-codegen, naming both schemas.
 
 ## Rules bundles
 
