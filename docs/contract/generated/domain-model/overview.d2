@@ -131,6 +131,11 @@ direction: right
   label: "verification-row"
   link: "./record/verification-row/01-verification-row.svg"
 }
+"record/write-decision": {
+  class: overview_document
+  label: "write-decision"
+  link: "./record/write-decision/01-write-decision.svg"
+}
 "record/common": {
   class: overview_library
   label: "common"
@@ -186,3 +191,5 @@ direction: right
 "record/trial" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/trial" -> "record/common": "10 refs" { class: reference }
 "record/verification-row" -> "record/common": "2 refs" { class: reference }
+"record/write-decision" -> "record/common": "4 refs" { class: reference }
+"record/write-decision" -> "record/decision": "4 refs" { class: reference }

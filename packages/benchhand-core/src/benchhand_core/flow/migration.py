@@ -374,6 +374,20 @@ def _effective(decisions: Mapping[str, Decision]) -> list[Decision]:
     return sorted(decisions.values(), key=_number)
 
 
+def migrated_gate_approvals(decisions: Mapping[str, Decision]) -> list[DesignDecision]:
+    """The design decisions that are a migrated record's former gate approvals, in id order: each accepted one
+    that carries record migrate's migrated_gate trace (FR-039, FR-053). The trace is the only way to find one, from
+    the record alone; a proposed, rejected or superseded decision is no approval. A decision's trace may name an edge
+    the target profile doesn't gate: this lists it anyway, since nothing here reads the profile."""
+    return [
+        decision.front
+        for decision in _effective(decisions)
+        if isinstance(decision.front, DesignDecision)
+        and decision.front.status is Status1.accepted
+        and decision.front.migrated_gate is not None
+    ]
+
+
 def _decision_file(decision: Decision) -> str:
     return documents.decision_path(f"{decision.id}-{decision.slug}.md")
 

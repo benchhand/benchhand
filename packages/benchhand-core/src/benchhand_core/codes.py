@@ -59,6 +59,7 @@ _OWN: Mapping[str, str] = {
     "decision.file_name": "a decision file isn't named DR-###-<slug>.md, with the slug lowercase words joined by -",
     "decision.id_mismatch": "the id in a decision's front matter doesn't match its file name",
     "decision.ids_exhausted": "no free decision id is left to number a new decision",
+    "decision.not_design": "record.write_decision was given a decision that isn't a design decision; gate decisions are written by flow.transition",
     "decision.intervals_version": "a decision accepts intervals of a decision on another version",
     "decision.key_gate_auto": "a gate that needs a person, design freeze or release, is recorded through channel auto",
     "decision.migrated_gate": "a save adds, changes or removes a migrated_gate trace, which only the migration writes",
@@ -295,6 +296,8 @@ _OWN: Mapping[str, str] = {
     "cel.activation.unrepresentable": "an activation holds a number that its type can't hold without rounding",
     "cel.check.failed": "a CEL expression fails its check",
     "cel.check.output_type": "a CEL expression's output type isn't the one its slot needs",
+    "cel.compile.failed": "the compile tool refused a rule list, or published a bundle that isn't the list's",
+    "cel.compile.timeout": "the compile tool ran past its fixed time and was killed",
     "cel.descriptor_set.mismatch": "a descriptor set's SHA-256 differs from the one its profile manifest records",
     "cel.eval.unknown": "a CEL evaluation gave no value, so its result is unknown",
     "cel.extension.unsupported": "a profile names an extension that the CEL engine's inventory lacks",
@@ -398,6 +401,9 @@ _OWN: Mapping[str, str] = {
     # impact: the impact comparison of two versions
     "impact.affected_parts_unresolved": "an affected part names no part of the side that is compared",
     "impact.version_unknown": "a version named for a comparison isn't a sealed version or a version label",
+    # infra: a tool that benchhand needs but can't trust or run
+    "infra.celcheck.missing": "no trusted compile tool: the distribution isn't installed and no development build is selected",
+    "infra.celcheck.version": "the compile tool isn't a checker of record for the list's scope",
     # jobs: the job service
     "jobs.journal_busy": "the job journal is busy, and the call can be made again",
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
