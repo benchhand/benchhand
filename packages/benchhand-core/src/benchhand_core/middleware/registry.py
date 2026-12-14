@@ -29,11 +29,8 @@ from pathlib import Path
 
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
-from benchhand_contracts.models.tool.registry_schema import (
-    BenchhandToolRegistryProvisional,
-    ContractReference,
-    ToolRegistryEntry,
-)
+from benchhand_contracts.models.tool import registry_schema
+from benchhand_contracts.models.tool.registry_schema import ContractReference, ToolRegistryEntry
 from referencing.exceptions import CannotDetermineSpecification, Unresolvable
 from referencing.jsonschema import UnknownDialect
 
@@ -175,7 +172,7 @@ def _copied(tool: BoundTool) -> BoundTool:
     return BoundTool(tool.descriptor.model_copy(deep=True), tool.body)
 
 
-def _registry(folder: Traversable) -> BenchhandToolRegistryProvisional:
+def _registry(folder: Traversable) -> registry_schema.ToolRegistry:
     """``registry.json`` in ``folder``, which must lie in the installed package, be JSON and match the published
     ``tool/registry`` contract."""
     file = folder / REGISTRY_FILE
@@ -190,7 +187,7 @@ def _registry(folder: Traversable) -> BenchhandToolRegistryProvisional:
     if _published(REGISTRY_CONTRACT, lambda: violations(REGISTRY_SCHEMA_ID, document)):
         raise RegistryRefused([_registry_refusal("it fails the tool/registry contract")])
     try:
-        return BenchhandToolRegistryProvisional.model_validate(document)
+        return registry_schema.ToolRegistry.model_validate(document)
     except (ValueError, RecursionError):  # a pydantic ValidationError is a ValueError
         raise RegistryRefused([_registry_refusal("it fails the tool/registry model")]) from None
 

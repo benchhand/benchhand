@@ -13,14 +13,14 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, SealIntent, violations
-from benchhand_contracts.models.record.seal_intent_schema import BenchhandSealIntentSealJsonProvisional
+from benchhand_contracts.models.record import seal_intent_schema
 from pydantic import ValidationError
 
 SEAL_INTENT_ID = "https://benchhand.github.io/benchhand/contracts/record/seal-intent.schema.json"
@@ -120,7 +120,7 @@ def test_a_carried_check_missing_a_field_is_refused(field: str) -> None:
 def test_a_carried_check_of_kind_versions_is_refused_by_the_schema_and_the_checked_model() -> None:
     intent = _with_carried(kind="versions")
     assert _pointers(intent) == {"/carried/0/kind"}
-    BenchhandSealIntentSealJsonProvisional.model_validate(intent)  # the generated model drops the not
+    seal_intent_schema.SealIntent.model_validate(intent)  # the generated model drops the not
     with pytest.raises(ContractRefusal, match="/carried/0/kind"):
         SealIntent.model_validate(intent)
 
@@ -142,7 +142,7 @@ def test_a_subject_with_a_nul_is_refused_by_the_pattern_the_generated_model_keep
     intent = _with_carried(subject=subject)
     assert _pointers(intent) == {"/carried/0/subject"}
     with pytest.raises(ValidationError, match="subject"):
-        BenchhandSealIntentSealJsonProvisional.model_validate(intent)
+        seal_intent_schema.SealIntent.model_validate(intent)
     with pytest.raises(ContractRefusal, match="subject"):
         SealIntent.model_validate(intent)
 
@@ -198,11 +198,4 @@ def test_the_ajv_validator_agrees_with_the_schema() -> None:
         _with_carried(subject="assembly\u0000"),
         duplicate,
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(SEAL_INTENT_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False, False, False, False, False]
+    assert ajv_verdicts(SEAL_INTENT_VALIDATOR, instances) == [True, False, False, False, False, False]

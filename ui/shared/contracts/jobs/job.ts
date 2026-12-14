@@ -4,7 +4,7 @@
 /**
  * A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.
  */
-export type BenchhandJob = JobJournalEntry | JobHandle;
+export type Job = JobJournalEntry | JobHandle;
 export type JobId = string;
 /**
  * What the job does, named by whoever starts it, for example collision/sweep.

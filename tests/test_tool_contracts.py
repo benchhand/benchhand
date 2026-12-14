@@ -9,17 +9,17 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, cast, get_args
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
-from benchhand_contracts.models.tool import provenance_schema
-from benchhand_contracts.models.tool.audit_schema import AuditSettings, BenchhandAuditEntryProvisional
-from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
+from benchhand_contracts.models.tool import audit_schema, provenance_schema
+from benchhand_contracts.models.tool.audit_schema import AuditSettings
+from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
 from pydantic import ValidationError
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
@@ -106,9 +106,9 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
 
     assert _schema("tool/descriptor")["x-version"] == "0.2.0"
     assert violations(DESCRIPTOR_ID, descriptor) == []
-    model = BenchhandToolDescriptorProvisional.model_validate(descriptor)
+    model = ToolDescriptor.model_validate(descriptor)
     assert model.cli_command == "benchhand <provider> <admin-cmd>"
-    assert BenchhandToolDescriptorProvisional.model_validate(_descriptor("admin")).cli_command is None
+    assert ToolDescriptor.model_validate(_descriptor("admin")).cli_command is None
 
 
 @pytest.mark.parametrize(
@@ -129,7 +129,7 @@ def test_a_command_line_that_is_not_a_benchhand_command_is_refused(command: str)
 
     assert _pointers(DESCRIPTOR_ID, descriptor) == ["/cli_command"]
     with pytest.raises(ValidationError):
-        BenchhandToolDescriptorProvisional.model_validate(descriptor)
+        ToolDescriptor.model_validate(descriptor)
 
 
 @pytest.mark.parametrize("definition", ["NoArguments", "NoPayload"])
@@ -342,12 +342,7 @@ def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 def _ajv_results(validator: Path, instances: list[dict[str, Any]]) -> list[bool]:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
-    script = (
-        f"const {{ validate }} = await import({json.dumps(validator.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    command = ["node", "--input-type=module", "-e", script]
-    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    return ajv_verdicts(validator, instances)
 
 
 STAMP_VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {
@@ -370,19 +365,19 @@ def test_the_generated_branches_alone_accept_both_a_tool_and_a_tool_digest() -> 
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.ProvenanceStamp runs
     # the schema.
     both, _ = _identity_cases()["both a tool and unknown_tool"]
-    provenance_schema.BenchhandProvenanceStampProvisional.model_validate(both)
+    provenance_schema.ProvenanceStamp.model_validate(both)
     with pytest.raises(ContractRefusal, match="oneOf|valid under each"):
         ProvenanceStamp.model_validate(both)
 
 
 def test_the_stamp_wraps_the_generated_root_of_the_published_one_of() -> None:
     """tool/audit and the envelopes reference tool/provenance, and contracts_gen still writes the file's root."""
-    root = provenance_schema.BenchhandProvenanceStampProvisional
+    root = provenance_schema.ProvenanceStamp
     assert issubclass(ProvenanceStamp, root)
     branches = get_args(root.model_fields["root"].annotation)
     assert [branch.__name__ for branch in branches] == [
-        "BenchhandProvenanceStampProvisional1",
-        "BenchhandProvenanceStampProvisional2",
+        "ProvenanceStamp1",
+        "ProvenanceStamp2",
     ]
 
 
@@ -677,7 +672,7 @@ def test_the_generated_audit_model_alone_accepts_both_a_tool_and_unknown_tool() 
     # datamodel-codegen makes the oneOf an ordinary union, which is why benchhand_contracts.AuditEntry runs the
     # schema.
     both, _ = _audit_cases()["both a tool and unknown_tool"]
-    BenchhandAuditEntryProvisional.model_validate(both)
+    audit_schema.AuditEntry.model_validate(both)
     with pytest.raises(ContractRefusal, match="oneOf"):
         AuditEntry.model_validate(both)
 

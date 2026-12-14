@@ -318,7 +318,7 @@ export type Quantity2 = {
 /**
  * Provisional: the payload of selection.assess, computed from the record and never stored (spec 013, FR-007, FR-008, FR-050). One decision per part, each candidate's result per hard constraint and requirement, the use-case facts still missing with their questions, the recommendation and the findings. input_sha256 is the digest of the record values the assessment read; report_sha256 is the digest of this payload with report_sha256 left out, which a confirmation takes as the reviewed digest. Decisions are sorted by part, candidates by id and evaluations by subject id: a tool rule, not a schema rule
  */
-export interface BenchhandSelectionAssessmentSelectionAssessPayloadProvisional {
+export interface SelectionAssessment {
   /**
    * The selection input digest of the record values the assessment read (its DIGEST_SCOPE)
    */
@@ -336,7 +336,7 @@ export interface BenchhandSelectionAssessmentSelectionAssessPayloadProvisional {
   /**
    * In spec 008's order
    */
-  findings: BenchhandFinding[];
+  findings: Finding[];
 }
 /**
  * The assessment recorded in design/manufacturing/selection.yaml, and whether its digest equals input_sha256
@@ -440,11 +440,11 @@ export interface SelectionRecommendation {
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;

@@ -10,13 +10,14 @@ from typing import Annotated
 from ..record import bundle_manifest_schema
 
 
-class VersionSealArgumentsProvisional(ContractModel):
+class VersionSealInput(ContractModel):
     """
     Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="version.seal arguments, provisional",
         populate_by_name=True,
     )
     idempotency_key: Annotated[

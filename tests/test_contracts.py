@@ -15,15 +15,15 @@ import copy
 import json
 import re
 import shutil
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 import regress
+from ajv_support import ajv_verdicts
 from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
+    DecisionFrontMatter as DecisionFront,
 )
 from benchhand_contracts.validation import ContractValidator, violations
 from benchhand_core.record import documents
@@ -413,16 +413,12 @@ def test_an_environment_lock_without_sha256_is_refused_as_a_missing_field() -> N
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     valid = [*_manifest_examples(), *MANIFEST_ACCEPTED.values()]
     instances = [*valid, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/manifest.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)
+    assert ajv_verdicts(VALIDATORS / "provider/manifest.validate.js", instances) == [True] * len(valid) + [
+        False
+    ] * len(MANIFEST_REFUSED)
 
 
 PARTS = "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json"
@@ -748,7 +744,7 @@ def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) -> None:
+def test_the_ajv_decision_validator_agrees_on_the_manifest_hash() -> None:
     hashed = _approved_gate(manifest_sha256=MANIFEST_SHA256)
     instances = [
         _approved_gate(),
@@ -757,13 +753,13 @@ def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) 
         _without_version(hashed),
         _approved_gate(manifest_sha256="3F" * 32),
     ]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True, True, True, False, False]
+    assert ajv_verdicts(VALIDATORS / "record/decision.validate.js", instances) == [
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
 
 
 # --- record/decision 2.0.0: a title is one line and refuses every line break (#204 review r2) --------------
@@ -798,17 +794,6 @@ def _decision_with_title(title: str) -> dict[str, Any]:
 
 def _decision_with_person(person: str) -> dict[str, Any]:
     return copy.deepcopy(_decision_examples()["DR-020"]) | {"decision_makers": [person]}
-
-
-def _ajv_decision_verdicts(instances: list[dict[str, Any]], tmp_path: Path) -> list[bool]:
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    return json.loads(
-        subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    )
 
 
 def test_the_decision_title_refuses_exactly_the_line_breaks_of_str_splitlines() -> None:
@@ -863,13 +848,13 @@ def test_every_decision_example_still_validates_under_the_one_line_title(decisio
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the generated Ajv validator")
-def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person(tmp_path: Path) -> None:
+def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person() -> None:
     refused = [_decision_with_title(text) for _, text in TITLE_TEXTS]
     refused += [_decision_with_person(f"A.{char}Owner") for char in LINE_BREAKS]
     kept = [_decision_with_title(text) for text in TITLE_KEPT] + [
         _decision_with_person(text) for text in TITLE_KEPT
     ]
-    verdicts = _ajv_decision_verdicts(refused + kept, tmp_path)
+    verdicts = ajv_verdicts(VALIDATORS / "record/decision.validate.js", refused + kept)
     labels = [label for label, _ in TITLE_TEXTS] + [f"person-U+{ord(char):04X}" for char in LINE_BREAKS]
     assert [label for label, ok in zip(labels, verdicts, strict=False) if ok] == []
     assert verdicts == [False] * len(refused) + [True] * len(kept)
@@ -1026,19 +1011,14 @@ CALIBRATION_VERDICTS = [
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_capabilities_validator_agrees_on_each_calibration(tmp_path: Path) -> None:
+def test_the_ajv_capabilities_validator_agrees_on_each_calibration() -> None:
     instances = [_capabilities(calibration) for calibration, _ in CALIBRATION_VERDICTS]
     assert [violations(CAPABILITIES_ID, instance) == [] for instance in instances] == [
         valid for _, valid in CALIBRATION_VERDICTS
     ]
-    runner = tmp_path / "run.mjs"
-    module = VALIDATORS / "record/manufacturing-capabilities.validate.js"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(module.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [valid for _, valid in CALIBRATION_VERDICTS]
+    assert ajv_verdicts(VALIDATORS / "record/manufacturing-capabilities.validate.js", instances) == [
+        valid for _, valid in CALIBRATION_VERDICTS
+    ]
 
 
 # --- record/product: the identity group (spec 005, FR-023 to FR-026) and the storage booleans (FR-087) -------
@@ -1215,7 +1195,7 @@ def test_every_product_example_published_before_still_validates() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_product_validator_agrees_on_each_identity(tmp_path: Path) -> None:
+def test_the_ajv_product_validator_agrees_on_each_identity() -> None:
     valid = [
         _product(**IDENTITY),
         _product_example("example-product"),
@@ -1225,10 +1205,6 @@ def test_the_ajv_product_validator_agrees_on_each_identity(tmp_path: Path) -> No
         *(_product(**identity) for identity, _, _ in IDENTITY_REFUSED.values()),
         *(_product(**{**IDENTITY, field: value}) for field, value in LINE_BREAK_CASES.values()),
     ]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/product.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps([*valid, *refused])}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * len(refused)
+    assert ajv_verdicts(VALIDATORS / "record/product.validate.js", [*valid, *refused]) == [True] * len(
+        valid
+    ) + [False] * len(refused)

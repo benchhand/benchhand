@@ -33,7 +33,7 @@ from types import MappingProxyType
 from typing import IO
 
 from benchhand_contracts.models.cel.profile_schema import (
-    BenchhandCelEnvironmentProfileManifestProvisional as EnvironmentProfile,
+    EnvironmentProfile,
 )
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration
 from benchhand_contracts.validation import json_pointer, violations

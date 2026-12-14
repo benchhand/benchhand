@@ -122,13 +122,14 @@ class EnvelopeTruncation(ContractModel):
     """
 
 
-class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
+class Envelope(ContractModel):
     """
     Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand MCP tool result envelope, provisional",
         populate_by_name=True,
     )
     status: EnvelopeStatus
@@ -152,7 +153,7 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     """
     The tool's own result. Each tool's output schema narrows it
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     next_actions: list[EnvelopeNextAction]
     """
     What to do next, most useful first
@@ -170,9 +171,7 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     The job that carries a long call's work, for a pending result
     """
     provenance: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {

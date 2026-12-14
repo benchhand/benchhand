@@ -78,7 +78,7 @@ class ProvenanceProvider(ContractModel):
     """
 
 
-class BenchhandProvenanceStampProvisional1(ContractModel):
+class ProvenanceStamp1(ContractModel):
     """
     Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
@@ -118,7 +118,7 @@ class BenchhandProvenanceStampProvisional1(ContractModel):
     """
 
 
-class BenchhandProvenanceStampProvisional2(ContractModel):
+class ProvenanceStamp2(ContractModel):
     """
     Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
@@ -158,11 +158,9 @@ class BenchhandProvenanceStampProvisional2(ContractModel):
     """
 
 
-class BenchhandProvenanceStampProvisional(
-    RootModel[BenchhandProvenanceStampProvisional1 | BenchhandProvenanceStampProvisional2]
-):
+class ProvenanceStamp(RootModel[ProvenanceStamp1 | ProvenanceStamp2]):
     root: Annotated[
-        BenchhandProvenanceStampProvisional1 | BenchhandProvenanceStampProvisional2,
+        ProvenanceStamp1 | ProvenanceStamp2,
         Field(
             examples=[
                 {

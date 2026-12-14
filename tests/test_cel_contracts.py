@@ -12,7 +12,6 @@ import copy
 import json
 import re
 import shutil
-import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -20,15 +19,16 @@ from typing import Any, NamedTuple
 import benchhand_contracts
 import pytest
 import yaml
+from ajv_support import ajv_calls
 from benchhand_contracts import violations
 from benchhand_contracts.models.cel.bundle_schema import (
-    BenchhandCelRulesBundleProvisional,
     CompiledRuleList,
     RuleListCompile,
+    RulesBundle,
 )
-from benchhand_contracts.models.cel.profile_schema import BenchhandCelEnvironmentProfileManifestProvisional
-from benchhand_contracts.models.cel.scope_schema import BenchhandCelRuleScopeFileProvisional
-from benchhand_contracts.models.cel.settings_schema import BenchhandCelSettingsProvisional
+from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
+from benchhand_contracts.models.cel.scope_schema import RuleScopeFile
+from benchhand_contracts.models.cel.settings_schema import CelSettings
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
 
@@ -39,11 +39,11 @@ EXAMPLES = PACKAGE / "examples/cel"
 VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
 DIGEST = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 ROOT_MODELS: dict[str, type[BaseModel]] = {
-    f"{CEL}scope.schema.json": BenchhandCelRuleScopeFileProvisional,
-    f"{CEL}profile.schema.json": BenchhandCelEnvironmentProfileManifestProvisional,
-    f"{CEL}bundle.schema.json": BenchhandCelRulesBundleProvisional,
+    f"{CEL}scope.schema.json": RuleScopeFile,
+    f"{CEL}profile.schema.json": EnvironmentProfile,
+    f"{CEL}bundle.schema.json": RulesBundle,
     f"{CEL}bundle.schema.json#/$defs/RuleListCompile": RuleListCompile,
-    f"{CEL}settings.schema.json": BenchhandCelSettingsProvisional,
+    f"{CEL}settings.schema.json": CelSettings,
 }
 COMPILE_REASONS = [
     "missing",
@@ -339,7 +339,7 @@ def test_the_schema_refuses(case: Case) -> None:
 
 
 def test_an_empty_cel_settings_object_holds_no_compile_tool() -> None:
-    settings = BenchhandCelSettingsProvisional.model_validate({})
+    settings = CelSettings.model_validate({})
     assert settings.model_dump(exclude_none=True) == {}
     assert settings.celcheck_path is None
 
@@ -351,19 +351,17 @@ def test_an_empty_cel_settings_object_holds_no_compile_tool() -> None:
 )
 def test_the_settings_model_refuses(instance: dict[str, Any]) -> None:
     with pytest.raises(ValidationError, match=next(iter(instance))):
-        BenchhandCelSettingsProvisional.model_validate(instance)
+        CelSettings.model_validate(instance)
 
 
 def test_the_profile_model_refuses_a_manifest_without_its_descriptor_set() -> None:
     with pytest.raises(ValidationError, match="descriptor_set"):
-        BenchhandCelEnvironmentProfileManifestProvisional.model_validate(
-            _without(_profile(), "descriptor_set")
-        )
+        EnvironmentProfile.model_validate(_without(_profile(), "descriptor_set"))
 
 
 def test_the_bundle_model_refuses_a_checker_that_isnt_the_compile_tool() -> None:
     with pytest.raises(ValidationError, match="checker"):
-        BenchhandCelRulesBundleProvisional.model_validate(_with(_bundle(), CEL_EXPR_PYTHON, "checker"))
+        RulesBundle.model_validate(_with(_bundle(), CEL_EXPR_PYTHON, "checker"))
 
 
 @pytest.mark.parametrize(
@@ -372,7 +370,7 @@ def test_the_bundle_model_refuses_a_checker_that_isnt_the_compile_tool() -> None
 def test_the_profile_model_refuses_a_variable_type(value: str) -> None:
     manifest = _with(_profile(), value, "variables", 0, "type")
     with pytest.raises(ValidationError, match="type"):
-        BenchhandCelEnvironmentProfileManifestProvisional.model_validate(manifest)
+        EnvironmentProfile.model_validate(manifest)
 
 
 # Python's re.search, which the stock jsonschema library uses for `pattern`, lets `$` match before a final newline.
@@ -396,7 +394,7 @@ def test_the_stock_jsonschema_library_refuses_a_final_newline(
 
 def test_the_generated_models_refuse_a_digest_or_list_path_with_a_final_newline() -> None:
     with pytest.raises(ValidationError, match="profile_sha256"):
-        BenchhandCelRulesBundleProvisional.model_validate(_with(_bundle(), DIGEST + "\n", "profile_sha256"))
+        RulesBundle.model_validate(_with(_bundle(), DIGEST + "\n", "profile_sha256"))
     rule_list = _bundle()["rule_list"]
     CompiledRuleList.model_validate(rule_list)
     with pytest.raises(ValidationError, match="file"):
@@ -405,26 +403,17 @@ def test_the_generated_models_refuse_a_digest_or_list_path_with_a_final_newline(
 
 def test_the_bundle_model_refuses_a_rule_list_without_its_source_hash() -> None:
     with pytest.raises(ValidationError, match="source_sha256"):
-        BenchhandCelRulesBundleProvisional.model_validate(_without(_bundle(), "rule_list", "source_sha256"))
+        RulesBundle.model_validate(_without(_bundle(), "rule_list", "source_sha256"))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_validators_agree_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_validators_agree_with_the_schema() -> None:
     cases = [*ACCEPTED.values(), *REFUSED.values()]
     calls = [
-        [(VALIDATORS / f"{case.path}.validate.js").as_uri(), case.definition, case.instance] for case in cases
+        (VALIDATORS / f"{case.path}.validate.js", f"validate{case.definition}", case.instance)
+        for case in cases
     ]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const calls = {json.dumps(calls)};\n"
-        "const results = [];\n"
-        "for (const [module, definition, instance] of calls) {\n"
-        "  results.push((await import(module))['validate' + definition](instance));\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [case.valid for case in cases]
+    assert ajv_calls(calls) == [case.valid for case in cases]
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

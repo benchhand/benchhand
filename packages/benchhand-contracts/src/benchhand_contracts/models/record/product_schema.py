@@ -864,13 +864,14 @@ class Flow(ContractModel):
     release_purpose: ReleasePurpose | None = None
 
 
-class BenchhandProductRecordDesignProductYaml(ContractModel):
+class Product(ContractModel):
     """
     The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand product record (design/product.yaml)",
         populate_by_name=True,
     )
     record_version: Literal[3]

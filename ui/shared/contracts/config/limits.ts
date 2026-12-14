@@ -54,7 +54,7 @@ export type LimitSource = "default" | "user" | "project" | "cli";
 /**
  * Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name
  */
-export interface BenchhandLimitListProvisional {
+export interface LimitList {
   /**
    * One entry per limit, sorted by name
    */

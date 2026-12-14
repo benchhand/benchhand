@@ -10,16 +10,16 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
-from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
-)
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
+from benchhand_contracts.models.record.decision_schema import (
+    DecisionFrontMatter as DecisionFront,
+)
 
 DECISION_ID = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
 DECISION_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/decision.validate.js"
@@ -242,15 +242,8 @@ def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quo
         _gate(scope={"items": []}),
         _gate(scope={"items": [{"kind": "drawing", "id": "D-1", "fingerprint": BASIS}]}),
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(DECISION_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
     expected = [True, False, False, True, True, True, False, False, False, False, True, True, True, False]
-    assert json.loads(run.stdout) == expected
+    assert ajv_verdicts(DECISION_VALIDATOR, instances) == expected
 
 
 # The fields record/decision 2.1.0 adds (spec 012, bead bhn-3go9c), each with one valid and one invalid value.
