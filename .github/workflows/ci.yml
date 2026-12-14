@@ -343,15 +343,14 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - name: The tools pinned in mise.toml that the hooks call
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
         with:
           version: 2026.12.4
-          install: false
+          install_args: prek typos taplo gitleaks actionlint zizmor pinact go golangci-lint
           cache: false
-      - name: The tools pinned in mise.toml that the hooks call
-        uses: ./.github/actions/mise-install-locked
-        with:
-          tools: prek typos taplo gitleaks actionlint zizmor pinact go golangci-lint
       - run: uv sync --all-packages --locked
       - name: Every hook on every file
         run: just hooks
