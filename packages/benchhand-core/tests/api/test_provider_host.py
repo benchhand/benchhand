@@ -52,6 +52,7 @@ from benchhand_core.providers import (
     wire,
 )
 from benchhand_provider import contract, framing
+from benchhand_provider.conformance import fake_provider, messages
 from deadline_support import load_policy
 from job_support import Pids, running, wait_until
 from pydantic import BaseModel
@@ -2642,3 +2643,325 @@ def test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified(
         assert [(a.name, a.data) for a in outcome.artifacts] == [("a.bin", b"data")]
     with pytest.raises(subprocess.TimeoutExpired):
         each.process.wait(0.1)  # a provider that answered within the grace is not killed
+
+
+# ---- FR-058, SC-002, SC-012: the kit's fake provider commits each fault, and the host reacts as protocol sections 1, 2, 5 and 8 say
+
+FAKE = [sys.executable, "-m", "benchhand_provider.conformance.fake_provider"]
+READY = b"fake-provider ready\n"
+SLACK = 1.0  # SC-002: a reaction comes within the fault's timer plus this
+FRAME_FAULT_MESSAGES = {
+    "missing-content-length": "framing error on standard output: missing Content-Length",
+    "duplicate-content-length": "framing error on standard output: duplicate Content-Length",
+    "oversized-body": "framing error on standard output: a body of 16777217 bytes exceeds the limit of {limit}",
+    "deep-nesting": "framing error on standard output: nesting deeper than 64",
+    "duplicate-keys": "framing error on standard output: duplicate key 'jsonrpc' in an object",
+    "long-header-line": "framing error on standard output: header line longer than 1024 bytes",
+    "too-many-headers": "framing error on standard output: more than 8 header lines",
+    "batch": "the message breaks the protocol schema at /: [] is not valid under any of the given schemas",
+    "stray-stdout": "framing error on standard output: header lines must end in CRLF",
+}
+PRE_INITIALIZE_LIMIT = 1048576  # protocol section 1: the body limit before `initialize` completes
+NEGOTIATED_LIMIT = 16777216  # the host's proposal, which the fake provider's reply leaves as it is
+
+
+class Fake:
+    """The kit's fake provider, started as a provider with one fault, and its connection."""
+
+    def __init__(
+        self, tmp_path: Path, fault: str, *, at: str | None = None, child: bool = False, **options: Any
+    ) -> None:
+        self.child = tmp_path / "fake-child.pid"
+        command = [
+            *FAKE,
+            fault,
+            *(["--at", at] if at else []),
+            *(["--spawn-child", str(self.child)] if child else []),
+        ]
+        self.process = ProviderProcess(command, project_root=tmp_path)
+        self.connection = Connection(self.process, manifest(), project_root=tmp_path, **options)
+        assert wait_until(lambda: self.process.stderr.contents().startswith(READY)), (
+            "the fake never got ready"
+        )
+
+    def stderr(self) -> bytes:
+        return self.process.stderr.contents()
+
+    def request(self, **input_fields: Any) -> HookRequest:
+        return build_request(**input_fields)
+
+    def assert_group_gone(self) -> None:
+        """The provider and its child are gone: the host ended the group."""
+        pid = int(self.child.read_text())
+        assert wait_until(lambda: not running(pid), KILLED_SECONDS), "the provider's child outlived the fault"
+        assert self.process.wait(KILLED_SECONDS) != 0
+
+
+@pytest.fixture
+def fake(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Fake]]:
+    made: list[Fake] = []
+
+    def make(fault: str, **options: Any) -> Fake:
+        made.append(Fake(tmp_path, fault, **options))
+        return made[-1]
+
+    yield make
+    for each in made:
+        with suppress(Exception):
+            each.connection.close()
+        if each.child.exists():
+            pids.known.append(int(each.child.read_text()))
+
+
+def assert_the_host_serves_another_provider(tmp_path: Path) -> None:
+    """SC-002: after the fault, a second provider starts and answers a call through the same host."""
+    (tmp_path / "second-project").mkdir()
+    second = start_provider(manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project")
+    assert isinstance(second, Connection), second
+    try:
+        result = second.call(build_request()).result(timeout=KILLED_SECONDS)
+        assert result == {"coverage": {"status": "pass"}, "artifacts": []}
+    finally:
+        second.close()
+
+
+def failed_start(each: Fake) -> tuple[ProviderFailure, float]:
+    started = time.monotonic()
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    return raised.value, time.monotonic() - started
+
+
+def failed_hook(each: Fake) -> tuple[ProviderFailure, float]:
+    each.connection.start()
+    started = time.monotonic()
+    failure = raised_failure(each.connection.call(each.request()))
+    return failure, time.monotonic() - started
+
+
+def failed_cancel(each: Fake) -> tuple[ProviderFailure, float]:
+    each.connection.start()
+    future = each.connection.call(each.request())
+    assert wait_until(lambda: b"request 2 held\n" in each.stderr()), each.stderr()
+    started = time.monotonic()
+    assert each.connection.cancel(future)
+    failure = raised_failure(future)
+    return failure, time.monotonic() - started
+
+
+@dataclasses.dataclass(frozen=True)
+class Reaction:
+    """What the host does about a fault: how it ends, and how long its timer is."""
+
+    fault: str
+    at: str | None
+    act: Callable[[Fake], tuple[ProviderFailure, float]]
+    diagnostic: str
+    code: str
+    message: str
+    timer: float = 0.0
+    stderr: bytes = READY
+    """What the provider wrote to standard error, which a failure of the host's shows as its tail."""
+    options: Callable[[], dict[str, Any]] = dict
+
+
+def frame_reaction(fault: str, at: str) -> Reaction:
+    limit = PRE_INITIALIZE_LIMIT if at == "initialize" else NEGOTIATED_LIMIT
+    return Reaction(
+        fault,
+        at,
+        failed_start if at == "initialize" else failed_hook,
+        "provider-protocol-violation",
+        "infra.provider.protocol_violation",
+        FRAME_FAULT_MESSAGES[fault].format(limit=limit),
+    )
+
+
+REACTIONS = {
+    **{
+        f"{fault}-at-{at}": frame_reaction(fault, at)
+        for fault in FRAME_FAULT_MESSAGES
+        for at in ("initialize", "hook")
+    },
+    "hang-initialize": Reaction(
+        "hang-initialize",
+        None,
+        failed_start,
+        "provider-timeout",
+        "infra.provider.timeout",
+        "the provider didn't answer initialize in time",
+        timer=1.0,
+        options=lambda: {"initialize_seconds": 1.0},
+    ),
+    "hang-hook": Reaction(
+        "hang-hook",
+        None,
+        failed_hook,
+        "provider-timeout",
+        "infra.provider.timeout",
+        "the hook synthetic:kernel/build passed its deadline of 1 s",
+        timer=1.0 + GRACE,
+        options=lambda: {"deadlines": Deadlines(DeadlinePolicy(hook_s=1))},
+    ),
+    "ignore-cancel": Reaction(
+        "ignore-cancel",
+        None,
+        failed_cancel,
+        "request-cancelled",
+        "provider.request_cancelled",
+        "the request was cancelled by its caller",
+        timer=GRACE,
+        stderr=READY + b"request 2 held\ncancel ignored: 2\n",  # the cancel reached it, and it did nothing
+    ),
+    "exit-mid-request": Reaction(
+        "exit-mid-request",
+        None,
+        failed_hook,
+        "provider-exited",
+        "infra.provider.exited",
+        "the provider exited: the provider closed its output",
+        stderr=READY + b"boom\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(REACTIONS))
+def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_timer_plus_1_s_and_the_host_serves_another_provider(
+    fake: Callable[..., Fake], tmp_path: Path, name: str
+) -> None:
+    reaction = REACTIONS[name]
+    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
+    failure, elapsed = reaction.act(each)
+    assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
+    assert failure.message == reaction.message
+    assert max(reaction.timer - 0.2, 0.0) <= elapsed < reaction.timer + SLACK
+    each.assert_group_gone()
+    assert each.stderr() == reaction.stderr
+    if reaction.diagnostic == "provider-exited":
+        assert failure.stderr_tail == reaction.stderr
+    assert_the_host_serves_another_provider(tmp_path)
+
+
+def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(
+    fake: Callable[..., Fake], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    each = fake("progress-unknown-id", child=True)
+    each.connection.start()
+    seen: list[dict[str, Any]] = []
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        result = each.connection.call(each.request(), progress=seen.append).result(timeout=KILLED_SECONDS)
+    assert time.monotonic() - started < SLACK
+    assert result == {"coverage": {"status": "pass"}, "artifacts": []}
+    assert seen == []  # nobody waits for request 4242
+    assert "progress for request 4242, which isn't in flight, is dropped" in caplog.text
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.3)  # the provider was not killed
+    assert_the_host_serves_another_provider(tmp_path)
+
+
+def test_fake_provider_with_spawn_child_an_exit_in_the_middle_of_a_request_also_ends_the_child(
+    fake: Callable[..., Fake],
+) -> None:
+    each = fake("exit-mid-request", child=True)
+    each.connection.start()
+    child = int(each.child.read_text())
+    assert running(child)  # the child is up while the request is in flight
+    failure = raised_failure(each.connection.call(each.request()))
+    assert (failure.diagnostic, failure.stderr_tail) == ("provider-exited", READY + b"boom\n")
+    assert wait_until(lambda: not running(child), KILLED_SECONDS), "the child outlived the provider's exit"
+
+
+# SC-012, host direction: each invalid example that a provider could send is refused with its schema path. The
+# table is literal. It is keyed by the example's definition and its place in that definition's `invalid` list,
+# and holds the pointer and the schema path (after `#/$defs/`) of the refusal.
+ROOT = "protocol.schema.json"
+REFUSED = {
+    (ROOT, 0): ("/", "Request/required"),
+    (ROOT, 2): ("/jsonrpc", "Request/properties/jsonrpc/const"),
+    (ROOT, 3): ("/", "Notification/required"),
+    (ROOT, 5): ("/jsonrpc", "Notification/properties/jsonrpc/const"),
+    (ROOT, 6): ("/", "ErrorResponse/required"),
+    (ROOT, 8): ("/jsonrpc", "ErrorResponse/properties/jsonrpc/const"),
+    ("HookDecl", 0): ("/hooks/0", "HookDecl/required"),
+    ("HookDecl", 2): ("/hooks/0/kind", "HookKind/enum"),
+    ("ErrorObject", 0): ("/error", "ErrorObject/required"),
+    ("ErrorObject", 2): ("/error/code", "ErrorObject/properties/code/type"),
+    ("Limits", 1): ("/limits/maxMessageBytes", "Limits/properties/maxMessageBytes/type"),
+    ("InitializeResult", 0): ("/", "InitializeResult/required"),
+    ("InitializeResult", 2): ("/protocolVersion", "ProtocolVersion/type"),
+    ("InitializeResult", 3): ("/", "InitializeResult/required"),
+    ("InitializeResult", 5): ("/protocolVersion", "ProtocolVersion/type"),
+    ("Needs", 0): ("/needs", "Needs/required"),
+    ("Needs", 2): ("/needs/freecad", "Needs/properties/freecad/type"),
+    ("ProgressParams", 0): ("/", "ProgressParams/required"),
+    ("ProgressParams", 2): ("/id", "RequestId/type"),
+    ("LogParams", 0): ("/", "LogParams/required"),
+    ("LogParams", 2): ("/level", "LogParams/properties/level/enum"),
+    ("Artifact", 0): ("/artifacts/0", "Artifact/required"),
+    ("Artifact", 2): ("/artifacts/0/path", "AbsPath/type"),
+    ("Coverage", 0): ("/coverage", "Coverage/allOf/0/then/required"),
+    ("Coverage", 2): ("/coverage/status", "Coverage/properties/status/enum"),
+    ("Coverage", 3): ("/coverage", "Coverage/required"),
+    ("Coverage", 5): ("/coverage/status", "Coverage/properties/status/enum"),
+    ("HookResultBase", 0): ("/", "HookResultBase/required"),
+    ("HookResultBase", 2): ("/coverage", "Coverage/type"),
+    ("Request", 0): ("/", "Request/required"),
+    ("Request", 2): ("/jsonrpc", "Request/properties/jsonrpc/const"),
+    ("Request", 3): ("/", "Request/required"),
+    ("Request", 5): ("/jsonrpc", "Request/properties/jsonrpc/const"),
+    ("Notification", 0): ("/", "Notification/required"),
+    ("Notification", 2): ("/jsonrpc", "Notification/properties/jsonrpc/const"),
+    ("SuccessResponse", 0): ("/", "SuccessResponse/required"),
+    ("SuccessResponse", 2): ("/jsonrpc", "SuccessResponse/properties/jsonrpc/const"),
+    ("ErrorResponse", 0): ("/", "ErrorResponse/required"),
+    ("ErrorResponse", 2): ("/jsonrpc", "ErrorResponse/properties/jsonrpc/const"),
+}
+REFUSED_NOT_SENT = {
+    "InitializeParams",
+    "CancelParams",
+    "HookParamsBase",
+    "CliRunParams",
+    "CliRunInput",
+    "KernelBuildPart",
+    "KernelBuildPartResult",
+}
+
+
+def schema_invalid_examples() -> list[tuple[str, int, str]]:
+    """Every invalid example of the published schema: its definition, its place and its mutation."""
+    return [(each.definition, each.index, each.mutation) for each in messages.invalid_examples()]
+
+
+def test_fake_provider_the_invalid_examples_it_sends_are_exactly_those_of_the_schema_that_a_provider_could_send() -> (
+    None
+):
+    # a new example in the schema fails here until it is sent or named as not sent; a removed one, as well
+    sent = {
+        (name, index)
+        for name, index, mutation in schema_invalid_examples()
+        if name not in fake_provider.NOT_SENT and mutation != messages.ADD_UNKNOWN
+    }
+    assert sent == set(REFUSED)
+    assert set(fake_provider.NOT_SENT) == REFUSED_NOT_SENT
+    assert {name for name, _, _ in schema_invalid_examples()} == {
+        name for name, _ in REFUSED
+    } | REFUSED_NOT_SENT
+
+
+@pytest.mark.parametrize(("definition", "index"), list(REFUSED), ids=[f"{d}-{i}" for d, i in REFUSED])
+def test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_schema_path(
+    fake: Callable[..., Fake], definition: str, index: int
+) -> None:
+    pointer, path = REFUSED[(definition, index)]
+    each = fake(f"invalid:{definition}:{index}", child=True)
+    if definition in fake_provider.INVALID_AT_INITIALIZE:
+        failure, _ = failed_start(each)
+    else:
+        failure, _ = failed_hook(each)
+    assert (failure.diagnostic, failure.code) == (
+        "provider-protocol-violation",
+        "infra.provider.protocol_violation",
+    )
+    assert failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/{path}"
+    assert (failure.pointer or "/") == pointer
