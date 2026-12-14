@@ -14,7 +14,11 @@ tuple means every file of every bundle of those versions was hashed and matched.
 - the version's bundle, `.benchhand/sealed/versions/<V>`, or with `legacy_record` the prototype's `hw/versions/<V>`
   when no sealed folder stands there (a sealed folder wins), through `verify_bundle`;
 - each check bundle carried under it, `.benchhand/sealed/<kind>/<V>/<subject>` for every kind but `versions`,
-  through `verify_bundle`;
+  through `verify_bundle`; with `legacy_record` also each `hw/checks/<V>/<subject>`, read only through the
+  `hw/` tree, so a bundle that resolves outside `hw/` is `storage.path_refused` and never verified;
+- each carried check a seal intent lists for the label (`carried_inventory`, FR-060), whether or not a folder
+  stands there: a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, and an intent
+  that can't be read is a `version.file_changed` finding, so a carried check never drops out of the verification;
 - the label's `version.label_collision` findings.
 
 A label that no folder and no claim holds, or a project with no version to verify, is `version.not_sealed`. A label whose claim stands and whose folder is
@@ -34,8 +38,10 @@ from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.record.ignore import is_junk
+from benchhand_core.storage.carried_inventory import carried_bundles
 from benchhand_core.storage.labels import check_label_collisions, taken_labels
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
 from benchhand_core.storage.objects import escaped
 from benchhand_core.storage.verify import verify_bundle
 
@@ -43,6 +49,7 @@ NOT_SEALED = "version.not_sealed"
 
 _SEALED_VERSIONS = ".benchhand/sealed/versions"
 _LEGACY_VERSIONS = "hw/versions"
+_LEGACY_CHECKS = "hw/checks"
 
 
 def _not_sealed(version: str | None) -> Finding:
@@ -84,6 +91,36 @@ def _check_bundles(layout: ProjectLayout, label: str) -> list[str]:
     return found
 
 
+def _legacy_check_bundles(layout: ProjectLayout, label: str) -> tuple[list[str], list[Finding]]:
+    """The folders of the prototype's check bundles of `label`, `hw/checks/<V>/<subject>`, in path order, and the
+    refusal of each path that resolves outside `hw/`. Nothing with `legacy_record` off or no such folder."""
+    folder = f"{_LEGACY_CHECKS}/{label}"
+    found: list[str] = []
+    refused: list[Finding] = []
+    with legacy_tree(layout) as tree:
+        if tree is None:
+            return found, refused
+        if tree.unopened is not None:
+            raise tree.unopened
+        try:
+            for name in tree.names(folder):
+                if not is_junk(PurePosixPath(name)) and tree.kind(f"{folder}/{name}") == "folder":
+                    found.append(f"{folder}/{name}")
+        except FileNotFoundError:
+            pass
+        except LegacyPathRefusedError as error:
+            refused.append(error.finding)
+    return found, refused
+
+
+def _label_bundles(layout: ProjectLayout, label: str, carried: list[str]) -> tuple[list[str], list[Finding]]:
+    """Every bundle to verify for `label`: its version, the check bundles that stand, those a seal intent lists
+    and, with `legacy_record`, the prototype's; with the findings of the legacy discovery."""
+    legacy, refused = _legacy_check_bundles(layout, label)
+    sealed = sorted({*_check_bundles(layout, label), *carried})
+    return [_version_path(layout, label), *sealed, *legacy], refused
+
+
 def _by_number(label: str) -> tuple[int, str]:
     return (int(label[1:]), label)
 
@@ -99,9 +136,12 @@ def verify_versions(
     if not labels:
         return (_not_sealed(version),)
     collided = check_label_collisions(layout)
-    findings: list[Finding] = []
+    expected, unlisted = carried_bundles(layout)
+    findings: list[Finding] = list(unlisted)
     for label in labels:
         findings.extend(finding for finding in collided if finding.subject == label)
-        for bundle in (_version_path(layout, label), *_check_bundles(layout, label)):
+        bundles, refused = _label_bundles(layout, label, expected.get(label, []))
+        findings.extend(refused)
+        for bundle in bundles:
             findings.extend(verify_bundle(layout, bundle, sealed_binaries))
     return tuple(findings)

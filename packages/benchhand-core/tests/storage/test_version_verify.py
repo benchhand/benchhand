@@ -201,3 +201,108 @@ def test_a_prototype_version_verifies_with_the_flag_on_and_changed_bytes_are_fou
     assert [f.code for f in verify_versions(ProjectLayout(root.resolve()), version="v1")] == [
         "version.not_sealed"
     ]
+
+
+def write_intent(layout: ProjectLayout, carried: list[dict[str, str]], job: str = "job-1") -> Path:
+    intent = layout.seal_intent(job)
+    intent.parent.mkdir(parents=True)
+    body = {"version": "v1", "manifest_sha256": "a" * 64, "build_digest": BUILD_DIGEST, "carried": carried}
+    intent.write_text(json.dumps(body), encoding="utf-8")
+    return intent
+
+
+LISTED = [{"kind": "checks", "subject": "lamp", "staged_manifest_sha256": "8" * 64}]
+
+
+def test_a_carried_check_the_seal_intent_lists_is_verified_where_it_stands(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    check = seal_check(layout, store)
+    write_intent(layout, LISTED)
+    assert found(layout) == []
+
+    (check / "result.json").write_bytes(b"{}")
+    assert found(layout) == [("version.file_changed", "error", f"{CHECK}/result.json")]
+
+
+def test_a_carried_check_whose_folder_was_removed_is_reported_never_passed(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    shutil.rmtree(seal_check(layout, store))
+    write_intent(layout, LISTED)
+
+    assert found(layout, version="v1") == [("version.file_missing", "error", f"{CHECK}/manifest.json")]
+    assert found(layout) == [("version.file_missing", "error", f"{CHECK}/manifest.json")]
+
+
+def test_a_carried_check_replaced_by_a_file_is_reported_never_passed(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    folder = seal_check(layout, store)
+    shutil.rmtree(folder)
+    folder.write_bytes(b"not a bundle")
+    write_intent(layout, LISTED)
+
+    assert found(layout, version="v1") == [("version.file_missing", "error", f"{CHECK}/manifest.json")]
+
+
+def test_a_seal_intent_that_cannot_be_read_is_a_finding_never_a_pass(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    seal_check(layout, store)
+    write_intent(layout, LISTED).write_text("{not json", encoding="utf-8")
+
+    assert found(layout, version="v1") == [
+        ("version.file_changed", "error", ".benchhand/staging/job-1/seal.json")
+    ]
+
+
+def test_a_seal_intent_of_another_label_asks_nothing_of_this_one(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    intent = write_intent(layout, LISTED)
+    intent.write_text(intent.read_text(encoding="utf-8").replace('"v1"', '"v2"'), encoding="utf-8")
+
+    assert found(layout, version="v1") == []
+
+
+def seal_legacy_check(root: Path, label: str = "v1", subject: str = "lamp") -> Path:
+    folder = root / "hw/checks" / label / subject
+    folder.mkdir(parents=True)
+    result = b'{"ok": true}\n'
+    (folder / "result.json").write_bytes(result)
+    manifest = {"files": {"result.json": hashlib.sha256(result).hexdigest()}}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return folder
+
+
+def test_a_prototype_check_bundle_is_verified_with_the_flag_on_and_changed_bytes_are_found(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
+    folder = seal_legacy_check(root)
+    layout = ProjectLayout(root.resolve(), legacy_record=True)
+    assert found(layout, version="v1") == []
+
+    (folder / "result.json").write_bytes(b'{"ok": false}\n')
+
+    assert found(layout, version="v1") == [("version.file_changed", "error", "hw/checks/v1/lamp/result.json")]
+    assert found(ProjectLayout(root.resolve()), version="v1") == [("version.not_sealed", "error", None)]
+
+
+def test_a_prototype_check_bundle_that_resolves_outside_hw_is_refused_not_verified(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "hw/checks/v1").mkdir(parents=True)
+    (root / "hw/checks/v1/lamp").symlink_to(elsewhere)
+    layout = ProjectLayout(root.resolve(), legacy_record=True)
+
+    assert [code for code, _, _ in found(layout, version="v1")] == ["storage.path_refused"]
