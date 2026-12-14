@@ -1681,6 +1681,28 @@ def test_timeout_a_request_queued_behind_a_full_max_in_flight_whose_deadline_pas
     assert cancels(each) == []
 
 
+def test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_unsent(
+    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    each = session({}, manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    transmit = connection_module.Connection._transmit
+
+    def late(self: Connection, make: Callable[[int], dict[str, Any]], entry: Any) -> None:
+        if entry.hook:
+            time.sleep(
+                1.5
+            )  # the host is slow to write: the deadline passes with a slot held, before any byte
+        transmit(self, make, entry)
+
+    monkeypatch.setattr(connection_module.Connection, "_transmit", late)
+    with pytest.raises(ProviderFailure) as raised:  # a request that couldn't be sent is raised by the call
+        each.connection.call(request_in(1))
+    assert (raised.value.diagnostic, raised.value.code) == ("provider-timeout", "infra.provider.timeout")
+    time.sleep(0.3)
+    assert each.methods() == ["initialize", "initialized"]  # nothing was sent, not even a cancel
+
+
 def test_timeout_the_slot_wait_counts_against_the_deadline_from_the_call(
     session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
