@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, VerificationRow, violations
 from benchhand_core.record.formats import parse_csv, render_csv
 
@@ -136,11 +136,15 @@ def test_the_ajv_validator_agrees() -> None:
         _row("waived", reason=None, decision="DR-005"),
         _row("waived", reason="Too short a run.", decision=None),
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(VERIFICATION_ROW_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, True, True, True, False, False, False, False, False, False]
+    assert ajv_verdicts(VERIFICATION_ROW_VALIDATOR, instances) == [
+        True,
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    ]
