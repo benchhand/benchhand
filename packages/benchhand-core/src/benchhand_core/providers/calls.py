@@ -1,0 +1,190 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A hook call as its caller sees it: a `PendingCall` that ends in a `HookOutcome`, never in an exception (FR-065).
+
+`call_hook` sends the request to the first connection whose provider declared the hook. A failure on the way, such
+as a hook no provider declares, a refused request, a provider that exits or an artifact that fails the host's
+checks, is a `ProviderFailure` held as a value in the outcome, and the outcome's coverage is UNKNOWN with its
+reason: nothing that isn't a verified pass counts as a pass (FR-016, SC-008). Which of these is a start or
+transport failure, which a tool reports as `error` with an `infra.` finding first, is `failure.infrastructure`
+(FR-054, FR-065); the coverage stays a separate field.
+
+The artifacts of a result are copied and verified on the reader's thread as the reply arrives (`artifacts.py`), so
+a provider that rewrites a file afterwards changes nothing that is handed over (FR-015).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Iterable
+from concurrent.futures import CancelledError, Future
+from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts.provider_manifest import ProviderManifest
+
+from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
+from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
+from benchhand_core.providers.diagnostics import (
+    HOOK_MISSING,
+    INTERNAL_ERROR,
+    PROVIDER_OUTPUT_INVALID,
+    PROVIDER_SPAWN_FAILED,
+    REQUEST_CANCELLED,
+    ProviderFailure,
+    host_failure,
+    provider_failure,
+)
+from benchhand_core.providers.process import ProviderProcess
+
+log = logging.getLogger("benchhand.providers")
+
+PASS, FAIL, UNKNOWN = "pass", "fail", "unknown"
+
+
+@dataclass(frozen=True)
+class HookOutcome:
+    """What a hook call came to. `coverage` is `pass`, `fail` or `unknown`, with a `reason` for an UNKNOWN. `result`
+    is the provider's validated result without its `artifacts` entry, whose paths are the provider's own, and
+    `artifacts` the host's verified copies of the files it lists. A call
+    that failed has the `failure`, no result and UNKNOWN coverage. A pass has neither a failure nor an unverified
+    artifact."""
+
+    coverage: str
+    reason: str | None = None
+    result: dict[str, Any] | None = None
+    artifacts: tuple[VerifiedArtifact, ...] = ()
+    failure: ProviderFailure | None = None
+
+
+def failed(failure: ProviderFailure) -> HookOutcome:
+    """The outcome of a call that failed: UNKNOWN with the failure's message as its reason."""
+    return HookOutcome(UNKNOWN, failure.message, failure=failure)
+
+
+def missing_hook(kind: str, hook_id: str) -> HookOutcome:
+    """The host's own UNKNOWN for a hook that no available provider declares (FR-016, SC-008)."""
+    return failed(provider_failure(HOOK_MISSING, f"no available provider declares the hook {kind}/{hook_id}"))
+
+
+def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
+    """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
+    host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one."""
+    try:
+        if not isinstance(out_dir, str):
+            raise host_failure(PROVIDER_OUTPUT_INVALID, "the request has no outDir to verify artifacts under")
+        artifacts = verify_artifacts(out_dir, result["artifacts"])
+    except ProviderFailure as failure:
+        return failed(failure)
+    coverage = result["coverage"]
+    public = {
+        key: value for key, value in result.items() if key != "artifacts"
+    }  # the provider's paths stay out
+    return HookOutcome(coverage["status"], coverage.get("reason"), public, artifacts)
+
+
+class PendingCall:
+    """One hook call in flight. `result()` gives its `HookOutcome` and never raises a `ProviderFailure`."""
+
+    def __init__(self, future: Future[Any] | None = None, outcome: HookOutcome | None = None) -> None:
+        if (future is None) == (outcome is None):
+            raise ValueError("a pending call has a future or an outcome, not both and not neither")
+        self._future = future
+        self._outcome = outcome
+        self._lock = threading.Lock()
+
+    def result(self, timeout: float | None = None) -> HookOutcome:
+        """The outcome, waiting up to `timeout` seconds for it. Raises TimeoutError when it isn't there by then:
+        that is the caller's own wait, not a failure of the call."""
+        with self._lock:
+            if self._outcome is None:
+                assert self._future is not None
+                self._outcome = self._settled(self._future, timeout)
+            return self._outcome
+
+    @staticmethod
+    def _settled(future: Future[Any], timeout: float | None) -> HookOutcome:
+        try:
+            value = future.result(timeout)
+        except ProviderFailure as failure:
+            return failed(failure)
+        except CancelledError:
+            return failed(
+                provider_failure(REQUEST_CANCELLED, "the caller cancelled the request before it was sent")
+            )
+        except FutureTimeout:
+            raise
+        except Exception as exc:
+            log.exception("a hook call ended in an error the host didn't expect")
+            return failed(
+                provider_failure(INTERNAL_ERROR, f"the host failed on the provider's result: {exc!r}")
+            )
+        return value
+
+    def cancel(self) -> bool:
+        """Take the request out of the queue when it still waits for a slot, with nothing sent. Whether it did.
+        A request the provider already has isn't cancelled here: `$/cancel` and the deadline come with the
+        timers (T011)."""
+        return self._future is not None and self._future.cancel()
+
+    def done(self) -> bool:
+        return self._outcome is not None or (self._future is not None and self._future.done())
+
+
+def call_hook(
+    connections: Iterable[Connection], request: HookRequest, *, progress: ProgressCallback | None = None
+) -> PendingCall:
+    """Send `request` to the first connection whose provider declared the hook. With none, or with a request the
+    connection refuses before sending, the call is complete already, with UNKNOWN coverage and the failure."""
+    for connection in connections:
+        try:
+            declared = (request.kind, request.hook_id) in connection.negotiated.hooks
+        except RuntimeError:  # not started, or not negotiated: not available
+            continue
+        if declared:
+            return _send(connection, request, progress)
+    return PendingCall(outcome=missing_hook(request.kind, request.hook_id))
+
+
+def _send(connection: Connection, request: HookRequest, progress: ProgressCallback | None) -> PendingCall:
+    out_dir = request.params.get("outDir")
+    try:
+        future = connection.call(
+            request, progress=progress, on_result=lambda result: outcome_of(result, out_dir)
+        )
+    except ProviderFailure as failure:
+        return PendingCall(outcome=failed(failure))
+    return PendingCall(future)
+
+
+def start_provider(
+    manifest: ProviderManifest,
+    command: list[str],
+    *,
+    project_root: Path,
+    initialize_seconds: float | None = None,
+    mcp_log: McpLogSink | None = None,
+) -> Connection | ProviderFailure:
+    """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
+    `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
+    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`)."""
+    try:
+        process = ProviderProcess(command, project_root=project_root)
+    except (OSError, TimeoutError, ValueError) as exc:
+        return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
+    connection = Connection(
+        process, manifest, project_root=project_root, initialize_seconds=initialize_seconds, mcp_log=mcp_log
+    )
+    try:
+        connection.start()
+    except ProviderFailure as failure:
+        with suppress(Exception):
+            connection.close()
+        return failure
+    return connection

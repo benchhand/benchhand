@@ -10,6 +10,8 @@ each body it receives to a log that the tests read back.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import inspect
 import json
 import logging
@@ -30,17 +32,23 @@ import benchhand_core.providers as providers
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.deadlines as deadlines_module
 import pytest
+from benchhand_contracts import Finding, validate
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.providers import (
     Connection,
     DeadlinePolicy,
     Deadlines,
+    HookOutcome,
     HookRequest,
     ProviderFailure,
     ProviderProcess,
     SettingsRefused,
+    call_hook,
     diagnostics,
+    failure_finding,
+    failure_findings,
     negotiation,
+    start_provider,
     wire,
 )
 from benchhand_provider import contract, framing
@@ -1621,7 +1629,7 @@ def two_hooks(release: Release, in_flight: int, **timeouts: int) -> tuple[dict[s
     return config, manifest(BUILD, EXPORT, timeouts=named)
 
 
-def failure_of(future: Future[Any], timeout: float = KILLED_SECONDS) -> ProviderFailure:
+def raised_failure(future: Future[Any], timeout: float = KILLED_SECONDS) -> ProviderFailure:
     with pytest.raises(ProviderFailure) as raised:
         future.result(timeout=timeout)
     return raised.value
@@ -1637,7 +1645,7 @@ def test_timeout_a_hung_hook_gets_a_cancel_at_its_deadline_and_provider_timeout_
     future = each.connection.call(request_in(1, hold="never"))
     assert wait_until(lambda: cancels(each) == [2], 4.0), each.methods()  # initialize is 1, the hook 2
     assert 0.9 <= time.monotonic() - started < 2.5
-    failure = failure_of(future)
+    failure = raised_failure(future)
     elapsed = time.monotonic() - started
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     assert 1.0 + GRACE - 0.2 <= elapsed < 1.0 + GRACE + 1.0
@@ -1654,7 +1662,7 @@ def test_cancel_a_provider_that_honours_the_cancel_ends_the_request_cancelled_an
     assert wait_until(lambda: "kernel/build" in each.methods())
     started = time.monotonic()
     assert each.connection.cancel(future)
-    failure = failure_of(future)
+    failure = raised_failure(future)
     assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
     assert time.monotonic() - started < 2.0
     assert cancels(each) == [2]
@@ -1675,7 +1683,7 @@ def test_cancel_a_provider_that_cannot_stop_is_killed_when_the_grace_ends_and_th
     assert wait_until(lambda: "kernel/build" in each.methods())
     started = time.monotonic()
     assert each.connection.cancel(future)
-    failure = failure_of(future)
+    failure = raised_failure(future)
     elapsed = time.monotonic() - started
     assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
     assert GRACE - 0.2 <= elapsed < GRACE + 1.0
@@ -1709,7 +1717,7 @@ def test_timeout_a_request_queued_behind_a_full_max_in_flight_whose_deadline_pas
     holder = each.connection.call(request_in(1, hold="h1"))
     started = time.monotonic()
     waiting = each.connection.call(export_in(2, "h2"))
-    failure = failure_of(waiting, 5.0)
+    failure = raised_failure(waiting, 5.0)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     assert 0.9 <= time.monotonic() - started < 2.5
     release.release("h1", "h2")
@@ -1773,7 +1781,7 @@ def test_timeout_the_slot_wait_counts_against_the_deadline_from_the_call(
     clock.advance(0.5)
     assert wait_until(lambda: cancels(each) == [3], 4.0), each.methods()  # at 1.1, the deadline from the call
     clock.advance(GRACE)
-    failure = failure_of(waiting)
+    failure = raised_failure(waiting)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
 
 
@@ -1871,7 +1879,7 @@ def test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel
     future = each.connection.call(request, progress=slow)
     assert entered.wait(WAIT_SECONDS)
     assert each.connection.cancel(future)
-    failure = failure_of(future, grace + 0.5)  # before the callback returns
+    failure = raised_failure(future, grace + 0.5)  # before the callback returns
     assert (failure.diagnostic, failure.message) == ("request-cancelled", "stopped")  # the provider's answer
     assert cancels(each) == [2]
     with pytest.raises(subprocess.TimeoutExpired):
@@ -1896,10 +1904,10 @@ def test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_
     other.add_done_callback(lambda _: waited.append(hung.exception(timeout=10.0)))
     hung.add_done_callback(lambda _: waited.append(other.exception(timeout=10.0)))
     started = time.monotonic()
-    own = failure_of(hung, 1.0 + grace + 3.0)
+    own = raised_failure(hung, 1.0 + grace + 3.0)
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
     assert time.monotonic() - started < 1.0 + grace + 2.0
-    displaced = failure_of(other, 1.0)
+    displaced = raised_failure(other, 1.0)
     assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
     assert wait_until(lambda: len(waited) == 2, 2.0)
 
@@ -1930,10 +1938,10 @@ def test_timeout_a_second_in_flight_request_on_the_killed_provider_fails_provide
     started = time.monotonic()
     other = each.connection.call(request_in(1, hold="never"))
     hung = each.connection.call(export_in(2, "never"))
-    own = failure_of(hung)
+    own = raised_failure(hung)
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
     assert 1.0 + GRACE - 0.2 <= time.monotonic() - started < 1.0 + GRACE + 1.0
-    displaced = failure_of(other, 1.0)
+    displaced = raised_failure(other, 1.0)
     assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
 
 
@@ -1953,7 +1961,7 @@ def test_timeout_a_provider_whose_progress_callback_blocks_is_still_killed_on_ti
     future = each.connection.call(request_in(1, hold="never", before_result=[progress]), progress=blocked)
     try:
         assert entered.wait(WAIT_SECONDS)  # the callback is stuck
-        failure = failure_of(future)
+        failure = raised_failure(future)
         assert failure.diagnostic == "provider-timeout"
         assert 1.0 + GRACE - 0.2 <= time.monotonic() - started < 1.0 + GRACE + 1.0
         assert cancels(each) == [2]  # the cancel went out though the reader was stuck
@@ -1976,7 +1984,7 @@ def test_timeout_progress_does_not_extend_a_deadline(
     assert wait_until(lambda: cancels(each) == [2], 4.0)
     assert 0.9 <= time.monotonic() - started < 2.0  # at the deadline, though progress kept coming
     assert len(seen) >= 3
-    assert failure_of(future).diagnostic == "provider-timeout"
+    assert raised_failure(future).diagnostic == "provider-timeout"
 
 
 def test_timeout_an_answered_request_is_never_cancelled_after_its_deadline(
@@ -2027,7 +2035,7 @@ def test_timeout_the_deadline_of_an_override_applies_over_the_manifests(
     each.connection.start()
     started = time.monotonic()
     future = each.connection.call(request_in(1, hold="never"))
-    assert failure_of(future).diagnostic == "provider-timeout"
+    assert raised_failure(future).diagnostic == "provider-timeout"
     assert 1.4 <= time.monotonic() - started < 3.0
 
 
@@ -2041,3 +2049,596 @@ def test_timeout_initialize_gets_the_timer_of_its_policy_and_a_provider_that_nev
     assert raised.value.diagnostic == "provider-timeout"
     assert 0.9 <= time.monotonic() - started < 3.0
     assert_group_killed(each)
+
+
+# ---- FR-014 to FR-017, FR-065: the outcome of a hook call
+
+FINDING_SCHEMA = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+OUTPUT_INVALID = "infra.provider.output_invalid"
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def listing(path: str, data: bytes, **wrong: Any) -> dict[str, Any]:
+    """An artifact entry for `data` at `path` (`@out` is the request's outDir), with the fields in `wrong` changed."""
+    entry = {
+        "path": path,
+        "mediaType": "application/octet-stream",
+        "role": "report",
+        "bytes": len(data),
+        "sha256": digest(data),
+    }
+    return entry | wrong
+
+
+def write(path: str, text: str) -> dict[str, str]:
+    return {"op": "write", "path": path, "text": text}
+
+
+def out_request(out: Path) -> HookRequest:
+    return HookRequest("kernel", "build", {"projectRoot": str(out.parent), "outDir": str(out), "input": {}})
+
+
+def outcome_of_call(
+    session: Callable[..., Session], tmp_path: Path, config: dict[str, Any], **options: Any
+) -> tuple[HookOutcome, Session]:
+    """One hook call through `call_hook` against a synthetic provider, with `outDir` as `tmp_path/out`."""
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    each = session(config, **options)
+    each.connection.start()
+    return call_hook([each.connection], out_request(out)).result(timeout=KILLED_SECONDS), each
+
+
+def assert_output_invalid(outcome: HookOutcome) -> ProviderFailure:
+    assert outcome.failure is not None
+    assert outcome.failure.code == OUTPUT_INVALID
+    assert outcome.failure.diagnostic == "provider-output-invalid"
+    assert outcome.coverage == "unknown"
+    assert outcome.artifacts == ()
+    assert outcome.result is None
+    return outcome.failure
+
+
+def test_artifact_a_regular_file_beneath_out_dir_is_handed_over_as_a_verified_copy(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    data, nested = b"solid bracket\n", b"\x00\x01\x02"
+    config = {
+        "setup": [
+            write("@out/a.step", "solid bracket\n"),
+            {"op": "write", "path": "@out/sub/b.bin", "text": "\u0000"},
+        ],
+        "result": {"artifacts": [listing("@out/a.step", data), listing("@out/sub/b.bin", b"\x00")]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(a.name, a.size, a.sha256, a.data) for a in outcome.artifacts] == [
+        ("a.step", 14, digest(data), data),
+        ("sub/b.bin", 1, digest(b"\x00"), b"\x00"),
+    ]
+    assert nested  # keeps the literal above in one place
+
+
+def test_artifact_a_symlink_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    (tmp_path / "elsewhere.bin").write_bytes(b"data")
+    config = {
+        "setup": [{"op": "symlink", "path": "@out/a.bin", "target": str(tmp_path / "elsewhere.bin")}],
+        "result": {"artifacts": [listing("@out/a.bin", b"data")]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message.startswith("the artifact path part 'a.bin' is a link")
+
+
+def test_artifact_a_path_with_a_symlinked_parent_folder_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "x.bin").write_bytes(b"data")
+    config = {
+        "setup": [{"op": "symlink", "path": "@out/sub", "target": str(tmp_path / "elsewhere")}],
+        "result": {"artifacts": [listing("@out/sub/x.bin", b"data")]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message.startswith("the artifact path part 'sub' is a link")
+
+
+def test_artifact_a_nul_in_the_path_is_refused_with_output_invalid_and_the_call_resolves(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {"result": {"artifacts": [listing("@out/a\u0000b.bin", b"data")]}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        f"the artifact {tmp_path}/out/a\x00b.bin is not a plain path beneath the request's outDir"
+    )
+
+
+def test_artifact_a_folder_the_host_cant_read_fails_the_call_instead_of_passing_it(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root reads any folder")
+    locked = tmp_path / "out" / "locked"
+    locked.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        config = {
+            "setup": [write("@out/a.bin", "data")],
+            "result": {"artifacts": [listing("@out/a.bin", b"data")]},
+        }
+        outcome, _ = outcome_of_call(session, tmp_path, config)
+    finally:
+        locked.chmod(0o700)
+    assert assert_output_invalid(outcome).message.startswith("outDir can't be listed completely")
+
+
+def test_artifact_a_fifo_is_refused_with_output_invalid_and_never_blocks_the_host(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {
+        "setup": [{"op": "fifo", "path": "@out/pipe"}],
+        "result": {"artifacts": [listing("@out/pipe", b"")]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == f"the artifact {tmp_path}/out/pipe is not a regular file"
+
+
+def test_artifact_a_path_outside_out_dir_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    (tmp_path / "other.bin").write_bytes(b"data")
+    config = {"result": {"artifacts": [listing(str(tmp_path / "other.bin"), b"data")]}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        f"the artifact {tmp_path}/other.bin is not beneath the request's outDir"
+    )
+
+
+def test_artifact_a_dot_dot_part_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    (tmp_path / "other.bin").write_bytes(b"data")
+    config = {"result": {"artifacts": [listing("@out/../other.bin", b"data")]}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        f"the artifact {tmp_path}/out/../other.bin is not a plain path beneath the request's outDir"
+    )
+
+
+def test_artifact_a_file_the_result_doesnt_list_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {
+        "setup": [write("@out/a.bin", "data"), write("@out/sub/extra.bin", "more")],
+        "result": {"artifacts": [listing("@out/a.bin", b"data")]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert (
+        assert_output_invalid(outcome).message == "outDir holds files the result doesn't list: sub/extra.bin"
+    )
+
+
+@pytest.mark.parametrize(("delta", "message"), [(1, "has 4 bytes, the result lists 5"), (-1, None)])
+def test_artifact_a_size_off_by_one_byte_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path, delta: int, message: str | None
+) -> None:
+    config = {
+        "setup": [write("@out/a.bin", "data")],
+        "result": {"artifacts": [listing("@out/a.bin", b"data", bytes=4 + delta)]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    expected = message or "is longer than the 3 bytes the result lists"
+    assert assert_output_invalid(outcome).message == f"the artifact {tmp_path}/out/a.bin {expected}"
+
+
+def test_artifact_a_wrong_sha256_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {
+        "setup": [write("@out/a.bin", "data")],
+        "result": {"artifacts": [listing("@out/a.bin", b"data", sha256=digest(b"date"))]},
+    }
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        f"the artifact {tmp_path}/out/a.bin doesn't have the sha256 the result lists"
+    )
+
+
+def assert_no_path_in(value: Any, path: str) -> None:
+    """The text of `path` is in no field of `value`: not in its repr, nor in any string or bytes leaf of its
+    dataclass fields, dicts, lists and tuples."""
+    assert path not in repr(value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        for each in dataclasses.fields(value):
+            assert_no_path_in(getattr(value, each.name), path)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            assert_no_path_in(key, path)
+            assert_no_path_in(item, path)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            assert_no_path_in(item, path)
+    elif isinstance(value, str | bytes):
+        assert path.encode() not in (value if isinstance(value, bytes) else value.encode())
+
+
+def test_artifact_a_file_the_provider_rewrites_after_replying_is_handed_over_as_the_verified_copy(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    go, done = tmp_path / "go", tmp_path / "rewritten"
+    config = {
+        "setup": [write("@out/a.bin", "original")],
+        "result": {"artifacts": [listing("@out/a.bin", b"original")]},
+        "after_reply": {"wait_for": str(go), "ops": [write("@out/a.bin", "tampered")], "done": str(done)},
+    }
+    (tmp_path / "out").mkdir()
+    each = session(config)
+    each.connection.start()
+    pending = call_hook([each.connection], out_request(tmp_path / "out"))
+    assert wait_until(pending.done)  # the reply is in, and the host has its copy
+    go.touch()
+    assert wait_until(done.exists)
+    outcome = pending.result(timeout=KILLED_SECONDS)
+    assert (tmp_path / "out" / "a.bin").read_bytes() == b"tampered"  # the provider's file changed
+    [artifact] = outcome.artifacts
+    assert digest(artifact.data) == digest(b"original") == artifact.sha256  # the copy the host verified
+    assert artifact.data == b"original"
+    assert artifact.name == "a.bin"
+    # the caller never gets the artifact's path, anywhere (the provider's own output may echo outDir)
+    assert_no_path_in(outcome, str(tmp_path / "out" / "a.bin"))
+    assert outcome.result is not None
+    assert "artifacts" not in outcome.result  # the verified copies are `outcome.artifacts`, nothing else
+    assert outcome.result["coverage"] == {"status": "pass"}
+
+
+def test_outcome_an_unknown_result_is_unknown_with_its_reason_and_never_a_pass(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {"result": {"coverage": {"status": "unknown", "reason": "no mesh for this part"}}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert (outcome.coverage, outcome.reason, outcome.failure) == ("unknown", "no mesh for this part", None)
+
+
+def test_outcome_an_unknown_result_without_a_reason_breaks_the_schema_and_is_unknown_with_the_failure(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = outcome_of_call(session, tmp_path, {"result": {"coverage": {"status": "unknown"}}})
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.protocol_violation"
+    assert outcome.failure.message == (
+        "the result of the response breaks the protocol schema at /coverage: 'reason' is a required property"
+    )
+
+
+def test_outcome_a_failing_result_is_fail_and_a_passing_one_is_pass(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    failing, _ = outcome_of_call(
+        session, tmp_path, {"result": {"coverage": {"status": "fail", "reason": "thin"}}}
+    )
+    assert (failing.coverage, failing.reason) == ("fail", "thin")
+    passing, _ = outcome_of_call(session, tmp_path, {})
+    assert (passing.coverage, passing.reason, passing.artifacts) == ("pass", None, ())
+
+
+def test_outcome_input_unsupported_is_unknown_with_its_reason_and_never_a_pass(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    error = {"code": -32006, "message": "no IGES import", "data": {"code": "input-unsupported"}}
+    outcome, _ = outcome_of_call(session, tmp_path, {"hook_error": error})
+    assert (outcome.coverage, outcome.reason, outcome.result) == ("unknown", "no IGES import", None)
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.input_unsupported"
+    assert not outcome.failure.infrastructure
+
+
+def test_outcome_a_hook_no_provider_declares_is_a_host_reported_unknown_and_nothing_is_sent(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    each = session()
+    each.connection.start()
+    request = HookRequest(
+        "kernel", "export", {"projectRoot": "/p", "outDir": str(tmp_path / "o"), "input": {}}
+    )
+    outcome = call_hook([each.connection], request).result(timeout=KILLED_SECONDS)
+    assert (outcome.coverage, outcome.reason) == (
+        "unknown",
+        "no available provider declares the hook kernel/export",
+    )
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.hook_missing"
+    assert each.wait_for_methods(2) == ["initialize", "initialized"]  # and no kernel/export after them
+
+
+def test_outcome_a_hook_with_no_provider_at_all_is_unknown_with_hook_missing(tmp_path: Path) -> None:
+    outcome = call_hook([], out_request(tmp_path / "out")).result()
+    assert (outcome.coverage, outcome.reason) == (
+        "unknown",
+        "no available provider declares the hook kernel/build",
+    )
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.hook_missing"
+
+
+def test_outcome_a_provider_that_isnt_started_is_not_available(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    each = session()  # never started: it declares nothing yet
+    outcome = call_hook([each.connection], out_request(tmp_path / "out")).result()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.hook_missing"
+
+
+def test_outcome_external_missing_keeps_the_providers_fix(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = outcome_of_call(session, tmp_path, {"fault": "hook-error"})
+    assert outcome.coverage == "unknown"
+    failure = outcome.failure
+    assert failure is not None
+    assert (failure.code, failure.fix, failure.message) == (
+        "provider.external_missing",
+        "install it",
+        "FreeCAD is missing",
+    )
+    finding = failure_finding(failure, "synthetic", "kernel", "build")
+    assert (finding.code, finding.action, finding.subject) == (
+        "provider.external_missing",
+        "install it",
+        "synthetic:kernel/build",
+    )
+
+
+def test_outcome_a_missing_system_command_is_a_spawn_failure_that_names_it(tmp_path: Path) -> None:
+    result = start_provider(manifest(), ["benchhand-no-such-program"], project_root=tmp_path)
+    assert isinstance(result, ProviderFailure)
+    assert result.code == "infra.provider.spawn_failed"
+    assert result.diagnostic == "provider-spawn-failed"
+    assert result.message.startswith("can't start the provider 'benchhand-no-such-program': ")
+    assert result.infrastructure
+
+
+def test_outcome_start_failure_of_a_provider_that_answers_wrongly_is_a_value_with_the_provider_stopped(
+    tmp_path: Path,
+) -> None:
+    config = json.dumps({"log": str(tmp_path / "log"), "fault": "exit"})
+    result = start_provider(manifest(), [sys.executable, str(SYNTHETIC), config], project_root=tmp_path)
+    assert isinstance(result, ProviderFailure)
+    assert (result.code, result.stderr_tail) == ("infra.provider.exited", b"boom\n")
+
+
+def test_outcome_a_started_provider_is_a_connection_that_calls_hooks(tmp_path: Path) -> None:
+    config = json.dumps({"log": str(tmp_path / "log")})
+    result = start_provider(manifest(), [sys.executable, str(SYNTHETIC), config], project_root=tmp_path)
+    assert isinstance(result, Connection)
+    try:
+        (tmp_path / "out").mkdir()
+        outcome = call_hook([result], out_request(tmp_path / "out")).result(timeout=KILLED_SECONDS)
+        assert outcome.coverage == "pass"
+    finally:
+        result.close()
+
+
+def failure_of(kind: str, tmp_path: Path, session: Callable[..., Session]) -> ProviderFailure:
+    """A failure of each family, made on the production path."""
+    if kind == "exit-on-hook":
+        outcome, _ = outcome_of_call(session, tmp_path, {"fault": "exit-on-hook"})
+    elif kind == "stray-on-hook":
+        outcome, _ = outcome_of_call(session, tmp_path, {"fault": "stray-on-hook"})
+    elif kind == "hook-error":
+        outcome, _ = outcome_of_call(session, tmp_path, {"fault": "hook-error"})
+    elif kind == "output-invalid":
+        outcome, _ = outcome_of_call(
+            session, tmp_path, {"result": {"artifacts": [listing("/nowhere/a", b"")]}}
+        )
+    elif kind == "undeclared":
+        outcome = call_hook([], out_request(tmp_path / "out")).result()
+    else:
+        each = session({"fault": "hang"}, initialize_seconds=0.3)
+        with pytest.raises(ProviderFailure) as raised:
+            each.connection.start()
+        return raised.value
+    assert outcome.failure is not None
+    return outcome.failure
+
+
+FAILURES = [
+    ("exit-on-hook", "infra.provider.exited"),
+    ("stray-on-hook", "infra.provider.protocol_violation"),
+    ("output-invalid", OUTPUT_INVALID),
+    ("hang", "infra.provider.timeout"),
+    ("hook-error", "provider.external_missing"),
+    ("undeclared", "provider.hook_missing"),
+]
+
+
+@pytest.mark.parametrize(("kind", "code"), FAILURES)
+def test_failure_every_start_and_transport_failure_is_infra_provider_and_every_other_code_is_provider(
+    session: Callable[..., Session], tmp_path: Path, kind: str, code: str
+) -> None:
+    failure = failure_of(kind, tmp_path, session)
+    assert failure.code == code
+    assert failure.infrastructure == code.startswith("infra.provider.")
+    assert code.startswith("infra.provider." if failure.infrastructure else "provider.")
+
+
+@pytest.mark.parametrize(("kind", "code"), FAILURES)
+def test_failure_every_provider_failure_is_a_finding_that_validates_with_a_subject_and_no_path(
+    session: Callable[..., Session], tmp_path: Path, kind: str, code: str
+) -> None:
+    failure = failure_of(kind, tmp_path, session)
+    for subject, parts in (("synthetic", ()), ("synthetic:kernel/build", ("kernel", "build"))):
+        finding = failure_finding(failure, "synthetic", *parts)
+        document = finding.model_dump(mode="json", exclude_none=True, by_alias=True)
+        validate(FINDING_SCHEMA, document)
+        assert (document["code"], document["severity"], document["subject"]) == (code, "error", subject)
+        assert "path" not in document
+        assert "argument" not in document
+        assert "host_path" not in document
+
+
+def test_failure_a_finding_carries_the_schema_path_and_the_stderr_tail_in_its_message() -> None:
+    failure = ProviderFailure(
+        "provider-protocol-violation",
+        "infra.provider.protocol_violation",
+        "the result breaks the protocol schema at /coverage",
+        schema_path=f"{PROTOCOL_SCHEMA}#/x",
+        stderr_tail=b"boom\n",
+    )
+    finding = failure_finding(failure, "synthetic")
+    assert finding.message == (
+        f"the result breaks the protocol schema at /coverage (schema path {PROTOCOL_SCHEMA}#/x)\n"
+        "the provider's standard error ended with:\nboom\n"
+    )
+    assert isinstance(finding, Finding)
+
+
+def test_failure_a_hook_no_provider_declares_has_a_finding_with_the_hook_as_its_subject() -> None:
+    failure = call_hook([], out_request(Path("/p/out"))).result().failure
+    assert failure is not None
+    assert failure_finding(failure, None, "kernel", "build").subject == "host:kernel/build"
+
+
+def test_failure_the_start_and_transport_failures_come_first_among_the_findings(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    missing = failure_of("hook-error", tmp_path, session)
+    exited = failure_of("exit-on-hook", tmp_path, session)
+    codes = [finding.code for finding in failure_findings([missing, exited], "synthetic")]
+    assert codes == ["infra.provider.exited", "provider.external_missing"]
+
+
+@pytest.mark.parametrize(
+    "kind", ["exit-on-hook", "stray-on-hook", "hook-error", "undeclared", "output-invalid"]
+)
+def test_failure_no_provider_failure_escapes_a_call_as_an_exception(
+    session: Callable[..., Session], tmp_path: Path, kind: str
+) -> None:
+    failure = failure_of(kind, tmp_path, session)  # the call, `.result()` and the conversion raise nothing
+    assert isinstance(failure, ProviderFailure)
+
+
+def test_failure_a_call_on_a_closed_connection_is_an_outcome_and_not_an_exception(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    each = session()
+    each.connection.start()
+    each.connection.close()
+    outcome = call_hook([each.connection], out_request(tmp_path / "out")).result(timeout=KILLED_SECONDS)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.exited"
+
+
+def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_an_in_flight_one_is_not(
+    session: Callable[..., Session], release: Release, tmp_path: Path
+) -> None:
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+    running_call = call_hook([each.connection], request_in(0, hold="h0"))
+    waiting = call_hook([each.connection], request_in(1, hold="h1"))
+    assert waiting.cancel()
+    assert not running_call.cancel()  # the provider has it: its cancel comes with the deadlines
+    cancelled = waiting.result(timeout=WAIT_SECONDS)
+    assert (cancelled.coverage, cancelled.failure.code if cancelled.failure else None) == (
+        "unknown",
+        "provider.request_cancelled",
+    )
+    release.release("h0")
+    assert running_call.result(timeout=WAIT_SECONDS).coverage == "pass"
+    assert hook_out_dirs(each) == ["/project/out/0"]
+
+
+def test_failure_every_host_diagnostic_and_provider_reason_derives_a_registered_finding_code() -> None:
+    from benchhand_core.codes import CODES
+
+    infra = sorted(diagnostics.finding_code(name, infra=True) for name in diagnostics.HOST_DIAGNOSTICS)
+    assert infra == [
+        "infra.provider.busy",
+        "infra.provider.declaration_mismatch",
+        "infra.provider.environment_failed",
+        "infra.provider.exited",
+        "infra.provider.output_invalid",
+        "infra.provider.protocol_violation",
+        "infra.provider.spawn_failed",
+        "infra.provider.timeout",
+    ]
+    reasons = [
+        diagnostics.finding_code(name, infra=False)
+        for name in (
+            diagnostics.HOOK_MISSING,
+            diagnostics.INPUT_UNSUPPORTED,
+            diagnostics.EXTERNAL_MISSING,
+            diagnostics.REQUEST_CANCELLED,
+            diagnostics.INTERNAL_ERROR,
+        )
+    ]
+    assert reasons == [
+        "provider.hook_missing",
+        "provider.input_unsupported",
+        "provider.external_missing",
+        "provider.request_cancelled",
+        "provider.internal_error",
+    ]
+    assert not [code for code in (*infra, *reasons) if code not in CODES]
+
+
+# ---- FR-019 to FR-021, FR-065: a deadline's end through the hook outcome, as a value
+
+
+def held_out_request(tmp_path: Path, kind_and_id: tuple[str, str], **input_fields: Any) -> HookRequest:
+    """A held request whose `outDir` is a real folder beneath `tmp_path`, named after its hook."""
+    out = tmp_path / f"out-{kind_and_id[1]}"
+    out.mkdir(exist_ok=True)
+    params = {"projectRoot": str(tmp_path), "outDir": str(out), "input": {"hold": "never", **input_fields}}
+    return HookRequest(*kind_and_id, params)
+
+
+def test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing(
+    session: Callable[..., Session], release: Release, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    config, declared = two_hooks(release, 4, build=60, export=1)
+    each = session(config, declared)
+    each.connection.start()
+    other = call_hook([each.connection], held_out_request(tmp_path, BUILD))
+    hung = call_hook([each.connection], held_out_request(tmp_path, EXPORT))
+    own, displaced = hung.result(timeout=KILLED_SECONDS), other.result(timeout=KILLED_SECONDS)
+    for outcome, diagnostic in ((own, "provider-timeout"), (displaced, "provider-exited")):
+        assert outcome.failure is not None
+        assert (outcome.coverage, outcome.failure.diagnostic) == ("unknown", diagnostic)
+        assert outcome.failure.infrastructure
+        assert (outcome.result, outcome.artifacts) == (None, ())
+    assert each.process.wait(0) != 0  # the grace ran out and the group was killed
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["regular", "symlink"])
+def test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified(
+    session: Callable[..., Session], release: Release, tmp_path: Path, linked: bool
+) -> None:
+    (tmp_path / "elsewhere.bin").write_bytes(b"data")
+    made = (
+        {"op": "symlink", "path": "@out/a.bin", "target": str(tmp_path / "elsewhere.bin")}
+        if linked
+        else write("@out/a.bin", "data")
+    )
+    config = release.config(setup=[made], result={"artifacts": [listing("@out/a.bin", b"data")]})
+    each = session(config, manifest(timeouts={"kernel/build": 1}))
+    each.connection.start()
+    request = held_out_request(tmp_path, BUILD, on_cancel="result", cancel_delay=0.5)
+    outcome = call_hook([each.connection], request).result(timeout=GRACE + 3.0)
+    assert cancels(each) == [2]  # the reply came after the cancel, within the grace
+    if linked:
+        assert assert_output_invalid(outcome).message.startswith("the artifact path part 'a.bin' is a link")
+    else:
+        assert (outcome.failure, outcome.coverage) == (None, "pass")
+        assert [(a.name, a.data) for a in outcome.artifacts] == [("a.bin", b"data")]
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.1)  # a provider that answered within the grace is not killed
