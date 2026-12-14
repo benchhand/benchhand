@@ -4,7 +4,7 @@
 /**
  * Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.
  */
-export type BenchhandProviderProtocol = Request | Notification | SuccessResponse | ErrorResponse;
+export type Protocol = Request | Notification | SuccessResponse | ErrorResponse;
 export type RequestId = number;
 export type Method =
   | "initialize"

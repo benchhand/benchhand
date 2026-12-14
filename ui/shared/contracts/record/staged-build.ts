@@ -4,7 +4,7 @@
 /**
  * Provisional: build.json, the staged build manifest of .benchhand/staging/<job-id>/ and its copy in the version that seals the build. A build writes it last, as its complete mark. The build digest identifies the build: the sha256 of this document in RFC 8785 canonical JSON. It is a different value from a version digest, the sha256 of the raw bytes of a version's manifest.json. A staged build has no version label. Staged builds are ordered by completed_at, then by job_id, and a seal takes the latest. That each binaries entry and each part's output is a key of outputs is a tool rule, not a schema rule
  */
-export interface BenchhandStagedBuildManifestBuildJsonProvisional {
+export interface StagedBuildManifest {
   /**
    * The build's job, which names its staging folder
    */

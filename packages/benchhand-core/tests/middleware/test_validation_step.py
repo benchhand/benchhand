@@ -15,7 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
-import re
+import shutil
 import subprocess
 import sys
 import types
@@ -28,16 +28,12 @@ from typing import Any, Generic, TypeVar
 import pytest
 from benchhand_contracts import Finding as ContractFinding
 from benchhand_contracts import violations
-from benchhand_contracts.models.envelope.envelope_schema import (
-    BenchhandMcpToolResultEnvelopeProvisional,
-    EnvelopeNextAction,
-    EnvelopeStatus,
-    Verdict,
-)
+from benchhand_contracts.models.envelope import envelope_schema
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
 from benchhand_contracts.models.tool.descriptor_schema import (
-    BenchhandToolDescriptorProvisional,
     StageGateClass,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 from benchhand_contracts.models.version.seal_schema import VersionSealPayload
@@ -72,9 +68,10 @@ from benchhand_core.middleware.validation import (
     unreadable_result,
 )
 from benchhand_core.record.finding import Finding, Severity
+from contracts_gen.emit import TSP, read_source
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
-from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.sources import CONTRACTS_DIR, MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
 from pydantic import AwareDatetime, BaseModel, ConfigDict, RootModel, ValidationError, create_model
 from referencing import Registry, Resource
@@ -97,6 +94,8 @@ ENVELOPE_ID = f"{CONTRACTS}envelope/envelope.schema.json"
 DESCRIPTOR_ID = f"{CONTRACTS}tool/descriptor.schema.json"
 STAND_IN_INPUTS = {ENVELOPE_TOOL: ENVELOPE_ID, DESCRIPTOR_TOOL: DESCRIPTOR_ID}
 KEY_FIELD = "warm_reason"
+TYPESPEC_READY = shutil.which("node") is not None and (REPO_ROOT / CONTRACTS_DIR / TSP).is_file()
+"""Whether ``read_source`` can run: it needs Node and the TypeSpec compiler, which ``just test-fast`` may lack."""
 SEED = "seed-5c9e"
 """A value no finding may quote (FR-026 style)."""
 VALID_ENVELOPE: JsonObject = {
@@ -325,8 +324,8 @@ def test_the_stand_ins_get_their_generated_models(tools: Tools) -> None:
     tools.call(DESCRIPTOR_TOOL, encoded(_descriptor("example.tool")))
 
     assert [type(call.input) for call in tools.bodies.calls] == [
-        BenchhandMcpToolResultEnvelopeProvisional,
-        BenchhandToolDescriptorProvisional,
+        envelope_schema.Envelope,
+        ToolDescriptor,
     ]
 
 
@@ -346,7 +345,7 @@ def test_an_unknown_argument_is_a_finding_that_quotes_neither_its_name_nor_its_v
 
 def test_a_boolean_sent_as_a_string_is_a_finding_and_never_reaches_the_model_as_false(tools: Tools) -> None:
     sent = VALID_ENVELOPE | {"warm": "false"}
-    lax = BenchhandMcpToolResultEnvelopeProvisional.model_validate(sent)
+    lax = envelope_schema.Envelope.model_validate(sent)
 
     result = tools.call(ENVELOPE_TOOL, encoded(sent))
 
@@ -542,8 +541,8 @@ def test_a_key_reaches_the_body_and_the_digest_leaves_it_out(tools: Tools) -> No
         chain.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE | {KEY_FIELD: key}), context())
 
     first, second = tools.bodies.calls
-    assert isinstance(first.input, BenchhandMcpToolResultEnvelopeProvisional)
-    assert isinstance(second.input, BenchhandMcpToolResultEnvelopeProvisional)
+    assert isinstance(first.input, envelope_schema.Envelope)
+    assert isinstance(second.input, envelope_schema.Envelope)
     assert (first.input.warm_reason, second.input.warm_reason) == ("key-one", "key-two")
     assert digests[0] == digests[1]
     assert first.arguments is not None and second.arguments is not None
@@ -936,11 +935,11 @@ def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
         input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
-def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
-    # emits FooBar, FooBar1 and FOOBAR, so no class name tells the root from a definition.
+    # emits FooBar, FooBar1 and FOOBAR, so no class name tells one definition from the other.
     schema = {
         "title": "FOOBAR",
         "type": "object",
@@ -1019,7 +1018,34 @@ def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_co
         )
 
 
+def test_a_root_whose_published_title_reads_as_a_defs_name_is_not_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # As if flow/guide's root were retitled "Guide payload": the title is prose and names no class, since the
+    # generator names the root GuideRequest after its TypeSpec declaration, not after the title.
+    named = {
+        "title": "GuideRequest",
+        "type": "object",
+        "properties": {"payload": {"$ref": "#/$defs/GuidePayload"}},
+        "$defs": {"GuidePayload": {"type": "object", "properties": {"x": {"type": "string"}}}},
+    }
+    _generate_collision_module(monkeypatch, tmp_path, named)
+    published = named | {"title": "Guide payload"}
+    monkeypatch.setattr(validation, "schema_at", lambda _document: published)
+    document = f"{CONTRACTS}tool/collision.schema.json"
+    schemas = no_argument_schemas("example.kernel")
+    schemas.input.id = document
+
+    Chain(
+        {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+        schemas={"example.kernel": schemas},
+    )
+    assert input_model(document).__name__ == "GuideRequest"
+    assert input_model(f"{document}#/$defs/GuidePayload").__name__ == "GuidePayload"
+
+
 def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
+    # The root's model is the one whose JSON Schema carries the contract's published title (bhn-difs).
     inputs = _registered_inputs()
     assert inputs
     for schema_id in inputs.values():
@@ -1028,15 +1054,23 @@ def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
         if fragment:
             assert model.__name__ == fragment.rsplit("/", 1)[-1]
         else:
-            assert model.__name__.lower() == re.sub(
-                r"[^0-9a-z]", "", validation.schema_at(document)["title"].lower()
-            )
+            assert model.model_json_schema()["title"] == validation.schema_at(document)["title"]
+
+
+@pytest.mark.skipif(not TYPESPEC_READY, reason="needs node and `pnpm install` in contracts/")
+def test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name() -> None:
+    # A root's model takes the name of its TypeSpec declaration (bhn-difs), which only the compiler reads.
+    root_names = read_source(REPO_ROOT / CONTRACTS_DIR).root_names
+    for schema_id in _registered_inputs().values():
+        document, _, fragment = schema_id.partition("#")
+        if not fragment:
+            assert input_model(schema_id).__name__ == root_names[document.removeprefix(CONTRACTS)]
 
 
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:
     # flow/guide's GuidePayload is a RootModel of a union; pydantic adds RootModel[...] to the module too.
     guide = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
-    assert input_model(guide).__name__ == "BenchhandGuideRequestProvisional"
+    assert input_model(guide).__name__ == "GuideRequest"
     assert input_model(f"{guide}#/$defs/GuidePayload").__name__ == "GuidePayload"
 
 

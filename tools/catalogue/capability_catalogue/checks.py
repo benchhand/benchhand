@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_contracts.models.tool.registry_schema import ToolRegistry
 from md_anchors import section
 from reference_map.entries import load_map
 
@@ -361,7 +361,7 @@ def _registry(catalogue: Catalogue, repo_root: Path, registry_file: str) -> list
         return [f"the tool registry {registry_file} doesn't exist; run `just contracts`"]
     try:
         text = path.read_text(encoding="utf-8")
-        BenchhandToolRegistryProvisional.model_validate_json(text)
+        ToolRegistry.model_validate_json(text)
         registry = json.loads(text)
     except (OSError, ValueError):  # a ValidationError and a JSON decode error are both a ValueError
         return [f"the tool registry {registry_file} can't be read as a registry; run `just contracts`"]

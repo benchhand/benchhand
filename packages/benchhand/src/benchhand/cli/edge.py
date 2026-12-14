@@ -34,8 +34,8 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
-from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
@@ -459,7 +459,7 @@ def _errno_name(error: OSError) -> str:
 def _require_object_schemas(folder: Traversable) -> None:
     """Raise ``ValueError`` when a bundled schema the registry in ``folder`` names isn't a JSON object, before
     the registry reads a field of it."""
-    registry = BenchhandToolRegistryProvisional.model_validate_json((folder / REGISTRY_FILE).read_bytes())
+    registry = registry_schema.ToolRegistry.model_validate_json((folder / REGISTRY_FILE).read_bytes())
     for entry in registry.tools:
         for name in (entry.input_schema, entry.output_schema):
             if not isinstance(json.loads((folder / name).read_bytes()), dict):

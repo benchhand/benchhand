@@ -225,7 +225,7 @@ export type Sources = [Source, ...Source[]];
 /**
  * One file of published design-for-manufacturing guidance for a process. A guideline is never a calibration: the grade of a resolved limit is the kind of the source it cites, and a resolved criterion cites a source of kind guideline (id, revision and sha256 of this file), never the inner citations. Scope is declarative selectors, never expressions; which layer a limit sits at follows from how specific its scope is. A machine is reached only through the capability profile's guidelines pin. A guideline may only tighten the limit of a less specific one; a limit that relaxes needs `relaxes` with a reason and a citation. A value a source does not publish is left out, never defaulted. Layer height, shrinkage and Z strength are not guideline limits: they are a capability parameter and material-profile properties
  */
-export interface BenchhandManufacturingGuidelineSetDesignManufacturingGuidelinesYaml {
+export interface ManufacturingGuideline {
   schema_version: 1;
   /**
    * A manufacturing guideline set id: dotted semantic_id segments, such as fdm.nozzle.d0_4 or fdm.material.tpu_95a

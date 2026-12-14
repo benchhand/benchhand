@@ -36,9 +36,9 @@ from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation, ServiceClass
 from benchhand_contracts.models.record.service_scope_schema import (
-    BenchhandServiceClassTableServiceScopeYamlProvisional as ServiceScopeTable,
+    ServiceClassPolicy,
+    ServiceScopeTable,
 )
-from benchhand_contracts.models.record.service_scope_schema import ServiceClassPolicy
 from pydantic import ValidationError
 
 from benchhand_core.record import contracts

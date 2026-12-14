@@ -40,13 +40,14 @@ class RecheckVerifyArguments(ContractModel):
     """
 
 
-class BenchhandRecheckVerifyVerdictProvisional(ContractModel):
+class RecheckVerdict(ContractModel):
     """
     Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand recheck.verify verdict, provisional",
         populate_by_name=True,
     )
     mode: RecheckMode
@@ -63,7 +64,7 @@ class BenchhandRecheckVerifyVerdictProvisional(ContractModel):
     """
     How many changed paths changed_inputs leaves out
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     """
     In spec 008's order
     """

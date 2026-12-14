@@ -4,4 +4,4 @@
 /**
  * Provisional: the arguments of selection.assess, which takes none (spec 013, FR-006 to FR-018, FR-039, FR-064). The payload is record/selection-assessment
  */
-export interface BenchhandSelectionAssessArgumentsProvisional {}
+export interface SelectionAssessArguments {}

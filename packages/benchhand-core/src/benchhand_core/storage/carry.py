@@ -42,9 +42,9 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleKind,
+    BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarriedEntry, NotCarriedReason
 
 from benchhand_core.storage.bundles import (

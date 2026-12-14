@@ -9,13 +9,14 @@ from enum import Enum
 from typing import Annotated
 
 
-class BenchhandSetupArgumentsProvisional(ContractModel):
+class SetupInput(ContractModel):
     """
     Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad without consent, are refused by the body with setup.consent_missing, not by this contract
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand setup arguments, provisional",
         populate_by_name=True,
     )
     apply: bool = False

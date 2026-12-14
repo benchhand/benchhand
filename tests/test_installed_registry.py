@@ -21,10 +21,10 @@ from pathlib import Path
 import pytest
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_core.middleware.registry import SCHEMA_MISSING
 from contracts_gen.normalise import LiftedTool
@@ -111,7 +111,7 @@ def load_installed(root: Path, wheels: list[Path]) -> subprocess.CompletedProces
 def write_smoke_registry(folder: Path) -> None:
     """The generator's registry and bundles for one read tool over the ``NoArguments`` and ``NoPayload``
     contracts, built from the packaged contracts."""
-    descriptor = BenchhandToolDescriptorProvisional(
+    descriptor = ToolDescriptor(
         name=SMOKE_TOOL,
         title=SMOKE_TOOL,
         description="The installed-registry smoke tool.",
