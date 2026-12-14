@@ -360,7 +360,9 @@ def test_a_list_with_no_claim_or_intent_to_vouch_for_it_is_not_used(
 ) -> None:
     seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}], claim=False)
 
-    assert found(layout, version="v1") == [("version.seal_incomplete", "error", ".benchhand/sealed/versions/v1")]
+    assert found(layout, version="v1") == [
+        ("version.seal_incomplete", "error", ".benchhand/sealed/versions/v1")
+    ]
 
 
 def test_a_list_the_seal_intent_digest_vouches_for_is_used_without_a_claim_file(
