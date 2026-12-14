@@ -279,6 +279,26 @@ def test_a_missing_threshold_fails_with_threshold_missing(project: Path) -> None
     assert verdict.findings[0].path == documents.PRODUCT.path
 
 
+def test_a_product_with_no_threshold_is_not_checked_against_its_contract_and_fails_on_the_threshold(
+    project: Path,
+) -> None:
+    """The one case where verify skips the product contract check: with no known ``recheck_from`` the verdict is
+    ``recheck.threshold_missing`` (a fail, so never a pass) and a field the record also lacks is not reported."""
+    _set_threshold(project, None)
+    text = _product(project).read_text()
+    assert "id: example-product\n" in text
+    _product(project).write_text(text.replace("id: example-product\n", ""))
+    git(project, "add", documents.PRODUCT.path)
+
+    verdict = _verdict(project)
+
+    assert (verdict.required, verdict.status.value, _codes(verdict)) == (
+        True,
+        "fail",
+        [THRESHOLD_MISSING, STAMP_MISSING],
+    )
+
+
 @pytest.mark.parametrize(
     "flow",
     [
