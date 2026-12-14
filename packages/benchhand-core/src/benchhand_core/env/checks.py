@@ -154,13 +154,6 @@ def _finding_facts(finding: Finding) -> list[DoctorFact]:
     return [DoctorFact(name=name, value=value) for name, value in named if value is not None]
 
 
-def probe_finding_code(check_id: str, outcome: ProbeOutcome) -> str:
-    """``doctor.<check id>.probe_timeout`` or ``doctor.<check id>.probe_output`` (FR-066)."""
-    if outcome is ProbeOutcome.done:
-        raise ValueError("a probe that ended within its limits has no finding")
-    return f"doctor.{check_id}.probe_{outcome.value}"
-
-
 # --- uv ------------------------------------------------------------------------------------------------------
 
 UV_PROBE = Probe(program="uv", args=("--version",))
@@ -170,6 +163,8 @@ _UV_VERSION = re.compile(rb"\Auv ([0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.]+)?)
 _UV_MISSING_FIX = "Install uv, then run benchhand setup."
 _UV_BROKEN_FIX = "Reinstall uv, then run benchhand doctor again."
 _UV_LIMIT_FIX = "Check that uv --version ends on its own, then run benchhand doctor again."
+_UV_TIMEOUT_CODE = "doctor.uv.probe_timeout"
+_UV_OUTPUT_CODE = "doctor.uv.probe_output"
 _UV_REASONS = {
     ProbeOutcome.timeout: "uv --version didn't end within the probe's time limit.",
     ProbeOutcome.output: "uv --version wrote more than the probe's output cap.",
@@ -213,7 +208,7 @@ class UvCheck:
 
     def _judged(self, result: ProbeResult) -> DoctorCheck:
         if result.outcome is not ProbeOutcome.done:
-            code = probe_finding_code(self.id, result.outcome)
+            code = _UV_TIMEOUT_CODE if result.outcome is ProbeOutcome.timeout else _UV_OUTPUT_CODE
             return self._check(
                 CheckStatus.unknown,
                 reason=_UV_REASONS[result.outcome],

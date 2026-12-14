@@ -147,10 +147,10 @@ class _Entry:
 class _Refused(Exception):
     """A location the loader can't hand over: its reason, and the errno name when the OS refused it."""
 
-    def __init__(self, reason: UnauthorizedReason, code: str = "") -> None:
+    def __init__(self, reason: UnauthorizedReason, errno: str = "") -> None:
         super().__init__(reason.value)
         self.reason = reason
-        self.code = code
+        self.errno = errno
 
 
 def without_project_manifests(data: dict[str, Any], *, in_project: bool) -> dict[str, Any]:
@@ -275,7 +275,7 @@ def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
     try:
         real_path: Path | None = _resolve(layer.file.parent, entry.location)[1]
     except _Refused as refused:
-        if refused.code and refused.code != "ENOENT":
+        if refused.errno and refused.errno != "ENOENT":
             handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
             return
         real_path = None
@@ -361,7 +361,7 @@ def _refused_finding(layer: ConfigLayer, entry: _Entry, refused: _Refused) -> Fi
     if refused.reason is UnauthorizedReason.OUTSIDE_ROOT:
         what = f"{_key(entry)} leaves its root through .., so the provider stays unstarted"
         return layer.finding(SETTINGS_PROVIDER_OUTSIDE_ROOT, Severity.error, parts, what)
-    what = f"{_key(entry)} can't be resolved ({refused.code}), so the provider stays unstarted"
+    what = f"{_key(entry)} can't be resolved ({refused.errno}), so the provider stays unstarted"
     return layer.finding(SETTINGS_PROVIDER_UNRESOLVED, Severity.error, parts, what)
 
 

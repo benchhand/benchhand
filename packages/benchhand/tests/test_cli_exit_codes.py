@@ -772,3 +772,44 @@ def test_a_config_file_that_cant_be_parsed_or_checked_leaves_the_config_reporter
     with pytest.raises(edge_module.EdgeFailed) as refused:
         edge_module.require_readable_settings(edge, ["version"])
     assert [finding.code for finding in refused.value.findings] == [BROKEN_SETTINGS[kind][1]]
+
+
+PROVIDER_LIMITS = {
+    # spec 010, research R9: each entry this bead adds, its minimum and its ceiling.
+    "providers.initialize_timeout_s": (1, 960),
+    "providers.shutdown_timeout_s": (1, 80),
+    "providers.stderr_ring_bytes": (65_536, 1_048_576),
+    "providers.stderr_tail_bytes": (1, 65_536),
+    "providers.build_timeout_s": (1, 14_400),
+    "providers.build_lock_wait_s": (1, 14_400),
+    "providers.download_timeout_s": (1, 9_600),
+    "providers.download_max_bytes": (1, 34_359_738_368),
+    "providers.warm_pool_size": (1, 64),
+    "providers.build_queue_keys": (1, 256),
+    "providers.request_queue_length": (1, 1_024),
+}
+"""Each limit of spec 010 that bead bhn-mol-psm3.7 registers, with its minimum and ceiling."""
+
+
+@pytest.mark.parametrize("side", ["below the minimum", "past the ceiling"])
+@pytest.mark.parametrize("name", PROVIDER_LIMITS, ids=PROVIDER_LIMITS)
+def test_a_provider_limit_out_of_its_range_refuses_the_command_naming_the_key(
+    name: str, side: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 010 FR-004, FR-019, FR-022 and FR-075 under spec 009 FR-073: a value of a provider limit below its
+    minimum or past its ceiling, in the user's file or the project's, refuses the command before dispatch with
+    settings.limit_out_of_range, whose message names the key and its range and never the value."""
+    minimum, ceiling = PROVIDER_LIMITS[name]
+    value = minimum - 1 if side == "below the minimum" else ceiling + 1
+    field = name.removeprefix("providers.")
+    for layer in ("user", "project"):
+        _write_config(isolated_host, **{layer: f"[providers]\n{field} = {value}\n"})
+
+        status, out, err = _run_main_split(["version"], capsys)
+
+        assert status == 2, (layer, err)
+        assert out == ""
+        assert f"  {SETTINGS_LIMIT_OUT_OF_RANGE}: " in err, err
+        assert f"{name} is out of range: it must be {minimum} to {ceiling} " in err, err
+        assert f"= {value}" not in err
+        _write_config(isolated_host, **{layer: ""})
