@@ -1045,16 +1045,18 @@ _LOCK_OUTSIDE = (
 
 
 @contextlib.contextmanager
-def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[ProjectLock]:
+def record_lock(root: Path, *, code: str | None = None) -> Iterator[ProjectLock]:
     """Hold the project lock of `root` (spec 003, FR-069) for a record writer. A wait that runs out gives
-    `record.busy` (FR-081), or `busy_code` when the caller passes one, as a flow write passes `storage.busy`. A lock
+    `record.busy` (FR-081), or `code` when the caller passes one, as a flow write passes `storage.busy`. A lock
     path that resolves outside the project gives `storage.path_refused` (FR-063), and any other failure to take it
     a fixed message with its errno's name."""
     with contextlib.ExitStack() as stack:
         try:
             held = stack.enter_context(ProjectLock.hold(root))
         except StorageBusyError as busy:
-            raise RecordError(LOCK_PATH, busy.finding().message, code=busy_code or BUSY) from None
+            raise RecordError(
+                LOCK_PATH, busy.finding().message, code=BUSY if code is None else code
+            ) from None
         except PathOutsideRootError:
             raise RecordError(LOCK_PATH, _LOCK_OUTSIDE, code=PATH_REFUSED) from None
         except OSError as failure:

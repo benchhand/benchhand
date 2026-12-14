@@ -265,20 +265,14 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/files.py:FlowFileError.finding": {
         "self.code": "the code its constructor was given, OUTSIDE_ROOT or NOT_REGULAR, the keys of `_MESSAGES`"
     },
-    "flow/invariant.py:_check_refusals": {
-        "code": "the first item of each pair of `faults`, each a catalogue constant"
-    },
     "flow/loader.py:_unreadable": {
         "error.code": "`record.unreadable`, spec 008's read-error code (FR-042); no flow code"
     },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
     },
-    "record/rules/evidence_cells.py:_cell": {
-        "_FOUND_CODES[found]": "a lookup in a module table whose values are `verification.*` code literals"
-    },
-    "record/rules/trials.py:_unknown": {
-        "f'trial.{side}_unknown'": "a `trial.*` code; `side` is the fixed word `revision` or `specimen`, and no flow code"
+    "record/rules/assembly_steps.py:validator_findings": {
+        "item['code']": "the `assembly.*` code of a producer finding, set where an order rule builds its Problem; no flow code"
     },
 }
 

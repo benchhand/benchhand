@@ -95,14 +95,15 @@ Change a command's help in `packages/benchhand/src/benchhand/cli/app.py`; the bu
 
 ## The finding codes
 
-`scripts/codes-reference.mjs` runs `uv run --locked python -m benchhand_core.codes`, which prints the registry in `packages/benchhand-core/src/benchhand_core/codes.py` and the codes the package uses that it doesn't hold. The page lists the registry by family.
+`scripts/codes-reference.mjs` runs `uv run --locked python -m benchhand_core.codes`, which prints the registry in `packages/benchhand-core/src/benchhand_core/codes.py`, the codes the package emits that it doesn't hold, and the code positions that hold a computed value. The page lists the registry by family.
 
-**A code used but not registered fails the build**, and no page is written. Add the code to the registry with its summary. `benchhand_core.codes` documents what counts as used:
+**An emitted code that isn't registered fails the build**, and so does a computed code; no page is written. `benchhand_core.codes` finds a code where it is emitted, not by the shape of a string: it reads the package with `ast`, and takes the value in each code position (the `code` argument of `error`, `warning`, `info` and of any function, method or class that has a `code` parameter, a `code=` keyword, a `code =` in a class body, and a `"code"` key of a dict).
 
-- every string of a covered family (`decision`, `flow`, `migrate`, `part`, `record`) that fits the contract's `FindingCode` grammar, except the names in `NOT_CODES`;
-- a string passed as `code=` or assigned to `code`, in any family.
+- A literal there, or a module-level name that holds one, is a code. Add it to the registry with its summary.
+- An f-string, a table lookup, a call or any other computed value there is refused, with its file and line. Write the code as a literal where it is emitted.
+- A string in no code position is never read, so a tool name or a limit name needs no listing. A name in a code position is a code: register it, or rename it.
 
-The registry does not yet cover the other families (`assembly`, `settings`, `storage` and the rest): their codes are held to the registry only where they are passed as `code=` or assigned to `code`. Moving a family in means adding its codes and its name to `COVERED`.
+The generator's own test (`scripts/codes-reference.test.mjs`) runs the script on a folder that emits an unregistered code, through `CODES_REFERENCE_SOURCE`, and writes to a temporary page through `CODES_REFERENCE_PAGE`.
 
 ## The Python API
 

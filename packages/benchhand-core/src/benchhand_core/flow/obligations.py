@@ -160,12 +160,19 @@ def _accepted_rows(assessment: EvidenceAssessment) -> set[str]:
     return {row.obligation for row in assessment.accepted_not_verified or ()}
 
 
-_CODES = {
-    (FAIL, True): OBLIGATION_FAILED,
-    (UNKNOWN, True): OBLIGATION_UNRESOLVED,
-    (UNKNOWN, False): OBLIGATION_ACCEPTED_NOT_VERIFIED,
-    (NOT_ASSESSED, False): OBLIGATION_NOT_ASSESSED,
-}
+def _verdict(result: str, blocks: bool, path: str, ident: str) -> Finding | None:
+    """The finding of an obligation's result: an error when it blocks, else information; None for a result with no
+    finding (a pass, a waiver)."""
+    if (result, blocks) == (FAIL, True):
+        return error(OBLIGATION_FAILED, path, _MESSAGES[OBLIGATION_FAILED], subject=ident)
+    if (result, blocks) == (UNKNOWN, True):
+        return error(OBLIGATION_UNRESOLVED, path, _MESSAGES[OBLIGATION_UNRESOLVED], subject=ident)
+    if (result, blocks) == (UNKNOWN, False):
+        message = _MESSAGES[OBLIGATION_ACCEPTED_NOT_VERIFIED]
+        return info(OBLIGATION_ACCEPTED_NOT_VERIFIED, path, message, subject=ident)
+    if (result, blocks) == (NOT_ASSESSED, False):
+        return info(OBLIGATION_NOT_ASSESSED, path, _MESSAGES[OBLIGATION_NOT_ASSESSED], subject=ident)
+    return None
 
 
 def _judge_one(
@@ -184,9 +191,9 @@ def _judge_one(
         refused = _MESSAGES[OBLIGATION_ACCEPTANCE_REFUSED]
         found.append(error(OBLIGATION_ACCEPTANCE_REFUSED, path, refused, subject=ident))
     blocks = result == FAIL or (result == UNKNOWN and not covered)
-    code = _CODES.get((result, blocks))
-    if code is not None:
-        found.append((error if blocks else info)(code, path, _MESSAGES[code], subject=ident))
+    verdict = _verdict(result, blocks, path, ident)
+    if verdict is not None:
+        found.append(verdict)
     return ObligationOutcome(ident, shown, result, covered, blocks), found
 
 

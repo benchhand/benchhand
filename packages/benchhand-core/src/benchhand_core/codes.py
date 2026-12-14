@@ -5,32 +5,43 @@
 """The registry of benchhand's finding codes (ADR-0017; bead bhn-67c).
 
 `CODES` maps each registered code to its fixed one-line summary. The docs site renders its Reference page "Finding
-codes" from it (`site/scripts/codes-reference.mjs`), and that build fails when `unregistered()` is not empty.
+codes" from it (`site/scripts/codes-reference.mjs`), and that build fails when `unregistered()` or `computed()` is
+not empty. The registry holds the `flow.*` codes through the flow engine's own catalogue (`flow/findings.py`), and
+every other code of the package in `_OWN`.
 
-The registry holds the `flow.*` codes through the flow engine's own catalogue (`flow/findings.py`), and the codes of
-the `COVERED` families below. A code of another family is held to the registry only where a call passes it as
-`code=` or a class sets `code =`. The other families (`assembly.*`, `settings.*`, `storage.*` and the rest) are not
-yet in the registry, and their names still mix finding codes with tool names, limit names and evidence ids that this
-scan can't tell apart. Move one family at a time: add its codes below, add it to `COVERED` and list each non-code
-name of it in `NOT_CODES`.
+A code is found where it is emitted, not by the shape of a string. The scan reads each module of the package with
+`ast` and takes the value in each code position:
+
+- the `code` argument of a call of `error`, `warning`, `info`, or of any function, method or class of the package
+  that has a `code` parameter or field of text type (a call of a method counts by its name, on any object);
+- a `code=` keyword, the default of a `code` parameter, a `code =` in a class body, and the value of a `"code"` key
+  of a dict.
+
+A literal there is a code. So is a module-level name that holds one (`PATH_REFUSED = "storage.path_refused"`, in this
+module or imported), and either branch of a choice between those. What passes on a code already set, `code` itself
+as a parameter, `.code`, `["code"]` and `getattr(x, "code")`, adds none, because the code is checked where it is set.
+Anything else is computed: an f-string, a table lookup, a call, a loop variable. `computed()` lists each one by file
+and line, and the build fails on it: write the code as a literal where it is emitted. A string that stands in no
+code position is never read, so a tool name or a limit name that looks like a code needs no listing, and a name in a
+code position is a code and has to be registered or renamed.
 
 A summary is what the code means, not the finding's message: a message names the file, the id or the value, and
-can't be fixed text.
+can't be fixed text. The summaries under the last comment of `_OWN` were written from the messages at the emission
+sites, and no owner has reviewed them.
 """
 
 from __future__ import annotations
 
 import ast
 import json
-import re
-from collections.abc import Iterator, Mapping
+import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-
-import benchhand_contracts
+from typing import NamedTuple
 
 from benchhand_core.flow import findings as flow_findings
 
-__all__ = ["CODES", "COVERED", "main", "unregistered"]
+__all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered", "used_codes"]
 
 _OWN: Mapping[str, str] = {
     # decisions: the decision files under design/decisions/ and the approvals they record
@@ -106,7 +117,7 @@ _OWN: Mapping[str, str] = {
     "record.unreadable": "a record file can't be read as its format",
     "record.unused_part": "a part is in no bill of materials line",
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
-    # codes of other families, registered where a call passes one as `code=` or a class sets `code =`
+    # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "jobs.executable_not_approved": "a job kind's work runs an executable that its registration doesn't list",
     "jobs.journal_unavailable": "the job journal can't be used, so a start with an idempotency key is refused",
@@ -125,91 +136,685 @@ _OWN: Mapping[str, str] = {
     "obligation.id_collision": "two evidence policy obligations have the same id",
     "trial.identity_unverified": "a trial binds to a seal that can't be read, so the trial doesn't count",
     "trial.seal_integrity": "a trial binds to a seal that fails verification, so the trial doesn't count",
+    # The codes below were registered when the registry took in every emission site. Their summaries were written from
+    # the messages at the sites, and no owner has reviewed them.
+    # approval: the provisional approval and the approval scope of a gate decision (spec 012)
+    "approval.evidence_unavailable": "an approval needs the evidence digest of a built version, and the call names none",
+    "approval.item_unreadable": "an approved item's fingerprint can't be computed, because a file it relies on isn't read",
+    "approval.provisional_approval_given": "a provisional step carries an approval, which only the user's step takes",
+    "approval.provisional_check": "a fast check the provisional step requires has no passing, current result",
+    "approval.provisional_checks_unknown": "the fast checks a provisional step requires on the version aren't derived",
+    "approval.provisional_version_missing": "a provisional step names no built version to decide on",
+    "approval.provisional_voided": "a void withdrew the provisional decision of this gate and version",
+    "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
+    "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
+    # assembly: the assembly record, its sequence of steps and its build rules
+    "assembly.bench_misplaced": "a sub-build has a second bench step, or a bench step that isn't its first",
+    "assembly.bench_subassembly_unknown": "a bench step's sub_build names no subassembly of the record",
+    "assembly.category_ambiguous": "an occurrence maps to no filter category, or to more than one",
+    "assembly.closed_before_install": "a step reaches a part that an earlier step encloses",
+    "assembly.context_group_without_context": "an occurrence states a context group, but its role isn't context",
+    "assembly.coupling": "the couplings of the joints form a cycle",
+    "assembly.cure_unsourced": "a hold's cure time or temperature isn't a known fact with a datasheet source",
+    "assembly.customer_group": "customer-furnished equipment is in a scene group, where it is existing or reference and has none",
+    "assembly.direction_frame": "a step's direction is an axis of the assembly frame, but of none of its receiving part's model axes",
+    "assembly.envelope_conflict": "a tool_access entry has both envelope and envelope_part",
+    "assembly.envelope_part_unknown": "a tool_access entry's envelope_part names no part of the record",
+    "assembly.final_assembly_repeated": "more than one subassembly is marked final_assembly",
+    "assembly.hold_short": "a hold lasts less than the cure time of its adhesive or potting",
+    "assembly.installed_twice": "the sequence installs the same occurrence twice",
+    "assembly.into_absent": "a step puts a part into a part that isn't in place yet",
+    "assembly.joint_limits": "a joint's minimum exceeds its maximum, or its nominal is outside them",
+    "assembly.joint_reference": "a joint end names an occurrence that doesn't resolve, or a joint's parent and child are one occurrence",
+    "assembly.joint_tree": "a joint's child is already the child of another joint",
+    "assembly.model_frame": "a part placed more than once is modelled in assembly_zero, where it needs part_local",
+    "assembly.never_installed": "an occurrence is in a build, but no step ever installs it",
+    "assembly.occurrence": "an occurrence id is used twice, or an occurrence belongs to more than one subassembly or to none",
+    "assembly.order_impossible": "a step comes before its predecessor in the sequence",
+    "assembly.part_absent": "a step needs a part that isn't in place",
+    "assembly.place_interface_end": "the interface a place step cites doesn't have the placed part at either end",
+    "assembly.place_unretained": "a place step names no step that retains what it places",
+    "assembly.predecessor_unknown": "a step names a predecessor that is no operation",
+    "assembly.retained_by_not_joining": "retained_by names a step that isn't a later joining step of the place's build",
+    "assembly.retained_by_unknown": "retained_by names a step that isn't in the assembly",
+    "assembly.role_conflict": "an existing part has the role product or kit",
+    "assembly.step_reference": "a step's references can't be resolved against the inventory",
+    "assembly.sub_build_base_absent": "a step installs a unit whose base occurrence isn't in place in its sub-build",
+    "assembly.sub_build_base_removed": "a step disassembles the base of an installed unit while other parts are on it",
+    "assembly.sub_build_joint_end": "a step names no joint that shows its unit's base to be the joint's part end",
+    "assembly.sub_build_nested": "a step installs a unit into a sub-build that is still open",
+    "assembly.sub_build_not_installed": "no step installs a sub-build that a step ends",
+    "assembly.sub_build_part_kind": "a step names a sub-build id as its part, where only a place or joining step may",
+    "assembly.sub_build_shared": "one occurrence is used in more than one build",
+    "assembly.sub_build_unfinished": "a step installs its sub-build before the unit's own steps are done",
+    "assembly.sub_build_unknown": "a step installs a sub-build that no step belongs to",
+    "assembly.subassembly_cycle": "the parents of the subassemblies form a cycle",
+    "assembly.subassembly_duplicate": "a subassembly id is defined more than once",
+    "assembly.subassembly_parent_unknown": "a subassembly's parent names no subassembly",
+    "assembly.too_large": "assembly.yaml is past a size bound, so it isn't checked",
+    "assembly.unknown_part": "an occurrence names a part number that has no part",
+    # bom: the bill of materials
+    "bom.level": "a bill of materials line's level doesn't start at 0 or 1, or skips a parent depth",
+    "bom.mismatch": "a bill of materials cell doesn't match its part record",
+    "bom.missing_part": "a part has no bill of materials row",
+    "bom.quantity": "a bill of materials quantity differs from the number of times assembly.yaml places the part",
+    "bom.unknown_part": "a bill of materials line names a part number that has no part record and isn't an assembly",
+    # bundle, objects, staging, state, storage, version: the sealed project store (spec 004)
+    "bundle.exists": "something already stands at a bundle's path, so it wasn't published",
+    "objects.absent": "a version cites an object whose bytes are absent, so its binaries aren't there",
+    "objects.changed": "an object in the store no longer matches its name",
+    "objects.manifest_unreadable": "garbage collection can't read a manifest, so it removed nothing",
+    "staging.build_complete": "a staged build is complete, so it takes no more steps",
+    "staging.build_exists": "the staging folder of a job already exists",
+    "staging.build_gone": "the staging folder of a job is gone, so a result can't be staged",
+    "staging.build_incomplete": "a staged build has no valid build.json of its own",
+    "staging.build_taken": "a seal took the staged build, so a result can't be staged",
+    "staging.manifest_too_large": "a staged build's build.json would pass its byte limit",
+    "staging.path_taken": "a path is already an output or a binary of the staged build",
+    "staging.result_not_carried": "a result was published, but the seal won't carry it, because the state database is unavailable",
+    "state.check_skipped": "a check of the state database didn't run",
+    "state.foreign_project": "a state database belongs to another project, so it was left unread",
+    "state.kept_table_changed": "a kept table of the state database changed, so it was rebuilt",
+    "state.reset": "a state database was moved aside and replaced by a fresh one",
+    "state.unavailable": "the state database can't be used, so the work runs without it",
+    "storage.budget_exceeded": "a bundle's manifest would pass the byte limit that every reader applies",
+    "storage.busy": "another step holds the project lock",
+    "storage.cancelled": "a bundle was cancelled before it was published",
+    "storage.disk_full": "the disk is full, so nothing was written",
+    "storage.durability_unconfirmed": "a bundle is published, but its folder couldn't be synced to disk",
+    "storage.object_unusable": "an object a bundle names isn't in the object store, so it wasn't linked",
+    "storage.path_refused": "a path leaves the project, is a link, or isn't a regular file or folder, so it isn't used",
+    "storage.publish_unsupported": "the file system has no no-replace rename, so a bundle wasn't published",
+    "storage.setup_changed": "the plan of project setup changed before it was applied, so setup wrote nothing",
+    "storage.write_failed": "a file of a seal couldn't be read or written, so the version wasn't published",
+    "version.build_changed": "the outputs of a staged build differ from its build.json",
+    "version.bytes_absent": "a binary of a version isn't in this clone, so it wasn't assessed",
+    "version.file_changed": "a file of a sealed version doesn't match its manifest",
+    "version.file_missing": "a file of a sealed version is missing",
+    "version.file_unlisted": "a file stands in a bundle and its manifest doesn't list it",
+    "version.git_unavailable": "git can't tell the current branch, so a seal is refused",
+    "version.hand_back_failed": "the results of a staged build couldn't be handed back, and they stay where they are",
+    "version.label_collision": "one version label has more than one different seal",
+    "version.label_taken": "something already stands at the version's path, so the bundle wasn't published",
+    "version.main_line_unset": "no main line is recorded, so a seal in git is refused",
+    "version.no_freeze": "the project has no freeze, so there is no baseline to compare with",
+    "version.no_staged_build": "no completed staged build is left to seal",
+    "version.not_main_line": "the current branch isn't the main line, so a seal is refused",
+    "version.not_sealed": "a version isn't sealed in this project",
+    "version.part_unknown": "a sealed version has no part of the name asked for",
+    "version.record_changed": "the record changed since the inputs of a build were recorded",
+    "version.seal_incomplete": "a version is published and stands, but steps of its seal are left",
+    "version.symlink": "a bundle holds a link, which is never followed",
+    # calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
+    "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
+    "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",
+    "drawing.datum": "a drawing refers to a datum that drawing/datum_features doesn't declare",
+    "drawing.general_tolerance": "general_tolerance is unknown, or doesn't state the tolerance policy the drawing names",
+    "drawing.policy": "a drawing names a tolerance policy that product.yaml doesn't declare, or that doesn't apply to the part's process",
+    "existing.base": "a bench step names existing equipment as its sub-build's base",
+    "existing.equipment_operated": "a step names existing equipment as its part, which the build can't act on",
+    "existing.installed": "a step joins, encloses or benches existing equipment, which only a place or a disassemble may move",
+    "existing.interface_missing": "existing equipment has no interface joining it to a product part",
+    "existing.sub_build_member": "a step of a sub-build names existing equipment",
+    "interface.pair": "an interface's ends are one occurrence, or its pair already has a clearance",
+    "interface.reference": "an interface end names an occurrence that doesn't resolve",
+    "interfaces.axial_retainer_missing": "an interface limit has no axial_retainer to keep its fit from walking along its axis",
+    "interfaces.axial_retainer_part": "an axial retainer names parts that don't resolve to one modelled occurrence each, or none",
+    "interfaces.axial_retainer_self": "a clearance or transition fit is named as its own press-fit retainer",
+    "interfaces.margin_malformed": "an interface's margin or id is malformed",
+    "product.commitment_basis_duplicate": "a commitment's basis repeats an item",
+    "product.commitment_frozen_mismatch": "the latest freeze commitment and flow/frozen name a different version or decision",
+    "requirements.duplicate": "a requirement id is also the id of an earlier requirement",
+    "requirements.visibility_binding": "a requirement's visibility parts don't resolve to one modelled occurrence each, or are both window and target",
+    "trial.duplicate_id": "a trial repeats the id of an earlier trial",
+    "trial.revision_unknown": "a trial binds its revision to a seal that is unknown, so the trial doesn't count",
+    "trial.specimen_unknown": "a trial binds its specimen to a seal that is unknown, so the trial doesn't count",
+    "trial.text_too_long": "a trial's text is longer than the trials.max_text_length limit",
+    "trial.too_many": "the file holds more trials than the trials.max_trials limit, so none counts",
+    "verification.criteria_drift": "a verification row's criteria don't start with its requirement's current criteria",
+    "verification.duplicate": "a requirement has more than one verification row",
+    "verification.evidence_empty": "a verification row states pass with no evidence",
+    "verification.evidence_form": "a verification evidence cell is a placeholder, ends in a colon or a slash, or isn't a file name",
+    "verification.evidence_location": "a verification evidence cell names a file outside the record or in scratch space",
+    "verification.evidence_missing": "a verification evidence cell names a file that doesn't exist",
+    "verification.evidence_not_regular": "a verification evidence cell names something that isn't a regular file",
+    "verification.evidence_unreadable": "a verification evidence cell names a file that can't be opened",
+    "verification.missing": "a requirement has no verification row, or none that meets its contract",
+    "verification.unknown_decision": "a verification row names a decision that has no readable record",
+    "verification.unknown_requirement": "a verification row names a requirement that isn't in requirements.yaml",
+    # cel: the CEL host, its profiles and its presence lint (spec 002)
+    "cel.activation.invalid": "an activation lacks a variable that its declaration requires, or holds a wrong one",
+    "cel.activation.unrepresentable": "an activation holds a number that its type can't hold without rounding",
+    "cel.check.failed": "a CEL expression fails its check",
+    "cel.check.output_type": "a CEL expression's output type isn't the one its slot needs",
+    "cel.descriptor_set.mismatch": "a descriptor set's SHA-256 differs from the one its profile manifest records",
+    "cel.eval.unknown": "a CEL evaluation gave no value, so its result is unknown",
+    "cel.extension.unsupported": "a profile names an extension that the CEL engine's inventory lacks",
+    "cel.limit.exceeded": "a CEL expression or profile file is past a fixed bound",
+    "cel.option.unsupported": "a profile names a checker option that the CEL engine can't set to that value",
+    "cel.presence.dynamic_receiver": "a select is on a receiver that is neither a message nor a map",
+    "cel.presence.has_on_required": "a has() tests a required scalar field",
+    "cel.presence.unguarded": "an optional field is selected where no guard decides it is present",
+    "cel.profile.invalid": "a CEL profile or scope declaration is unreadable or breaks its contract",
+    "cel.profile.not_canonical": "a profile manifest isn't in its canonical form",
+    "cel.profile.unknown_type": "a descriptor set has no message of the type a variable names",
+    # chain: the middleware chain every tool call runs through (spec 011)
+    "chain.audit.not_written": "a call's audit entry isn't written",
+    "chain.cache.failed": "the cache step failed, so nothing is stored",
+    "chain.dispatch.admin_refused": "an admin command was called as a tool",
+    "chain.dispatch.unknown_tool": "the call names no tool that is registered",
+    "chain.job.mismatch": "a finished job's tool or arguments digest isn't that of the call that started it",
+    "chain.job.not_succeeded": "a job failed or was cancelled, so its output isn't used",
+    "chain.job.output_invalid": "a finished job has no output, or output that isn't the tool's result",
+    "chain.policy.failed": "the policy step failed",
+    "chain.policy.stage_unknown": "no stage check is available, so a tool with a stage-gate class can't run",
+    "chain.provenance.field_invalid": "a stamp field fails its contract and is left out of the stamp",
+    "chain.provenance.input_outside_roots": "an input path lies outside the roots a call may read",
+    "chain.provenance.not_stamped": "the result carries no provenance stamp",
+    "chain.telemetry.failed": "the telemetry step failed",
+    "chain.tool.failed": "a tool body raised, so the call ends with status error",
+    "chain.validation.argument_invalid": "a call's arguments break the tool's input contract",
+    "chain.validation.argument_not_json": "a call's arguments aren't JSON",
+    "chain.validation.arguments_too_large": "a call's arguments are past the size or depth limit",
+    "chain.validation.failed": "the validation step failed",
+    "chain.validation.result_invalid": "a tool's result breaks its output contract and can't be repaired",
+    # envelope: the result envelope
+    "envelope.items_left_out": "a result left items out, so its verdict is held at not assessed or weaker",
+    # evidence, intent, joint, packet, waiver: the evidence assessment of a version (spec 006)
+    "evidence.acceptance_refused": "an accepted not-verified row is refused: no sealed bundle of that name, no outcome row, or the row isn't unknown",
+    "evidence.carry_forward": "an entry cites evidence sealed for another version without an approving impact decision",
+    "evidence.csv_unsupported": "a requirement states a result that only a CSV file shows, which isn't evidence",
+    "evidence.hash_mismatch": "an entry cites a file whose hash differs from the one recorded",
+    "evidence.level": "an entry's evidence level isn't the level its obligation asks",
+    "evidence.physical_claim": "a packet claims physical evidence that its check can't give",
+    "evidence.physical_fields": "an entry is physical evidence without the fields of the test it reports",
+    "evidence.record_decided": "an entry names an obligation that the record decides, so it credits nothing",
+    "evidence.refused_dependency": "an entry relies on evidence that the record refuses, so it earns no credit",
+    "evidence.scope_table_refused": "the shipped service-class table is malformed or unreadable, so every obligation stays in scope",
+    "evidence.scratch_path": "an evidence path is in scratch space, not the record",
+    "evidence.staleness_not_computed": "the staleness of the evidence can't be computed for a version",
+    "evidence.subject": "an entry is about another subject than its obligation",
+    "evidence.uncited_artifact": "an artifact of a bundle isn't cited by its result",
+    "evidence.uncovered_route": "an obligation covers a route kind with no check contract, so it stays unknown",
+    "evidence.unexpected_obligation": "an entry names an obligation that the record doesn't expect, so it credits nothing",
+    "evidence.unqualified": "an entry records no fingerprint of what it relied on",
+    "intent.dual_authority": "the operations of an assembly are declared in both assembly.yaml and drawing.operations",
+    "intent.guideline": "a guideline file is refused, so it resolves nothing",
+    "intent.schema": "manufacturing intent breaks its contract, such as an interval that is reversed",
+    "joint.coverage": "a joint's retaining place steps hold the part",
+    "joint.edge_criterion_invalid": "a joint's edge distance criterion isn't a length bound",
+    "joint.edge_distance_missing": "a joint records no edge distance",
+    "joint.edge_distance_outside": "a joint's edge distance is outside its criterion",
+    "joint.edge_distance_unknown": "a joint's edge distance isn't a known length",
+    "joint.engagement_unsourced": "a thread's engagement isn't a sourced fact",
+    "joint.host_limit_invalid": "a joint's host temperature limit isn't a valid temperature",
+    "joint.host_limit_unknown": "a joint's host temperature limit is unknown",
+    "joint.host_limit_unqualified": "a joint's host temperature limit isn't qualified",
+    "joint.host_no_material": "a joint's host part has no resolved material profile",
+    "joint.host_no_part": "a joint's host resolves to no part",
+    "joint.host_temperature_exceeded": "the use-case temperature is above a joint's host temperature limit",
+    "joint.ledger_entry": "an evidence ledger entry is about a joint",
+    "joint.retention_unsourced": "a joint's retention isn't a sourced fact",
+    "joint.torque_unsourced": "a thread's torque isn't a sourced fact",
+    "joint.unretained": "a joint has no retaining step",
+    "joint.use_case_temperature_unknown": "the use-case temperature is unknown",
+    "packet.invalid": "a result packet can't be used, so it is refused",
+    "packet.unexpected": "a packet gives an outcome the record doesn't expect, for a route with no check contract or at another level",
+    "packet.unupgradable": "a result packet of an older form can't be upgraded",
+    "waiver.expired": "a waiver's valid_until is unreadable or has passed",
+    "waiver.forbidden": "an obligation forbids waivers",
+    "waiver.scope": "a waiver names another subject than the one it waives",
+    "waiver.unapproved": "a waiver's decision is missing or isn't the user's approval",
+    # guide: the guide tool
+    "guide.fragment_invalid": "a guide fragment or tool-notes path is outside the guide folder, or its heading is missing",
+    "guide.role_unknown": "the flow names no such role",
+    "guide.unit_ambiguous": "a unit names more than one item of the record",
+    "guide.unit_nothing_open": "no open gate or next action concerns a unit's item",
+    "guide.unit_unknown": "the record holds no item of the unit's name",
+    # ignores: the managed ignore files of the project
+    "ignores.converted": "Git would convert files that a version tracks at checkout",
+    "ignores.restored": "a managed file differed from its managed content and was restored",
+    "ignores.shadowed": "Git ignores files that a version would track, despite the managed exceptions",
+    # impact: the impact comparison of two versions
+    "impact.affected_parts_unresolved": "an affected part names no part of the side that is compared",
+    "impact.version_unknown": "a version named for a comparison isn't a sealed version or a version label",
+    # jobs: the job service
+    "jobs.journal_busy": "the job journal is busy, and the call can be made again",
+    "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
+    "jobs.unknown_job": "no job of that id is known",
+    # recheck: the recheck of a record against its stamp
+    "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",
+    "recheck.comparison_incomplete": "a comparison could not read a path, so the stages it affects need a recheck",
+    "recheck.decision_not_staged": "the decision of a stamp isn't staged",
+    "recheck.git_unavailable": "Git isn't installed, so no record file can be read",
+    "recheck.malformed": "the product or a decision record in the judged tree can't be read",
+    "recheck.no_target": "HEAD has no commit yet, so there is no committed record to judge",
+    "recheck.packet_refused": "the packet stamped isn't the evidence assessment, version or manifest that decision approved",
+    "recheck.read_limit": "the record is larger than the read limit a recheck allows",
+    "recheck.snapshot_moved": "HEAD moved while a snapshot was captured, so nothing was read",
+    "recheck.snapshot_unavailable": "a snapshot of the record can't be read from Git",
+    "recheck.stamp_missing": "a recheck is required at the stage, and the record has no recheck stamp",
+    "recheck.stamp_stage": "the recheck stamp's stage is below flow.recheck_from, or isn't the stage or the one before",
+    "recheck.stamp_stale": "the recheck stamp binds another transition than its decision, or predates record files",
+    "recheck.stray_file": "untracked files stand under design/",
+    "recheck.threshold_missing": "flow.recheck_from is missing or names no stage",
+    "recheck.threshold_raised": "flow.recheck_from is later than the baseline's",
+    # selection: the selection of a design choice
+    "selection.assessment_stale": "the recorded selection assessment isn't of the current inputs",
+    "selection.choice_eliminated": "the recorded final choice is eliminated by a mandatory constraint",
+    "selection.occurrence_unresolved": "a selection names an occurrence that doesn't resolve",
+    "selection.refresh_conflict": "the selection or its inputs changed since a refresh was planned, so nothing was written",
+    # settings: benchhand.toml and the settings layers
+    "settings.invalid_value": "a settings value is invalid, or too large or too deep to check",
+    "settings.limit_out_of_range": "a limit given on the command line is out of its range",
+    "settings.limit_unknown": "a limit given on the command line isn't a limit",
+    "settings.outside_roots": "a settings file leads outside the roots it may be read from, so it isn't read",
+    "settings.parse_error": "a settings file isn't valid TOML",
+    "settings.provider_outside_root": "a provider manifest leaves its root through .., so the provider stays unstarted",
+    "settings.provider_pin_ignored": "a provider manifest names a pin that is no longer checked",
+    "settings.provider_unauthorized": "a provider manifest of the project isn't one the user's settings authorize",
+    "settings.provider_unresolved": "a provider manifest's path can't be resolved, so the provider stays unstarted",
+    "settings.retired_key": "a settings key is retired and has no effect",
+    "settings.unknown_key": "a settings key is unknown",
+    "settings.unreadable": "a settings file can't be read",
+    # setup: project setup
+    "setup.consent_missing": "setup changes nothing without consent to the plan",
+    "setup.freecad_declined": "the FreeCAD download was declined, so what needs FreeCAD stays unavailable",
+    "setup.no_main_line": "no main line is recorded, because the project isn't on a git branch",
+    "setup.plan_changed": "the plan changed after it was reviewed, so no step ran",
+    "setup.source_failed": "a step source, or the project folder, can't be resolved, so setup made no complete plan",
+    "setup.step_failed": "a step of setup failed",
+    # tool: the tool registry and the tool descriptors
+    "tool.admin_name_is_mcp": "an admin command's name equals an MCP tool's",
+    "tool.body_without_descriptor": "a tool body has no registry entry",
+    "tool.contract_unavailable": "a contract that the tool registry names can't be read",
+    "tool.entry_without_body": "a registry entry has no tool body",
+    "tool.flag_unknown": "a descriptor names a flag that flags.yaml doesn't define",
+    "tool.key_field_missing": "a descriptor's idempotency key isn't a field of its input contract",
+    "tool.name_duplicate": "two descriptors have the same name",
+    "tool.not_built": "the tool isn't built yet",
+    "tool.payload_missing": "a descriptor names no payload contract",
+    "tool.read_class_not_none": "a read tool doesn't have the stage-gate class none",
+    "tool.read_destructive": "a read tool is destructive",
+    "tool.read_not_idempotent": "a read tool isn't idempotent",
+    "tool.read_not_read_only": "a read tool isn't read-only",
+    "tool.registry_invalid": "the tool registry is invalid and refuses to load",
+    "tool.schema_contract_mismatch": "a bundled schema's header differs from its registry entry",
+    "tool.schema_id_fragment": "a bundled schema's $id or file name holds a URI fragment",
+    "tool.schema_id_mismatch": "a bundled schema's $id isn't the one its registry entry names",
+    "tool.schema_missing": "a bundled schema is missing",
+    "tool.schema_outside_package": "a bundled schema lies outside the installed package",
+    "tool.schema_unreadable": "a bundled schema can't be read",
+    "tool.schema_version_mismatch": "a bundled schema's x-version differs from its registry entry",
+    "tool.write_read_only": "a write tool is read-only",
+    "chain.audit.failed": "the audit step failed",
+    "chain.provenance.failed": "the provenance step failed",
+    "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
 }
 
 CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 
-# The families the scan holds to the registry: every literal of one that fits the grammar is a code, or is listed
-# in NOT_CODES.
-COVERED = frozenset({"decision", "flow", "migrate", "part", "record"})
-
-# A string of a covered family that fits the grammar and is no finding code, each with what it is.
-NOT_CODES: Mapping[str, str] = {
-    "flow.yaml": "the name of the flow file",
-    "flow.guide": "the name of a tool",
-    "flow.impact": "the name of a tool",
-    "flow.transition": "the name of a tool",
-    "flow.migrate": "the name of a tool",
-    "flow.max_issues": "a limit's name in benchhand.toml's flow table",
-    "flow.excerpt_max_chars": "a limit's name in benchhand.toml's flow table",
-    "flow.escalate_after_attempts": "a limit's name in benchhand.toml's flow table",
-    "flow.max_view_packets": "a limit's name in benchhand.toml's flow table",
-    "record.link_bytes": "a work limit's name",
-    "record.link_files": "a work limit's name",
-    "record.text_bytes": "a work limit's name",
-    "record.yaml_depth": "a work limit's name",
-    "record.yaml_aliases": "a work limit's name",
-    "record.csv_rows": "a work limit's name",
-    "record.quote_max_chars": "a limit's name in benchhand.toml's record table",
-    "record.txn_generation_bytes": "a work limit's name",
-    "record.main_line": "the name of a setup step",
-    "record.storage": "the name of a setup step",
-    "record.selection": "the name of a fact of an impact comparison",
-    "record.storage.call": "a key of a setup run's state",
-    "record.storage.planned": "a key of a setup run's state",
-    "record.validate": "the name of a tool",
-}
-
-_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
-# The contract's FindingCode grammar, read from the published schema.
-_GRAMMAR = re.compile(json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]["FindingCode"]["pattern"])
+# Registered codes with no emission site yet: a constant of the chain's findings (`middleware/findings.py`) that spec
+# 011 names, and nothing raises. When one gets a site, take it out of this list.
+UNEMITTED: frozenset[str] = frozenset(
+    {"chain.audit.failed", "chain.provenance.failed", "chain.result.over_bound"}
+)
 
 
-def _strings(tree: ast.Module) -> Iterator[tuple[str, bool]]:
-    """Each string constant of the module, with whether it stands where a code goes: a `code=` argument, or the
-    value of a name `code`."""
-    stands: set[int] = set()
+class Emission(NamedTuple):
+    """One code position of a source file: where it is, and the code there, or None when the code is computed."""
+
+    path: Path
+    line: int
+    code: str | None
+
+
+# The functions that take a finding's code as their first argument, wherever a module gets them from.
+_EMITTERS: Mapping[str, int] = {"error": 0, "warning": 0, "info": 0}
+
+
+def _is_text(annotation: ast.expr | None) -> bool:
+    """Whether an annotation allows text: a `code` that is `int`, such as an exit code, is no finding code."""
+    return annotation is None or "str" in ast.unparse(annotation)
+
+
+def _parameter_index(function: ast.FunctionDef | ast.AsyncFunctionDef) -> int | None:
+    """Where a call passes the `code` parameter of a function, or None when it has none or it isn't text."""
+    params = [*function.args.posonlyargs, *function.args.args]
+    names = [arg.arg for arg in params]
+    if "code" not in names or not _is_text(params[names.index("code")].annotation):
+        return None
+    return names.index("code") - (1 if names[0] in {"self", "cls"} else 0)
+
+
+def _field_index(cls: ast.ClassDef) -> int | None:
+    """Where a call passes the `code` field of a dataclass or named tuple, or None when it has none."""
+    fields = [
+        node for node in cls.body if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    ]
+    names = [node.target.id for node in fields if isinstance(node.target, ast.Name)]
+    if "code" not in names or not _is_text(fields[names.index("code")].annotation):
+        return None
+    return names.index("code")
+
+
+def _init_index(cls: ast.ClassDef) -> int | None:
+    """Where a call passes the `code` parameter of a class's `__init__`, or None."""
+    for member in cls.body:
+        if isinstance(member, ast.FunctionDef) and member.name == "__init__":
+            return _parameter_index(member)
+    return None
+
+
+def _positions(tree: ast.Module) -> dict[str, int]:
+    """The functions and classes of a module that take a `code`, with where a call passes it."""
+    found: dict[str, int] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.keyword) and node.arg == "code":
-            stands.add(id(node.value))
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "code" for t in node.targets
-        ):
-            stands.add(id(node.value))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            yield node.value, id(node) in stands
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            index = _parameter_index(node)
+        elif isinstance(node, ast.ClassDef):
+            index = _init_index(node)
+            index = _field_index(node) if index is None else index
+        else:
+            continue
+        if index is not None and index >= 0:
+            found[node.name] = index
+    return found
 
 
-def _is_used_code(text: str, stands: bool) -> bool:
-    if text in NOT_CODES:
-        return False
-    if stands:
-        return True
-    return text.split(".")[0] in COVERED and _GRAMMAR.fullmatch(text) is not None
+def _methods(tree: ast.Module) -> dict[str, int]:
+    """The methods of a module's classes that take a `code`, with where a call passes it."""
+    found: dict[str, int] = {}
+    for cls in ast.walk(tree):
+        if isinstance(cls, ast.ClassDef):
+            for member in cls.body:
+                if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef):
+                    index = _parameter_index(member)
+                    if index is not None and index >= 0 and member.name != "__init__":
+                        found[member.name] = index
+    return found
 
 
-def used_codes(source: Path) -> set[str]:
-    """Every code a `.py` file under `source` uses, except this module."""
-    used: set[str] = set()
+def _defined(tree: ast.Module) -> set[str]:
+    return {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+    }
+
+
+def _constants(tree: ast.Module) -> dict[str, str]:
+    """The module-level names that hold a string literal."""
+    found: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+            targets, value = node.targets, node.value.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant):
+            targets, value = [node.target], node.value.value
+        else:
+            continue
+        if isinstance(value, str):
+            found.update({t.id: value for t in targets if isinstance(t, ast.Name)})
+    return found
+
+
+class _Module:
+    """What one module can name: the constants and the code-taking functions it defines and imports, and the
+    modules it imports."""
+
+    def __init__(self, path: Path, dotted: str, tree: ast.Module) -> None:
+        self.path = path
+        self.dotted = dotted
+        self.tree = tree
+        self.constants = _constants(tree)
+        self.positions = {name: index for name, index in _EMITTERS.items() if name not in _defined(tree)}
+        self.positions.update(_positions(tree))
+        self.modules: dict[str, _Module] = {}
+
+    def _source(self, node: ast.ImportFrom) -> str:
+        if node.level == 0:
+            return node.module or ""
+        package = self.dotted.split(".") if self.path.name == "__init__.py" else self.dotted.split(".")[:-1]
+        base = package[: len(package) - (node.level - 1)]
+        return ".".join([*base, *([node.module] if node.module else [])])
+
+    def link(self, package: Mapping[str, _Module]) -> bool:
+        """Take what the module's imports bring from the modules they name; whether that changed anything."""
+        before = (len(self.constants), len(self.positions), len(self.modules))
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ImportFrom):
+                self._take_from(node, package)
+        return (len(self.constants), len(self.positions), len(self.modules)) != before
+
+    def _take_from(self, node: ast.ImportFrom, package: Mapping[str, _Module]) -> None:
+        source = self._source(node)
+        for alias in node.names:
+            name = alias.asname or alias.name
+            if f"{source}.{alias.name}" in package:
+                self.modules[name] = package[f"{source}.{alias.name}"]
+            elif source in package:
+                origin = package[source]
+                if alias.name in origin.constants:
+                    self.constants.setdefault(name, origin.constants[alias.name])
+                if alias.name in origin.positions and name not in _defined(self.tree):
+                    self.positions.setdefault(name, origin.positions[alias.name])
+
+
+def _package(source: Path) -> dict[str, _Module]:
+    """The modules of the `.py` files under `source`, except this module, by dotted name, with their imports linked."""
+    package: dict[str, _Module] = {}
     for path in sorted(source.rglob("*.py")):
         if path == Path(__file__):
             continue
+        parts = [source.name, *path.relative_to(source).with_suffix("").parts]
+        dotted = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        used.update(text for text, stands in _strings(tree) if _is_used_code(text, stands))
-    return used
+        package[dotted] = _Module(path, dotted, tree)
+    # An import brings what its source has taken in turn, so link until nothing changes.
+    while any([module.link(package) for module in package.values()]):
+        pass
+    return package
+
+
+def _assigned(function: ast.AST) -> list[ast.expr]:
+    """The values a function assigns to a local named `code`."""
+    return [
+        node.value
+        for node in ast.walk(function)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "code" for t in node.targets)
+    ]
+
+
+def _own_code(node: ast.expr) -> bool:
+    """Whether an expression reads the `code` an object already has: `.code`, `["code"]` or `getattr(x, "code")`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "code"
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.slice, ast.Constant) and node.slice.value == "code"
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+        return len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value == "code"
+    return False
+
+
+class _Walker(ast.NodeVisitor):
+    """Finds the code positions of one module."""
+
+    def __init__(self, module: _Module, methods: Mapping[str, set[int]]) -> None:
+        self.module = module
+        self.methods = methods
+        self.found: list[Emission] = []
+        self.stack: list[ast.AST] = []
+
+    def _codes(self, node: ast.expr) -> list[str | None]:
+        """The codes an expression in a code position stands for, with None for each part that is computed. A
+        literal, a module-level name or `module.NAME` that holds one, and a choice between those are explicit. A
+        `code` parameter, and the `code` an object already has, pass on a code that is checked where it is set. A
+        local `code` stands for what the function assigns it. No code (None) is none."""
+        match node:
+            case ast.Constant(value=str() as text):
+                return [text]
+            case ast.Constant(value=None):
+                return []
+            case ast.Name(id="code"):
+                return self._local_codes()
+            case _ if _own_code(node):
+                return []
+            case ast.Name(id=name) if name in self.module.constants:
+                return [self.module.constants[name]]
+            case ast.Attribute(value=ast.Name(id=base), attr=name) if name in self._constants_of(base):
+                return [self._constants_of(base)[name]]
+            case ast.IfExp():
+                return self._codes(node.body) + self._codes(node.orelse)
+            case ast.BoolOp():
+                return [code for value in node.values for code in self._codes(value)]
+            case _:
+                return [None]
+
+    def _constants_of(self, alias: str) -> Mapping[str, str]:
+        module = self.module.modules.get(alias)
+        return module.constants if module else {}
+
+    def _local_codes(self) -> list[str | None]:
+        function = next(
+            (n for n in reversed(self.stack) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)), None
+        )
+        if function is None:
+            return [None]
+        if "code" in {
+            a.arg for a in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)
+        }:
+            return []
+        assigned = _assigned(function)
+        return [code for value in assigned for code in self._codes(value)] if assigned else [None]
+
+    def _take(self, node: ast.expr) -> None:
+        for code in self._codes(node):
+            self.found.append(Emission(self.module.path, node.lineno, code))
+
+    def _indexes(self, func: ast.expr) -> set[int]:
+        """Where a call of `func` passes a code, when it calls a function, class or method that takes one."""
+        if isinstance(func, ast.Name):
+            index = self.module.positions.get(func.id)
+            return set() if index is None else {index}
+        if isinstance(func, ast.IfExp):
+            return self._indexes(func.body) | self._indexes(func.orelse)
+        if isinstance(func, ast.Attribute):
+            module = self.module.modules.get(func.value.id) if isinstance(func.value, ast.Name) else None
+            if module is not None:
+                index = module.positions.get(func.attr)
+                return set() if index is None else {index}
+            # A method of any object: what a class of the package takes under that name.
+            return set(self.methods.get(func.attr, ()))
+        return set()
+
+    def _in_class(self) -> bool:
+        return bool(self.stack) and isinstance(self.stack[-1], ast.ClassDef)
+
+    def visit(self, node: ast.AST) -> None:
+        scoped = isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda)
+        if scoped:
+            self.stack.append(node)
+        super().visit(node)
+        if scoped:
+            self.stack.pop()
+
+    def visit_Call(self, node: ast.Call) -> None:
+        for keyword in node.keywords:
+            if keyword.arg == "code":
+                self._take(keyword.value)
+        for index in sorted(self._indexes(node.func)):
+            if index < len(node.args):
+                self._take(node.args[index])
+        self.generic_visit(node)
+
+    def _take_defaults(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        """A default of a parameter named `code`."""
+        args = node.args
+        positional = [*args.posonlyargs, *args.args]
+        pairs = [*zip(reversed(positional), reversed(args.defaults), strict=False)]
+        pairs += [
+            (arg, default) for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True) if default
+        ]
+        for arg, default in pairs:
+            if arg.arg == "code" and _is_text(arg.annotation):
+                self._take(default)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._take_defaults(node)
+        self.generic_visit(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._take_defaults(node)
+        self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        if self._in_class() and any(isinstance(t, ast.Name) and t.id == "code" for t in node.targets):
+            self._take(node.value)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if (
+            self._in_class()
+            and node.value is not None
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "code"
+        ):
+            self._take(node.value)
+        self.generic_visit(node)
+
+    def visit_Dict(self, node: ast.Dict) -> None:
+        for key, value in zip(node.keys, node.values, strict=True):
+            if isinstance(key, ast.Constant) and key.value == "code":
+                self._take(value)
+        self.generic_visit(node)
+
+
+def emissions(source: Path = Path(__file__).parent) -> list[Emission]:
+    """Every code position of the `.py` files under `source`, except this module's: the `code` argument of a call
+    to `error`, `warning`, `info` or a function or class that takes a `code`, a `code=` keyword, a value assigned
+    to `code` in a class body and a `"code"` key of a dict."""
+    found: list[Emission] = []
+    package = _package(source)
+    methods: dict[str, set[int]] = {}
+    for module in package.values():
+        for name, index in _methods(module.tree).items():
+            methods.setdefault(name, set()).add(index)
+    for module in package.values():
+        walker = _Walker(module, methods)
+        walker.visit(module.tree)
+        found.extend(walker.found)
+    return found
+
+
+def used_codes(source: Path = Path(__file__).parent) -> set[str]:
+    """Every code a `.py` file under `source` uses, except this module."""
+    return {found.code for found in emissions(source) if found.code is not None}
+
+
+def computed(source: Path = Path(__file__).parent) -> list[str]:
+    """Where a code position holds a computed value, as `file:line` below `source`, in file and line order."""
+    places = sorted(
+        (found.path.relative_to(source).as_posix(), found.line)
+        for found in emissions(source)
+        if found.code is None
+    )
+    return [f"{path}:{line}" for path, line in places]
 
 
 def unregistered(source: Path = Path(__file__).parent) -> list[str]:
-    """The codes that `.py` files under `source` use and `CODES` doesn't hold, sorted: by default, this package. A
-    `code=` value that fits no code grammar is one of them."""
+    """The codes that `.py` files under `source` use and `CODES` doesn't hold, sorted: by default, this package."""
     return sorted(used_codes(source) - CODES.keys())
 
 
-def main() -> None:
-    """Print the registry and the unregistered codes as JSON, for the docs site's generator."""
-    print(json.dumps({"codes": CODES, "unregistered": unregistered()}, indent=1))
+def main(argv: Sequence[str] = ()) -> None:
+    """Print the registry, the unregistered codes and the computed code positions as JSON, for the docs site's
+    generator. `--source DIR` scans DIR in place of this package, which the generator's own test uses."""
+    args = list(argv)
+    source = Path(args[args.index("--source") + 1]) if "--source" in args else Path(__file__).parent
+    report = {"codes": CODES, "unregistered": unregistered(source), "computed": computed(source)}
+    print(json.dumps(report, indent=1))
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

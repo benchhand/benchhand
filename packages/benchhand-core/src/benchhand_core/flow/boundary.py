@@ -193,7 +193,7 @@ def _settle_held(root: Path, lock: ProjectLock) -> tuple[Finding, ...]:
 
 def _hold_lock(stack: contextlib.ExitStack, at: ProjectAnchor) -> ProjectLock:
     try:
-        return stack.enter_context(record_lock(at.path, busy_code=BUSY))
+        return stack.enter_context(record_lock(at.path, code=BUSY))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
