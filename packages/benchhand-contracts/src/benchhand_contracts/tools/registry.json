@@ -679,6 +679,33 @@
       },
       "input_schema": "version.seal.input.schema.json",
       "output_schema": "version.seal.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.verify",
+        "title": "Verify sealed versions",
+        "description": "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies every sealed version. Needs a sealed version. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "version.verify.input.schema.json",
+      "output_schema": "version.verify.output.schema.json"
     }
   ]
 }

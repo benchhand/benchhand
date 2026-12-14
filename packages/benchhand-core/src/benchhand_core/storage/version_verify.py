@@ -8,8 +8,9 @@ spec 007, FR-039; ADR-0026, cut 7).
 Validate and the evidence reader credit a sealed file by its manifest and don't re-hash it. A sealed file that
 bit-rots or is edited by hand is found here, or by the acceptance digest at the freeze-to-release check.
 
-`verify_versions` takes one label, or every taken label when `version` is None, and returns the findings; an empty
-tuple means every file of every bundle of those versions was hashed and matched. For each label it checks:
+`verify_version_bundles` takes one label, or every taken label when `version` is None, and returns each bundle it
+verified with that bundle's findings, and every finding; `verify_versions` returns the findings alone. No finding
+means every file of every bundle of those versions was hashed and matched. For each label it checks:
 
 - the version's bundle, `.benchhand/sealed/versions/<V>`, or with `legacy_record` the prototype's `hw/versions/<V>`
   when no sealed folder stands there (a sealed folder wins), through `verify_bundle`;
@@ -30,6 +31,7 @@ Nothing is written.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from benchhand_contracts import Finding
@@ -125,23 +127,51 @@ def _by_number(label: str) -> tuple[int, str]:
     return (int(label[1:]), label)
 
 
-def verify_versions(
+@dataclass(frozen=True)
+class BundleVerification:
+    """One bundle `verify_bundle` verified: its project-relative folder and its findings, none of them a pass."""
+
+    path: str
+    findings: tuple[Finding, ...]
+
+
+@dataclass(frozen=True)
+class VersionVerification:
+    """What `verify_version_bundles` found: each bundle it verified, by version and then in path order, and every
+    finding, those of no bundle (a label collision, an unreadable seal intent, a refused prototype path) among them.
+    No bundle means nothing was verified: the findings then hold `version.not_sealed`."""
+
+    bundles: tuple[BundleVerification, ...]
+    findings: tuple[Finding, ...]
+
+
+def verify_version_bundles(
     layout: ProjectLayout, *, version: str | None = None, sealed_binaries: SealedBinaries | None = None
-) -> tuple[Finding, ...]:
+) -> VersionVerification:
     """Verify the sealed version `version`, or every taken label when it is None, under the storage choice
     `sealed_binaries` (`None` is the default, `ignored`). The module docstring lists what is checked and found."""
     labels = sorted(set(taken_labels(layout)), key=_by_number)
     if version is not None:
         labels = [version] if version in labels else []
     if not labels:
-        return (_not_sealed(version),)
+        return VersionVerification((), (_not_sealed(version),))
     collided = check_label_collisions(layout)
     expected, unlisted = carried_bundles(layout)
     findings: list[Finding] = list(unlisted)
+    bundles: list[BundleVerification] = []
     for label in labels:
         findings.extend(finding for finding in collided if finding.subject == label)
-        bundles, refused = _label_bundles(layout, label, expected.get(label, []))
+        paths, refused = _label_bundles(layout, label, expected.get(label, []))
         findings.extend(refused)
-        for bundle in bundles:
-            findings.extend(verify_bundle(layout, bundle, sealed_binaries))
-    return tuple(findings)
+        for path in paths:
+            verified = BundleVerification(path, verify_bundle(layout, path, sealed_binaries))
+            bundles.append(verified)
+            findings.extend(verified.findings)
+    return VersionVerification(tuple(bundles), tuple(findings))
+
+
+def verify_versions(
+    layout: ProjectLayout, *, version: str | None = None, sealed_binaries: SealedBinaries | None = None
+) -> tuple[Finding, ...]:
+    """The findings of `verify_version_bundles`; an empty tuple means every bundle verified in full."""
+    return verify_version_bundles(layout, version=version, sealed_binaries=sealed_binaries).findings

@@ -4441,6 +4441,21 @@ tools:
       ref: specs/011-tool-contract-middleware/spec.md:503
     note: Snapshots the record and the latest build outputs into
       .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
+  - name: version.verify
+    capability: version-snapshots
+    access: read
+    input: version/verify.schema.json
+    output: version/verify.schema.json#/$defs/VersionVerifyPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/verify.tsp:17
+    note: Re-hashes the sealed bundles of one version, or of every
+      sealed version, against their manifests (ADR-0026, cut 7). Spec
+      003 owns its behaviour.
   - name: result.retrieve
     capability: bounded-results
     access: read

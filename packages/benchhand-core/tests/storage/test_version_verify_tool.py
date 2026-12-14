@@ -1,0 +1,312 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``version.verify`` tool through the shipped registry, wiring and chain (spec 003, FR-009 to FR-011;
+ADR-0026, cut 7; bead bhn-dl6r7). Every bundle is sealed through `assemble_bundle` and `publish_bundle`, and the
+product record is the contract's first valid example."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.config.load import ConfigRead
+from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
+from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.storage.bundles import bundles_naming
+from benchhand_core.storage.labels import write_label_claim
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.objects import FilesystemObjectStore
+from recheck_support import FLAGS_FILE
+
+from storage.test_version_verify import CHECK, STEP, V1, V2, seal_check, seal_version
+
+CONTRACTS = files("benchhand_contracts")
+CHANGED_ACTION = "Restore the bundle from a copy or a Git checkout."
+
+
+@dataclass(frozen=True)
+class _RunInputs:
+    """A run's inputs as the shipped wiring sees them, with no configuration file."""
+
+    project_root: Path | None
+    config_files: tuple[ConfigRead, ...] = ()
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> None:
+        return None
+
+
+def call(root: Path | None, arguments: dict[str, Any] | None = None) -> Envelope:
+    """``version.verify`` through the shipped registry, wiring and chain."""
+    _registry, chain = build_chain(
+        _RunInputs(root), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=()
+    )
+    context = CallContext(
+        project_root=root,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.mcp,
+    )
+    return chain.call("version.verify", json.dumps(arguments or {}).encode(), context)
+
+
+def write_product(layout: ProjectLayout, storage: dict[str, str] | None = None) -> None:
+    """design/product.yaml from the contract's first valid example, with the storage choice `storage`."""
+    text = (CONTRACTS / "examples/record/product.examples.json").read_text()
+    product: dict[str, Any] = json.loads(text)["cases"][0]["valid"][0]
+    product.pop("storage", None)
+    if storage is not None:
+        product["storage"] = storage
+    (layout.design / "product.yaml").write_text(yaml.safe_dump(product, sort_keys=False), encoding="utf-8")
+
+
+@pytest.fixture
+def layout(tmp_path: Path) -> ProjectLayout:
+    root = tmp_path / "project"
+    (root / "design").mkdir(parents=True)
+    found = ProjectLayout(root.resolve())
+    write_product(found)
+    return found
+
+
+@pytest.fixture
+def store(layout: ProjectLayout) -> FilesystemObjectStore:
+    return FilesystemObjectStore(layout, bundles_naming(layout))
+
+
+def record_files(layout: ProjectLayout) -> dict[Path, bytes]:
+    """Every file of the project with its bytes, but the chain's own audit log."""
+    logs = layout.root / ".benchhand/logs"
+    return {
+        path: path.read_bytes()
+        for path in layout.root.rglob("*")
+        if path.is_file() and logs not in path.parents
+    }
+
+
+def payload(shown: Envelope) -> Any:
+    return shown.model_dump(mode="json")["payload"]
+
+
+def changed(bundle: str, key: str) -> dict[str, str]:
+    return {
+        "code": "version.file_changed",
+        "severity": "error",
+        "path": f"{bundle}/{key}",
+        "message": f"{key} changed after it was sealed.",
+        "action": CHANGED_ACTION,
+        "subject": bundle,
+    }
+
+
+# --- the contract: the arguments, and the payload of each bundle's path and verdict plus the findings ----------
+
+
+def test_the_registry_carries_version_verify_with_its_arguments_and_its_payload() -> None:
+    registry = json.loads((CONTRACTS / "tools/registry.json").read_text())
+    [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.verify"]
+    base = "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json"
+    arguments = json.loads((CONTRACTS / "tools/version.verify.input.schema.json").read_text())
+
+    assert {key: value for key, value in entry["descriptor"].items() if key != "description"} == {
+        "name": "version.verify",
+        "title": "Verify sealed versions",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
+    }
+    assert (entry["input"]["id"], entry["payload"]["id"]) == (base, f"{base}#/$defs/VersionVerifyPayload")
+    assert (arguments["required"] if "required" in arguments else [], list(arguments["properties"])) == (
+        [],
+        ["version"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "refused"),
+    [({}, None), ({"version": "v3"}, None), ({"version": "../v1"}, "/version"), ({"pn": "LMP-0001"}, "")],
+)
+def test_the_arguments_are_an_optional_version_label_and_nothing_else(
+    layout: ProjectLayout, arguments: dict[str, Any], refused: str | None
+) -> None:
+    shown = call(layout.root, arguments)
+
+    if refused is None:
+        assert [finding.code for finding in shown.findings] == ["version.not_sealed"]
+    else:
+        assert shown.payload is None
+        assert [(f.code, f.argument.pointer if f.argument else None) for f in shown.findings] == [
+            ("chain.validation.argument_invalid", refused)
+        ]
+
+
+def test_the_payload_gives_each_bundle_its_path_and_verdict_and_the_findings(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store, "v1")
+    seal_check(layout, store, "v1")
+    second = seal_version(layout, store, "v2")
+    (second / "build/metrics.json").write_bytes(b"{}")
+
+    shown = call(layout.root)
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown) == {
+        "bundles": [
+            {"path": V1, "verdict": "pass"},
+            {"path": CHECK, "verdict": "pass"},
+            {"path": V2, "verdict": "fail"},
+        ],
+        "findings": [changed(V2, "build/metrics.json")],
+    }
+    assert shown.model_dump(mode="json", exclude_none=True)["findings"] == [changed(V2, "build/metrics.json")]
+
+
+# --- the core service behind the chain ----------------------------------------------------------------------
+
+
+def test_an_untouched_version_passes_with_no_finding(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    seal_check(layout, store)
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert payload(shown) == {
+        "bundles": [{"path": V1, "verdict": "pass"}, {"path": CHECK, "verdict": "pass"}],
+        "findings": [],
+    }
+    assert shown.findings == []
+
+
+def test_only_the_named_version_is_verified(layout: ProjectLayout, store: FilesystemObjectStore) -> None:
+    seal_version(layout, store, "v1")
+    (seal_version(layout, store, "v2") / "build/metrics.json").write_bytes(b"{}")
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "pass"}]
+
+
+def test_an_absent_binary_is_not_assessed_never_a_pass(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    (seal_version(layout, store) / "build/arm.step").unlink()
+
+    shown = call(layout.root)
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.not_assessed)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "not_assessed"}]
+    assert [(f.code, f.path) for f in shown.findings] == [("version.bytes_absent", f"{V1}/build/arm.step")]
+
+
+def test_the_storage_choice_of_the_product_record_decides_a_missing_binary(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    write_product(layout, {"sealed_binaries": "git"})
+    (seal_version(layout, store) / "build/arm.step").unlink()
+
+    shown = call(layout.root)
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "fail"}]
+    assert [(f.code, f.path) for f in shown.findings] == [("version.file_missing", f"{V1}/build/arm.step")]
+
+
+def test_a_changed_check_bundle_fails_and_the_version_bundle_still_passes(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    (seal_check(layout, store) / "result.json").write_bytes(b'{"ok": false}\n')
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert shown.verdict is Verdict.fail
+    assert payload(shown) == {
+        "bundles": [{"path": V1, "verdict": "pass"}, {"path": CHECK, "verdict": "fail"}],
+        "findings": [changed(CHECK, "result.json")],
+    }
+
+
+def test_a_label_collision_fails_the_call_though_every_bundle_passes(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    write_label_claim(layout, "v1")
+    other = {"version": "v1", "manifest_sha256": "c" * 64, "build_digest": "b" * 64}
+    (layout.sealed(BundleKind.versions) / f"v1.{'c' * 12}.claim.json").write_text(
+        json.dumps(other), encoding="utf-8"
+    )
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "pass"}]
+    assert [(f.code, f.path) for f in shown.findings] == [
+        ("version.label_collision", f"{V1}.5a012cbbc861.claim.json")
+    ]
+
+
+@pytest.mark.parametrize(("arguments", "subject"), [({}, "versions"), ({"version": "v3"}, "v3")])
+def test_a_version_that_is_not_sealed_is_an_error_with_no_payload(
+    layout: ProjectLayout, store: FilesystemObjectStore, arguments: dict[str, Any], subject: str
+) -> None:
+    if arguments:
+        seal_version(layout, store)
+
+    shown = call(layout.root, arguments)
+
+    assert shown.status is EnvelopeStatus.error
+    assert [(f.code, f.subject) for f in shown.findings] == [("version.not_sealed", subject)]
+    assert shown.payload is None and shown.verdict is None
+
+
+def test_a_product_record_that_cannot_be_read_is_an_error_and_nothing_is_verified(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    (layout.design / "product.yaml").unlink()
+
+    shown = call(layout.root)
+
+    assert shown.status is EnvelopeStatus.error
+    assert [(f.code, f.path) for f in shown.findings] == [("record.missing", "design/product.yaml")]
+    assert shown.payload is None and shown.verdict is None
+
+
+def test_a_call_with_no_project_is_an_error() -> None:
+    shown = call(None)
+
+    assert shown.status is EnvelopeStatus.error
+    assert [f.code for f in shown.findings] == ["flow.migration.no_project"]
+    assert shown.payload is None
+
+
+def test_verify_changes_nothing(layout: ProjectLayout, store: FilesystemObjectStore) -> None:
+    folder = seal_version(layout, store)
+    (folder / "build/metrics.json").write_bytes(b"{}")
+    before = record_files(layout)
+
+    call(layout.root)
+
+    assert record_files(layout) == before
+    assert layout.object_file(hashlib.sha256(STEP).hexdigest()).read_bytes() == STEP
