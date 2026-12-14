@@ -18,7 +18,7 @@ inputs:
     default: "false"
   mise-tools:
     description: >-
-      Space-separated tool names from mise.toml, as mise-install-locked takes
+      Space-separated tool names from mise.toml, as `mise install` takes
       them; empty installs none.
     required: false
     default: ""
@@ -46,11 +46,9 @@ runs:
           contracts/pnpm-lock.yaml
     - if: inputs.mise-tools != ''
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      env:
+        MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
       with:
         version: 2026.12.4
-        install: false
+        install_args: ${{ inputs.mise-tools }}
         cache: false
-    - if: inputs.mise-tools != ''
-      uses: ./.github/actions/mise-install-locked
-      with:
-        tools: ${{ inputs.mise-tools }}
