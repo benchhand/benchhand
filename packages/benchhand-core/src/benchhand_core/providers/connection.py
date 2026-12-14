@@ -250,7 +250,7 @@ class Connection:
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
         self._write_lock = threading.Lock()  # held from a request's id to the end of its write
         self._close_lock = threading.Lock()  # one close at a time: a second waits for the first
-        self._turn_over = threading.Condition(self._lock)  # the send of a queued request that had its turn ended
+        self._turn_over = threading.Condition(self._lock)  # a queued send finished its turn
         self._handoffs = 0  # the slots handed to queued requests so far: the next one's turn to send
         self._turn = 0  # the turn that sends now: queued requests reach the wire in the order they queued
         self._next_id = 1
