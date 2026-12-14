@@ -101,30 +101,12 @@ _rules_compile = built_factory(rules_compile_body)
 """Spec 009's ``rules.compile`` body, over spec 002's compile operation."""
 
 
-def _recheck_verify(_inputs: RunInputs) -> ToolBody:
-    """Spec 013's ``recheck.verify`` body. It reads the project root from each call."""
-    return recheck_verify_body()
+_result_retrieve = built_factory(result_retrieve_body)
+"""Spec 008's ``result.retrieve`` body. It reads the project and the session from each call's context."""
 
 
-def _record_write_decision(_inputs: RunInputs) -> ToolBody:
-    """Spec 012's ``record.write_decision`` body. It reads the project root from each call."""
-    return record_write_decision_body()
-
-
-def _result_retrieve(_inputs: RunInputs) -> ToolBody:
-    """Spec 008's ``result.retrieve`` body. It reads the project and the session from each call's context."""
-    return result_retrieve_body()
-
-
-def _rules_compile(_inputs: RunInputs) -> ToolBody:
-    """Spec 009's ``rules.compile`` body, over spec 002's compile operation. It reads the project root from each
-    call."""
-    return rules_compile_body()
-
-
-def _version_verify(_inputs: RunInputs) -> ToolBody:
-    """Spec 003's ``version.verify`` body. It reads the project root from each call."""
-    return version_verify_body()
+_version_verify = built_factory(version_verify_body)
+"""Spec 003's ``version.verify`` body. It reads the project root from each call."""
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
