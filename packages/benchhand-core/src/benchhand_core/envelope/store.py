@@ -121,6 +121,8 @@ class PartFound:
     whole: Envelope
     part: int
     cursor: Cursor = field(default_factory=Cursor)
+    tool: str | None = None
+    """The name of the tool whose result this is, as ``save`` was told, whatever the whole's stamp holds."""
 
 
 @dataclass(frozen=True)
@@ -141,8 +143,9 @@ class _Result:
 
     data: bytes | None
     size: int
-    handles: dict[int, str] = field(default_factory=dict)
-    """The handle of each part issued, by part number."""
+    tool: str | None = None
+    handles: dict[tuple[int, Cursor], str] = field(default_factory=dict)
+    """The handle of each part issued, by part number and the cursor the part starts at."""
 
 
 @dataclass(frozen=True)
@@ -188,14 +191,21 @@ class ResultStore:
         self._counter = 0
 
     def save(
-        self, context: CallContext, whole: Envelope, *, serialised: bytes | None = None
+        self,
+        context: CallContext,
+        whole: Envelope,
+        *,
+        serialised: bytes | None = None,
+        tool: str | None = None,
     ) -> RetrieveHandle:
         """Save ``whole`` and return the handle of its first part to retrieve. A result over the one-result
         limit, or one whose save fails, keeps nothing but a marker: its handle is refused as not saved. The
         oldest results are dropped first when the session limits need the room, and only once the save has
         succeeded, so a failed save never costs a saved result. A caller that already holds the store's
         serialisation of ``whole`` (``serialise_whole``) passes it as ``serialised``, so a large result is
-        serialised once. A store made with a serialiser of its own ignores it and serialises ``whole`` itself."""
+        serialised once. A store made with a serialiser of its own ignores it and serialises ``whole`` itself. ``tool``
+        is the name of the tool whose result ``whole`` is, kept with it so that a result with no provenance stamp can
+        still be retrieved (FR-045)."""
         data = self._kept(whole, serialised)
         with self._lock:
             size = MARKER_BYTES if data is None else len(data)
@@ -204,7 +214,7 @@ class ResultStore:
             session = self._sessions.setdefault(context.session_id, _Session())
             self._admit(session, size, marker=data is None)
             self._counter += 1
-            result = _Result(data=data, size=size)
+            result = _Result(data=data, size=size, tool=tool)
             session.results[self._counter] = result
             if data is None:
                 session.markers.add(self._counter)
@@ -230,12 +240,13 @@ class ResultStore:
             entry = self._entries.get(handle)
             if entry is None or not _owns(entry, context) or entry.result.data is None or part < 1:
                 return None
-            known = entry.result.handles.get(part)
+            at = Cursor() if cursor is None else cursor
+            known = entry.result.handles.get((part, at))
             if known is not None:
                 return RetrieveHandle(known)
             if len(entry.result.handles) >= PART_HANDLES_MAX:
                 return None
-            return self._issue(context, entry.result, part=part, cursor=cursor)
+            return self._issue(context, entry.result, part=part, cursor=at)
 
     def lookup(self, context: CallContext, handle: str) -> Lookup:
         """The part ``handle`` names for the call's project and session, or why the store refuses it."""
@@ -264,6 +275,13 @@ class ResultStore:
         """The sessions the store holds a budget for. Only a save opens one."""
         with self._lock:
             return len(self._sessions)
+
+    def end_session(self, session_id: str) -> None:
+        """End the session: drop its results and markers, so that its handles are expired (FR-040)."""
+        with self._lock:
+            session = self._sessions.pop(session_id, _Session())
+            for key in list(session.results):
+                self._drop(session, key)
 
     def _kept(self, whole: Envelope, serialised: bytes | None) -> bytes | None:
         """The bytes to keep of ``whole``, or None when nothing is kept: it is over the one-result limit or the
@@ -319,32 +337,39 @@ class ResultStore:
         self, context: CallContext, result: _Result, *, part: int, cursor: Cursor | None = None
     ) -> RetrieveHandle:
         handle = secrets.token_hex(16)
-        result.handles[part] = handle
-        self._entries[handle] = _Entry(
-            context.project_root, context.session_id, result, part, Cursor() if cursor is None else cursor
-        )
+        at = Cursor() if cursor is None else cursor
+        result.handles[part, at] = handle
+        self._entries[handle] = _Entry(context.project_root, context.session_id, result, part, at)
         return RetrieveHandle(handle)
 
     def _lookup(self, context: CallContext, handle: str) -> Lookup:
         entry = self._entries.get(handle)
         if entry is not None:
-            return self._answer(context, entry)
+            return self._answer(context, handle, entry)
         dropped = self._dropped.get(handle)
         if dropped is not None and dropped[0] == context.project_root:
             return _refuse(HANDLE_EXPIRED)
+        return self._absent(context, handle)
+
+    def _absent(self, context: CallContext, handle: str) -> HandleRefused:
+        """The refusal of a handle that names nothing the call may see: unknown, but expired once the caller's
+        dropped history has overflowed, whatever the cause, so the two causes can't be told apart."""
         if _WELL_FORMED.fullmatch(handle) and (context.project_root, context.session_id) in self._overflowed:
             return _refuse(HANDLE_EXPIRED)
         return _refuse(HANDLE_UNKNOWN)
 
-    def _answer(self, context: CallContext, entry: _Entry) -> Lookup:
+    def _answer(self, context: CallContext, handle: str, entry: _Entry) -> Lookup:
         if entry.project != context.project_root:
-            return _refuse(HANDLE_UNKNOWN)
+            return self._absent(context, handle)
         if entry.session != context.session_id:
             return _refuse(HANDLE_EXPIRED)
         if entry.result.data is None:
             return _refuse(HANDLE_NOT_SAVED)
         return PartFound(
-            whole=Envelope.model_validate_json(entry.result.data), part=entry.part, cursor=entry.cursor
+            whole=Envelope.model_validate_json(entry.result.data),
+            part=entry.part,
+            cursor=entry.cursor,
+            tool=entry.result.tool,
         )
 
 

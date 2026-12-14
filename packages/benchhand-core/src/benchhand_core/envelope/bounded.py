@@ -151,10 +151,17 @@ class Part:
 
 
 def bound(
-    envelope: Envelope, context: CallContext, budget: int, *, store: ResultStore | None = None
+    envelope: Envelope,
+    context: CallContext,
+    budget: int,
+    *,
+    store: ResultStore | None = None,
+    tool: str | None = None,
 ) -> Bounded:
     """The envelope as the MCP surface sends it, cut to ``budget`` bytes when it is over (see the module's
-    docstring). ``store`` is the process's store unless a caller passes one. Raises ``ValueError`` when the
+    docstring). ``store`` is the process's store unless a caller passes one. ``tool`` is the name of the tool whose
+    result this is, saved with the whole so that a result with no provenance stamp can still be retrieved
+    (FR-045); it defaults to the stamp's. Raises ``ValueError`` when the
     builder refuses the envelope, as ``refresh_guidance`` does."""
     if context.surface is not Surface.mcp:
         return Bounded(Fit.whole, envelope)
@@ -163,10 +170,16 @@ def bound(
     if len(data) <= budget:
         return Bounded(Fit.whole, refreshed)
     held = process_store() if store is None else store
-    handle = held.save(context, refreshed, serialised=data)
+    handle = held.save(context, refreshed, serialised=data, tool=tool or tool_of(refreshed))
     result = _cut(_Whole(refreshed), handle, budget)
     held.set_cursor(context, handle, _start(result))
     return result
+
+
+def tool_of(whole: Envelope) -> str | None:
+    """The name of the tool whose result ``whole`` is, from its provenance stamp, or None when it has none."""
+    name = getattr(whole.provenance, "tool", None)
+    return None if name is None else str(name)
 
 
 def _start(result: Bounded) -> Cursor:

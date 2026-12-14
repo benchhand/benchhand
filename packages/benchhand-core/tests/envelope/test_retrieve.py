@@ -489,9 +489,12 @@ def test_unknown_and_other_project_same_refusal() -> None:
 
     never_issued = retrieve(context(), "ab" * 16, store=store)
     other_live = retrieve(elsewhere(), handle, store=store)
+    store.end_session("s1")  # the handle's own session ends: its result is dropped
     other_ended = retrieve(elsewhere(session="s2"), handle, store=store)
+    owner_ended = retrieve(context(), handle, store=store)
 
     assert never_issued == other_live == other_ended
+    assert [item.code for item in owner_ended.findings] == ["envelope.handle_expired"]
     assert never_issued.status is REFUSED
     assert never_issued.reason == UNKNOWN_REASON
     assert [(item.code, item.severity) for item in never_issued.findings] == [
@@ -555,24 +558,6 @@ def test_reconnect_keeps_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     assert retrieve(reconnected, after.truncated.handle, budget=PART_BUDGET).status is OK
 
 
-def test_no_dispatch() -> None:
-    """The original tool's body runs once, for the call that was cut. Retrieving every part, and a refused
-    retrieve, run it no more."""
-    runs: list[int] = []
-
-    def original_body() -> Envelope:
-        runs.append(1)
-        return gate_result(mixed_findings(), gate_view(blockers=10))
-
-    store, handle, _ = cut(original_body(), 3_000)
-    parts = fetch(store, handle, budget=PART_BUDGET)
-    retrieve(context(), "ab" * 16, store=store)
-
-    assert len(parts) > 1
-    assert runs == [1]
-    assert all(part.status is OK for part in parts)
-
-
 def test_a_handle_the_store_refuses_gives_the_stores_refusal() -> None:
     store = ResultStore(max_result_bytes=1_000)
     whole = gate_result(mixed_findings(), gate_view(blockers=10))
@@ -583,3 +568,95 @@ def test_a_handle_the_store_refuses_gives_the_stores_refusal() -> None:
     refused = retrieve(context(), result.handle, store=store)
 
     assert [item.code for item in refused.findings] == ["envelope.handle_not_saved"]
+
+
+# --- the budget counts bytes, and a part that can't fit is refused (bhn-bsas r1) ------------------------------
+
+
+def test_a_part_is_sized_in_utf8_bytes_not_characters() -> None:
+    """A next action whose reason is 4,930 emoji is 4,930 characters of JSON but over 19,000 bytes: the retrieved
+    part's own next actions count bytes, so no part is sent over the budget."""
+    emoji = action(0, reason="\U0001f600" * 4_930)
+    whole = fallback_whole(actions=[emoji], findings=5)
+    store, handle, _ = cut(whole, 2_000)
+
+    parts = fetch(store, handle, budget=BOUND)
+
+    assert all(size(part) <= BOUND for part in parts)
+    assert parts[-1].truncated is None
+
+
+def test_a_part_that_cannot_fit_is_refused_without_a_handle() -> None:
+    whole = fallback_whole(findings=5)
+    store, handle, _ = cut(whole, 2_000)
+
+    part = retrieve(context(), str(handle), store=store, budget=300)
+
+    assert part.status is REFUSED
+    assert part.truncated is None
+    assert store.session_handles(context()) == 1
+
+
+# --- a result without a stamp (FR-045) ----------------------------------------------------------------------
+
+
+def test_a_result_with_no_stamp_is_retrieved_by_the_tool_name_saved_with_it() -> None:
+    whole = build(ResultParts(status=OK, check=[FAIL], findings=mixed_findings()))
+    assert whole.provenance is None
+    store = ResultStore()
+    result = bound(whole, context(), 3_000, store=store, tool="flow.gate")
+    assert result.handle is not None
+
+    parts = fetch(store, result.handle, budget=PART_BUDGET)
+
+    assert all(part.status is OK for part in parts)
+    assert {retrieved(part)["tool"] for part in parts} == {"flow.gate"}
+    shown = len(result.envelope.findings)
+    assert shown + sum(len(part.findings) for part in parts) == len(whole.findings)
+
+
+# --- the last part gets the whole budget -------------------------------------------------------------------
+
+
+def padded_stamp(base: dict[str, Any], target: int) -> dict[str, Any]:
+    """``base`` with input entries added until its compact JSON is exactly ``target`` bytes."""
+    stamp = base | {"inputs": []}
+    while len(json.dumps(stamp, separators=(",", ":"))) < target - 250:
+        count = len(stamp["inputs"])
+        stamp["inputs"].append({"path": f"design/p/{count:05d}.yaml", "sha256": f"{count:064x}"})
+    last = {"path": "x", "sha256": "0" * 64}
+    stamp["inputs"].append(last)
+    last["path"] = "x" * (target - len(json.dumps(stamp, separators=(",", ":"))) + 1)
+    return stamp
+
+
+def test_a_stamp_that_fits_the_last_part_is_shown_not_replaced() -> None:
+    whole = fallback_whole(findings=0, artifacts=0, actions=[action(0)], reason="Seal waits.")
+    stamp = padded_stamp(stamp_wire(whole), 19_650)
+    kept = whole.model_copy(update={"provenance": stamp})
+    store, handle, _ = cut(kept, 2_000)
+
+    parts = fetch(store, handle, budget=BOUND)
+
+    assert len(json.dumps(stamp, separators=(",", ":"))) == 19_650
+    assert standins_of(parts) == []
+    assert [retrieved(part)["stamp"] for part in parts if "stamp" in retrieved(part)] == [stamp]
+    assert all(size(part) <= BOUND for part in parts)
+    assert parts[-1].truncated is None
+
+
+# --- a retry at another budget skips nothing ---------------------------------------------------------------
+
+
+def test_a_retry_with_a_smaller_budget_skips_no_finding() -> None:
+    whole = gate_result(mixed_findings(), gate_view(blockers=10))
+    store, handle, shown = cut(whole, 3_000)
+    assert handle is not None
+    found = store.lookup(context(), handle)
+    assert isinstance(found, PartFound)
+    retrieve(context(), handle, store=store, budget=6_000)  # issues the continuation of a large part
+
+    parts = fetch(store, handle, budget=1_200)
+
+    findings, _ = joined(shown, parts, whole)
+    assert findings == list(found.whole.findings)

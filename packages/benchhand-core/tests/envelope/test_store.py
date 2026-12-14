@@ -21,6 +21,7 @@ from benchhand_core.envelope.limits import (
 )
 from benchhand_core.envelope.store import (
     MARKER_BYTES,
+    Cursor,
     HandleRefused,
     PartFound,
     ResultStore,
@@ -434,3 +435,45 @@ def test_memory_stays_within_session_limit_plus_one_result() -> None:
     assert store.session_handles(ctx) == 40
     assert retained <= limit + 300_000  # the session limit, and the bookkeeping of about 300 handles
     assert peak - retained <= one_result + 20_000  # the one result in flight, and no second copy of it
+
+
+def test_a_part_at_another_cursor_has_its_own_handle() -> None:
+    store, ctx = ResultStore(), context()
+    first = store.save(ctx, whole(1))
+    near, far = Cursor(position=3), Cursor(position=9)
+
+    third = store.issue_part(ctx, first, 3, near)
+
+    assert third is not None
+    assert store.issue_part(ctx, first, 3, near) == third
+    other = store.issue_part(ctx, first, 3, far)
+    assert other not in {None, third}
+    found = store.lookup(ctx, str(other))
+    assert isinstance(found, PartFound)
+    assert found.cursor == far
+
+
+def test_ending_a_session_expires_its_handles() -> None:
+    store, ctx = ResultStore(), context()
+    handle = store.save(ctx, whole(1))
+    part = store.issue_part(ctx, handle, 2)
+    other = store.save(context(session="s2"), whole(2))
+
+    store.end_session("s1")
+    store.end_session("never-opened")
+
+    assert refusal(store, ctx, handle) == HANDLE_EXPIRED
+    assert refusal(store, ctx, str(part)) == HANDLE_EXPIRED
+    assert refusal(store, context(project="/p/two"), handle) == HANDLE_UNKNOWN
+    assert store.session_bytes(ctx) == 0
+    assert returns_part(store, context(session="s2"), other, 2)
+
+
+def test_a_live_foreign_handle_reads_as_an_absent_one_once_history_overflowed() -> None:
+    store = ResultStore(max_session_results=1, max_result_bytes=10)
+    two = context(project="/p/two")
+    for i in range(4_096 + 2):
+        store.save(two, whole(i))
+    live = store.save(context(), whole(0))  # project one's, live in the same session
+
+    assert refusal(store, two, live) == refusal(store, two, "0" * 32) == HANDLE_EXPIRED

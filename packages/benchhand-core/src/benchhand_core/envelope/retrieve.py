@@ -70,6 +70,9 @@ _ACTIONS_SHARE = 4
 """The saved whole's own next actions take at most this fraction of the budget in a retrieved part."""
 
 
+_TOO_LARGE_REASON = "The next part of the result doesn't fit the budget, so none is sent. The command line prints the result whole."
+
+
 def _refusal(refused: HandleRefused) -> Envelope:
     """The refusal of a handle: the same code, reason and next action whatever the cause the store hides."""
     where = FindingArgument(pointer="/handle", schema_path=_HANDLE_SCHEMA)
@@ -152,11 +155,26 @@ class _Retrieval:
         truncation = EnvelopeTruncation(left_out=left_out_after(whole, plan.after), handle=next_handle)
         return refresh_guidance(built.model_copy(update={"truncated": truncation}))
 
-    def measured(self, budget: int) -> tuple[_Plan, Envelope]:
-        """The part and its envelope, cut again until the envelope fits ``budget``: the part is sized from what
-        its envelope takes round it, and measured whole."""
+    def room(self, budget: int, *, terminal: bool) -> int:
+        """The bytes of findings and payload a part is first sized to: the budget less the bare envelope of a
+        last part, or of one with a continuation and a reserve for what the slices add."""
+        if terminal:
+            return budget - len(serialise_whole(self.envelope(_Plan(), None, budget)))
         bare = self.envelope(_Plan(after=self.found.cursor), _PLACEHOLDER_HANDLE, budget)
-        room = budget - len(serialise_whole(bare)) - _PAYLOAD_KEYS
+        return budget - len(serialise_whole(bare)) - _PAYLOAD_KEYS
+
+    def measured(self, budget: int) -> tuple[_Plan, Envelope]:
+        """The part and its envelope. The last part is tried first and measured whole, so that an item that fits
+        only beside no continuation is shown, not declared unshowable; else the part with a continuation, cut
+        again until it fits, if it does."""
+        plan, built = self.fitted(self.room(budget, terminal=True), budget)
+        if plan.after is None and len(serialise_whole(built)) <= budget:
+            return plan, built
+        return self.fitted(self.room(budget, terminal=False), budget)
+
+    def fitted(self, room: int, budget: int) -> tuple[_Plan, Envelope]:
+        """The part in ``room`` bytes, cut again until its envelope fits ``budget``: the part is sized from what
+        its envelope takes round it, and measured whole."""
         plan, built = self.attempt(room, budget)
         step = 0
         for _ in range(_FITTING_ROUNDS):
@@ -175,6 +193,8 @@ class _Retrieval:
 
     def run(self, budget: int) -> Envelope:
         plan, built = self.measured(budget)
+        if len(serialise_whole(built)) > budget:  # no part of it fits: none is sent, and no handle is issued
+            return _refusal(HandleRefused(HANDLE_NOT_SAVED, _TOO_LARGE_REASON))
         if plan.after is None:
             return built
         issued = self.store.issue_part(self.context, self.handle, self.found.part + 1, plan.after)
@@ -189,17 +209,11 @@ def _actions(saved: list[EnvelopeNextAction], next_handle: str | None, room: int
     actions = [] if next_handle is None else [retrieve_action(RetrieveHandle(next_handle))]
     used = 0
     for action in saved:
-        used += len(action.model_dump_json(by_alias=True, exclude_unset=True))
+        used += len(action.model_dump_json(by_alias=True, exclude_unset=True).encode())
         if used > room:
             break
         actions.append(action)
     return actions
-
-
-def _tool_of(whole: Envelope) -> str | None:
-    """The name of the tool whose result the saved whole is, from its provenance stamp."""
-    name = getattr(whole.provenance, "tool", None)
-    return None if name is None else str(name)
 
 
 def retrieve(
@@ -210,14 +224,14 @@ def retrieve(
     budget: int = RESULT_BOUND_BYTES,
 ) -> Envelope:
     """The part of the saved result ``handle`` names for the call's project and session, as an ``ok`` envelope that
-    fits ``budget`` bytes. ``store`` is the process's store unless a caller passes one. A saved whole with no
-    provenance stamp that names its tool can't say whose result it is, so its handle is refused as not saved: the
-    command line prints it whole."""
+    fits ``budget`` bytes. ``store`` is the process's store unless a caller passes one. The tool's name is the one
+    saved with the whole, which a result with no provenance stamp has too (FR-045). A part that can't be sized to
+    ``budget`` is refused, not sent over it."""
     held = process_store() if store is None else store
     found = held.lookup(context, handle)
     if isinstance(found, HandleRefused):
         return _refusal(found)
-    tool = _tool_of(found.whole)
-    if tool is None:
+    tool = found.tool
+    if tool is None:  # a whole saved with neither a tool name nor a stamp can't say whose result it is
         return _refusal(HandleRefused(HANDLE_NOT_SAVED, NOT_SAVED_REASON))
     return _Retrieval(held, context, handle, found, tool).run(budget)
