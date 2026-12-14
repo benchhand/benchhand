@@ -2,7 +2,7 @@
 // Source: contracts/version/verify.tsp
 
 /**
- * A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle
+ * A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link
  */
 export type BundleVerdict = "pass" | "not_assessed" | "fail";
 /**
@@ -115,16 +115,16 @@ export type Quantity1 = {
 };
 
 /**
- * Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, or of every sealed version, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload
+ * Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload
  */
 export interface VersionVerifyInput {
   /**
-   * The sealed version to verify; absent verifies every sealed version
+   * The sealed version to verify; absent verifies the latest sealed version alone, which keeps the sync call bounded (spec 011, FR-011)
    */
   version?: string;
 }
 /**
- * What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision, are tool rules, not schema rules
+ * What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules
  */
 export interface VersionVerifyPayload {
   /**

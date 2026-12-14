@@ -17,8 +17,9 @@ and matched, and nothing stands in the folder that the manifest doesn't list. A 
   a listed file is verified by its bytes even where a later junk rule would match it (FR-010, FR-018), and the
   manifest alone decides what a version holds, so a change to the record or to the rules changes nothing here
   (FR-020).
-- `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted. A link is never
-  followed, hashed or walked into.
+- `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted, or a bundle path
+  reached through a link (the bundle folder, or a folder above it below the project), which is then not verified.
+  A link is never followed, hashed or walked into.
 - `storage.path_refused`: the bundle resolves outside the project, or a listed key has an empty, `.` or `..` part.
 - `version.bytes_absent`: a listed binary (a key of the manifest's `binaries` outside `record/`, which is tracked
   under every storage choice) whose bytes the storage choice keeps out. Under `ignored` (or no choice) that is a
@@ -285,21 +286,26 @@ def verify_bundle_hashing(
     try:
         folder = inside(layout.root, bundle)
     except PathOutsideRootError:
-        return Verified(
-            (
-                Finding.model_validate(
-                    {
-                        "code": PATH_REFUSED,
-                        "severity": Severity.error,
-                        "subject": escaped(bundle),
-                        "message": f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
-                        "action": "Name a bundle below the project folder.",
-                    }
-                ),
-            ),
-            {},
+        return _refused(
+            PATH_REFUSED,
+            bundle,
+            f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
+            "Name a bundle below the project folder.",
+        )
+    if folder != Path(os.path.normpath(layout.root.resolve() / bundle)):
+        return _refused(
+            SYMLINK,
+            bundle,
+            f"{escaped(bundle)} is reached through a link, which is never followed, so it wasn't verified.",
+            "Replace the link with the bundle itself, restored from a copy or a Git checkout.",
         )
     return _Verification(layout, bundle, folder, sealed_binaries).run()
+
+
+def _refused(code: str, bundle: str, message: str, action: str) -> Verified:
+    """The one finding of a bundle that isn't verified at all, as its folder can't be trusted to be its own."""
+    fields = {"code": code, "severity": Severity.error, "subject": escaped(bundle), "message": message}
+    return Verified((Finding.model_validate({**fields, "action": action}),), {})
 
 
 def verify_bundle(

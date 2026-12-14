@@ -684,7 +684,7 @@
       "descriptor": {
         "name": "version.verify",
         "title": "Verify sealed versions",
-        "description": "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies every sealed version. Needs a sealed version. Changes nothing.",
+        "description": "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies the latest sealed version only, so the call stays synchronous; name each older version to verify it. A version whose label claim is missing fails. Needs a sealed version. Changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",

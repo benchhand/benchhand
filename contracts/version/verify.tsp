@@ -16,7 +16,7 @@ namespace Version.Verify;
 const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.verify",
   title: "Verify sealed versions",
-  description: "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies every sealed version. Needs a sealed version. Changes nothing.",
+  description: "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies the latest sealed version only, so the call stays synchronous; name each older version to verify it. A version whose label claim is missing fails. Needs a sealed version. Changes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -29,7 +29,7 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, or of every sealed version, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload */
+/** Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload */
 @summary("version.verify arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/version/verify.schema.json")
 @extension("x-version", "0.1.0")
@@ -37,11 +37,11 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
 @extension("x-tool", VersionVerifyTool)
 @extension("x-tool-payload", VersionVerifyPayload)
 model VersionVerifyInput {
-  /** The sealed version to verify; absent verifies every sealed version */
+  /** The sealed version to verify; absent verifies the latest sealed version alone, which keeps the sync call bounded (spec 011, FR-011) */
   version?: Records.Common.version;
 }
 
-/** What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision, are tool rules, not schema rules */
+/** What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules */
 model VersionVerifyPayload {
   /** Each bundle verified, at least the version's own */
   @minItems(1)
@@ -61,7 +61,7 @@ model verified_bundle {
   verdict: bundle_verdict;
 }
 
-/** A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle */
+/** A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link */
 union bundle_verdict {
   "pass",
   "not_assessed",

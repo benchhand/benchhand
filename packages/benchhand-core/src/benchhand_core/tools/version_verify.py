@@ -5,8 +5,12 @@
 """The ``version.verify`` tool body (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7).
 
 It runs ``storage.version_verify.verify_version_bundles`` in the call's project, for the version the call names
-or for every sealed version, under the storage choice of ``design/product.yaml``. It holds no lock and changes
-nothing. A verification is ``ok``, with each bundle's verdict and every finding as the payload and the findings as
+or, when it names none, for the latest sealed version alone (``latest_label``), under the storage choice of
+``design/product.yaml``. One version keeps the synchronous call bounded (spec 011, FR-011): a pass over the whole
+sealed history needs the job path, which this tool doesn't have yet. It holds no lock and changes nothing. Every
+file it read is reported through the call's ``ToolReport``, so the stamp names it with its digest (spec 011,
+FR-051): ``design/product.yaml``, each claim file and manifest, and each listed file it hashed. A file removed
+between its read and its report leaves the call unstamped. A verification is ``ok``, with each bundle's verdict and every finding as the payload and the findings as
 the envelope's. A bundle with no finding passes; one whose every finding is ``version.bytes_absent`` is
 ``not_assessed``; any other finding fails it. The envelope's verdict is the weakest bundle's, and ``fail`` when a
 finding of no bundle stands, such as a label collision. A version that isn't sealed, a product record that can't
@@ -16,6 +20,9 @@ The prototype's sealed history under ``hw/`` is never read: the record-migration
 yet, so the body verifies as with the flag off, its default."""
 
 from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
@@ -29,14 +36,14 @@ from benchhand_contracts.models.version.verify_schema import (
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.envelope.order import order_findings
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
-from benchhand_core.record.store import read_document
+from benchhand_core.record.store import document_from_text, read_text
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.verify import BYTES_ABSENT
-from benchhand_core.storage.version_verify import BundleVerification, verify_version_bundles
+from benchhand_core.storage.version_verify import BundleVerification, latest_label, verify_version_bundles
 
 __all__ = ["TOOL", "version_verify_body"]
 
@@ -59,10 +66,25 @@ def _verdict(bundle: BundleVerification) -> BundleVerdict:
     return BundleVerdict.fail
 
 
-def _storage_choice(layout: ProjectLayout) -> SealedBinaries | None:
-    """The storage choice of ``design/product.yaml``; a product record that can't be read raises ``RecordError``."""
-    product: Product = read_document(layout.root, documents.PRODUCT)
+def _storage_choice(call: CallState, layout: ProjectLayout) -> SealedBinaries | None:
+    """The storage choice of ``design/product.yaml``, whose bytes are reported as read; a product record that can't
+    be read raises ``RecordError``. A strict UTF-8 decode keeps every byte, so the text encodes back to them."""
+    text = read_text(layout.root, documents.PRODUCT.path)
+    product: Product = document_from_text(documents.PRODUCT, text)
+    _report_reads(call, {documents.PRODUCT.path: hashlib.sha256(text.encode("utf-8")).hexdigest()})
     return product.storage.sealed_binaries if product.storage else None
+
+
+def _report_reads(call: CallState, reads: Mapping[str, str]) -> None:
+    """Report each project file read, by its project-relative path, with the sha256 of the bytes read. A refused
+    one is kept as the report's refusal; one gone since its read leaves the call unstamped."""
+    for path, sha256 in sorted(reads.items()):
+        try:
+            call.report.pre_read_input(None, path, sha256=sha256)
+        except InputOutsideRoots:
+            continue
+        except FileNotFoundError:
+            call.report.unstampable = "a verified file was removed after it was read"
 
 
 def _error(findings: list[Finding]) -> Envelope:
@@ -81,10 +103,12 @@ def version_verify_body() -> ToolBody:
             return _error([error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT)])
         layout = ProjectLayout(root)
         try:
-            choice = _storage_choice(layout)
+            choice = _storage_choice(call, layout)
         except RecordError as failure:
             return _error(failure.findings())
-        found = verify_version_bundles(layout, version=arguments.version, sealed_binaries=choice)
+        version = arguments.version or latest_label(layout)
+        found = verify_version_bundles(layout, version=version, sealed_binaries=choice)
+        _report_reads(call, found.reads)
         if not found.bundles:
             return _error(list(found.findings))
         judged = [(bundle.path, _verdict(bundle)) for bundle in found.bundles]

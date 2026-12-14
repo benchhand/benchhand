@@ -49,8 +49,11 @@ class _RunInputs:
         return None
 
 
-def call(root: Path | None, arguments: dict[str, Any] | None = None) -> Envelope:
-    """``version.verify`` through the shipped registry, wiring and chain."""
+def call(
+    root: Path | None, arguments: dict[str, Any] | None = None, state_dir: Path | None = None
+) -> Envelope:
+    """``version.verify`` through the shipped registry, wiring and chain; with no project, `state_dir` takes the
+    audit log, so no call writes the runner's user state."""
     _registry, chain = build_chain(
         _RunInputs(root), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=()
     )
@@ -60,6 +63,7 @@ def call(root: Path | None, arguments: dict[str, Any] | None = None) -> Envelope
         call_id="call",
         benchhand_version="0.0.0",
         surface=Surface.mcp,
+        state_dir=state_dir,
     )
     return chain.call("version.verify", json.dumps(arguments or {}).encode(), context)
 
@@ -159,23 +163,91 @@ def test_the_arguments_are_an_optional_version_label_and_nothing_else(
 def test_the_payload_gives_each_bundle_its_path_and_verdict_and_the_findings(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
-    seal_version(layout, store, "v1")
+    first = seal_version(layout, store, "v1")
     seal_check(layout, store, "v1")
-    second = seal_version(layout, store, "v2")
-    (second / "build/metrics.json").write_bytes(b"{}")
+    (first / "build/metrics.json").write_bytes(b"{}")
 
-    shown = call(layout.root)
+    shown = call(layout.root, {"version": "v1"})
 
     assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     assert payload(shown) == {
-        "bundles": [
-            {"path": V1, "verdict": "pass"},
-            {"path": CHECK, "verdict": "pass"},
-            {"path": V2, "verdict": "fail"},
-        ],
-        "findings": [changed(V2, "build/metrics.json")],
+        "bundles": [{"path": V1, "verdict": "fail"}, {"path": CHECK, "verdict": "pass"}],
+        "findings": [changed(V1, "build/metrics.json")],
     }
-    assert shown.model_dump(mode="json", exclude_none=True)["findings"] == [changed(V2, "build/metrics.json")]
+    assert shown.model_dump(mode="json", exclude_none=True)["findings"] == [changed(V1, "build/metrics.json")]
+
+
+def test_the_stamp_names_every_file_the_verification_read_with_its_digest(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    folder = seal_version(layout, store)
+    seal_check(layout, store)
+    claim = next(layout.sealed(BundleKind.versions).glob("v1.*.claim.json"))
+    read = [
+        layout.design / "product.yaml",
+        claim,
+        *(path for path in folder.rglob("*") if path.is_file()),
+        layout.root / CHECK / "manifest.json",
+        layout.root / CHECK / "result.json",
+    ]
+
+    shown = call(layout.root)
+
+    assert shown.verdict is Verdict.pass_
+    assert shown.model_dump(mode="json", exclude_none=True)["provenance"]["inputs"] == sorted(
+        (
+            {
+                "path": path.relative_to(layout.root).as_posix(),
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+            for path in read
+        ),
+        key=lambda stamped: stamped["path"],
+    )
+
+
+def test_without_a_version_only_the_latest_sealed_version_is_verified(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    (seal_version(layout, store, "v1") / "build/metrics.json").write_bytes(b"{}")
+    seal_version(layout, store, "v2")
+
+    shown = call(layout.root)
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert payload(shown) == {"bundles": [{"path": V2, "verdict": "pass"}], "findings": []}
+
+
+def test_a_version_published_without_its_claim_fails_the_call(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store, claim=False)
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "pass"}]
+    assert [(f.code, f.subject, f.path) for f in shown.findings] == [("version.seal_incomplete", "v1", V1)]
+
+
+def test_a_check_bundle_linked_to_another_intact_one_fails(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    check = seal_check(layout, store)
+    twin = check.parent / "twin"
+    twin.symlink_to(check.name, target_is_directory=True)
+    linked = f"{CHECK.rsplit('/', 1)[0]}/twin"
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [
+        {"path": V1, "verdict": "pass"},
+        {"path": CHECK, "verdict": "pass"},
+        {"path": linked, "verdict": "fail"},
+    ]
+    assert [(f.code, f.subject) for f in shown.findings] == [("version.symlink", linked)]
 
 
 # --- the core service behind the chain ----------------------------------------------------------------------
@@ -293,12 +365,15 @@ def test_a_product_record_that_cannot_be_read_is_an_error_and_nothing_is_verifie
     assert shown.payload is None and shown.verdict is None
 
 
-def test_a_call_with_no_project_is_an_error() -> None:
-    shown = call(None)
+def test_a_call_with_no_project_is_an_error(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+
+    shown = call(None, state_dir=state)
 
     assert shown.status is EnvelopeStatus.error
     assert [f.code for f in shown.findings] == ["flow.migration.no_project"]
     assert shown.payload is None
+    assert any(path.is_file() for path in state.rglob("*"))  # the audit went to the given state folder
 
 
 def test_verify_changes_nothing(layout: ProjectLayout, store: FilesystemObjectStore) -> None:
