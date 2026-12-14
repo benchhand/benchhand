@@ -1724,9 +1724,14 @@ def test_artifact_a_file_the_provider_rewrites_after_replying_is_handed_over_as_
         "result": {"artifacts": [listing("@out/a.bin", b"original")]},
         "after_reply": {"wait_for": str(go), "ops": [write("@out/a.bin", "tampered")], "done": str(done)},
     }
-    outcome, _ = outcome_of_call(session, tmp_path, config)
+    (tmp_path / "out").mkdir()
+    each = session(config)
+    each.connection.start()
+    pending = call_hook([each.connection], out_request(tmp_path / "out"))
+    assert wait_until(pending.done)  # the reply is in, and the host has its copy
     go.touch()
     assert wait_until(done.exists)
+    outcome = pending.result(timeout=KILLED_SECONDS)
     assert (tmp_path / "out" / "a.bin").read_bytes() == b"tampered"  # the provider's file changed
     [artifact] = outcome.artifacts
     assert digest(artifact.data) == digest(b"original") == artifact.sha256  # the copy the host verified
