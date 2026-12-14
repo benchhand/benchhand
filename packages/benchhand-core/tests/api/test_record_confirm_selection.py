@@ -96,6 +96,33 @@ def test_an_input_changed_between_confirm_and_commit_is_refused_with_a_write_con
     assert files_under(ready) == edited, "only the editor's change is on disk"
 
 
+def test_a_part_added_between_confirm_and_commit_is_refused_with_a_write_conflict(
+    ready: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    digest = reviewed(ready)
+    original = refresh.SelectionRefresh.confirm
+    added = ready / "design/parts/ZZ-9999/part.yaml"
+    edited: dict[str, bytes] = {}
+
+    def confirm_then_add(self: refresh.SelectionRefresh, *args: Any, **kwargs: Any) -> refresh.Confirmation:
+        confirmation = original(self, *args, **kwargs)
+        added.parent.mkdir()  # a concurrent editor adds a valid part after the confirmation listed the parts
+        text = (ready / f"design/parts/{FIRST_PART}/part.yaml").read_text(encoding="utf-8")
+        added.write_text(text.replace(FIRST_PART, "ZZ-9999"), encoding="utf-8")
+        edited.update(files_under(ready))
+        return confirmation
+
+    monkeypatch.setattr(refresh.SelectionRefresh, "confirm", confirm_then_add)
+
+    shown = call(ready, arguments(digest))
+
+    assert shown.status is EnvelopeStatus.refused
+    assert [f.code for f in shown.findings] == ["flow.write.conflict"]
+    assert edited, "the part was added between the confirmation and the commit"
+    assert files_under(ready) == edited, "only the editor's part is on disk"
+
+
 @pytest.mark.parametrize(
     "change",
     [{"status": "proposed"}, {"decision_id": "DR-002"}, {"slug": "confirm-it"}],

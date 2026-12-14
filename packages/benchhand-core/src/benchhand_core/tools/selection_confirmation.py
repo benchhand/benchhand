@@ -9,7 +9,8 @@ file the selection assessment takes as input, and ``selection.yaml``, while it h
 lock ``SelectionRefresh.confirm`` re-runs the assessment and checks the reviewed ``report_sha256`` and the
 candidate, and the decision and the confirmed ``selection.yaml`` go to the boundary in one commit with
 ``expect_id`` set to the id the confirmation cited. A stale digest or an ineligible candidate is refused before
-anything is written. An input that changed between the confirmation and the commit is ``flow.write.conflict``.
+anything is written. An input that changed between the confirmation and the commit, or a part added or
+removed since the listing, is ``flow.write.conflict``.
 """
 
 from __future__ import annotations
@@ -68,6 +69,9 @@ def confirm_and_commit(
         if confirmation.decision is None:
             return WriteOutcome(None, confirmation.findings)
         outcome = session.commit(
-            confirmation.decision, confirmation.effects, expect_id=confirmation.decision.id
+            confirmation.decision,
+            confirmation.effects,
+            expect_id=confirmation.decision.id,
+            relist=selection_paths,
         )
     return WriteOutcome(outcome.decision_id, (*confirmation.findings, *outcome.findings), outcome.committed)
