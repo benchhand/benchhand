@@ -34,6 +34,7 @@ DATAMODEL_CODEGEN_OPTIONS = (
 )
 SOURCE_MARKER = "@@contracts-gen-source@@"
 RUFF_CONFIG = 'line-length = 110\ntarget-version = "py311"\n'
+KEEP_FILE_ROOTS = Path(__file__).with_name("keep_file_roots.py")
 
 
 class PythonGenerationError(Exception):
@@ -64,7 +65,9 @@ def _run_datamodel_codegen(contracts: list[Contract], schemas_dir: Path, out_dir
         staged.mkdir()
         Path(scratch, "ruff.toml").write_text(RUFF_CONFIG, encoding="utf-8")
         header = f"# {GENERATED_NOTICE}\n# Source: {SOURCE_MARKER}"
-        command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(inputs), "--output"]
+        # The runner keeps each contract file's own root model when another contract references the file. -P
+        # leaves the runner's folder off sys.path, so contracts_gen's modules can't shadow the generator's.
+        command = [sys.executable, "-P", str(KEEP_FILE_ROOTS), "--input", str(inputs), "--output"]
         command += [str(staged), *DATAMODEL_CODEGEN_OPTIONS, "--custom-file-header", header]
         result = subprocess.run(command, cwd=scratch, capture_output=True, text=True, check=False)
         if result.returncode != 0:
