@@ -40,7 +40,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `record` | `RecordSettings` | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) |
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
-| `envelope` | `EnvelopeSettings` | no | The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19) |
+| `envelope` | `EnvelopeSettings` | no | The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) |
 
 ### `FlowSettings`
 

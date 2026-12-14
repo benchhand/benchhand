@@ -95,9 +95,10 @@ class BenchhandConfig(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="BenchhandConfig",
         populate_by_name=True,
     )
-    providers: settings_schema.BenchhandProviderSettingsProvisional | None = None
+    providers: settings_schema.ProviderSettings | None = None
     """
     The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
     """
@@ -127,5 +128,5 @@ class BenchhandConfig(ContractModel):
     """
     envelope: envelope_schema.EnvelopeSettings | None = None
     """
-    The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19)
+    The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)
     """

@@ -4,7 +4,7 @@
 /**
  * Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail
  */
-export type BenchhandRecheckVerifyVerdictProvisional = BenchhandRecheckVerifyVerdictProvisional1;
+export type RecheckVerdict = RecheckVerdict1;
 /**
  * staged judges the index, against the baseline of HEAD; committed judges HEAD, against the baseline of its first parent
  */
@@ -119,7 +119,7 @@ export type Quantity1 = {
   [k: string]: unknown;
 };
 
-export interface BenchhandRecheckVerifyVerdictProvisional1 {
+export interface RecheckVerdict1 {
   mode: RecheckMode;
   /**
    * A recheck is due at the judged tree
@@ -139,16 +139,16 @@ export interface BenchhandRecheckVerifyVerdictProvisional1 {
   /**
    * In spec 008's order
    */
-  findings: BenchhandFinding[];
+  findings: Finding[];
 }
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;

@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal, Finding
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding, Severity
+from benchhand_contracts.models.common import finding_schema
+from benchhand_contracts.models.common.finding_schema import Severity
 
 BASE = {"code": "record.schema", "severity": "error", "message": "bad value"}
 ARGUMENT = {
@@ -35,7 +36,7 @@ DROPPED_RULES: dict[str, dict[str, Any]] = {
 @pytest.mark.parametrize("case", DROPPED_RULES.keys())
 def test_building_a_finding_that_breaks_a_schema_only_rule_is_refused(case: str) -> None:
     # The generated model alone accepts it: datamodel-codegen drops not, if/then and dependentRequired.
-    BenchhandFinding.model_validate(DROPPED_RULES[case])
+    finding_schema.Finding.model_validate(DROPPED_RULES[case])
     with pytest.raises(ContractRefusal, match="finding.schema.json"):
         Finding.model_validate(DROPPED_RULES[case])
 
@@ -61,7 +62,7 @@ def test_a_host_path_finding_with_a_line_and_column_builds() -> None:
 
 def test_a_field_given_as_none_is_refused_and_one_left_out_is_not() -> None:
     # The contract has no null: a field given as None is not a field left out.
-    BenchhandFinding.model_validate(BASE | {"path": "hw/product.yaml", "argument": None})
+    finding_schema.Finding.model_validate(BASE | {"path": "hw/product.yaml", "argument": None})
     with pytest.raises(ContractRefusal, match="finding.schema.json"):
         Finding.model_validate(BASE | {"path": "hw/product.yaml", "argument": None})
     with pytest.raises(ContractRefusal, match="finding.schema.json"):

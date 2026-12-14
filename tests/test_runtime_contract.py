@@ -10,13 +10,13 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ProvenanceStamp, violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 
@@ -101,15 +101,7 @@ def test_the_ajv_validator_accepts_a_stamp_with_a_runtime_report() -> None:
         pytest.skip("needs node and `pnpm install` in ui/")
     bad = _stamp()
     bad["providers"][0]["runtime"]["addons"][0]["commit"] = "e1f0d9c"
-    script = (
-        f"const {{ validate }} = await import({json.dumps(PROVENANCE_AJV_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps([STAMP, bad])}.map((instance) => validate(instance))));\n"
-    )
-    command = ["node", "--input-type=module", "-e", script]
-    assert json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout) == [
-        True,
-        False,
-    ]
+    assert ajv_verdicts(PROVENANCE_AJV_VALIDATOR, [STAMP, bad]) == [True, False]
 
 
 def test_a_provider_without_a_runtime_report_is_still_valid() -> None:

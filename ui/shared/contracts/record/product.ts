@@ -303,7 +303,7 @@ export type Clearance = number | "calibrated";
 /**
  * The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
  */
-export interface BenchhandProductRecordDesignProductYaml {
+export interface Product {
   /**
    * The record format version these contracts describe. Any other value is refused, never guessed
    */

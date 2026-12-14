@@ -15,6 +15,6 @@ export type CelExpressions = [CelExpression, ...CelExpression[]];
 /**
  * Provisional: the CEL expression types (ADR-0014). Every CEL field of every contract refers to CelExpression or CelExpressions here, and that $ref is how the flow interpreter finds them all
  */
-export interface BenchhandCELExpressionTypesProvisional {
+export interface Cel {
   [k: string]: unknown;
 }

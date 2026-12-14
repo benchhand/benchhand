@@ -293,7 +293,7 @@ export type FingerprintDomain =
 /**
  * Accepted evidence per requirement, part, component, interface or operation, one entry per evidence level: CAD-valid, geometrically manufacturable, process planned, simulation-supported and physically validated are independent facets. A pass or fail cites its artifacts or sealed bundle and the configuration, material, process and conditions it applies to; physically validated evidence also records the specimen, protocol, instrument calibration, results, date, approver and scope. Planned and unknown are never a pass, and waived stays waived
  */
-export interface BenchhandEvidenceLedgerDesignManufacturingEvidenceYaml {
+export interface ManufacturingEvidence {
   entries: Entry[];
 }
 export interface FileHash {
