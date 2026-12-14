@@ -5,12 +5,13 @@
 """Run the conformance kit against every built-in provider and the reference provider.
 
 A built-in provider is a ``benchhand-provider.toml`` anywhere under ``benchhand_core.providers.builtin``. Its
-kit inputs are the ``conformance-inputs.json`` beside the manifest; a provider without them gets the kit's own
-``incomplete`` cases and the run exits 2, never a pass. The reference provider is
-``packages/benchhand-provider/examples/echo``.
+kit inputs are the ``conformance-inputs.json`` beside the manifest; a provider without them isn't started, and
+the run exits 2, never a pass. The reference provider is ``packages/benchhand-provider/examples/echo``.
 
-The manifest's ``command`` runs as the current interpreter (a leading ``python``), with every argument that names
-a file beside the manifest made absolute, because the kit runs each provider in a scratch project root. A
+A manifest ``command`` of ``python`` runs as the current interpreter, and its script, the first argument that
+isn't an option, is made absolute when it names a file beside the manifest, because the kit runs each provider in
+a scratch project root. Every other argument, ``-m`` and ``-c`` operands included, is passed as written, as is
+any other command. A
 built-in provider that needs its own environment is a Phase 4 concern; until then this run starts a provider's
 command in the environment it is run in.
 
@@ -36,6 +37,8 @@ from benchhand_provider.conformance import (
 BUILTIN_PACKAGE = "benchhand_core.providers.builtin"
 MANIFEST_NAME = "benchhand-provider.toml"
 INPUTS_NAME = "conformance-inputs.json"
+LONG_OPERAND_OPTIONS = frozenset({"--check-hash-based-pycs"})
+"""The long options of ``python`` whose operand is the next argument."""
 REFERENCE = Path(__file__).resolve().parents[3] / "packages" / "benchhand-provider" / "examples" / "echo"
 
 
@@ -56,12 +59,48 @@ def builtin_manifests(root: Path) -> list[Path]:
     return sorted(root.rglob(MANIFEST_NAME))
 
 
+def _option(argument: str) -> str:
+    """What an option of ``python`` means for the script: ``"none"`` when ``-c`` or ``-m`` runs in its place,
+    ``"operand"`` when the next argument is the option's operand, otherwise ``"flag"``. Short options combine,
+    as in ``-Im pkg`` or ``-Werror``."""
+    if argument in LONG_OPERAND_OPTIONS:
+        return "operand"
+    if argument.startswith("--"):
+        return "flag"
+    for position, letter in enumerate(argument[1:], start=2):
+        if letter in "cm":
+            return "none"
+        if letter in "WX":
+            return "operand" if position == len(argument) else "flag"
+    return "flag"
+
+
+def _script_index(arguments: list[str]) -> int | None:
+    """Where the script is in the arguments of ``python``: the first that isn't an option or an option's
+    operand. ``None`` when there is none, or when ``-``, ``-c`` or ``-m`` says what runs instead."""
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "-":
+            return None
+        if not argument.startswith("-"):
+            return index
+        meaning = _option(argument)
+        if meaning == "none":
+            return None
+        index += 2 if meaning == "operand" else 1
+    return None
+
+
 def provider_command(command: list[str], folder: Path) -> list[str]:
     """The manifest's ``command`` as the kit starts it."""
-    resolved = [sys.executable if command[0] == "python" else command[0]]
-    for argument in command[1:]:
-        resolved.append(str(folder / argument) if (folder / argument).is_file() else argument)
-    return resolved
+    if command[0] != "python":
+        return list(command)
+    arguments = list(command[1:])
+    index = _script_index(arguments)
+    if index is not None and (folder / arguments[index]).is_file():
+        arguments[index] = str(folder / arguments[index])
+    return [sys.executable, *arguments]
 
 
 def run_provider(manifest_path: Path, timers: Timers | None, only: list[str] | None) -> tuple[str, int, str]:
@@ -70,10 +109,12 @@ def run_provider(manifest_path: Path, timers: Timers | None, only: list[str] | N
     try:
         manifest = load_manifest(manifest_path)
         inputs = folder / INPUTS_NAME
+        if not inputs.is_file():
+            raise SuiteError(f"no {INPUTS_NAME} beside {manifest_path}, so the provider isn't started")
         report = run_conformance(
             provider_command(manifest["command"], folder),
             manifest=manifest,
-            inputs=load_inputs(inputs) if inputs.is_file() else None,
+            inputs=load_inputs(inputs),
             timers=timers,
             only=only,
         )

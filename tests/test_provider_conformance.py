@@ -9,8 +9,10 @@ The kit runs real provider processes with shortened timers, as the kit's own tes
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -28,7 +30,9 @@ from provider_conformance.cli import (
     builtin_root,
     provider_command,
     run_all,
+    run_provider,
 )
+from provider_conformance.lock import LOCK, echo_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "packages" / "benchhand-provider" / "tests" / "fixtures"
@@ -90,6 +94,48 @@ def test_the_raw_provider_passes_the_same_cases_as_the_echo_provider(echo_run: t
     assert raw.exit_code == 0
 
 
+# The echo provider, served one call at a time, wrapped around the real module: each --barrier call waits
+# alone. argv[1] is the echo folder.
+SERIAL_ECHO = """
+import importlib.util
+import sys
+import threading
+
+spec = importlib.util.spec_from_file_location("echo_provider", sys.argv[1] + "/provider.py")
+echo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(echo)
+one_at_a_time = threading.Lock()
+wait_alone = echo._wait_for_the_others
+
+
+def serial(ctx):
+    with one_at_a_time:
+        wait_alone(ctx)
+
+
+echo._wait_for_the_others = serial
+echo.provider.run()
+"""
+
+
+def test_the_echo_provider_serving_one_call_at_a_time_fails_the_concurrent_case_inside_the_deadline(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "serial_echo.py"
+    script.write_text(SERIAL_ECHO, encoding="utf-8")
+    report = run_conformance(
+        [sys.executable, str(script), str(REFERENCE)],
+        manifest=_echo_manifest(),
+        inputs=load_inputs(REFERENCE / "conformance-inputs.json"),
+        timers=FAST,
+        only=["concurrent"],
+    )
+    (result,) = [r for r in report.results if r.name == "concurrent"]
+    assert result.status == "fail", report.to_text()
+    assert "got internal-error" in result.detail, report.to_text()
+    assert report.exit_code == 1
+
+
 # The recipe enumerates the built-in manifests -------------------------------------------------------
 
 
@@ -116,12 +162,17 @@ def test_a_built_in_that_fails_the_kit_fails_the_recipe(tmp_path: Path) -> None:
     assert status == 1, "\n".join(lines)
 
 
-def test_a_built_in_without_kit_inputs_is_incomplete_and_never_a_pass(tmp_path: Path) -> None:
-    _built_in(tmp_path, "bare", name="bare", script="raw_provider.py", inputs=False)
-    lines: list[str] = []
-    status = run_all(tmp_path, timers=FAST, only=["coverage"], out=lines.append)
-    assert status == 2, "\n".join(lines)
-    assert "INCOMPLETE" in "\n".join(lines)
+def test_a_built_in_without_kit_inputs_is_refused_before_it_starts_and_exits_2(tmp_path: Path) -> None:
+    """The whole kit, no case filter: without inputs the provider isn't run at all, so no case can fail and
+    outrank the missing inputs."""
+    bare = _built_in(tmp_path, "bare", name="bare", script="raw_provider.py", inputs=False)
+    name, status, text = run_provider(bare / "benchhand-provider.toml", FAST, None)
+    assert (name, status) == ("bare", 2), text
+    assert (
+        text
+        == f"conformance incomplete: no conformance-inputs.json beside {bare / 'benchhand-provider.toml'}, "
+        "so the provider isn't started"
+    )
 
 
 def test_the_built_in_folder_is_the_package_data_of_benchhand_core_providers_builtin() -> None:
@@ -143,13 +194,21 @@ def test_a_manifest_at_any_depth_under_the_built_in_folder_is_listed(tmp_path: P
 def test_the_provider_command_runs_the_current_interpreter_on_the_script_beside_the_manifest(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "provider.py").write_text("", encoding="utf-8")
-    assert provider_command(["python", "provider.py", "--flag"], tmp_path) == [
-        sys.executable,
-        str(tmp_path / "provider.py"),
-        "--flag",
-    ]
-    assert provider_command(["python", "-m", "pkg"], tmp_path) == [sys.executable, "-m", "pkg"]
+    for sibling in ("provider.py", "inputs.json", "--flag", "pkg", "dev"):
+        (tmp_path / sibling).write_text("", encoding="utf-8")
+    script = str(tmp_path / "provider.py")
+    cases = {
+        ("python", "provider.py", "inputs.json", "--flag"): [script, "inputs.json", "--flag"],
+        ("python", "-u", "-X", "dev", "provider.py", "pkg"): ["-u", "-X", "dev", script, "pkg"],
+        ("python", "-Werror", "provider.py"): ["-Werror", script],
+        ("python", "-m", "pkg", "provider.py"): ["-m", "pkg", "provider.py"],
+        ("python", "-Im", "pkg"): ["-Im", "pkg"],
+        ("python", "-c", "pass", "provider.py"): ["-c", "pass", "provider.py"],
+        ("python", "missing.py", "provider.py"): ["missing.py", "provider.py"],
+    }
+    for command, arguments in cases.items():
+        assert provider_command(list(command), tmp_path) == [sys.executable, *arguments], command
+    assert provider_command(["node", "provider.py"], tmp_path) == ["node", "provider.py"]
 
 
 # The recipe and CI -----------------------------------------------------------------------------
@@ -197,6 +256,45 @@ def test_the_echo_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None
     pins = re.findall(r"^([A-Za-z0-9_.-]+)==\S+ \\$", data.decode(), re.MULTILINE)
     assert {"pydantic", "jsonschema"} <= set(pins)
     assert data.decode().count("--hash=sha256:") >= len(pins)
+
+
+def test_the_echo_lock_is_what_uv_export_writes_from_uv_lock_now() -> None:
+    assert LOCK.read_text(encoding="utf-8") == echo_lock(), "run: python -m provider_conformance.lock"
+
+
+@pytest.mark.wheel
+def test_the_echo_provider_passes_the_kit_from_a_fresh_environment_built_from_its_lock_alone(
+    tmp_path: Path,
+) -> None:
+    """A venv outside the checkout gets exactly the lock, from the provider's folder as its header says. The
+    kit then runs echo with that venv's interpreter, so every import the provider makes comes from the lock."""
+    uv = shutil.which("uv")
+    assert uv is not None
+    venv = tmp_path / "venv"
+    python = venv / "bin" / "python"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("VIRTUAL_ENV", "UV_", "PYTHON"))}
+
+    def run(*argv: str | Path, cwd: Path) -> str:
+        done = subprocess.run(  # noqa: S603 - a fixed argv
+            [str(a) for a in argv], cwd=cwd, env=env, capture_output=True, text=True, timeout=300, check=False
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    run(uv, "venv", "--no-config", "--quiet", "--python", sys.executable, venv, cwd=tmp_path)
+    run(uv, "pip", "sync", "--no-config", "--python", python, "locks/requirements.txt", cwd=REFERENCE)
+    run(uv, "pip", "check", "--python", python, cwd=tmp_path)
+    where = run(
+        python, "-c", "import benchhand_contracts, benchhand_provider as p; print(p.__file__)", cwd=tmp_path
+    )
+    assert Path(where.strip()).is_relative_to(venv), where
+    report = run_conformance(
+        [str(python), str(REFERENCE / "provider.py")],
+        manifest=_echo_manifest(),
+        inputs=load_inputs(REFERENCE / "conformance-inputs.json"),
+        timers=FAST,
+    )
+    assert report.exit_code == 0, report.to_text()
 
 
 def test_the_writing_a_provider_guide_points_at_the_example() -> None:
