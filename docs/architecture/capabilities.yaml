@@ -181,18 +181,6 @@ open_questions:
     pointers:
       - docs/adr/0022-hazards-risk-assessment.md:11
       - docs/design-plan.md:699
-  - id: bounded-results
-    blocking: true
-    owner: project-owner
-    decision_needed: 'Whether to accept the bounded envelope with
-      truncated, estimate and a retrieve handle.'
-    origin: catalogue
-    question: The CAD-libraries study (lane 8, adoption item 1) proposes
-      a bounded envelope with `truncated`, `estimate` and a `retrieve`
-      handle. The envelope contract has none of them, and no tool
-      that retrieves a saved result is named.
-    pointers:
-      - contracts/envelope/envelope.tsp:18
   - id: sketch-mode-checks
     blocking: false
     owner: project-owner
@@ -2887,11 +2875,11 @@ capabilities:
     layer: mcp-surface
     container: containers.md:surface
     phase: 3
-    status: proposed
+    status: planned
     scope: deferred
     source:
-      kind: study
-      ref: lane8-agentcad.md section 6, items 1 and 2
+      kind: contract
+      ref: contracts/envelope/envelope.tsp:92
     owner:
       - packages/benchhand
       - contracts
@@ -2900,8 +2888,13 @@ capabilities:
     depends_on:
       - result-envelope
       - job-service
-    open_questions:
-      - bounded-results
+    note: Open question bounded-results resolved for this capability by
+      spec 008 (owner clarify and 008-Q3, 2026-11-28). The envelope
+      carries truncated with the left-out counts and the handle that
+      result.retrieve takes. The cut applies on the MCP surface only,
+      bound() keeps the outcome whole and shortens the findings and the
+      payload lists their contract marks x-bounded, and the whole result
+      stays in the session's result store.
     adrs:
       - 18
   - id: docs-index
