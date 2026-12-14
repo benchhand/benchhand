@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.config import ConfigPaths, load_config, resolve_limits
 from benchhand_core.config.limits import REGISTRY
 from benchhand_core.config.provider_limits import stderr_sizes
@@ -655,7 +655,7 @@ def test_the_resolved_stderr_settings_size_the_ring_and_the_tail(
     loaded = load_config(
         paths,
         schema_id="https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json",
-        model=BenchhandProviderSettingsProvisional,
+        model=ProviderSettings,
         limit_paths=[("stderr_ring_bytes",), ("stderr_tail_bytes",)],
     )
     layers = [

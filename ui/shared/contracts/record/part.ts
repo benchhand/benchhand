@@ -4,7 +4,7 @@
 /**
  * One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
  */
-export type BenchhandPartRecordDesignPartsPNPartYaml = BenchhandPartRecordDesignPartsPNPartYaml1;
+export type Part = Part1;
 export type View = {
   id: string;
   kind: "orthographic" | "auxiliary" | "section" | "detail";
@@ -610,7 +610,7 @@ export type Source1 = {
   locator?: string;
 };
 
-export interface BenchhandPartRecordDesignPartsPNPartYaml1 {
+export interface Part1 {
   /**
    * A part number
    */

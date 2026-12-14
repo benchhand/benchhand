@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from benchhand_contracts.models.record.change_impact_schema import (
-    BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
+    ChangeImpact,
 )
 
 from benchhand_core.record.evidence import fingerprints as fp

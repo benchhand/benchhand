@@ -41,8 +41,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     VoidScopeStage,
 )
 from benchhand_contracts.models.flow.flow_schema import GateTransition
-from benchhand_contracts.models.flow.gate_state_schema import BenchhandGateStateProvisional as GateState
-from benchhand_contracts.models.flow.gate_state_schema import State
+from benchhand_contracts.models.flow.gate_state_schema import GateState, State
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 

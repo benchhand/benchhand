@@ -22,8 +22,8 @@ import pytest
 import yaml
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.cel.scope_schema import (
-    BenchhandCelRuleScopeFileProvisional,
     OmittedField,
+    RuleScopeFile,
     ScopeDeclaration,
     ScopeSlot,
     ScopeVariable,
@@ -77,7 +77,7 @@ _Field = descriptor_pb2.FieldDescriptorProto
 
 def _declarations() -> list[ScopeDeclaration]:
     text = (REPO_ROOT / "contracts" / "cel" / "scopes.yaml").read_text(encoding="utf-8")
-    return BenchhandCelRuleScopeFileProvisional.model_validate(yaml.safe_load(text)).scopes
+    return RuleScopeFile.model_validate(yaml.safe_load(text)).scopes
 
 
 SLOTS = {ScopeSlot.void_scope: VOID, ScopeSlot.rigor: RIGOR, ScopeSlot.stage_check: STAGE_CHECK}

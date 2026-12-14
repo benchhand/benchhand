@@ -42,7 +42,7 @@ from operator import attrgetter
 from typing import Any
 
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common.finding_schema import Finding as GeneratedFinding
 from benchhand_contracts.models.envelope.envelope_schema import (
     EnvelopeLeftOut,
     EnvelopeLeftOutFindings,
@@ -127,7 +127,7 @@ class Bounded:
 class Part:
     """One part of a saved whole, as ``next_part`` slices it."""
 
-    findings: tuple[BenchhandFinding, ...]
+    findings: tuple[GeneratedFinding, ...]
     """The findings the part shows, with a stand-in in place of one it can't hold."""
     payload: Any
     """The payload slice: the unmarked fields whole and each marked list's slice; None when the part holds none."""
@@ -207,7 +207,7 @@ class _Whole:
 
     def __init__(self, envelope: Envelope) -> None:
         self.envelope = envelope
-        self.findings: list[BenchhandFinding] = list(envelope.findings)
+        self.findings: list[GeneratedFinding] = list(envelope.findings)
         payload = None if envelope.payload is None else to_jsonable_python(envelope.payload)
         self.payload: Any = payload
         found = marked_lists(_payload_contract(envelope)) if isinstance(payload, dict) else ()
@@ -244,7 +244,7 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
-def _severities(findings: Iterable[BenchhandFinding]) -> Counter[Severity]:
+def _severities(findings: Iterable[GeneratedFinding]) -> Counter[Severity]:
     return Counter(map(attrgetter("severity"), findings))
 
 
@@ -282,7 +282,7 @@ def _prefix(items: Sequence[Any], room: int, size_of: Callable[[Any], int]) -> t
     return taken, used
 
 
-def _finding_size(finding: BenchhandFinding) -> int:
+def _finding_size(finding: GeneratedFinding) -> int:
     return _json_size(_wire(finding))
 
 
@@ -408,7 +408,7 @@ def _cut(whole: _Whole, handle: RetrieveHandle, budget: int) -> Bounded:
 # --- the retrieved parts ---------------------------------------------------------------------------------------
 
 
-def _standin(pointer: str, size: int, severity: Severity, frame: int | None = None) -> BenchhandFinding:
+def _standin(pointer: str, size: int, severity: Severity, frame: int | None = None) -> GeneratedFinding:
     template = _UNSHOWABLE if frame is None else _FRAME_UNSHOWABLE
     return Finding.model_validate(
         {
@@ -421,7 +421,7 @@ def _standin(pointer: str, size: int, severity: Severity, frame: int | None = No
     )
 
 
-def _standin_cost(standin: BenchhandFinding) -> int:
+def _standin_cost(standin: GeneratedFinding) -> int:
     return _json_size(_wire(standin)) + 1
 
 
@@ -448,7 +448,7 @@ class _PartCut:
         self.taken = False
         self.blocked = False
         self.lossy = False
-        self.findings: list[BenchhandFinding] = []
+        self.findings: list[GeneratedFinding] = []
         self.slices: list[list[Any]] = [[] for _ in whole.lists]
         self.frame_in = False
         self.frame_size = 0
@@ -459,7 +459,7 @@ class _PartCut:
         """Whether ``size`` more bytes fit."""
         return self.used + size <= self.budget
 
-    def add(self, standins: Sequence[BenchhandFinding]) -> bool:
+    def add(self, standins: Sequence[GeneratedFinding]) -> bool:
         """Show ``standins`` unless they don't fit beside what the part holds, which blocks the part. An empty part
         shows them whatever their size, so the part advances (FR-049)."""
         cost = sum(map(_standin_cost, standins))
@@ -518,7 +518,7 @@ class _PartCut:
             self.fields_named += 1
         self.payload_shown = True
 
-    def _field_standins(self) -> list[BenchhandFinding]:
+    def _field_standins(self) -> list[GeneratedFinding]:
         """A stand-in for each unmarked field of a frame no part can hold, by its pointer: each top-level field
         that isn't itself a marked list, or the whole payload when it isn't an object."""
         payload = self.whole.payload
