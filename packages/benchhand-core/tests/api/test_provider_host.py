@@ -112,9 +112,12 @@ class Session:
         self.connection = Connection(self.process, declared, project_root=tmp_path, **options)
 
     def bodies(self) -> list[dict[str, Any]]:
+        """The bodies the provider logged. The provider may be writing a line while this reads, so a last line
+        with no newline yet isn't read."""
         if not self.log.exists():
             return []
-        return [json.loads(line) for line in self.log.read_bytes().splitlines()]
+        lines = self.log.read_bytes().split(b"\n")
+        return [json.loads(line) for line in lines[:-1] if line]
 
     def methods(self) -> list[str]:
         return [body["method"] for body in self.bodies() if "method" in body]
