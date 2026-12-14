@@ -486,6 +486,24 @@ def test_a_part_drops_the_frame_when_it_and_a_standin_break_the_budget() -> None
     assert rest.done
 
 
+def test_a_part_that_drops_the_frame_does_not_skip_the_next_item() -> None:
+    """Review delta1 P1: the frame fills the budget, so the first blocker's stand-in drops it from the part. The
+    second blocker must not advance the cursor while the frame is absent: the next part resumes there."""
+    view = long_gate_view(blockers=2)
+    whole = stamped(build(ResultParts(status=OK, payload=view)), GATE_VIEW)
+    budget = compact_size(frame_of(view))
+
+    parts = retrieved(whole, budget)
+
+    returned = [item for part in parts if part.payload for item in part.payload["evidence_blockers"]]
+    named = [item.subject for part in parts for item in part.findings]
+    for n, blocker in enumerate(view["evidence_blockers"]):
+        assert blocker in returned or f"/payload/evidence_blockers/{n}" in named
+    assert len(returned) + len(named) == 2
+    assert all(part_size(part) <= budget for part in parts)
+    assert parts[-1].done
+
+
 def test_oversized_list_item_beside_a_frame_that_fits_keeps_both() -> None:
     view = gate_view(2)
     view["evidence_blockers"][0]["decision"] = "DR-" + "9" * 3_000

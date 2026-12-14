@@ -533,8 +533,7 @@ class _PartCut:
 
     def take_items(self) -> None:
         whole = self.whole
-        carried = self.frame_in or self.frame_bytes is not None
-        while carried and not self.blocked and self.position < whole.total:
+        while self._carried() and not self.blocked and self.position < whole.total:
             index, item = whole.locate(self.position)
             value = whole.lists[index][item]
             pointer = _pointer("payload", *whole.paths[index], item)
@@ -551,6 +550,11 @@ class _PartCut:
             else:
                 self.standin_alone(pointer, value)
             self.position += 1
+
+    def _carried(self) -> bool:
+        """Whether the part still holds the frame, or names the items of a frame no part can hold. Asked on each item,
+        since ``standin_alone`` drops the frame."""
+        return self.frame_in or self.frame_bytes is not None
 
     def standin_alone(self, pointer: str, value: Any) -> None:
         """The stand-in for the first item of a part that holds only the frame: beside the frame when both fit,
