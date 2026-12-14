@@ -982,8 +982,9 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
 
 PRODUCT = "design/product.yaml"
 POLICY_FILE = "design/policy.yaml"
-# The digest of the gate view of the intent gate on v1, intent to specify, before v1 is built: no items, no evidence digest.
-INTENT_VIEW = "b2555f4691697da512dea7be668733bbefcc6fa93b6469288a46f0df1b862140"
+# The digest of the gate view of the intent gate on v1, intent to specify, before v1 is built and before any
+# approval: every item the record holds listed as added, and no evidence digest.
+INTENT_VIEW = "d01167caa07ad70982e70a3fe4ff471ba83e78326071e1bc5e0147ee11662e10"
 APPROVAL = {"channel": "chat", "by": "the owner", "quote": "Yes, approve the intent."}
 INTENT_HUMAN = "        - record.selection.decision.present\n        - answer.approved\n"
 OPEN_INTENT = '        - policy.mode == "auto" || answer.approved\n'
@@ -1121,6 +1122,7 @@ def test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays(
         ("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": INTENT_VIEW}, True)
     ]
     assert result.gate_view is not None and result.gate_view.listing_sha256 == INTENT_VIEW
+    assert result.gate_view.items and {i.status.value for i in result.gate_view.items} == {"added"}
     assert _project(lamp_arm) == before
 
 

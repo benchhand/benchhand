@@ -95,6 +95,7 @@ from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.evidence.reader import version_digest
@@ -367,8 +368,9 @@ def _check_order(call: TransitionState) -> FlowResult | None:
 def _request_context(call: TransitionState, digest: str | None) -> RequestContext:
     """What the request rules read: the record's gate decisions, the evidence digest, the approval scope, the
     items of the record as read under the lock with their model sources and cited files as they read now, and the
-    listing a human gate shows, read from the same record and scope (spec 012, FR-065). With no digest the rules
-    read a placeholder, and no decision they build is written."""
+    listing a human gate shows, read from the same record and scope (spec 012, FR-065), and each item of the scope
+    whose value the record snapshot of the request's version holds otherwise, which refuses a person's approval
+    (FR-066). With no digest the rules read a placeholder, and no decision they build is written."""
     assert call.record is not None
     root = root_path(call.boundary.root)
     decisions = [d.front for d in call.record.decisions.values() if isinstance(d.front, GateDecision)]
@@ -376,6 +378,12 @@ def _request_context(call: TransitionState, digest: str | None) -> RequestContex
     states = item_states(call.record, scope, Selector.of(call.flow, call.cel))
     listing = build_listing(
         root, call.record, states, evidence_sha256=digest, legacy_record=call.legacy_record
+    )
+    version = call.request.version
+    sealed = (
+        sealed_snapshot(root, call.record, version, legacy_record=call.legacy_record)
+        if version is not None
+        else None
     )
     stage = call.record.product.flow.stage
     return RequestContext(
@@ -387,6 +395,7 @@ def _request_context(call: TransitionState, digest: str | None) -> RequestContex
         call.today.isoformat(),
         scope=scope,
         listing=listing,
+        unsealed=unsealed_items(sealed, call.record, scope) if isinstance(sealed, Sealed) else (),
     )
 
 

@@ -9,14 +9,18 @@ FR-066, FR-069; research R5, A-5).
 service (`flow.unconfirmed`), and the additions and incomplete items of the item states, each item with its diff:
 
 - a `changed` item: its values in the sealed record snapshot of its baseline decision's version
-  (`hw/versions/<V>/record`) against its values now, as a unified diff of each item's values as sorted JSON. A
+  (`snapshot.sealed_snapshot`) against its values now, as a unified diff of each item's values as sorted JSON. A
   change that moved the fingerprint through a file the item relies on and not through the record's values says so;
 - a `removed` item: the baseline values against nothing;
-- an `added` item, one no effective approval lists: nothing against its values now, and no baseline;
+- an `added` item, one no effective approval lists: nothing against its values now, and no baseline. Before the
+  first scoped approval every item the record holds is one, so the first approval's view lists and hashes every
+  item its scope records;
 - an `unreadable` item: the file that doesn't read, from the finding that names it.
 
-An item whose baseline version has no readable sealed snapshot shows its fingerprints only, and the diff says why
-(FR-034, research R5). A diff is cut at `DIFF_CAP` characters, with `truncated` set.
+An item a version doesn't hold is nothing, never JSON null: a value that is null, as a candidate's absent scores
+are, is the line `null`. An item whose baseline version has no sealed snapshot that reads and whose seal checks,
+or whose snapshot fingerprints the item otherwise than its baseline decision recorded, shows its fingerprints
+only, and the diff says why (FR-034, research R5). A diff is cut at `DIFF_CAP` characters, with `truncated` set.
 
 The module reads the sealed snapshots of the project at `root` and writes nothing.
 """
@@ -25,7 +29,7 @@ from __future__ import annotations
 
 import difflib
 import json
-from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -39,26 +43,18 @@ from benchhand_contracts.models.flow.flow_schema import (
     GateViewItem,
     GateViewItemStatus,
 )
-from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision
+from benchhand_contracts.models.record.decision_schema import GateDecision
 
-from benchhand_core.flow.basis import scope_values
 from benchhand_core.flow.evidence_binding import current_evidence_binding
 from benchhand_core.flow.item_states import Baseline, ItemStates, baselines
 from benchhand_core.flow.listing import DIFF_CAP, Listing
+from benchhand_core.flow.snapshot import ABSENT, Sealed, record_values, sealed_snapshot
 from benchhand_core.flow.unconfirmed import unconfirmed_items
-from benchhand_core.record.errors import RecordError
-from benchhand_core.record.evidence import fingerprints as fp
-from benchhand_core.record.evidence.paths import SEALED_ROOT
-from benchhand_core.record.evidence.reader import read_snapshot
-from benchhand_core.record.evidence.source import WorkingTree
-from benchhand_core.record.model import Record, as_json
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
+from benchhand_core.record.model import Record
 
 __all__ = ["build_listing", "record_values"]
 
 Key = tuple[ApprovedItemKind, str]
-Values = Mapping[Key, Any]
 
 _STATUS = {
     ApprovedItemStatus.changed_since_approval: GateViewItemStatus.changed,
@@ -67,60 +63,29 @@ _STATUS = {
 }
 _ORDER = {kind: index for index, kind in enumerate(ApprovedItemKind)}
 _SAME = "the record's values are the same in both versions; the fingerprint moved through a file the item relies on"
-_NOT_READ = "the sealed history of this record isn't read, so the version holds no readable record snapshot"
-
-
-def record_values(record: Record) -> dict[Key, Any]:
-    """The value of each item `record` can hold, by (kind, id): the requirement, verification, variant, scores and
-    interface values of the brief's and approach's basis (`scope_values`), each part's record, each joint's entry,
-    the concept selection and the assembly without its joints, the envelope."""
-    found: dict[Key, Any] = {
-        (kind, ident): value
-        for commitment in (CommitmentKind.brief, CommitmentKind.approach)
-        for kind, ident, value in scope_values(commitment, record)
-    }
-    found.update({(ApprovedItemKind.part, pn): as_json(part) for pn, part in record.parts.items()})
-    assembly = as_json(record.assembly)
-    for joint in assembly.get("joints") or ():
-        found[(ApprovedItemKind.joint, joint["id"])] = joint
-    if "selection" in record.manufacturing:
-        found[(ApprovedItemKind.concept, fp.CONCEPT)] = as_json(record.manufacturing["selection"])
-    found[(ApprovedItemKind.envelope, fp.ENVELOPE)] = {
-        key: value for key, value in assembly.items() if key != "joints"
-    }
-    return found
+_ABSENT = ABSENT
 
 
 class _Snapshots:
-    """The item values of the sealed record snapshot of each baseline version, read once each: the values, or the
-    reason the version holds none."""
+    """The sealed record snapshot of each baseline version (`snapshot.sealed_snapshot`), read once each: the
+    snapshot, or the reason the version holds none."""
 
     def __init__(self, root: Path, record: Record, *, legacy_record: bool) -> None:
         self._root, self._record, self._legacy = root, record, legacy_record
-        self._found: dict[str, Values | str] = {}
+        self._found: dict[str, Sealed | str] = {}
 
-    def of(self, version: str) -> Values | str:
+    def of(self, version: str) -> Sealed | str:
         if version not in self._found:
-            self._found[version] = self._read(version)
+            self._found[version] = sealed_snapshot(
+                self._root, self._record, version, legacy_record=self._legacy
+            )
         return self._found[version]
-
-    def _read(self, version: str) -> Values | str:
-        folder = f"{SEALED_ROOT}/versions/{version}/record"
-        try:
-            with legacy_tree(ProjectLayout(self._root, legacy_record=self._legacy)) as tree:
-                if tree is None:
-                    return _NOT_READ
-                source = WorkingTree(self._root, tree)
-                if source.kind(folder) != "folder":
-                    return f"{version} has no sealed record snapshot at {folder}"
-                return record_values(read_snapshot(source, folder, self._record))
-        except (RecordError, LegacyPathRefusedError, OSError, ValueError, KeyError):
-            return f"the sealed record snapshot {folder} of {version} doesn't read"
 
 
 def _text(value: Any) -> list[str]:
-    """The lines of `value` as sorted, indented JSON; none for a value the version doesn't hold."""
-    if value is None:
+    """The lines of `value` as sorted, indented JSON; none for an item the version doesn't hold (`_ABSENT`). A
+    value that is JSON null, as a candidate's absent scores are, is the line `null`."""
+    if value is _ABSENT:
         return []
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, default=str).splitlines()
 
@@ -155,6 +120,34 @@ def _item(
 def _fingerprints_only(why: str, baseline: str, current: str | None) -> str:
     now = "none" if current is None else current
     return f"No values to compare: {why}. Baseline fingerprint {baseline}; current fingerprint {now}."
+
+
+@dataclass(frozen=True)
+class _Why:
+    """Why an item's diff shows fingerprints only: there are no approved values to compare."""
+
+    reason: str
+
+
+def _disagrees(version: str, sealed: str | None) -> str:
+    if sealed is None:
+        return f"the sealed record snapshot of {version} holds no fingerprint of the item, so not its approved values"
+    return (
+        f"the sealed record snapshot of {version} fingerprints the item as {sealed}, not as its baseline, so it "
+        "doesn't hold the approved values, or a file the item relies on differs there"
+    )
+
+
+def _approved_values(before: Sealed | str, key: Key, baseline: GateViewBaseline) -> Any:
+    """The values `before` holds for the item at `key`, when they are the ones its baseline approved; else why
+    there are none to compare: the version has no snapshot that checks, or its fingerprint of the item isn't the
+    baseline's (an approval that recorded values its version never held)."""
+    if isinstance(before, str):
+        return _Why(before)
+    sealed = before.fingerprints.get(key)
+    if sealed != baseline.fingerprint:
+        return _Why(_disagrees(baseline.version, sealed))
+    return before.values.get(key, _ABSENT)
 
 
 def _unreadable_path(key: Key, findings: tuple[Finding, ...]) -> str:
@@ -194,17 +187,17 @@ class _Items:
         baseline, version = self.baseline(key)
         if status is GateViewItemStatus.unreadable:
             return _item(key, status, _unreadable_path(key, findings), baseline, None)
-        before = self.snapshots.of(version)
-        if isinstance(before, str):
-            diff = _fingerprints_only(before, baseline.fingerprint, state.fingerprint)
+        before = _approved_values(self.snapshots.of(version), key, baseline)
+        if isinstance(before, _Why):
+            diff = _fingerprints_only(before.reason, baseline.fingerprint, state.fingerprint)
         else:
-            after = None if status is GateViewItemStatus.removed else self.now.get(key)
-            diff = _unified(before.get(key), after, f"{version} (approved)")
+            after = _ABSENT if status is GateViewItemStatus.removed else self.now.get(key, _ABSENT)
+            diff = _unified(before, after, f"{version} (approved)")
         return _item(key, status, diff, baseline, state.fingerprint)
 
     def added(self, addition: ApprovedItem) -> GateViewItem:
         key = (addition.kind, addition.id)
-        diff = _unified(None, self.now.get(key), "not approved")
+        diff = _unified(_ABSENT, self.now.get(key, _ABSENT), "not approved")
         return _item(key, GateViewItemStatus.added, diff, None, addition.fingerprint)
 
 

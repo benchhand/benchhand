@@ -45,9 +45,10 @@ from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import DIFF_CAP, Listing
+from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
 from benchhand_core.record.model import Record
-from record.evidence.conftest import build
+from record.evidence.conftest import build, snapshot
 
 from .test_approval_scope import INSERT, _approved, _record
 from .test_decision_request import (
@@ -81,31 +82,48 @@ NEW_INTERFACE = {
 }
 
 
-def _context(
-    root: Path, flow: Flow, stage: Stage = Stage.specify, *, legacy: bool = True, record: Record | None = None
+def _context(  # noqa: PLR0913 - the context of one request, each keyword its own input
+    root: Path,
+    flow: Flow,
+    stage: Stage = Stage.specify,
+    *,
+    legacy: bool = True,
+    record: Record | None = None,
+    version: str = "v3",
 ) -> RequestContext:
-    """The context the transition service builds for the record as it reads now: its decisions, its scope and its
-    listing."""
+    """The context the transition service builds for the record as it reads now and a request on `version`: its
+    decisions, its scope, its listing and the items `version`'s sealed snapshot holds otherwise."""
     record = record or _read(root)
     scope = item_scope(root, record)
     listing = build_listing(
         root, record, item_states(record, scope), evidence_sha256=DIGEST, legacy_record=legacy
     )
     decisions = [d.front for d in record.decisions.values() if isinstance(d.front, GateDecision)]
+    sealed = sealed_snapshot(root, record, version, legacy_record=legacy)
+    unsealed = unsealed_items(sealed, record, scope) if isinstance(sealed, Sealed) else ()
     return RequestContext(
-        flow, _policy(root, flow), stage, decisions, DIGEST, DAY, scope=scope, listing=listing
+        flow,
+        _policy(root, flow),
+        stage,
+        decisions,
+        DIGEST,
+        DAY,
+        scope=scope,
+        listing=listing,
+        unsealed=unsealed,
     )
 
 
-def _view(root: Path, flow: Flow, **kwargs: Any) -> GateView:
-    return view_for_request(_context(root, flow, **kwargs), _request(to="concept", version="v3"))
+def _view(root: Path, flow: Flow, version: str = "v3", **kwargs: Any) -> GateView:
+    context = _context(root, flow, version=version, **kwargs)
+    return view_for_request(context, _request(to="concept", version=version))
 
 
-def _approve(root: Path, flow: Flow, view: GateView) -> GateDecision:
-    """The concept gate's approval of the record as it reads now, naming the digest of `view`, written through the
-    write boundary and read back."""
-    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=view.listing_sha256)
-    context = _context(root, flow)
+def _approve(root: Path, flow: Flow, view: GateView, version: str = "v3") -> GateDecision:
+    """The concept gate's approval on `version` of the record as it reads now, naming the digest of `view`, written
+    through the write boundary and read back."""
+    request = _request(to="concept", version=version, approval=APPROVAL, listing_sha256=view.listing_sha256)
+    context = _context(root, flow, version=version)
     written = _write(root, decision_for_request(context, request), flow)
     assert isinstance(written.front, GateDecision)
     return written.front
@@ -132,6 +150,40 @@ def approved(tmp_path: Path, hybrid: Flow) -> Path:
     root = _approved_synthetic(tmp_path, hybrid)
     build(root, "v3")
     return root
+
+
+def _unchecked(context: RequestContext) -> RequestContext:
+    """`context` with no comparison against the version's sealed snapshot, as before the writer made one: a way to
+    record an approval whose version never held its values."""
+    return dataclasses.replace(context, unsealed=())
+
+
+def _candidate(ident: str) -> dict[str, Any]:
+    """A concept candidate with no preference scores."""
+    return {
+        "id": ident,
+        "title": f"Arm {ident}",
+        "architecture": "one arm",
+        "parts": [
+            {"PN": "LMP-0001", "material_profile": "petg", "route": [{"kind": "fdm", "capability": "h2d"}]}
+        ],
+        "evaluations": [{"requirement": "REQ-001", "outcome": "unknown", "method": "no data"}],
+        "pros": ["cheap"],
+        "cons": ["slow"],
+        "tradeoffs": ["cost against time"],
+    }
+
+
+def _select(root: Path, *candidates: dict[str, Any]) -> None:
+    """The record's concept selection, assessed, with `candidates`."""
+    path = root / "design/manufacturing/selection.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.update(
+        status="assessed",
+        assessment={"input_sha256": "a" * 64, "method": "selection 1", "date": "2026-01-01"},
+        candidates=list(candidates),
+    )
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
 def _change_all(root: Path) -> None:
@@ -200,15 +252,56 @@ def test_an_item_whose_approved_version_is_not_sealed_shows_its_fingerprints_onl
 
     (changed,) = unsealed.items
     assert changed.diff == (
-        "No values to compare: v3 has no sealed record snapshot at hw/versions/v3/record. "
-        f"Baseline fingerprint {IF_002}; current fingerprint {IF_002_EDITED}."
+        "No values to compare: v3 is no sealed version whose manifest reads, so it holds no sealed record "
+        f"snapshot. Baseline fingerprint {IF_002}; current fingerprint {IF_002_EDITED}."
     )
     (also,) = unread.items
-    assert also.diff == (
-        "No values to compare: the sealed history of this record isn't read, so the version holds no "
-        f"readable record snapshot. Baseline fingerprint {IF_002}; current fingerprint {IF_002_EDITED}."
-    )
+    assert also.diff == changed.diff
     assert (changed.status, changed.fingerprint) == (GateViewItemStatus.changed, IF_002_EDITED)
+
+
+@pytest.mark.parametrize("how", ["unsealed", "tampered"])
+def test_a_snapshot_whose_seal_does_not_check_shows_fingerprints_only_and_says_why(
+    tmp_path: Path, hybrid: Flow, how: str
+) -> None:
+    root = _approved_synthetic(tmp_path, hybrid)
+    if how == "unsealed":
+        snapshot(root / "design", root / "hw", "v3")  # copied as a build copies it, and never sealed
+        why = "v3 is no sealed version whose manifest reads, so it holds no sealed record snapshot"
+    else:
+        build(root, "v3")
+        sealed = root / "hw/versions/v3/record/interfaces.yaml"
+        sealed.write_text(
+            sealed.read_text(encoding="utf-8").replace("Sits.", "Sits loosely."), encoding="utf-8"
+        )
+        why = (
+            "the seal of v3 doesn't check, so its record snapshot isn't used: "
+            "hw/versions/v3/record/interfaces.yaml changed after it was sealed"
+        )
+    _edit_interface(root, "IF-002", "Grips the shaft harder.")
+
+    (item,) = _view(root, hybrid).items
+
+    assert item.diff == (
+        f"No values to compare: {why}. Baseline fingerprint {IF_002}; current fingerprint {IF_002_EDITED}."
+    )
+
+
+def test_a_candidate_with_no_scores_added_or_removed_shows_its_null_scores_against_nothing(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    _select(lamp_arm, _candidate("printed"))
+    _approved(lamp_arm, hybrid, item_scope(lamp_arm, _record(lamp_arm)))
+    build(lamp_arm, "v3")
+    _select(lamp_arm, _candidate("milled"))  # printed, and its null scores, gone; milled, with none, added
+
+    view = _view(lamp_arm, hybrid, record=_record(lamp_arm))
+
+    scores = {i.id: (i.status.value, i.diff) for i in view.items if i.kind is ApprovedItemKind.scores}
+    assert scores == {
+        "milled": ("added", "--- not approved\n+++ now\n@@ -0,0 +1 @@\n+null"),
+        "printed": ("removed", "--- v3 (approved)\n+++ now\n@@ -1 +0,0 @@\n-null"),
+    }
 
 
 def test_a_diff_is_cut_at_a_constant_cap_and_says_so(approved: Path, hybrid: Flow) -> None:
@@ -242,6 +335,7 @@ def test_a_never_approved_item_that_does_not_read_is_in_incomplete_scope_and_ref
     lamp_arm: Path, hybrid: Flow
 ) -> None:
     _approved(lamp_arm, hybrid, ItemScope(()))
+    seen = _view(lamp_arm, hybrid, record=_record(lamp_arm))  # the view before the file went
     (lamp_arm / INSERT).unlink()
     record = _record(lamp_arm)
     view = _view(lamp_arm, hybrid, record=record)
@@ -250,7 +344,10 @@ def test_a_never_approved_item_that_does_not_read_is_in_incomplete_scope_and_ref
         ("joint", "J-009", INSERT),
         ("part", "LMP-0010", INSERT),
     ]
-    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=view.listing_sha256)
+    # The request names the view from before, now stale: the scope is judged first, so it is refused as
+    # incomplete, not as stale.
+    assert seen.listing_sha256 != view.listing_sha256
+    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256)
     with pytest.raises(GateDecisionError) as refusal:
         decision_for_request(_context(lamp_arm, hybrid, record=record), request)
     assert refusal.value.finding.code == "approval.scope_incomplete"
@@ -272,8 +369,9 @@ def test_approving_the_gate_reapproves_the_changed_items_naming_their_baseline_a
     approved: Path, hybrid: Flow
 ) -> None:
     _change_all(approved)
+    build(approved, "v4")
 
-    front = _approve(approved, hybrid, _view(approved, hybrid))
+    front = _approve(approved, hybrid, _view(approved, hybrid, "v4"), "v4")
 
     assert front.id == "DR-002"
     assert front.scope is not None
@@ -288,11 +386,67 @@ def test_approving_the_gate_reapproves_the_changed_items_naming_their_baseline_a
     assert after.items == ()
 
 
+def test_an_approval_on_a_version_that_does_not_hold_its_values_is_refused_and_a_revert_diffs_against_the_approved_value(
+    approved: Path, hybrid: Flow
+) -> None:
+    _edit_interface(approved, "IF-002", "Grips the shaft harder.")
+    on_v3 = _request(
+        to="concept", version="v3", approval=APPROVAL, listing_sha256=_view(approved, hybrid).listing_sha256
+    )
+
+    refusal = _refusal(_context(approved, hybrid), on_v3, approved)  # v3 was sealed before the edit
+
+    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.evidence_unavailable", "/version")
+    assert [(f.code, f.subject) for f in refusal.related] == [
+        ("approval.evidence_unavailable", "interface:IF-002")
+    ]
+    build(approved, "v4")
+    second = _approve(approved, hybrid, _view(approved, hybrid, "v4"), "v4")
+    assert (second.id, second.version) == ("DR-002", "v4")
+    _edit_interface(approved, "IF-002", "Grips.")  # back to its value in v3
+
+    (item,) = _view(approved, hybrid, "v4").items
+
+    assert _items(_view(approved, hybrid, "v4")) == [
+        ("interface", "IF-002", "changed", "DR-002", IF_002_EDITED, IF_002)
+    ]
+    assert item.baseline is not None and item.baseline.version == "v4"
+    assert item.diff == (
+        "--- v4 (approved)\n+++ now\n@@ -1,4 +1,4 @@\n {\n"
+        '-  "description": "Grips the shaft harder.",\n'
+        '+  "description": "Grips.",\n'
+        '   "from": "work_surface",\n'
+        '   "id": "IF-002",'
+    )
+
+
+def test_a_baseline_whose_version_never_held_its_values_shows_fingerprints_only_and_says_why(
+    approved: Path, hybrid: Flow
+) -> None:
+    _edit_interface(approved, "IF-002", "Grips the shaft harder.")
+    seen = _view(approved, hybrid)
+    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256)
+    _write(approved, decision_for_request(_unchecked(_context(approved, hybrid)), request), hybrid)  # DR-002
+    _edit_interface(approved, "IF-002", "Grips.")  # back to its value in v3
+
+    (item,) = _view(approved, hybrid).items
+
+    assert _items(_view(approved, hybrid)) == [
+        ("interface", "IF-002", "changed", "DR-002", IF_002_EDITED, IF_002)
+    ]
+    assert item.diff == (
+        f"No values to compare: the sealed record snapshot of v3 fingerprints the item as {IF_002}, not as its "
+        "baseline, so it doesn't hold the approved values, or a file the item relies on differs there. "
+        f"Baseline fingerprint {IF_002_EDITED}; current fingerprint {IF_002}."
+    )
+
+
 def test_a_gate_step_with_unconfirmed_entries_is_not_refused_for_them(approved: Path, hybrid: Flow) -> None:
     _change_all(approved)
+    build(approved, "v4")
     assert current_unconfirmed_items(approved, _read(approved)).items != ()
 
-    front = _approve(approved, hybrid, _view(approved, hybrid))
+    front = _approve(approved, hybrid, _view(approved, hybrid, "v4"), "v4")
 
     assert front.status.value == "approved"
 
@@ -328,9 +482,10 @@ def test_one_card_with_items_from_two_baseline_decisions_records_both(approved: 
         approved, "IF-001", "Sits firmly."
     )  # IF-001 is back, changed: its baseline is still DR-001
     _edit_interface(approved, "IF-002", "Grips the shaft harder.")  # IF-002's baseline is DR-002
+    build(approved, "v4")  # the version the third approval decides on holds both edits
 
-    view = _view(approved, hybrid)
-    third = _approve(approved, hybrid, view)
+    view = _view(approved, hybrid, "v4")
+    third = _approve(approved, hybrid, view, "v4")
 
     assert [(i.id, i.status.value, i.baseline.decision if i.baseline else None) for i in view.items] == [
         ("IF-001", "changed", "DR-001"),
@@ -395,7 +550,7 @@ def _mutate(root: Path, how: str) -> None:
 
 
 @pytest.mark.parametrize("how", ["edit", "removal"])
-def test_an_edit_or_a_removal_after_the_view_is_refused_as_stale_with_the_fresh_view_and_a_replay_that_passes(
+def test_an_edit_or_a_removal_after_the_view_is_refused_as_stale_with_the_fresh_view_and_a_replay(
     approved: Path, hybrid: Flow, how: str
 ) -> None:
     seen = _view(approved, hybrid)
@@ -416,8 +571,41 @@ def test_an_edit_or_a_removal_after_the_view_is_refused_as_stale_with_the_fresh_
     arguments = replay.arguments or {}
     assert arguments == {"to": "concept", "version": "v3", "listing_sha256": fresh.listing_sha256}
     again = TransitionRequest.model_validate({**arguments, "approval": APPROVAL})
+    if (
+        how == "edit"
+    ):  # v3 doesn't hold the edit, so the replay is refused until a version that holds it is built
+        unsealed = _refusal(_context(approved, hybrid), again, approved)
+        assert unsealed.finding.code == "approval.evidence_unavailable"
+        return
     made = decision_for_request(_context(approved, hybrid), again)
     assert isinstance(made.front, GateDecision) and made.front.status.value == "approved"
+
+
+def test_the_first_scoped_approval_lists_every_item_it_records_and_an_edit_of_uncited_text_makes_it_stale(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    _write_policy(lamp_arm, {"policy_version": 1})
+    record = _record(lamp_arm)
+    seen = _view(lamp_arm, hybrid, record=record)
+    assert [(i.kind, i.id, i.status, i.baseline, i.fingerprint) for i in seen.items] == [
+        (item.kind, item.id, GateViewItemStatus.added, None, item.fingerprint)
+        for item in item_scope(lamp_arm, record).items
+    ]
+    path = lamp_arm / "design/requirements.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    ident = data["requirements"][0]["id"]
+    data["requirements"][0]["text"] = "A text edited after the view"  # cited by no evidence
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256)
+
+    refusal = _refusal(_context(lamp_arm, hybrid, record=_record(lamp_arm)), request, lamp_arm)
+
+    assert refusal.finding.code == "approval.view_stale"
+    fresh = refusal.gate_view
+    assert fresh is not None and fresh.listing_sha256 != seen.listing_sha256
+    (edited,) = [i for i in fresh.items if (i.kind, i.id) == (ApprovedItemKind.requirement, ident)]
+    assert edited.status is GateViewItemStatus.added
+    assert '"text": "A text edited after the view"' in edited.diff
 
 
 def test_a_request_without_the_digest_is_refused_as_stale_and_carries_the_fresh_view(
@@ -464,7 +652,7 @@ def test_a_baseline_that_changed_while_the_current_fingerprint_stayed_the_same_i
     seen = _view(approved, hybrid)
     other = ApprovedItem(kind=ApprovedItemKind.interface, id="IF-002", fingerprint="ab" * 32)
     made = decision_for_request(
-        _context(approved, hybrid),
+        _unchecked(_context(approved, hybrid)),  # a decision made up, not on a version
         _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256),
     )
     front = made.front.model_copy(update={"scope": ApprovalScope(items=[other])})
@@ -560,6 +748,44 @@ def test_a_migrated_decision_confirmed_after_the_view_makes_the_request_stale(
     assert refusal.finding.code == "approval.view_stale"
     assert refusal.gate_view is not None
     assert [m.id for m in refusal.gate_view.migrated_decisions] == ["DR-011", "DR-037"]
+
+
+def test_a_migrated_decision_newly_listed_after_the_view_makes_the_request_stale(
+    prototype_migrated: Path, hybrid: Flow
+) -> None:
+    root = prototype_migrated
+    _write_policy(root, {"policy_version": 1})
+    confirming = root / "design/decisions/DR-099-gate-that-confirms.md"
+    confirming.write_text(
+        CONFIRMING_GATE, encoding="utf-8"
+    )  # DR-024 is confirmed when the user sees the view
+
+    def context() -> RequestContext:
+        record = _record(root)
+        listing = build_listing(
+            root, record, item_states(record, ItemScope(())), evidence_sha256=DIGEST, legacy_record=True
+        )
+        return RequestContext(
+            hybrid,
+            _policy(root, hybrid),
+            Stage.specify,
+            [],
+            DIGEST,
+            DAY,
+            scope=ItemScope(()),
+            listing=listing,
+        )
+
+    seen = view_for_request(context(), _request(to="concept", version="v3"))
+    assert [m.id for m in seen.migrated_decisions] == ["DR-011", "DR-037"]
+    confirming.unlink()  # DR-024 is unconfirmed again
+    request = _request(to="concept", version="v3", approval=APPROVAL, listing_sha256=seen.listing_sha256)
+
+    refusal = _refusal(context(), request, root)
+
+    assert refusal.finding.code == "approval.view_stale"
+    assert refusal.gate_view is not None
+    assert [m.id for m in refusal.gate_view.migrated_decisions] == ["DR-011", "DR-024", "DR-037"]
 
 
 # --- which gate and transition the view is for (FR-062) ---------------------------------------------------------

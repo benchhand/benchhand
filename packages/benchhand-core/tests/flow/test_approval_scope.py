@@ -132,6 +132,27 @@ def test_a_human_gate_approval_records_every_item_of_the_record_with_its_fingerp
     assert all(item.reapproves is None for item in front.scope.items)
 
 
+def test_a_human_gate_approval_on_a_version_built_before_an_edit_is_refused_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _ready(lamp_arm)  # v1 is built
+    path = lamp_arm / "design/interfaces.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["interfaces"][0]["description"] = "Edited after v1 was built."
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    before = _project(lamp_arm)
+
+    result = _approve_intent(lamp_arm, intent_flow)
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
+        ("approval.evidence_unavailable", "/version", None),
+        ("approval.evidence_unavailable", "/version", f"interface:{data['interfaces'][0]['id']}"),
+    ]
+    assert result.next_actions
+    assert _project(lamp_arm) == before
+
+
 def test_the_request_names_no_items_and_the_approval_leaves_its_manifest_digest_to_spec_005(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
