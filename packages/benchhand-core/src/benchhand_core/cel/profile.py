@@ -284,10 +284,10 @@ def read_scope_profile(
     descriptor_set = _read_bounded(root, descriptor_file, scope, max_artifact_bytes)
     if hashlib.sha256(descriptor_set).hexdigest() != manifest.descriptor_set.sha256:
         message = (
-            f"{packaged_file(descriptor_file)}: the descriptor set's SHA-256 differs from the one its manifest "
-            f"{packaged_file(manifest_file)} records, so its types can't be trusted"
+            f"the descriptor set's SHA-256 differs from the one its manifest {packaged_file(manifest_file)} "
+            "records, so its types can't be trusted"
         )
-        raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, message)])
+        raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, descriptor_file, message)])
     return ScopeProfile(manifest, descriptor_set, digest)
 
 
@@ -327,7 +327,7 @@ def manifest_digest(scope: str, data: bytes) -> str:
 
 
 def _refused(code: str, scope: str, file: str, message: str) -> ScopeRefused:
-    return ScopeRefused([profile_finding(code, scope, f"{packaged_file(file)}: {message}")])
+    return ScopeRefused([profile_finding(code, scope, file, message)])
 
 
 def _read_bounded(root: Traversable, file: str, scope: str, bound: int) -> bytes:
@@ -407,18 +407,18 @@ def _extension_refusal(extension: object, scope: str, file: str) -> Finding | No
         return None
     shown = name if _NAME.fullmatch(name) else "an extension"
     message = (
-        f"{packaged_file(file)}: extension {shown} at version {version} isn't in cel-expr-python's inventory, "
+        f"extension {shown} at version {version} isn't in cel-expr-python's inventory, "
         "so the host can't build the environment the manifest names"
     )
-    return profile_finding(EXTENSION_UNSUPPORTED, scope, message)
+    return profile_finding(EXTENSION_UNSUPPORTED, scope, file, message)
 
 
 def _option_refusal(name: object, value: object, scope: str, file: str) -> Finding | None:
     if type(name) is str and type(value) is bool and value in OPTION_INVENTORY.get(name, frozenset()):
         return None
     shown = name if type(name) is str and _NAME.fullmatch(name) else "an option"
-    message = f"{packaged_file(file)}: checker option {shown} can't be set to that value on cel-expr-python"
-    return profile_finding(OPTION_UNSUPPORTED, scope, message)
+    message = f"checker option {shown} can't be set to that value on cel-expr-python"
+    return profile_finding(OPTION_UNSUPPORTED, scope, file, message)
 
 
 def _validated(document: JsonValue, scope: str, file: str) -> EnvironmentProfile:

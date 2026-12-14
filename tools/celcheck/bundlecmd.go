@@ -117,7 +117,7 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 	}
 	compiled, err := compileList(verified, built, found, arg, kind)
 	if err != nil {
-		return loadFailure(err, stdout, stderr)
+		return loadFailure(projectNamed(err, arg, opts.project), stdout, stderr)
 	}
 	tool, err := checker()
 	if err != nil {
@@ -131,6 +131,24 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 		return loadFailure(err, stdout, stderr)
 	}
 	return 0
+}
+
+// projectNamed names a project list's findings by its project path: each finding that names the list as the caller
+// gave it, in host_path, names project instead in path, with the line and column it has. An empty project, or an
+// error that isn't a refusal, comes back as it was.
+func projectNamed(err error, arg, project string) error {
+	var refusal *profile.Refusal
+	if project == "" || !errors.As(err, &refusal) {
+		return err
+	}
+	for i, finding := range refusal.Findings {
+		if finding.HostPath != nil && *finding.HostPath == arg {
+			refusal.Findings[i].HostPath = nil
+			named := contracts.ProjectPath(project)
+			refusal.Findings[i].Path = &named
+		}
+	}
+	return refusal
 }
 
 func compileDestination(opts options, arg string) (string, error) {

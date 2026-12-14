@@ -519,7 +519,7 @@ class TestBundle:
         refused = refusal(CelHost(DISPATCH), setup, recorder)
         found = only(refused)
         assert found.code == "cel.descriptor_set.mismatch"
-        assert "benchhand_contracts/cel/rule_list.dispatch.binpb" in found.message
+        assert found.host_path == "benchhand_contracts/cel/rule_list.dispatch.binpb"
         assert found.action is not None
         assert "Reinstall benchhand" in found.action
         assert (recorder.calls, refused.read, program_spy) == ([], (), [])
@@ -584,10 +584,10 @@ class TestBundle:
         setup.publish()
         recorder = Recorder()
         found = only(refusal(CelHost(DISPATCH), setup, recorder))
-        assert (found.code, "MAX_ARTIFACT_BYTES" in found.message, file in found.message) == (
+        assert (found.code, "MAX_ARTIFACT_BYTES" in found.message, found.host_path) == (
             "cel.limit.exceeded",
             True,
-            True,
+            f"benchhand_contracts/cel/{file}",
         )
         assert recorder.calls == []
 
@@ -1109,7 +1109,8 @@ class TestCompileLaunch:
         rules = str(project.root / ".benchhand" / "rules")
         assert launch["argv"] == [
             str(tool), "compile", "--scope", str(MANIFEST), "--kind", "dispatch",
-            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json", "-",
+            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json",
+            "--project-path", f"design/rules/{LIST}", "-",
         ]  # fmt: skip
         assert launch["stdin"] == (FIXTURES / LIST).read_text(encoding="utf-8")
         assert Path(launch["cwd"]).name.startswith("benchhand-celcheck-")

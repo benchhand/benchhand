@@ -294,6 +294,7 @@ def compile_rule_list(source: RuleListSource, text: bytes, reason: CompileReason
             "--root", str(root),
             "--file", source.file,
             "--out", str(root / source.bundle_file),
+            *_project_path(source),
             "-",
         ]  # fmt: skip
         ran = _start(source, argv, text, work)
@@ -329,6 +330,13 @@ def _destination(source: RuleListSource) -> Path:
         raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)]) from None
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def _project_path(source: RuleListSource) -> list[str]:
+    """The tool's flag that names a project's list by its project path, so a finding of its own carries ``path``."""
+    if source.origin is not Origin.project:
+        return []
+    return ["--project-path", source.list_place.name]
 
 
 def _start(source: RuleListSource, argv: list[str], stdin: bytes, work: Path) -> _Ran:

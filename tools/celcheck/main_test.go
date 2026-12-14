@@ -279,12 +279,16 @@ func TestCheckRefusesAnUndeclaredNameAtItsPosition(t *testing.T) {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	findings := findingLines(t, stdout)
-	want := "line 1, column 9: the checker refuses the expression here"
+	want := "the checker refuses the expression here"
 	if len(findings) != 1 || findings[0].Code != "cel.check.failed" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
-	if findings[0].Subject == nil || *findings[0].Subject != gateScope || findings[0].Line != nil || findings[0].Path != nil {
-		t.Fatalf("finding %+v names no subject or a location beside no path", findings[0])
+	found := findings[0]
+	if deref(found.Subject) != gateScope || deref(found.HostPath) != "-" || found.Path != nil {
+		t.Fatalf("finding %+v names no subject, or the expression other than as host_path -", found)
+	}
+	if deref(found.Line) != 1 || deref(found.Column) != 9 {
+		t.Fatalf("finding %+v is at line %d, column %d; want line 1, column 9", found, deref(found.Line), deref(found.Column))
 	}
 }
 
@@ -389,9 +393,12 @@ func TestCheckRefusesAnExpressionOfAnotherTypeThanItsSlot(t *testing.T) {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	findings := findingLines(t, stdout)
-	want := "line 1, column 1: the expression gives int, not bool, the type of the scope's slot"
+	want := "the expression gives int, not bool, the type of the scope's slot"
 	if len(findings) != 1 || findings[0].Code != "cel.check.output_type" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
+	}
+	if deref(findings[0].Line) != 1 || deref(findings[0].Column) != 1 || deref(findings[0].HostPath) != "-" {
+		t.Fatalf("finding %+v; want line 1, column 1 in host_path -", findings[0])
 	}
 }
 

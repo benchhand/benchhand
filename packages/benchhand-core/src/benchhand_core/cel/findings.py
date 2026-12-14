@@ -6,8 +6,8 @@
 findings follow (FR-049).
 
 A finding names identifiers and types only. It never quotes an expression's literals, an activation value or a
-path on the host: a packaged file is named by its path inside the installed distribution, such as
-``benchhand_contracts/cel/flow.gate.profile.json``. The checker's own message is never passed on. It is matched
+path on the host: a packaged file is named in ``host_path`` by its path inside the installed distribution, such
+as ``benchhand_contracts/cel/flow.gate.profile.json``, and a place in a file is its ``line`` and ``column``. The checker's own message is never passed on. It is matched
 against the patterns of ``_ENGINE_MESSAGES``, whose captured parts must each read as an identifier, an operator or
 a type, and an engine message that matches none becomes fixed text."""
 
@@ -15,8 +15,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from benchhand_core.record.finding import Finding, Severity
+
+if TYPE_CHECKING:
+    from benchhand_core.cel.host import CheckIssue
 
 NOT_CANONICAL = "cel.profile.not_canonical"
 PROFILE_INVALID = "cel.profile.invalid"
@@ -45,12 +49,15 @@ def packaged_file(file: str) -> str:
     return f"{PROFILE_DIR}/{file}"
 
 
-def profile_finding(code: str, scope: str, message: str) -> Finding:
-    """A refusal of scope ``scope``'s packaged profile. ``message`` names the file."""
-    # STUB(bhn-uhkx): until common/finding lets a packaged file be named with a location, the finding leaves path
-    # out, is grouped by its scope as subject, and its message names the file.
+def profile_finding(code: str, scope: str, file: str, message: str) -> Finding:
+    """A refusal of scope ``scope``'s packaged profile file ``file``, named in ``host_path``."""
     return Finding(
-        code=code, severity=Severity.error, subject=scope, message=message, action=REINSTALL_ACTION
+        code=code,
+        severity=Severity.error,
+        host_path=packaged_file(file),
+        subject=scope,
+        message=message,
+        action=REINSTALL_ACTION,
     )
 
 
@@ -60,10 +67,26 @@ def eval_finding(code: str, scope: str, message: str) -> Finding:
     return Finding(code=code, severity=Severity.error, subject=scope, message=message)
 
 
-def located_message(file: str, line: int, column: int, message: str) -> str:
-    """``message`` prefixed with its location in ``file``, a project or packaged path that holds the expression."""
-    # STUB(bhn-uhkx): until common/finding carries line and column beside a packaged file, the location is text.
-    return f"{file}, line {line}, column {column}: {message}"
+def located_finding(
+    scope: str, issue: CheckIssue, *, path: str | None = None, host_path: str | None = None
+) -> Finding:
+    """The finding of ``issue`` in scope ``scope``, whose ``line`` and ``column`` are 1-based places in the file
+    that holds the expression: a project file by its ``path``, or a file in benchhand's package data or a
+    provider's package by its ``host_path``. Exactly one is given. The place is in the fields, never in the
+    message."""
+    if (path is None) == (host_path is None):
+        raise ValueError("a located finding names its file by path or by host_path, one of them")
+    return Finding.model_validate(
+        {
+            "code": issue.code,
+            "severity": Severity.error,
+            "subject": scope,
+            "message": issue.message,
+            "line": issue.line,
+            "column": issue.column,
+            **({"path": path} if path is not None else {"host_path": host_path}),
+        }
+    )
 
 
 # --- the checker's messages ---------------------------------------------------------------------------------

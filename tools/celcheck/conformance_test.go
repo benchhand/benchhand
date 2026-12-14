@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -110,18 +109,15 @@ func manifestOf(scope, generated string) string {
 	return filepath.Join(celPackageData, scope+".profile.json")
 }
 
-var place = regexp.MustCompile(`^line (\d+), column (\d+):`)
-
-// refusalVerdict is each finding of a refusal as code@line:column, from the place its message names.
+// refusalVerdict is each finding of a refusal as code@line:column, from the line and column it carries.
 func refusalVerdict(t *testing.T, stdout string) string {
 	t.Helper()
 	var found []string
 	for _, finding := range findingLines(t, stdout) {
-		at := place.FindStringSubmatch(finding.Message)
-		if at == nil {
+		if finding.Line == nil || finding.Column == nil {
 			t.Fatalf("finding %+v names no line and column", finding)
 		}
-		found = append(found, fmt.Sprintf("%s@%s:%s", finding.Code, at[1], at[2]))
+		found = append(found, fmt.Sprintf("%s@%d:%d", finding.Code, *finding.Line, *finding.Column))
 	}
 	return strings.Join(found, ",")
 }
