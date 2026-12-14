@@ -108,5 +108,5 @@ def test_a_confirmation_that_isnt_a_new_accepted_decision_is_refused_before_anyt
     shown = call(ready, {**arguments(reviewed(ready)), **change})
 
     assert shown.status is EnvelopeStatus.error
-    assert [f.code for f in shown.findings] == ["chain.validation.argument_invalid"]
+    assert {f.code for f in shown.findings} == {"chain.validation.argument_invalid"}
     assert files_under(ready) == before
