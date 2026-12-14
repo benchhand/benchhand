@@ -156,6 +156,30 @@ cel-bundles-check dir=rule_lists_dir: (_need "go")
     done
     exit $status
 
+# Compile each shipped rule list from a temporary copy and require the result to match the committed bundle byte for
+# byte (spec 002, FR-021, FR-041). Unlike `cel-bundles`, it writes nothing into the checkout. CI runs it beside
+# `cel-bundles-check`, so the pinned tool both compiles and verifies the lists. Every list is judged, and the recipe
+# exits 1 if any differed.
+cel-bundles-recompile dir=rule_lists_dir: (_need "go")
+    #!/usr/bin/env bash
+    set -uo pipefail
+    work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    "{{just_executable()}}" cel-tool "$work/benchhand-celcheck" || exit 1
+    status=0
+    for stem in {{rule_list_stems}}; do
+        kind="${stem//-/_}"
+        mkdir -p "$work/$stem"
+        if ! cp "{{dir}}/$stem.celpolicy" "$work/$stem/" \
+            || ! "$work/benchhand-celcheck" compile --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
+                --kind "$kind" "$work/$stem/$stem.celpolicy" \
+            || ! cmp -s "$work/$stem/$stem.celbundle.json" "{{dir}}/$stem.celbundle.json"; then
+            echo "bundle differs from a fresh compile: {{dir}}/$stem.celbundle.json (run \`just cel-bundles\`, then commit it)" >&2
+            status=1
+        fi
+    done
+    exit $status
+
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).
 lint-go: (_need "go") (_need "golangci-lint")

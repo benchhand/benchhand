@@ -179,6 +179,23 @@ def test_a_step_that_doesnt_apply_is_left_out_of_the_list(
     ]
 
 
+@pytest.mark.xfail(
+    reason=(
+        "STUB(bhn-bwia): no boundary on main plans a check run and reports a skipped step's reason; the list's "
+        "result has no explanation for the fixed-joint case"
+    ),
+    strict=True,
+)
+def test_a_step_that_doesnt_apply_reports_its_reason(
+    host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+) -> None:
+    # test_fail_fast.py:103 asserts steps[-1].skip == "no independent movable joint". Only RuleListResult.explanation
+    # reports a reason today, and the shipped list gives none; bhn-bwia adds the planning boundary that reports it.
+    result = _run(host, lists, RuleListKind.checks_by_iteration, _checks("commit", "parts", {}))
+    assert result.explanation is not None
+    assert "no independent movable joint" in result.explanation
+
+
 # The prototype's check sets per iteration (skills/cad-flow/references/flow.md, "Checks by iteration"),
 # as (case, iteration, stage, activation overrides, expected checks in run order).
 CHECKS_BY_ITERATION = [
@@ -547,15 +564,43 @@ def _need_just_and_go() -> None:
     pytest.skip(message)
 
 
-def _check_bundles(folder: Path) -> subprocess.CompletedProcess[str]:
+def _go_caches() -> dict[str, str]:
+    """Go's module and build caches as the real home has them. The package's conftest points HOME at a temporary
+    folder, and `go` would find no module there; read at import, before that."""
+    if not shutil.which("go"):
+        return {}
+    ran = subprocess.run(  # noqa: S603
+        ["go", "env", "GOMODCACHE", "GOCACHE"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    modcache, _, gocache = ran.stdout.strip().partition("\n")
+    return {"GOMODCACHE": modcache, "GOCACHE": gocache} if ran.returncode == 0 and gocache else {}
+
+
+GO_CACHES = _go_caches()
+
+
+def _just(recipe: str, folder: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
-        ["just", "cel-bundles-check", str(folder)],  # noqa: S607
+        ["just", recipe, str(folder)],  # noqa: S607
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         timeout=300,
         check=False,
+        env={**os.environ, **GO_CACHES},
     )
+
+
+def _check_bundles(folder: Path) -> subprocess.CompletedProcess[str]:
+    return _just("cel-bundles-check", folder)
+
+
+def _recompile(folder: Path) -> subprocess.CompletedProcess[str]:
+    return _just("cel-bundles-recompile", folder)
 
 
 @pytest.fixture
@@ -566,12 +611,6 @@ def copied(tmp_path: Path) -> Path:
         for suffix in (".celpolicy", ".celbundle.json"):
             shutil.copy(DATA / f"{stem}{suffix}", folder / f"{stem}{suffix}")
     return folder
-
-
-def test_the_shipped_bundles_are_current() -> None:
-    _need_just_and_go()
-    ran = _check_bundles(DATA)
-    assert (ran.returncode, ran.stdout) == (0, "")
 
 
 @pytest.mark.parametrize("stem", STEMS.values())
@@ -585,6 +624,30 @@ def test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check(copie
     assert f"stale bundle: {copied / (stem + '.celbundle.json')}" in ran.stderr
     others = [other for other in STEMS.values() if other != stem]
     assert not any(f"stale bundle: {copied / (other + '.celbundle.json')}" in ran.stderr for other in others)
+
+
+@pytest.mark.parametrize("stem", STEMS.values())
+def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
+    copied: Path, stem: str
+) -> None:
+    # FR-021, FR-041: CI compiles each list with the pinned tool and requires the committed bundle to match byte for
+    # byte. A bundle `verify` would still accept (same content, other bytes) differs from the compile.
+    _need_just_and_go()
+    assert _recompile(copied).returncode == 0
+    bundle = copied / f"{stem}.celbundle.json"
+    bundle.write_bytes(bundle.read_bytes() + b"\n")
+    ran = _recompile(copied)
+    assert ran.returncode != 0
+    assert f"bundle differs from a fresh compile: {bundle}" in ran.stderr
+    others = [other for other in STEMS.values() if other != stem]
+    assert not any(f"fresh compile: {copied / (other + '.celbundle.json')}" in ran.stderr for other in others)
+    assert (copied / f"{stem}.celpolicy").read_bytes() == (DATA / f"{stem}.celpolicy").read_bytes()
+
+
+def test_ci_runs_the_recompile_check() -> None:
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "run: just cel-bundles-recompile" in workflow
+    assert "run: just cel-bundles-check" in workflow
 
 
 def test_just_check_runs_the_bundle_check() -> None:
