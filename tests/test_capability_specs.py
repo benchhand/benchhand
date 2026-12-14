@@ -409,6 +409,38 @@ def test_a_heading_anchor_that_does_not_resolve_is_a_problem_on_its_line(
     assert f"{SPECS_DIR}/engine.md:{line}: {pointer}: {problem}" in problems
 
 
+def _cite_in_engine(repo: Repo, page: str, span: str) -> list[str]:
+    """The problems when REQ-1 cites `docs/plan.md:1` and ``span``, a pointer into docs/anchors.md of ``page``."""
+    (repo.root / "docs").mkdir(parents=True, exist_ok=True)
+    (repo.root / "docs/anchors.md").write_text(page, encoding="utf-8")
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `docs/plan.md:1`, `{span}`."
+    return repo.check()
+
+
+@pytest.mark.parametrize(
+    ("page", "span", "resolves"),
+    [
+        ("## [Scope](reference.md)\n", "docs/anchors.md#scope", True),
+        ("## [Scope](reference.md)\n", "docs/anchors.md#scopereferencemd", False),
+        ("# Real\n~~~\n## Hidden\n~~~\n", "docs/anchors.md#hidden", False),
+        ("# Gate-1\n## Gate\n## Gate\n", "docs/anchors.md#gate-2", True),
+        ("# Gate-1\n## Gate\n## Gate\n", "docs/anchors.md#gate-3", False),
+    ],
+)
+def test_a_heading_anchor_resolves_as_github_renders_it(
+    repo: Repo, page: str, span: str, resolves: bool
+) -> None:
+    assert (_cite_in_engine(repo, page, span) == []) is resolves
+
+
+def test_a_malformed_fragment_is_a_problem_on_its_line_beside_a_valid_source(repo: Repo) -> None:
+    span = "docs/anchors.md#gate.decisions"
+    problems = _cite_in_engine(repo, "## Gate decisions\n", span)
+    lines = (repo.root / SPECS_DIR / "engine.md").read_text(encoding="utf-8").splitlines()
+    line = next(number for number, text in enumerate(lines, start=1) if span in text)
+    assert problems == [f"{SPECS_DIR}/engine.md:{line}: {span}: an anchor is letters, digits, `-` and `_`"]
+
+
 def test_a_requirement_whose_only_source_is_an_unresolved_anchor_cites_no_source(repo: Repo) -> None:
     repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decision`."
     assert any("REQ-1 cites no source" in problem for problem in repo.check())

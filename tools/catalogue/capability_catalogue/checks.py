@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from md_anchors import section
 from reference_map.entries import load_map
 
 from .catalogue import SCHEMAS_DIR, Catalogue
@@ -271,36 +272,13 @@ def pointer_problem(repo_root: Path, pointer: str) -> str | None:
     return None
 
 
-_HEADING = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
-
-
-def _slug(title: str) -> str:
-    """The anchor GitHub gives a heading: lower case, punctuation but `-` and `_` dropped, spaces to `-`."""
-    return re.sub(r"[^\w\- ]", "", title.lower().replace("`", "")).replace(" ", "-")
-
-
 def heading_section(path: Path, anchor: str) -> list[str] | None:
     """The lines of the Markdown section whose heading has ``anchor``, its heading to the next heading of the
-    same or a higher level, or None when no heading has it or ``path`` is not Markdown. A repeated heading takes
-    the suffix `-1`, `-2`, as on GitHub."""
+    same or a higher level, or None when no heading has it or ``path`` is not Markdown. The anchors are the ones
+    GitHub gives (`md_anchors`, shared with the specs checker)."""
     if path.suffix != ".md":
         return None
-    lines = path.read_text(encoding="utf-8").splitlines()
-    seen: Counter[str] = Counter()
-    start, level, fenced = None, 0, False
-    for number, line in enumerate(lines):
-        fenced ^= line.startswith("```")
-        heading = None if fenced else _HEADING.match(line)
-        if not heading:
-            continue
-        if start is not None and len(heading["marks"]) <= level:
-            return lines[start:number]
-        base = _slug(heading["title"])
-        name = base if not seen[base] else f"{base}-{seen[base]}"
-        seen[base] += 1
-        if start is None and name == anchor:
-            start, level = number, len(heading["marks"])
-    return None if start is None else lines[start:]
+    return section(path.read_text(encoding="utf-8"), anchor)
 
 
 def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:

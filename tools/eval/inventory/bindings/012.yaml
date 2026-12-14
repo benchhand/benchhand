@@ -684,7 +684,8 @@
       names no items, and the user approves the gate as a whole.
       When no such item exists, the approval MUST record an explicit
       empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`,
-      `:70`, owner 2026-12-03 (Q3).'
+      `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`,
+      owner 2026-12-03 (Q3).'
   bound_sha256: febd5ccee0fea926ee10d4757f143944f71d365ac86b64a2146f0252e3995f86
 
 - id: S012-FR-025

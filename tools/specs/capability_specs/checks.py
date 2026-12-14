@@ -13,15 +13,17 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from md_anchors import anchors
+
 from .specs import INDEX_FILE, PAGE_FILE, PHASE, REQUIREMENTS_HEADING, SPECS_DIR, Index, Sources, Spec
 
 _SPAN = re.compile(r"`([^`\s]+)`")
 _POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
 _ANCHOR_POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md)#(?P<anchor>[A-Za-z0-9_-]+)$")
 """A pointer to a heading of a Markdown file: `path.md#anchor`. It survives edits that move lines."""
-_HEADING = re.compile(r"^#{1,6}\s+(?P<title>.+?)\s*#*\s*$")
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md#[A-Za-z0-9_-]+$")
-"""A span that reads as a pointer, a path then a colon and a digit, whether or not it is a well-formed one."""
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md#")
+"""A span that reads as a pointer, a path then a colon and a digit, or a Markdown path then `#`, whether or not
+it is a well-formed one."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -337,6 +339,8 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
     anchored = _ANCHOR_POINTER.match(span)
     if anchored:
         return _anchor_problem(repo_root, span, anchored["path"], anchored["anchor"])
+    if ".md#" in span:
+        return f"{span}: an anchor is letters, digits, `-` and `_`"
     found = _POINTER.match(span)
     if not found:
         return f"{span}: not a `path:line` or `path:first-last` pointer"
@@ -362,22 +366,6 @@ def _anchor_problem(repo_root: Path, span: str, path: str, anchor: str) -> str |
     target = repo_root / path
     if not target.is_file():
         return f"{span}: no file {path}"
-    if anchor not in _anchors(target.read_text(encoding="utf-8")):
+    if anchor not in anchors(target.read_text(encoding="utf-8")):
         return f"{span}: {path} has no heading with the anchor #{anchor}"
     return None
-
-
-def _anchors(text: str) -> set[str]:
-    """The anchors GitHub gives the headings of a Markdown text: lower case, punctuation but `-` and `_` dropped,
-    spaces to `-`, and `-1`, `-2` on a repeated heading."""
-    seen: Counter[str] = Counter()
-    anchors: set[str] = set()
-    fenced = False
-    for line in text.splitlines():
-        fenced ^= line.startswith("```")
-        heading = None if fenced else _HEADING.match(line)
-        if heading:
-            base = re.sub(r"[^\w\- ]", "", heading["title"].lower().replace("`", "")).replace(" ", "-")
-            anchors.add(base if not seen[base] else f"{base}-{seen[base]}")
-            seen[base] += 1
-    return anchors
