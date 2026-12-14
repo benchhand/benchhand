@@ -326,12 +326,9 @@ class Connection:
             return self._known_ending() or CRASHED
 
     def _exited(self) -> bool:
-        """Whether the provider's process has ended, without waiting."""
-        try:
-            self._process.wait(0)
-        except subprocess.TimeoutExpired:
-            return False
-        return True
+        """Whether the provider itself has ended, without waiting. Its helpers may still be ending: the group's
+        cleanup is not the provider's exit."""
+        return self._process.command_exited(0)
 
     def _known_ending(self) -> str | None:
         """The ending the connection's state tells already, without asking the process. The caller holds the
@@ -986,9 +983,9 @@ class Connection:
 
     def _await_exit(self) -> None:
         """The provider's output ended inside a frame, which it does when it ends part way through one: wait a
-        moment for the process to end, so that its exit is seen before the kill that cleans up (FR-027)."""
-        with suppress(subprocess.TimeoutExpired):
-            self._process.wait(EXIT_OBSERVE_SECONDS)
+        moment for the provider to end, so that its exit is seen before the kill that cleans up (FR-027). Only the
+        provider's own exit is awaited, not the end of its group's cleanup, which a slow helper can hold up."""
+        self._process.command_exited(EXIT_OBSERVE_SECONDS)
 
     def _dispatch(self, value: Any, body: bytes) -> None:
         """Route one message, after the transport limits that bind every message, read or not (FR-003). A

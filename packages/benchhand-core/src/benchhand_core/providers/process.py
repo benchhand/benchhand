@@ -22,11 +22,11 @@ from __future__ import annotations
 import os
 import select
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from types import TracebackType
-from typing import IO
+from typing import IO, Protocol
 
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, ExactEnvironment, SupervisedProcess
@@ -154,6 +154,14 @@ class StderrRing:
         return self.wait_closed(timeout)
 
 
+class Cancellation(Protocol):
+    """What a start publishes as soon as the supervisor runs, before the provider has started: the way to end it."""
+
+    def kill(self) -> int:
+        """Kill the group now. Bounded; raises subprocess.TimeoutExpired when the supervisor outlives its own KILL."""
+        ...
+
+
 class ProviderProcess:
     """A provider started under the job supervisor, with pipes on its standard input, output and error.
     `pid` is the supervisor's.
@@ -175,12 +183,15 @@ class ProviderProcess:
         env_passthrough: Iterable[str] = (),
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         stderr_sizes: tuple[int, int] | None = None,
+        on_spawn: Callable[[Cancellation], None] | None = None,
     ) -> None:
         """`env_passthrough` is `providers.env_passthrough` of the settings. `stderr_sizes` is the resolved
         `providers.stderr_ring_bytes` and `providers.stderr_tail_bytes`, in that order (`stderr_sizes` of
         `config.provider_limits` reads them from the resolved limits); the registry's defaults when None. Raises ValueError when the tail is not positive or does not fit the ring, and what
         `SupervisedProcess` raises: what `subprocess.Popen` raises when the command cannot be executed, for
-        example FileNotFoundError or PermissionError, and TimeoutError when the supervisor reports nothing in time."""
+        example FileNotFoundError or PermissionError, and TimeoutError when the supervisor reports nothing in time.
+        `on_spawn` is given the way to kill the group as soon as the supervisor runs, before it reports that the
+        provider started, so a host that closes meanwhile can end it."""
         ring_bytes, tail_bytes = stderr_sizes or (STDERR_RING_BYTES, STDERR_TAIL_BYTES)
         _check_sizes(ring_bytes, tail_bytes)
         environment = provider_environment(host_variables or {}, env_passthrough)
@@ -191,6 +202,7 @@ class ProviderProcess:
             env=ExactEnvironment(environment),
             output=None,
             grace_seconds=grace_seconds,
+            on_spawn=on_spawn,
         )
         stdin, stdout, stderr = self._process.stdin, self._process.stdout, self._process.stderr
         assert stdin is not None and stdout is not None and stderr is not None  # pipes mode
@@ -211,6 +223,11 @@ class ProviderProcess:
         """Wait up to `timeout` seconds for the provider to end. Returns its status (a negative status is the
         signal that ended it). Raises subprocess.TimeoutExpired when it has not ended by then."""
         return self._process.wait(timeout)
+
+    def command_exited(self, timeout: float = 0.0) -> bool:
+        """Whether the provider itself has ended, waiting up to `timeout` seconds for it. Unlike `wait()` this is
+        true as soon as the provider is gone, while the supervisor is still ending its helpers."""
+        return self._process.command_exited(timeout)
 
     def terminate(self) -> int:
         """Stop the provider: TERM to its group, KILL after the grace period, by the supervisor's rules, and
