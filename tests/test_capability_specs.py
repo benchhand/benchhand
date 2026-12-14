@@ -184,7 +184,9 @@ class Repo:
         (self.root / SPECS_DIR).mkdir(parents=True, exist_ok=True)
         (self.root / "docs/architecture").mkdir(parents=True, exist_ok=True)
         (self.root / "docs/migration").mkdir(parents=True, exist_ok=True)
-        (self.root / POINTED).write_text("# one\n## Gate decisions\n```\n# Not a heading\n```\n", encoding="utf-8")
+        (self.root / POINTED).write_text(
+            "# one\n## Gate decisions\n```\n# Not a heading\n```\n", encoding="utf-8"
+        )
         (self.root / CATALOGUE_FILE).write_text(yaml.safe_dump(self.catalogue), encoding="utf-8")
         (self.root / REGISTER_FILE).write_text(yaml.safe_dump(self.register), encoding="utf-8")
         (self.root / INDEX_FILE).write_text(_document(self.index, ["# Specs"]), encoding="utf-8")
