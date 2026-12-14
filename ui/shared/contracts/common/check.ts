@@ -9,6 +9,6 @@ export type CheckId = string;
 /**
  * The check shapes every benchhand contract shares. Flow.Activation.CheckId is a bare reference to check_id, and record/bundle-manifest's check refers to it
  */
-export interface BenchhandCheckShapes {
+export interface Check {
   [k: string]: unknown;
 }

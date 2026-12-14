@@ -20,7 +20,7 @@ import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.label_claim_schema import (
-    BenchhandLabelClaimVSha12ClaimJsonProvisional,
+    LabelClaim,
 )
 from pydantic import ValidationError
 
@@ -55,7 +55,7 @@ def _pointers(instance: dict[str, Any]) -> set[str]:
 def test_a_label_claim_loads_into_the_generated_model() -> None:
     claim = _claim()
     assert violations(LABEL_CLAIM_ID, claim) == []
-    model = BenchhandLabelClaimVSha12ClaimJsonProvisional.model_validate(claim)
+    model = LabelClaim.model_validate(claim)
     assert (model.version, model.manifest_sha256[:12]) == ("v4", "9f2c4e1a7b3d")
     assert model.manifest_sha256 != model.build_digest
 
@@ -70,7 +70,7 @@ def test_a_label_claim_missing_a_field_is_refused(field: str) -> None:
 
 def test_the_generated_model_refuses_a_claim_without_its_version_digest() -> None:
     with pytest.raises(ValidationError, match="manifest_sha256"):
-        BenchhandLabelClaimVSha12ClaimJsonProvisional.model_validate(_without("manifest_sha256"))
+        LabelClaim.model_validate(_without("manifest_sha256"))
 
 
 @pytest.mark.parametrize("field", ["manifest_sha256", "build_digest"])
@@ -81,7 +81,7 @@ def test_the_generated_model_refuses_a_claim_without_its_version_digest() -> Non
 def test_a_digest_that_is_not_64_lowercase_hex_digits_is_refused(field: str, digest: str) -> None:
     assert _pointers({**_claim(), field: digest}) == {f"/{field}"}
     with pytest.raises(ValidationError, match=field):
-        BenchhandLabelClaimVSha12ClaimJsonProvisional.model_validate({**_claim(), field: digest})
+        LabelClaim.model_validate({**_claim(), field: digest})
 
 
 @pytest.mark.parametrize("label", ["4", "v0", "v04", "V4"])

@@ -9,8 +9,9 @@
 // backticked name, an @id, a template or a declaration in a nested namespace needs no parsing of our own.
 //
 // Usage: node scripts/declarations.mjs <main.tsp>. Prints {"declarations": [...], "namespaces": [...]}:
-// - declarations: {"id", "file", "extensions"} of each declaration the emitter writes, sorted by file and
-//   position. "extensions" lists the key of each @extension on it, once per decorator, for tests of what the
+// - declarations: {"id", "name", "file", "extensions"} of each declaration the emitter writes, sorted by
+//   file and position. "name" is the declaration's TypeSpec name, which names a contract root's generated
+//   class. "extensions" lists the key of each @extension on it, once per decorator, for tests of what the
 //   compiler reads rather than of how the source spells it;
 // - namespaces: {"baseUri", "extensions"} of each @jsonSchema namespace, with the @extension values on
 //   the namespace itself, which the emitter doesn't write.
@@ -54,6 +55,7 @@ for (const type of getJsonSchemaTypes(program)) {
   const location = getSourceLocation(type);
   declarations.push({
     id,
+    name: type.name,
     file: relative(root, location.file.path),
     position: location.pos,
     extensions: declared.map(({ key }) => key),
@@ -61,7 +63,7 @@ for (const type of getJsonSchemaTypes(program)) {
 }
 declarations.sort((a, b) => (a.file === b.file ? a.position - b.position : a.file < b.file ? -1 : 1));
 const output = {
-  declarations: declarations.map(({ id, file, extensions }) => ({ id, file, extensions })),
+  declarations: declarations.map(({ id, name, file, extensions }) => ({ id, name, file, extensions })),
   namespaces,
 };
 process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

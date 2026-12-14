@@ -44,14 +44,10 @@ CapabilityProfile = capabilities_schema.Profile
 Candidate = selection_schema.Candidate
 CandidatePart = selection_schema.CandidatePart
 Step = selection_schema.Step
-Part = part_schema.BenchhandPartRecordDesignPartsPnPartYaml
-SelectionDocument = (
-    selection_schema.BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml
-)
-MaterialsDocument = materials_schema.BenchhandMaterialProfilesDesignManufacturingMaterialsYaml
-CapabilitiesDocument = (
-    capabilities_schema.BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml
-)
+Part = part_schema.Part
+SelectionDocument = selection_schema.ManufacturingSelection
+MaterialsDocument = materials_schema.ManufacturingMaterials
+CapabilitiesDocument = capabilities_schema.ManufacturingCapabilities
 
 
 @dataclass(frozen=True)

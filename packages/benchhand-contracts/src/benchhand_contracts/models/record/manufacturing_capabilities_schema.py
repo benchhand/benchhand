@@ -837,13 +837,14 @@ class Profile(ContractModel):
     source: common_schema.Source | None = None
 
 
-class BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml(ContractModel):
+class ManufacturingCapabilities(ContractModel):
     """
     What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand manufacturing capability profiles (design/manufacturing/capabilities.yaml)",
         populate_by_name=True,
     )
     profiles: list[Profile]

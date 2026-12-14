@@ -381,7 +381,7 @@ export type ScopeFact =
 /**
  * Material identity and properties with their conditions. A family profile (PLA+, nylon, PETG, aluminium) is guidance, never a grade specification; a grade profile names the manufacturer's grade. Printed, moulded, bulk, cast and wrought properties are different profiles; every property states its test standard, temperature, conditioning and, for printed forms, orientation. A typical_not_allowable profile holds only typical or estimated values, never design allowables. Density is never strength. Property names and their dimensions are manufacturing_intent.MATERIAL_PROPERTIES
  */
-export interface BenchhandMaterialProfilesDesignManufacturingMaterialsYaml {
+export interface ManufacturingMaterials {
   profiles: Profile[];
 }
 export interface Uncertainty {

@@ -16,10 +16,10 @@ from typing import Any
 import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
-from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
-)
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
+from benchhand_contracts.models.record.decision_schema import (
+    DecisionFrontMatter as DecisionFront,
+)
 
 DECISION_ID = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
 DECISION_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/decision.validate.js"

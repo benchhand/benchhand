@@ -29,7 +29,7 @@ class AuditSettings(ContractModel):
     """
 
 
-class BenchhandAuditEntryProvisional1(ContractModel):
+class AuditEntry1(ContractModel):
     """
     Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """
@@ -87,9 +87,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
     The job of a pending start, or of the job whose result was finalised
     """
     provenance: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {
@@ -165,7 +163,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
     """
 
 
-class BenchhandAuditEntryProvisional2(ContractModel):
+class AuditEntry2(ContractModel):
     """
     Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """
@@ -223,9 +221,7 @@ class BenchhandAuditEntryProvisional2(ContractModel):
     The job of a pending start, or of the job whose result was finalised
     """
     provenance: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {
@@ -301,11 +297,9 @@ class BenchhandAuditEntryProvisional2(ContractModel):
     """
 
 
-class BenchhandAuditEntryProvisional(
-    RootModel[BenchhandAuditEntryProvisional1 | BenchhandAuditEntryProvisional2]
-):
+class AuditEntry(RootModel[AuditEntry1 | AuditEntry2]):
     root: Annotated[
-        BenchhandAuditEntryProvisional1 | BenchhandAuditEntryProvisional2,
+        AuditEntry1 | AuditEntry2,
         Field(
             examples=[
                 {

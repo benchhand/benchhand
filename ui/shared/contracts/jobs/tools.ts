@@ -4,7 +4,7 @@
 /**
  * Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread
  */
-export interface BenchhandJobIdInputProvisional {
+export interface JobIdInput {
   job_id: string;
 }
 /**

@@ -117,7 +117,7 @@ export type Quantity1 = {
 /**
  * Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section
  */
-export interface FlowMigrateArgumentsProvisional {
+export interface MigrationInput {
   /**
    * Make the move, not only preview it
    */
@@ -160,7 +160,7 @@ export interface MigrationPreview {
   /**
    * Why a section is not available, or why the record can't be previewed
    */
-  findings: BenchhandFinding[];
+  findings: Finding[];
   /**
    * The digest that binds the preview. An apply passes it back, and the move runs only on the same preview
    */
@@ -382,11 +382,11 @@ export interface ChecksSection {
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;
