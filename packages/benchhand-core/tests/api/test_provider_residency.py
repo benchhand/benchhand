@@ -618,7 +618,10 @@ def test_residency_close_waits_for_an_idle_shutdown_under_way_and_leaves_no_prov
     assert starter.methods(1)[-2:] == ["shutdown", "exit"]
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the fill-input fault fills its own stdin through /proc/self/fd/0")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="the fill-input fault fills its own stdin through /proc/self/fd/0",
+)
 def test_residency_close_kills_a_start_stuck_in_its_handshake_and_returns_within_its_bound(
     starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
 ) -> None:
