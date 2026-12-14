@@ -116,7 +116,7 @@ def _installed() -> Path | None:
         return None
     for entry in distribution.files or ():
         if entry.name == DISTRIBUTION:
-            path = Path(os.path.abspath(distribution.locate_file(entry)))  # noqa: PTH100
+            path = Path(os.path.abspath(str(distribution.locate_file(entry))))  # noqa: PTH100
             if path.is_file():
                 return path
     return None

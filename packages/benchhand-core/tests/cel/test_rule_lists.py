@@ -1049,7 +1049,7 @@ class TestCompileToolOrigin:
     def test_tool_origin_no_selection(
         self, project: Project, celcheck: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        checkout = celcompile.__file__ and Path(celcompile.__file__).parents[5] / "build" / "celcheck"
+        checkout = REPO_ROOT / "build" / "celcheck"
         planted = [
             project.root / "benchhand-celcheck",
             project.root / "celcheck",
