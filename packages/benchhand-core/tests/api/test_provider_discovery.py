@@ -589,7 +589,9 @@ def test_a_dot_dot_after_a_link_reads_the_collapsed_path_that_was_checked(tmp_pa
     # dropped as a copy of what the loader had resolved the first to.
     write_manifest(tmp_path / "elsewhere" / "in", "collapsed")
     (tmp_path / "user" / "away").symlink_to(tmp_path / "elsewhere")
-    found = run(tmp_path, site, listed("link/../in/benchhand-provider.toml", "away/in/benchhand-provider.toml"))
+    found = run(
+        tmp_path, site, listed("link/../in/benchhand-provider.toml", "away/in/benchhand-provider.toml")
+    )
     assert found.providers == ()
     collision = finding(found, "provider.name_collision")
     assert collision.severity.value == "error"
