@@ -146,7 +146,7 @@ def test_identity_refuses_a_manifest_without_exactly_one_checker_of_each(
 ) -> None:
     [finding] = _refusal(profiles, _without(profiles, engine) + pins).findings
     assert finding.code == PROFILE_INVALID
-    assert f"benchhand_contracts/cel/{GATE}{PROFILE_SUFFIX}" in finding.message
+    assert finding.host_path == f"benchhand_contracts/cel/{GATE}{PROFILE_SUFFIX}"
     assert engine in finding.message
     for pin in pins:
         assert pin["version"] not in finding.message

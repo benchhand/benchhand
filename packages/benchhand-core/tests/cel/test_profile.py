@@ -95,7 +95,10 @@ def test_altered_descriptor_set_bytes_are_refused_before_an_environment_is_built
     refused = _refusal()
 
     assert _codes(refused) == [DESCRIPTOR_SET_MISMATCH]
-    assert f"benchhand_contracts/cel/{GATE}.binpb" in refused.findings[0].message
+    assert refused.findings[0].host_path == f"benchhand_contracts/cel/{GATE}.binpb"
+    assert refused.findings[0].message == (
+        "the descriptor set's SHA-256 differs from the one its manifest records, so its types can't be trusted"
+    )
     assert "Reinstall benchhand" in (refused.findings[0].action or "")
     assert no_environment == []
 
@@ -151,7 +154,7 @@ def test_manifest_past_its_size_bound_is_refused(profiles: Path) -> None:
     refused = _refusal(scope, max_artifact_bytes=size - 1)
     assert _codes(refused) == [LIMIT_EXCEEDED]
     assert "MAX_ARTIFACT_BYTES" in refused.findings[0].message
-    assert refused.findings[0].message.startswith(f"benchhand_contracts/cel/{scope}.profile.json: ")
+    assert refused.findings[0].host_path == f"benchhand_contracts/cel/{scope}.profile.json"
     CelHost(SCOPES, max_artifact_bytes=size).load(scope)
 
 
@@ -275,13 +278,14 @@ def test_variable_whose_message_isnt_in_the_descriptor_set_is_refused(profiles: 
     assert "benchhand.contracts.Missing, the type of variable gate" in refused.findings[0].message
 
 
-def test_refusal_names_the_packaged_file_never_a_host_path(profiles: Path) -> None:
+def test_refusal_names_the_packaged_file_in_host_path_never_a_path_on_the_host(profiles: Path) -> None:
     rewrite_manifest(profiles, GATE, {"extensions": [{"name": "math", "version": 9}]})
     finding = _refusal().findings[0]
     assert str(profiles) not in finding.model_dump_json()
     assert finding.path is None
     assert finding.subject == GATE
-    assert finding.message.startswith(f"benchhand_contracts/cel/{GATE}.profile.json: ")
+    assert finding.host_path == f"benchhand_contracts/cel/{GATE}.profile.json"
+    assert finding.message.startswith("extension math at version 9 isn't in cel-expr-python's inventory")
 
 
 def test_a_name_that_isnt_a_scope_name_never_reaches_the_file_system(profiles: Path) -> None:

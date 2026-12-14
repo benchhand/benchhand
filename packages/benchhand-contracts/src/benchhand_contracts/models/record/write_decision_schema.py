@@ -3,11 +3,31 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, StringConstraints
 from . import common_schema
+from enum import Enum
 from typing import Annotated
+
+
+class SelectionConfirmation(ContractModel):
+    """
+    The selection a new decision confirms (spec 013, FR-049): the digest of the selection.assess report the user reviewed, the part and the candidate chosen under it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    report_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The report_sha256 of the reviewed selection.assess report
+    """
+    part: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number
+    """
+    candidate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
 
 
 class DesignDecisionStatus(Enum):
@@ -54,7 +74,7 @@ class RecordWriteDecisionPayload(ContractModel):
 
 class RecordWriteDecisionArguments(ContractModel):
     """
-    Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. The payload is RecordWriteDecisionPayload
+    Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. With confirm, the call writes a new decision whose status is accepted, and takes no decision_id, slug or superseded_by. The payload is RecordWriteDecisionPayload
     """
 
     model_config = ConfigDict(
@@ -87,4 +107,8 @@ class RecordWriteDecisionArguments(ContractModel):
     body: str | None = None
     """
     The decision's Markdown body, which replaces the one it has
+    """
+    confirm: SelectionConfirmation | None = None
+    """
+    Confirms a selection candidate with this new decision
     """
