@@ -5,13 +5,17 @@
 """The freeze refusal, after the entries the freeze decision confirms (spec 012, AP-7, plan B9; FR-036, FR-056,
 FR-061, FR-064, FR-065, SC-006).
 
-The cases run `transition` on a copy of the reference lamp-arm record at the design freeze edge, with every other
-gate off its edge and the freeze gate's requirements reduced to the approval (`test_evidence_binding`). DR-011
-approves the intent gate with 45 items on v1. Then, before the freeze: the last interface IF-005 is deleted, a byte
-of the lamp holder's insert file is flipped (so the part LMP-0010, the joint J-009 and the interfaces IF-001 and
-IF-003 that rely on it change, and the evidence digest with them), and a migrated gate approval DR-050 is added.
-v2 is built from that record, and the freeze decides on it. The freeze step lists the changed items, the removal, the
-migrated decision and the evidence blocker, and its decision DR-051 confirms each of them."""
+The cases run `transition` on a copy of the reference lamp-arm record. The baseline is taken at analysis, as FR-061
+asks. The prototype's analysis gate is a staged one, whose steps `transition` doesn't take yet (STUB(bhn-glzn)), so
+the flow of these cases is the prototype's with the smallest change that reaches it: the analysis gate is a single
+human gate that requires only the approval, every gate but analysis and the design freeze is off its edge, and the
+freeze gate's requirements are reduced to the approval (`test_evidence_binding`). DR-011 approves the analysis gate
+with 45 items on v1, and the stage moves to critique. The stage is then put at design_freeze by hand, so no human
+gate stands between the two. Before the freeze: the last interface IF-005 is deleted, a byte of the lamp holder's
+insert file is flipped (so the part LMP-0010, the joint J-009 and the interfaces IF-001 and IF-003 that rely on it
+change, and the evidence digest with them), and a migrated gate approval DR-050 is added. v2 is built from that
+record, and the freeze decides on it. The freeze step lists the changed items, the removal, the migrated decision and
+the evidence blocker, and its decision DR-051 confirms each of them."""
 
 from __future__ import annotations
 
@@ -35,23 +39,17 @@ from benchhand_core.record.evidence.reader import version_digest
 from record.evidence.conftest import build
 
 from .test_approval_scope import INSERT, _record
-from .test_evidence_binding import (
-    FREEZE_REQUIRES,
-    GATED_EDGES,
-    _approved,
-    _at_freeze,
-    _flip_a_byte,
-)
+from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES, _add_source, _flip_a_byte
 from .test_transition import (
     _approval_request,
     _approve,
+    _at,
     _decision,
     _edited_flow,
     _project,
     _stage_of,
     _state,
 )
-from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 INTERFACES = "design/interfaces.yaml"
 MIGRATED = """---
@@ -72,6 +70,16 @@ CHANGED = [
     "part:LMP-0010",
 ]
 BASELINE_FREEZE = "DR-011"
+ANALYSIS_EDGE = ("to: critique, gate: analysis}", "to: critique}")
+FREEZE_EDGE = ("to: release, gate: design_freeze}", "to: release}")
+ANALYSIS_HUMAN = """  - id: analysis
+    stage: analysis
+    kind: single-human
+    requires:
+      human:
+        - answer.approved
+
+"""
 
 
 def _delete_interface(root: Path, ident: str) -> None:
@@ -81,18 +89,46 @@ def _delete_interface(root: Path, ident: str) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
-@pytest.fixture
-def freeze_flow(flow_folder: Path, intent_flow: LoadedFlow) -> LoadedFlow:
-    """The prototype flow whose only live gate is the design freeze, and whose freeze requires only the approval."""
-    return _edited_flow(flow_folder, *GATED_EDGES, (FREEZE_REQUIRES, "        - answer.approved\n"))
+def _analysis_gate(folder: Path) -> tuple[str, str]:
+    """The edit that makes the prototype's staged analysis gate a single human gate that requires the approval."""
+    source = (folder / "flow.yaml").read_text(encoding="utf-8")
+    start = source.index("  - id: analysis\n")
+    return source[start : source.index("edges:\n", start)], ANALYSIS_HUMAN
+
+
+def _freeze_flow(folder: Path, *edits: tuple[str, str]) -> LoadedFlow:
+    """The prototype flow whose live gates are analysis, as a single human gate, and the design freeze, which
+    requires only the approval; `edits` change it further."""
+    ungated = [edit for edit in GATED_EDGES if edit != ANALYSIS_EDGE]
+    reduced = (FREEZE_REQUIRES, "        - answer.approved\n")
+    return _edited_flow(folder, _analysis_gate(folder), *ungated, reduced, *edits)
 
 
 @pytest.fixture
-def before_freeze(lamp_arm: Path, intent_flow: LoadedFlow) -> Path:
-    """The lamp-arm record at the design freeze: approved by DR-011, then a removal, four changed items, a migrated
-    decision and an evidence change, with v2 built from it."""
-    _approved(lamp_arm, intent_flow)
-    _at_freeze(lamp_arm)
+def freeze_flow(flow_folder: Path) -> LoadedFlow:
+    return _freeze_flow(flow_folder)
+
+
+def _approved_at_analysis(root: Path, flow: LoadedFlow) -> None:
+    """The analysis gate's approval DR-011 on v1 built, then the stage put at design_freeze by hand, as a person
+    could: no human gate stands between the two."""
+    _at(root, "analysis")
+    build(root)
+    result = _approve(_state(root, flow), version="v1", request=_approval_request())
+    assert (result.status, result.decision_id) == (EnvelopeStatus.ok, BASELINE_FREEZE)
+    front = _decision(root, BASELINE_FREEZE)
+    assert front.gate == "analysis" and front.scope is not None and len(front.scope.items) == 45
+    assert _stage_of(root) == "critique"
+    product = root / "design/product.yaml"
+    text = product.read_text(encoding="utf-8")
+    product.write_text(text.replace("stage: critique", "stage: design_freeze", 1), encoding="utf-8")
+
+
+@pytest.fixture
+def before_freeze(lamp_arm: Path, freeze_flow: LoadedFlow) -> Path:
+    """The lamp-arm record at the design freeze: approved at analysis by DR-011, then a removal, four changed items,
+    a migrated decision and an evidence change, with v2 built from it."""
+    _approved_at_analysis(lamp_arm, freeze_flow)
     _delete_interface(lamp_arm, "IF-005")
     _flip_a_byte(lamp_arm / INSERT)
     (lamp_arm / "design/decisions" / "DR-050-migrated.md").write_text(MIGRATED, encoding="utf-8")
@@ -100,10 +136,10 @@ def before_freeze(lamp_arm: Path, intent_flow: LoadedFlow) -> Path:
     return lamp_arm
 
 
-def _listing(root: Path) -> Listing:
-    """What the freeze step lists on the record as it reads now, on v2."""
+def _listing(root: Path, version: str | None = "v2") -> Listing:
+    """What the freeze step lists on the record as it reads now, on `version`."""
     record = _record(root)
-    digest = version_digest(root, record, "v2", legacy_record=True).digest
+    digest = version_digest(root, record, version, legacy_record=True).digest if version else None
     states = item_states(record, item_scope(root, record))
     return build_listing(root, record, states, evidence_sha256=digest, legacy_record=True)
 
@@ -160,12 +196,12 @@ def test_a_removal_after_the_listing_is_stale_and_is_never_confirmed_until_a_fre
     assert shown.gate_view is not None
     assert [i.id for i in shown.gate_view.items if i.status.value == "removed"] == ["IF-005"]
 
+    # The version stays v2, so the deletion alone is what makes the view stale.
     _delete_interface(before_freeze, "IF-004")
-    build(before_freeze, "v3")
     before = _project(before_freeze)
     stale = transition(
         state,
-        version="v3",
+        version="v2",
         request=_approval_request(listing_sha256=shown.gate_view.listing_sha256),
     )
 
@@ -178,7 +214,7 @@ def test_a_removal_after_the_listing_is_stale_and_is_never_confirmed_until_a_fre
 
     replay = transition(
         state,
-        version="v3",
+        version="v2",
         request=_approval_request(listing_sha256=stale.gate_view.listing_sha256),
     )
 
@@ -328,3 +364,29 @@ def test_an_unreadable_item_is_never_confirmed(frozen: tuple[Listing, GateDecisi
     )
 
     assert _subjects(check_freeze(unreadable, front)) == [("approval.unconfirmed", "part:LMP-0010")]
+
+
+# --- a freeze edge through no gate ------------------------------------------------------------------------------
+
+
+def test_a_freeze_edge_through_no_gate_is_refused_while_an_evidence_blocker_stands_and_writes_nothing(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    """A caller's flow may declare the freeze edge with no gate. It has no step that lists anything and no decision
+    that confirms anything, so the freeze check runs on the record as it reads now with nothing confirmed."""
+    flow = _freeze_flow(flow_folder, FREEZE_EDGE)
+    _approved_at_analysis(lamp_arm, flow)
+    _add_source(lamp_arm)  # the evidence digest changes, and no item with it
+    listed = _listing(lamp_arm, None)
+    assert [b.decision for b in listed.evidence_blockers] == [BASELINE_FREEZE]
+    assert listed.items == () and listed.migrated_decisions == ()
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow))
+
+    assert result.status is EnvelopeStatus.refused and result.decision_id is None
+    assert _subjects(result.findings) == [("approval.unconfirmed", BASELINE_FREEZE)]
+    assert result.reason is not None and BASELINE_FREEZE in result.reason
+    assert [(a.tool, a.needs_user) for a in result.next_actions] == [("flow.guide", True)]
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "design_freeze"
