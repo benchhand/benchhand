@@ -194,7 +194,8 @@ a failed compile raises ``CompileRefused``, which stops the load with no older b
 class LoadedBundle:
     """A verified bundle: the contract model, the output's program and the explanation's, when the list has one,
     each ready for ``CelHost.eval`` without a second check (FR-025). ``compiled`` is the compile the load ran, for
-    a project's list that needed one. ``read`` lists each file the load read, in order."""
+    a project's list that needed one. ``read`` lists each file the load read, in order. ``text`` is the list's
+    bytes, read once: the bytes the bundle was judged against."""
 
     source: RuleListSource
     bundle: RulesBundle
@@ -202,6 +203,7 @@ class LoadedBundle:
     explanation: Program | None
     compiled: RuleListCompile | None
     read: tuple[BundleFile, ...]
+    text: bytes
 
 
 class BundleRefused(Exception):
@@ -429,7 +431,7 @@ class _Judge:
         decoded = self._payloads(bundle)
         output = self._program(decoded[0], ProgramRole.output)
         explanation = None if len(decoded) == 1 else self._program(decoded[1], ProgramRole.explanation)
-        return LoadedBundle(self._source, bundle, output, explanation, compiled, tuple(reads))
+        return LoadedBundle(self._source, bundle, output, explanation, compiled, tuple(reads), self._text)
 
     def _fail(
         self,

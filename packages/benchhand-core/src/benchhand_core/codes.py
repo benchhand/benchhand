@@ -157,6 +157,7 @@ _OWN: Mapping[str, str] = {
     "approval.provisional_voided": "a void withdrew the provisional decision of this gate and version",
     "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
     "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
+    "approval.view_stale": "an approval names no gate view or one that is not the view of the record now, so it is refused with the fresh view",
     # assembly: the assembly record, its sequence of steps and its build rules
     "assembly.bench_misplaced": "a sub-build has a second bench step, or a bench step that isn't its first",
     "assembly.bench_subassembly_unknown": "a bench step's sub_build names no subassembly of the record",
@@ -517,7 +518,7 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 
 # Registered codes with no emission site that names them. A constant of the chain's findings
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. A provider host diagnostic that nothing raises
-# yet (`infra.provider.busy`, `.environment_failed`, `.output_invalid`, `.spawn_failed`). The `provider.<name>` of a
+# yet (`infra.provider.environment_failed`). The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
 # no site names it. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
@@ -526,8 +527,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "chain.provenance.failed",
         "chain.result.over_bound",
         "infra.provider.environment_failed",
-        "infra.provider.output_invalid",
-        "infra.provider.spawn_failed",
         "provider.external_missing",
         "provider.input_unsupported",
         "provider.invalid_request",
@@ -535,7 +534,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "provider.not_initialized",
         "provider.parse_error",
         "provider.protocol_version_unsupported",
-        "provider.request_cancelled",
         "provider.required_feature_missing",
     }
 )

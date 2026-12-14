@@ -19,6 +19,12 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   request of its own after `initialized`), `stray-response` (answers an id nobody asked about after `initialized`);
 - `before_read`: messages written before the provider reads anything, then the file `ready` is created;
 - `after_initialized`: messages written after `initialized`;
+- `result`: top-level keys that replace those of each hook result; in a string, `@out` stands for the request's
+  `outDir`. `setup`: operations run on files before the result is sent, each `{"op": "write", "path", "text"}`,
+  `{"op": "symlink", "path", "target"}`, `{"op": "mkdir", "path"}` or `{"op": "fifo", "path"}`, with `@out` in
+  the paths. `after_reply`: `{"wait_for": file, "ops": [...], "done": file}`, run on a thread once the result is sent,
+  the operations once the file `wait_for` exists, and `done` created after them;
+- `hook_error`: an error object that answers each hook instead of a result;
 - `hook_output`: keys added to the `output` of each hook result;
 - `child`: a file; a child that sleeps is started and its pid written there;
 - `release`: a folder; a hook request whose `input.hold` is a name is answered once the file of that name is in
@@ -76,6 +82,38 @@ def reply_result() -> dict[str, Any]:
     return result
 
 
+def at_out(value: Any, out: str) -> Any:
+    """`value` with `@out` in each string replaced by the request's `outDir`."""
+    if isinstance(value, str):
+        return value.replace("@out", out)
+    if isinstance(value, list):
+        return [at_out(item, out) for item in value]
+    if isinstance(value, dict):
+        return {key: at_out(item, out) for key, item in value.items()}
+    return value
+
+
+def run_ops(ops: list[dict[str, Any]], out: str) -> None:
+    for op in at_out(ops, out):
+        path = Path(op["path"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if op["op"] == "write":
+            path.write_bytes(op["text"].encode())
+        elif op["op"] == "symlink":
+            path.symlink_to(op["target"])
+        elif op["op"] == "mkdir":
+            path.mkdir(exist_ok=True)
+        elif op["op"] == "fifo":
+            os.mkfifo(path)
+
+
+def rewrite_after_reply(spec: dict[str, Any], out: str) -> None:
+    while not Path(spec["wait_for"]).exists():
+        time.sleep(0.01)
+    run_ops(spec["ops"], out)
+    Path(spec["done"]).touch()
+
+
 def hook_result(params: dict[str, Any]) -> dict[str, Any]:
     coverage: dict[str, Any] = {"status": "pass"}
     output = {"received": params, **CONFIG.get("hook_output", {})}
@@ -85,6 +123,9 @@ def hook_result(params: dict[str, Any]) -> dict[str, Any]:
     if FAULT == "result-extra":
         coverage["note"] = "dropped"
         result["unknown"] = 1
+    out = params["outDir"]
+    run_ops(CONFIG.get("setup", []), out)
+    result.update(at_out(CONFIG.get("result", {}), out))
     return result
 
 
@@ -134,6 +175,9 @@ def on_hook(message: dict[str, Any]) -> None:
         }
         send({"jsonrpc": "2.0", "id": message["id"], "error": error})
         return
+    if "hook_error" in CONFIG:
+        send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["hook_error"]})
+        return
     given = message["params"].get("input", {})
     for before in given.get("before_result", []):
         params = before.get("params", {})
@@ -144,6 +188,9 @@ def on_hook(message: dict[str, Any]) -> None:
         threading.Thread(target=answer_when_released, args=(message,), daemon=True).start()
         return
     send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
+    if "after_reply" in CONFIG:
+        out = message["params"]["outDir"]
+        threading.Thread(target=rewrite_after_reply, args=(CONFIG["after_reply"], out), daemon=True).start()
 
 
 def answer_when_released(message: dict[str, Any]) -> None:
