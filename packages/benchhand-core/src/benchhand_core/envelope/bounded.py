@@ -55,7 +55,7 @@ from pydantic_core import to_json, to_jsonable_python
 from benchhand_core.envelope.builder import refresh_guidance
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.envelope.marks import Path, marked_lists
-from benchhand_core.envelope.store import ResultStore, RetrieveHandle, serialise_whole
+from benchhand_core.envelope.store import Cursor, ResultStore, RetrieveHandle, serialise_whole
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.middleware.step import CallContext, Surface
 from benchhand_core.record.finding import Finding, Severity
@@ -142,6 +142,13 @@ class Part:
     done: bool
     """Nothing of the whole remains."""
 
+    @property
+    def cursor(self) -> Cursor:
+        """Where the next part starts."""
+        return Cursor(
+            position=self.position, payload_shown=self.payload_shown, fields_named=self.fields_named
+        )
+
 
 def bound(
     envelope: Envelope, context: CallContext, budget: int, *, store: ResultStore | None = None
@@ -155,8 +162,19 @@ def bound(
     data = serialise_whole(refreshed)
     if len(data) <= budget:
         return Bounded(Fit.whole, refreshed)
-    handle = (process_store() if store is None else store).save(context, refreshed, serialised=data)
-    return _cut(_Whole(refreshed), handle, budget)
+    held = process_store() if store is None else store
+    handle = held.save(context, refreshed, serialised=data)
+    result = _cut(_Whole(refreshed), handle, budget)
+    held.set_cursor(context, handle, _start(result))
+    return result
+
+
+def _start(result: Bounded) -> Cursor:
+    """Where the first retrieved part starts: past the part shown, with the payload's unmarked fields shown; or,
+    after a fallback, at the saved metadata, before any finding (FR-054)."""
+    if result.fit is Fit.cut:
+        return Cursor(position=result.position, payload_shown=True)
+    return Cursor(metadata=(0, 0))
 
 
 # --- the saved whole -------------------------------------------------------------------------------------------
@@ -166,7 +184,7 @@ def _json_size(value: Any) -> int:
     return len(to_json(value))
 
 
-def _canonical_size(value: Any) -> int:
+def canonical_size(value: Any) -> int:
     try:
         return len(canonical_json(value))
     except (ValueError, TypeError):  # outside I-JSON: the compact size is all there is
@@ -264,10 +282,21 @@ def _cut_guidance(guidance: str | None, shown: int, total: int, errors: int) -> 
     return sentence if guidance is None else f"{guidance} {sentence}"
 
 
-def _retrieve_action(handle: RetrieveHandle) -> EnvelopeNextAction:
+def retrieve_action(handle: RetrieveHandle) -> EnvelopeNextAction:
     return EnvelopeNextAction(
         tool=RETRIEVE_TOOL, arguments={"handle": handle}, reason=_RETRIEVE_REASON, needs_user=False
     )
+
+
+def left_out_after(whole: Envelope, cursor: Cursor) -> EnvelopeLeftOut:
+    """What a part that ends at ``cursor`` leaves out of the saved ``whole``: the findings from the cursor's position
+    by severity, and the bytes of the payload items from it, and of the unmarked fields when no part showed them."""
+    saved = _Whole(whole)
+    findings = _left_out(_severities(saved.findings[cursor.position :]))
+    payload_bytes = 0 if saved.payload is None or cursor.payload_shown else _json_size(saved.frame())
+    for start, items in zip(saved.starts, saved.lists, strict=True):
+        payload_bytes += sum(_json_size(item) for item in items[max(cursor.position - start, 0) :])
+    return EnvelopeLeftOut(findings=findings, payload_bytes=payload_bytes)
 
 
 def _prefix(items: Sequence[Any], room: int, size_of: Callable[[Any], int]) -> tuple[int, int]:
@@ -302,7 +331,7 @@ class _FirstPart:
         self.kept: dict[str, Any] = {name: getattr(envelope, name) for name in envelope.model_fields_set}
         self.kept |= {
             "findings": [],
-            "next_actions": [*envelope.next_actions, _retrieve_action(handle)],
+            "next_actions": [*envelope.next_actions, retrieve_action(handle)],
             "truncated": worst,
             "guidance": _cut_guidance(
                 envelope.guidance, len(whole.findings), len(whole.findings), self.everything.error
@@ -408,21 +437,26 @@ def _cut(whole: _Whole, handle: RetrieveHandle, budget: int) -> Bounded:
 # --- the retrieved parts ---------------------------------------------------------------------------------------
 
 
-def _standin(pointer: str, size: int, severity: Severity, frame: int | None = None) -> BenchhandFinding:
+def standin(
+    pointer: str, size: int, severity: Severity, frame: int | None = None, note: str = ""
+) -> BenchhandFinding:
+    """The stand-in finding for the item at ``pointer`` into the saved whole, ``size`` RFC 8785 bytes long, with
+    ``note`` added to its message (FR-049)."""
     template = _UNSHOWABLE if frame is None else _FRAME_UNSHOWABLE
     return Finding.model_validate(
         {
             "code": PART_UNSHOWABLE,
             "severity": severity,
             "subject": pointer,
-            "message": template.format(pointer=pointer, size=size, frame=frame),
+            "message": template.format(pointer=pointer, size=size, frame=frame) + note,
             "synthetic": True,
         }
     )
 
 
-def _standin_cost(standin: BenchhandFinding) -> int:
-    return _json_size(_wire(standin)) + 1
+def standin_cost(finding: BenchhandFinding) -> int:
+    """The bytes a stand-in adds to a part's findings, its comma included."""
+    return _json_size(_wire(finding)) + 1
 
 
 class _PartCut:
@@ -435,17 +469,15 @@ class _PartCut:
     part (``frame_bytes``) never shows: each unmarked field and each marked list item gets a stand-in, so no part
     advances past data it neither shows nor names (FR-039, FR-049)."""
 
-    def __init__(
-        self, whole: _Whole, position: int, budget: int, payload_shown: bool, fields_named: int
-    ) -> None:
+    def __init__(self, whole: _Whole, cursor: Cursor, budget: int, used: int) -> None:
         self.whole = whole
-        self.position = position
-        self.fields_named = fields_named
+        self.position = cursor.position
+        self.fields_named = cursor.fields_named
         self.budget = budget
-        self.shown_before = payload_shown
-        self.payload_shown = payload_shown
-        self.used = 0
-        self.taken = False
+        self.shown_before = cursor.payload_shown
+        self.payload_shown = cursor.payload_shown
+        self.used = used
+        self.taken = used > 0
         self.blocked = False
         self.lossy = False
         self.findings: list[BenchhandFinding] = []
@@ -462,7 +494,7 @@ class _PartCut:
     def add(self, standins: Sequence[BenchhandFinding]) -> bool:
         """Show ``standins`` unless they don't fit beside what the part holds, which blocks the part. An empty part
         shows them whatever their size, so the part advances (FR-049)."""
-        cost = sum(map(_standin_cost, standins))
+        cost = sum(map(standin_cost, standins))
         if self.taken and not self.fills(cost):
             self.blocked = True
             return False
@@ -473,7 +505,7 @@ class _PartCut:
 
     def add_standin(self, pointer: str, item: Any, severity: Severity) -> bool:
         """Show the stand-in for ``item``, the JSON value at ``pointer``, as ``add`` does."""
-        return self.add([_standin(pointer, _canonical_size(item), severity, self.frame_bytes)])
+        return self.add([standin(pointer, canonical_size(item), severity, self.frame_bytes)])
 
     def take_findings(self) -> None:
         whole = self.whole
@@ -523,10 +555,10 @@ class _PartCut:
         that isn't itself a marked list, or the whole payload when it isn't an object."""
         payload = self.whole.payload
         if not isinstance(payload, dict):
-            return [_standin(_pointer("payload"), _canonical_size(payload), Severity.error, self.frame_bytes)]
+            return [standin(_pointer("payload"), canonical_size(payload), Severity.error, self.frame_bytes)]
         marked = {path[0] for path in self.whole.paths if len(path) == 1}
         return [
-            _standin(_pointer("payload", name), _canonical_size(value), Severity.error, self.frame_bytes)
+            standin(_pointer("payload", name), canonical_size(value), Severity.error, self.frame_bytes)
             for name, value in payload.items()
             if name not in marked
         ]
@@ -559,12 +591,12 @@ class _PartCut:
     def standin_alone(self, pointer: str, value: Any) -> None:
         """The stand-in for the first item of a part that holds only the frame: beside the frame when both fit,
         else alone, with the frame left for the next part."""
-        standin = _standin(pointer, _canonical_size(value), Severity.error, self.frame_size)
-        if not self.fills(_standin_cost(standin)):
+        item = standin(pointer, canonical_size(value), Severity.error, self.frame_size)
+        if not self.fills(standin_cost(item)):
             self.used -= self.frame_size
             self.frame_in = False
             self.payload_shown = self.shown_before
-        self.add([standin])
+        self.add([item])
 
     def result(self) -> Part:
         whole = self.whole
@@ -595,7 +627,15 @@ def next_part(
     that names only some of the fields says how many in ``Part.fields_named``, which the next call passes back with
     ``payload_shown``. No part advances past an item it neither shows nor names, and each part advances by at least
     one item, or is the last (FR-039, FR-049)."""
-    cut = _PartCut(_Whole(whole), position, budget, payload_shown, fields_named)
+    cursor = Cursor(position=position, payload_shown=payload_shown, fields_named=fields_named)
+    return part_after(whole, cursor, budget)
+
+
+def part_after(whole: Envelope, cursor: Cursor, budget: int, used: int = 0) -> Part:
+    """``next_part`` from ``cursor``, for a part that already holds ``used`` bytes: the saved metadata a retrieve
+    call returns first after a fallback (FR-054). An item that doesn't fit beside them waits for the next part,
+    and gets a stand-in only when it doesn't fit an empty one."""
+    cut = _PartCut(_Whole(whole), cursor, budget, used)
     cut.take_findings()
     cut.take_frame()
     cut.take_items()
@@ -610,6 +650,12 @@ __all__ = [
     "Fit",
     "Part",
     "bound",
+    "canonical_size",
+    "left_out_after",
+    "retrieve_action",
     "next_part",
+    "part_after",
     "process_store",
+    "standin",
+    "standin_cost",
 ]
