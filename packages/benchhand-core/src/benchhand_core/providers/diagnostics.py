@@ -45,6 +45,7 @@ HOOK_MISSING = "hook-missing"
 INPUT_UNSUPPORTED = "input-unsupported"
 EXTERNAL_MISSING = "external-missing"
 REQUEST_CANCELLED = "request-cancelled"
+PROVIDER_UNAVAILABLE = "unavailable"  # a resident provider that crashed twice in the session (FR-027)
 INTERNAL_ERROR = "internal-error"
 
 INFRA_PREFIX = "infra.provider."
