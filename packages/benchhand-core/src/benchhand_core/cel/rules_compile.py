@@ -41,10 +41,7 @@ from typing import Final
 from benchhand_contracts import Finding
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.models.rules.compile_schema import (
-    BenchhandRulesCompileArgumentsProvisional as RulesCompileInput,
-)
-from benchhand_contracts.models.rules.compile_schema import RulesCompilePayload
+from benchhand_contracts.models.rules.compile_schema import RulesCompileInput, RulesCompilePayload
 
 from benchhand_core.cel.bundle import (
     LIST_SUFFIX,
