@@ -96,6 +96,7 @@ import "./record/service-scope.tsp";
 import "./record/staged-build.tsp";
 import "./record/trial.tsp";
 import "./record/verification-row.tsp";
+import "./record/write-decision.tsp";
 import "./rules/compile.tsp";
 import "./selection/assess.tsp";
 import "./tool/audit.tsp";
