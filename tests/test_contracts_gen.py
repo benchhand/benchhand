@@ -155,31 +155,112 @@ def test_load_contracts_discovers_every_schema_file(schemas_dir: Path) -> None:
     } <= set(rel_paths)
 
 
-def _write_pair(schemas_dir: Path, *, second_ref: str) -> None:
-    """``generator-test/first`` refers to ``second``'s ``Other``; ``second`` refers to ``second_ref``."""
-    for name, defs in (
-        ("first", {"Mine": {"$ref": "second.schema.json#/$defs/Other"}, "Plain": {"type": "string"}}),
-        ("second", {"Other": {"$ref": second_ref}, "Plain": {"type": "string"}}),
-    ):
+def _write_files(schemas_dir: Path, bodies: dict[str, dict[str, Any]]) -> None:
+    """One ``generator-test/<name>.schema.json`` per entry; the body adds to an empty object schema."""
+    for name, body in bodies.items():
         schema = {
             **NEW_SCHEMA,
             "$id": NEW_ID.replace("widget", name),
             "properties": {},
             "required": [],
-            "$defs": defs,
+            **body,
         }
         (schemas_dir / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema))
 
 
+def _write_pair(schemas_dir: Path, *, second_ref: str) -> None:
+    """``generator-test/first`` refers to ``second``'s ``Other``; ``second`` refers to ``second_ref``."""
+    _write_files(
+        schemas_dir,
+        {
+            "first": {
+                "$defs": {"Mine": {"$ref": "second.schema.json#/$defs/Other"}, "Plain": {"type": "string"}}
+            },
+            "second": {"$defs": {"Other": {"$ref": second_ref}, "Plain": {"type": "string"}}},
+        },
+    )
+
+
+def _file(name: str) -> str:
+    return f"{SYNTHETIC_DIR}/{name}.schema.json"
+
+
 def test_load_contracts_refuses_a_cross_file_ref_cycle_and_names_both_schemas(schemas_dir: Path) -> None:
     _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
-    with pytest.raises(
-        ContractSourceError,
-        match=r"generator-test/first\.schema\.json and generator-test/second\.schema\.json refer to each other "
-        r"in a \$ref cycle \(generator-test/first\.schema\.json#/\$defs/Mine -> "
-        r"generator-test/second\.schema\.json#/\$defs/Other -> generator-test/first\.schema\.json#/\$defs/Mine\)",
-    ):
+    first, second = _file("first"), _file("second")
+    with pytest.raises(ContractSourceError) as exc:
         load_contracts(schemas_dir)
+    assert str(exc.value) == (
+        f"{first} and {second} refer to each other in a $ref cycle "
+        f"({first}#/$defs/Mine -> {second}#/$defs/Other -> {first}#/$defs/Mine)"
+    )
+
+
+def test_a_three_file_ref_cycle_is_printed_as_its_path(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"$defs": {"A": {"$ref": "b.schema.json#/$defs/B"}}},
+            "b": {"$defs": {"B": {"$ref": "c.schema.json#/$defs/C"}}},
+            "c": {"$defs": {"C": {"$ref": "a.schema.json#/$defs/A"}}},
+        },
+    )
+    a, b, c = _file("a"), _file("b"), _file("c")
+    with pytest.raises(ContractSourceError) as exc:
+        load_contracts(schemas_dir)
+    assert str(exc.value) == (
+        f"{a}, {b} and {c} refer to each other in a $ref cycle "
+        f"({a}#/$defs/A -> {b}#/$defs/B -> {c}#/$defs/C -> {a}#/$defs/A)"
+    )
+
+
+def test_a_cross_file_ref_cycle_through_a_property_pointer_is_refused(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"properties": {"x": {"$ref": "b.schema.json#/properties/y"}}},
+            "b": {"properties": {"y": {"$ref": "a.schema.json#/properties/x"}}},
+        },
+    )
+    with pytest.raises(ContractSourceError, match="refer to each other in a .ref cycle"):
+        load_contracts(schemas_dir)
+
+
+def test_refs_to_terminal_leaves_in_each_other_are_not_a_cycle(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {
+                "properties": {"leaf": {"type": "string"}, "use": {"$ref": "b.schema.json#/properties/leaf"}}
+            },
+            "b": {
+                "properties": {"leaf": {"type": "string"}, "use": {"$ref": "a.schema.json#/properties/leaf"}}
+            },
+        },
+    )
+    assert {_file("a"), _file("b")} <= {c.rel_path for c in load_contracts(schemas_dir)}
+
+
+def test_a_ref_string_inside_instance_data_is_not_an_edge(schemas_dir: Path) -> None:
+    back = {"$ref": "a.schema.json#/$defs/A"}
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"$defs": {"A": {"$ref": "b.schema.json#/$defs/B"}}},
+            "b": {
+                "$defs": {
+                    "B": {
+                        "type": "object",
+                        "examples": [back],
+                        "default": back,
+                        "const": back,
+                        "enum": [back],
+                    }
+                }
+            },
+        },
+    )
+    assert {_file("a"), _file("b")} <= {c.rel_path for c in load_contracts(schemas_dir)}
 
 
 def test_a_cross_file_ref_cycle_fails_before_datamodel_codegen_runs(
