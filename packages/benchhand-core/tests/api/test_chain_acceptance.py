@@ -28,10 +28,10 @@ from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
@@ -102,9 +102,9 @@ def descriptor(
     access: Access,
     mode: ExecutionMode = ExecutionMode.sync,
     stage_gate_class: StageGateClass = StageGateClass.none,
-) -> BenchhandToolDescriptorProvisional:
+) -> ToolDescriptor:
     read = access is Access.read
-    return BenchhandToolDescriptorProvisional(
+    return ToolDescriptor(
         name=name,
         title=name,
         description=f"The synthetic tool {name}.",

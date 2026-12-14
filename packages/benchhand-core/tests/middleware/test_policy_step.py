@@ -16,10 +16,10 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_core.middleware import (
     BoundTool,
@@ -49,9 +49,9 @@ STAND_IN_CODE = "flow.stage_check.out_of_stage"
 
 def descriptor(
     stage_gate_class: StageGateClass, execution_mode: ExecutionMode = ExecutionMode.sync
-) -> BenchhandToolDescriptorProvisional:
+) -> ToolDescriptor:
     access = Access.read if stage_gate_class is StageGateClass.none else Access.write
-    return BenchhandToolDescriptorProvisional(
+    return ToolDescriptor(
         name=f"example.{stage_gate_class.value}",
         title="Example",
         description="An example tool.",
@@ -125,7 +125,7 @@ class ShippedFlowStandIn:
 class Tool:
     """A tool whose body records each run, and which, for a ``sync-or-job`` tool, starts its job from the body."""
 
-    descriptor: BenchhandToolDescriptorProvisional
+    descriptor: ToolDescriptor
     runs: list[JsonObject | None] = field(default_factory=list)
     jobs_started: list[str] = field(default_factory=list)
 

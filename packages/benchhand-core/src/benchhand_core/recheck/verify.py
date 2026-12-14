@@ -50,9 +50,10 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.recheck.verify_schema import (
-    BenchhandRecheckVerifyVerdictProvisional as RecheckVerdict,
+    RecheckMode,
+    RecheckStatus,
+    RecheckVerdict,
 )
-from benchhand_contracts.models.recheck.verify_schema import RecheckMode, RecheckStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 

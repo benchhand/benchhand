@@ -9,14 +9,14 @@ export type ToolSchemaPath = string;
 /**
  * Provisional: every built benchhand tool, as the generator lifts it from the contracts. tools holds one entry per descriptor, sorted by name. just capabilities reads it to see the built tools, and the server registers its MCP tools from it
  */
-export interface BenchhandToolRegistryProvisional {
+export interface ToolRegistry {
   tools: ToolRegistryEntry[];
 }
 /**
  * One tool: its descriptor, its input and payload contracts, and the schemas generated for the host
  */
 export interface ToolRegistryEntry {
-  descriptor: BenchhandToolDescriptorProvisional;
+  descriptor: ToolDescriptor;
   input: ContractReference;
   payload: ContractReference1;
   /**
@@ -31,11 +31,11 @@ export interface ToolRegistryEntry {
 /**
  * Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only
  */
-export interface BenchhandToolDescriptorProvisional {
+export interface ToolDescriptor {
   /**
    * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
    *
-   * This interface was referenced by `BenchhandToolDescriptorProvisional`'s JSON-Schema
+   * This interface was referenced by `ToolDescriptor`'s JSON-Schema
    * via the `definition` "ToolName".
    */
   name: string;
@@ -50,21 +50,21 @@ export interface BenchhandToolDescriptorProvisional {
   /**
    * read changes nothing in the record, the sealed output or the flow state. write changes the record, the sealed output, the releases or the flow state. admin is a command only the user runs, from the command line, and is never an MCP tool
    *
-   * This interface was referenced by `BenchhandToolDescriptorProvisional`'s JSON-Schema
+   * This interface was referenced by `ToolDescriptor`'s JSON-Schema
    * via the `definition` "Access".
    */
   access: "read" | "write" | "admin";
   /**
    * The stage gate the tool is checked against. Only seal, freeze and release are checked against the stage. A read tool, and a tool that builds or checks, is none
    *
-   * This interface was referenced by `BenchhandToolDescriptorProvisional`'s JSON-Schema
+   * This interface was referenced by `ToolDescriptor`'s JSON-Schema
    * via the `definition` "StageGateClass".
    */
   stage_gate_class: "none" | "seal" | "freeze" | "release";
   /**
    * sync: the result comes back in the call and is never pending. sync-or-job: the result comes back in the call, or as pending with a job handle when the tool estimates its work at over 30 s. job: the result is always pending with a job handle
    *
-   * This interface was referenced by `BenchhandToolDescriptorProvisional`'s JSON-Schema
+   * This interface was referenced by `ToolDescriptor`'s JSON-Schema
    * via the `definition` "ExecutionMode".
    */
   execution_mode: "sync" | "sync-or-job" | "job";
@@ -89,7 +89,7 @@ export interface BenchhandToolDescriptorProvisional {
 /**
  * The MCP tool annotations the descriptor declares. The hints guide the host and are not a security control
  *
- * This interface was referenced by `BenchhandToolDescriptorProvisional`'s JSON-Schema
+ * This interface was referenced by `ToolDescriptor`'s JSON-Schema
  * via the `definition` "ToolAnnotations".
  */
 export interface ToolAnnotations {

@@ -47,7 +47,7 @@ export type CheckStatus = "pass" | "warn" | "fail" | "skip" | "unknown";
 /**
  * Provisional: the arguments of env.doctor, which benchhand doctor and the MCP tool share (spec 009, FR-019 to FR-031). The payload is DoctorReport, whose status covers the required checks only
  */
-export interface BenchhandDoctorArgumentsProvisional {
+export interface DoctorInput {
   /**
    * Accept a FreeCAD that isn't on the supported list. The report then sets results_unknown (FR-029)
    */

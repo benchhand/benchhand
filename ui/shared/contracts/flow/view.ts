@@ -4,8 +4,7 @@
 /**
  * Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view
  */
-export type BenchhandPerPhaseViewDataProvisional =
-  ObligationsView | RisksAndOptionsView | IterationsAndCoverageView | PacketsView | TrialsView;
+export type PhaseView = ObligationsView | RisksAndOptionsView | IterationsAndCoverageView | PacketsView | TrialsView;
 /**
  * One of the owner's decision records, a gate decision or a design decision, as record/decision holds it
  */
@@ -323,7 +322,7 @@ export type Quantity = {
  * neither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived
  * row states both. A blank cell reads back as null, so a null reason or decision counts as absent.
  */
-export type BenchhandVerificationMatrixRowDesignVerificationCsv = {
+export type VerificationRow = {
   requirement: string;
   method: "I" | "A" | "D" | "T";
   criteria: string;
@@ -341,7 +340,7 @@ export type BenchhandVerificationMatrixRowDesignVerificationCsv = {
 /**
  * The concept selection, whose candidates are the options. Absent until the document exists
  */
-export type BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml = {
+export type ManufacturingSelection = {
   status: "not_assessed" | "assessed" | "confirmed";
   assessment?: {
     /**
@@ -687,11 +686,11 @@ export interface ObligationsView {
    * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
-  requirements?: BenchhandRequirementsRecordDesignRequirementsYaml;
+  requirements?: Requirements;
   /**
    * The rows of design/verification.csv. Empty until the document exists
    */
-  verification: BenchhandVerificationMatrixRowDesignVerificationCsv[];
+  verification: VerificationRow[];
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
@@ -1037,7 +1036,7 @@ export interface ProducerBundle {
 /**
  * design/requirements.yaml, each requirement with its verification method. Absent until the document exists
  */
-export interface BenchhandRequirementsRecordDesignRequirementsYaml {
+export interface Requirements {
   /**
    * What ranks feasible options; a preference never compensates a mandatory failure
    */
@@ -1359,8 +1358,8 @@ export interface RisksAndOptionsView {
    * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
-  requirements?: BenchhandRequirementsRecordDesignRequirementsYaml1;
-  selection?: BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml;
+  requirements?: Requirements1;
+  selection?: ManufacturingSelection;
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
@@ -1404,7 +1403,7 @@ export interface FlowPhase1 {
 /**
  * design/requirements.yaml, each requirement with its risk. Absent until the document exists
  */
-export interface BenchhandRequirementsRecordDesignRequirementsYaml1 {
+export interface Requirements1 {
   /**
    * What ranks feasible options; a preference never compensates a mandatory failure
    */
@@ -2047,7 +2046,7 @@ export interface PacketsView {
    *
    * @maxItems 3200
    */
-  packets: BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle[];
+  packets: ManufacturingCheckResult[];
   /**
    * The version's expected checks at the release iteration, which keeps the freeze's checks (FR-072)
    */
@@ -2109,7 +2108,7 @@ export interface FlowPhase3 {
 /**
  * One producer's required-check packet for one version: the obligations it was asked to cover (enumerated from the record before it ran), one outcome per obligation, its findings, the dependency fingerprints it read and whether it covered every expected obligation. A producer cannot shrink its scope by omission: an expected obligation without an outcome makes the packet incomplete, and unknown never counts as pass. Ported to v3 from the prototype's manufacturing-check-result schema at reference_commit 412b5d9: its record_version is the v3 record_version
  */
-export interface BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle {
+export interface ManufacturingCheckResult {
   schema_version: 1;
   /**
    * The record format version these contracts describe. Any other value is refused, never guessed

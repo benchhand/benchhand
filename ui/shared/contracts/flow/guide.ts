@@ -9,7 +9,7 @@ export type GuidePayload = GuideProjectPayload | GuideNoProjectPayload;
 /**
  * Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source
  */
-export interface BenchhandGuideRequestProvisional {
+export interface GuideRequest {
   /**
    * An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name
    */
@@ -80,12 +80,12 @@ export interface GuideProjectPayload {
   /**
    * The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)
    */
-  open_gates: BenchhandGateStateProvisional[];
+  open_gates: GateState[];
 }
 /**
  * Provisional: the state of one flow gate. The object is closed
  */
-export interface BenchhandGateStateProvisional {
+export interface GateState {
   /**
    * The gate id
    */

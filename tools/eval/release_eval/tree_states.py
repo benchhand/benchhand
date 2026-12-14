@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.record.recheck_stamp_schema import (
-    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+    RecheckStamp,
 )
 from benchhand_core.record.formats import parse_yaml
 from hypothesis import strategies as st
