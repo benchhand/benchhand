@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = "raw"
+version = "0.0.0"
+summary = "The conformance tests' provider, written on stdio and the standard library."
+kinds = ["cli"]
+command = ["python", "raw_provider.py"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "cli"
+id = "run"
+
+[environment]
+kind = "system"
+
+[needs]
+freecad = false
+chromium = false
+network = false
