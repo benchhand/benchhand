@@ -321,6 +321,11 @@ test-durations:
 test-fuzz:
     uv run pytest -p no:xdist -m fuzz tests/fuzz
 
+# The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
+# serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.
+bench:
+    uv run pytest -p no:xdist -m bench packages
+
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest -m wheel

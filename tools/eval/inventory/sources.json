@@ -17068,14 +17068,14 @@
       "report_only": false
     },
     {
-      "id": "S010-EDGE-4-9244e7",
+      "id": "S010-EDGE-4-1c1101",
       "source": {
         "kind": "edge-case",
         "file": "specs/010-provider-runtime/spec.md",
         "line": 235,
         "ref": "edge case 4",
-        "text_sha256": "9244e79a7d629779ae53a0cba25f727906eb1e11474267d773f054e91ed79fb0",
-        "text": "A provider declares `maxInFlight` above 16. The host caps it at 16.",
+        "text_sha256": "1c110101bef3af7904733ffbab8b6c908b54cb1589b83c27515618a315b891f5",
+        "text": "A provider declares `maxInFlight` above 16. The protocol schema allows 1 to 16, so the host doesn't cap the value: the `initialize` reply is a protocol violation, the host kills the provider's process group and the load stops with `provider-protocol-violation` (FR-009).",
         "spec": "010"
       },
       "report_only": false
@@ -17373,8 +17373,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 265,
         "ref": "FR-010",
-        "text_sha256": "ac30f3a30ec80ba120425b6b4b57f5ab6e5b7b1d5f9ea62bfee300dc43ea31d0",
-        "text": "**FR-010**: Request ids MUST be integers that count up from 1 and are never reused on a connection. The host MUST ignore and log a response to an unknown id. It MUST keep at most the provider's `maxInFlight` requests pending, capped at 16 (protocol §8).",
+        "text_sha256": "147765f201f1432eb17ca5288d1ee14b44ad59f0eb1eea1ba797341a5860d649",
+        "text": "**FR-010**: Request ids MUST be integers that count up from 1 and are never reused on a connection. The host MUST ignore and log a response to an unknown id. It MUST keep at most the provider's `maxInFlight` requests pending. A `maxInFlight` above 16 is a protocol violation (FR-009), never a value to cap (protocol §8).",
         "spec": "010"
       },
       "report_only": false

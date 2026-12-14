@@ -77,8 +77,8 @@ pythonpath = [
   "tools/eval",
   "tools/pins",
 ]
-# The fuzz targets run serially, on their own: `just test-fuzz`.
-addopts = "-q -m 'not wheel and not eval and not agent and not fuzz'"
+# The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`.
+addopts = "-q -m 'not wheel and not eval and not agent and not fuzz and not bench'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -86,6 +86,7 @@ markers = [
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
+  "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "agent: an agent-driven eval task (spec 017); never in CI",
 ]
 
