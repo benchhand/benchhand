@@ -106,3 +106,4 @@ import "./tool/registry.tsp";
 import "./validation/tools.tsp";
 import "./version/parts.tsp";
 import "./version/seal.tsp";
+import "./version/verify.tsp";
