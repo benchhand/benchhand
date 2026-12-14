@@ -59,6 +59,24 @@ items (FR-057). While an item can't be fingerprinted, or when the caller gives n
 with `approval.scope_incomplete`, naming each item, and nothing is written (FR-069). A VOID and the provisional
 step record no scope.
 
+An approval of a gate's human step or the release step that needs the user's approval also carries the digest of
+the gate view the user saw (`listing_sha256`, FR-065). The view is built from `RequestContext.listing`, the listing
+of the record as read inside the lock span, joined to the gate, the resolved transition and the version
+(`view_for_request`); a request without the digest, or with one that differs, is refused with
+`approval.view_stale`, writing nothing, with the fresh view and a replay call that carries its digest (FR-073). A
+caller that gives no listing is refused the same way (fail closed). An approval confirms every entry its view
+lists (FR-064): the decision's scope names each changed item's baseline in `reapproves`, `removes` lists each
+removal and `confirms` each migrated decision; a decision through channel `auto` confirms nothing and is no
+baseline.
+
+A person's approval becomes the baseline of each item its scope records, and a later diff of the item reads that
+decision's version (FR-066), so the scope and the version's sealed record snapshot must agree. An approval whose
+scope records an item whose value the version's snapshot holds otherwise or not at all (`RequestContext.unsealed`)
+is refused with `approval.evidence_unavailable`, writing nothing, and so is one whose scope records a part whose
+model source differs from the one the version's manifest records, cited or not: the named version doesn't hold the
+record as it reads now, so the user builds a new version and approves that one. The refusal comes after the scope
+and view checks.
+
 An approval that reaches the writer, an approval, a user VOID or the release step alike, is checked before anything
 is rendered. A channel that is not `app` or `chat` is refused with `decision.request_channel` (`auto` is only the
 engine's, and `form` is not used), and a `by` or `quote` empty after `strip()` with `decision.request_blank`. Spec
@@ -75,7 +93,10 @@ from typing import Any
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.activation_schema import Kind, VersionFacts
 from benchhand_contracts.models.flow.flow_schema import (
+    ApprovalScope,
+    ApprovedItemKind,
     GateTransition,
+    GateView,
     TransitionRequest,
 )
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
@@ -87,9 +108,10 @@ from benchhand_core.flow.decision_writer import RELEASE, GateDecisionError
 from benchhand_core.flow.decisions import slug_of
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import TRANSITION_TARGET_AMBIGUOUS
+from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.record import documents
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.model import Decision
 
 TRANSITION_TOOL = "flow.transition"
@@ -112,6 +134,27 @@ _CHANNEL = "the approval's channel is not a human one: only `app` or `chat` reco
 _CHANNEL_ACTION = "Repeat the call with the user's approval through channel app or chat."
 _BLANK = "the approval's `by` and `quote` must each hold a character that is not whitespace"
 _BLANK_ACTION = "Ask the user, then repeat the call with who decided and their words."
+_VIEW_STALE = (
+    "the gate view the request names isn't the view of the record as it reads now, or the request names none"
+)
+_VIEW_UNKNOWN = (
+    "the gate view of the approval can't be built, because the call gives no listing or no version"
+)
+_VIEW_ACTION = (
+    "Show the user the fresh gate view, then repeat the call with its listing_sha256 and the user's approval; "
+    "nothing was written."
+)
+_UNSEALED = (
+    "the approval's version doesn't hold the record as it reads now: its sealed record snapshot holds an item the "
+    "approval would record otherwise or not at all, and each such item has its own finding"
+)
+_UNSEALED_ITEM = (
+    "the sealed record snapshot of the approval's version holds this item otherwise or not at all"
+)
+_UNSEALED_ACTION = (
+    "Build a new version of the record as it reads now, show the user its gate view, then repeat the call naming "
+    "that version; nothing was written."
+)
 _HUMAN_CHANNELS = frozenset({"app", "chat"})
 _SCOPE_UNKNOWN = "the approval scope was not computed, so the approval can't record the items it covers"
 _SCOPE_INCOMPLETE = "the approval can't fingerprint every item it covers; each item that can't be fingerprinted has its own finding"
@@ -174,7 +217,12 @@ class RequestContext:
     no interval facts, which cites no acceptance (fail closed). `version` holds the facts of the request's sealed
     version that the provisional step reads (`activation.sealed_version`); None, as for a version not built, leaves
     its required fast checks unknown (fail closed). `scope` holds the items an approval covers (`item_scope`); None,
-    as for a caller that computed none, refuses every approval (fail closed).
+    as for a caller that computed none, refuses every approval (fail closed). `listing` holds what a human gate
+    lists, read from the record as the call reads it; None refuses every approval of a human step the same way.
+    `unsealed` holds each item of `scope` whose value the record snapshot of the request's version holds otherwise
+    or not at all (`snapshot.unsealed_items`), which refuses a person's approval. It is empty for a version with no
+    sealed snapshot that reads and checks: the version's evidence digest is then the transition's to refuse, and
+    the gate view shows the version's items by fingerprint only.
 
     STUB(bhn-bdbzh): the transition service fills `intervals` from the decision records' `accepts_unproved_intervals`
     fact once a decision field says it, as `activation._decision_facts` does for the activation."""
@@ -189,6 +237,8 @@ class RequestContext:
     intervals: IntervalFacts | None = None
     version: VersionFacts | None = None
     scope: ItemScope | None = None
+    listing: Listing | None = None
+    unsealed: Sequence[tuple[ApprovedItemKind, str]] = ()
 
 
 @dataclass(frozen=True)
@@ -233,10 +283,24 @@ def _arguments(request: TransitionRequest, step: _Step | None = None) -> dict[st
     return arguments
 
 
-def _approval_missing(request: TransitionRequest, step: _Step | None, message: str) -> GateDecisionError:
+def _approval_missing(
+    request: TransitionRequest, step: _Step | None, message: str, view: GateView | None = None
+) -> GateDecisionError:
+    """The refusal of an approval that is missing. With the gate `view` of the step, the replay call carries its
+    `listing_sha256`, and the refusal carries the view, for the caller to show (FR-073)."""
     reason = "The user's approval is missing: ask the user, then repeat the call with it."
-    call = _call(_arguments(request, step), reason, needs_user=True)
-    return _refuse("decision.approval_missing", message, "/approval", _APPROVAL_ACTION, (call,))
+    arguments = _arguments(request, step)
+    if view is not None:
+        arguments["listing_sha256"] = view.listing_sha256
+    call = _call(arguments, reason, needs_user=True)
+    finding = error(
+        "decision.approval_missing",
+        documents.DECISIONS_DIR,
+        message,
+        pointer="/approval",
+        action=_APPROVAL_ACTION,
+    )
+    return GateDecisionError(finding, (call,), gate_view=view)
 
 
 def _request_channel() -> GateDecisionError:
@@ -432,8 +496,8 @@ def _accepts_intervals(context: RequestContext, request: TransitionRequest) -> s
     return max(same, key=lambda found: int(found.id.removeprefix("DR-"))).id if same else None
 
 
-def _scope(context: RequestContext) -> dict[str, Any]:
-    """The `scope` an approval records, or the refusal that names each item it can't fingerprint (FR-069)."""
+def _complete(context: RequestContext) -> ItemScope:
+    """The approval scope of the call, or the refusal that names each item it can't fingerprint (FR-069)."""
     found = context.scope
     if found is None:
         raise _refuse("approval.scope_incomplete", _SCOPE_UNKNOWN, "/approval", SCOPE_ACTION)
@@ -447,7 +511,120 @@ def _scope(context: RequestContext) -> dict[str, Any]:
         )
         related = [*(unreadable_finding(entry) for entry in found.incomplete), *found.causes]
         raise GateDecisionError(finding, related=related)
-    return found.scope().model_dump(mode="json", by_alias=True, exclude_none=True)
+    return found
+
+
+def _scope(found: ItemScope, listing: Listing | None = None) -> dict[str, Any]:
+    """The `scope` an approval records. An approval that confirms a `listing` names each re-approved item's
+    baseline in `reapproves` (FR-035, FR-066)."""
+    scope = found.scope()
+    if listing is not None:
+        named = listing.reapproves()
+        items = [
+            item.model_copy(update={"reapproves": named.get((item.kind, item.id))}) for item in scope.items
+        ]
+        scope = ApprovalScope(items=items)
+    return scope.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def _confirmations(listing: Listing | None) -> dict[str, Any]:
+    """The `removes` and `confirms` an approval of `listing` records: each removal and each migrated decision its
+    view lists. A decision that confirms nothing leaves both out (FR-064)."""
+    if listing is None:
+        return {}
+    removes = [{"kind": kind.value, "id": ident} for kind, ident in listing.removals()]
+    return {"removes": removes or None, "confirms": list(listing.confirms()) or None}
+
+
+def _unsealed_item(kind: ApprovedItemKind, ident: str) -> Finding:
+    return error(
+        "approval.evidence_unavailable",
+        documents.DECISIONS_DIR,
+        _UNSEALED_ITEM,
+        pointer="/version",
+        subject=f"{kind.value}:{ident}",
+        action=_UNSEALED_ACTION,
+    )
+
+
+def _sealed_agrees(context: RequestContext) -> None:
+    """Refuse a person's approval while its scope records an item whose value the sealed snapshot of its version
+    holds otherwise or not at all (`context.unsealed`): the decision would be a baseline whose version never held
+    the approved values (FR-066). A finding names each such item."""
+    if not context.unsealed:
+        return
+    finding = error(
+        "approval.evidence_unavailable",
+        documents.DECISIONS_DIR,
+        _UNSEALED,
+        pointer="/version",
+        action=_UNSEALED_ACTION,
+    )
+    raise GateDecisionError(
+        finding, related=[_unsealed_item(kind, ident) for kind, ident in context.unsealed]
+    )
+
+
+# --- the gate view the approval names (FR-065, FR-073) --------------------------------------------------------
+
+
+def _stale(
+    request: TransitionRequest, step: _Step | None, view: GateView | None, message: str
+) -> GateDecisionError:
+    """The refusal of `approval.view_stale`: the fresh `view`, when there is one, and the replay call that carries
+    its digest."""
+    finding = error(
+        "approval.view_stale",
+        documents.DECISIONS_DIR,
+        message,
+        pointer="/listing_sha256",
+        action=_VIEW_ACTION,
+    )
+    if view is None:
+        return GateDecisionError(finding)
+    arguments = _arguments(request, step) | {"listing_sha256": view.listing_sha256}
+    reason = (
+        "The gate view changed or wasn't named: show the user the fresh view, then repeat the call with it."
+    )
+    return GateDecisionError(finding, (_call(arguments, reason, needs_user=True),), gate_view=view)
+
+
+def _view(
+    context: RequestContext, request: TransitionRequest, gate: str, transition: GateTransition | None
+) -> GateView | None:
+    """The gate view of the listing at `gate` and `transition` for the request's version; None when the call gives
+    no listing or the request names no version."""
+    if context.listing is None or request.version is None:
+        return None
+    return context.listing.view(gate, transition, request.version)
+
+
+def _confirmed(
+    context: RequestContext, request: TransitionRequest, step: _Step | None, view: GateView | None
+) -> Listing:
+    """The listing an approval confirms, once the request's `listing_sha256` is the digest of `view`, the view as
+    the record reads now. A missing listing or version, a missing digest and a different one refuse it."""
+    if view is None or context.listing is None:
+        raise _stale(request, step, None, _VIEW_UNKNOWN)
+    if request.listing_sha256 != view.listing_sha256:
+        raise _stale(request, step, view, _VIEW_STALE)
+    return context.listing
+
+
+def view_for_request(context: RequestContext, request: TransitionRequest) -> GateView:
+    """The gate view of the step `request` resolves to: its gate, its transition (none on the release gate), its
+    version and the listing of `context`. The view the user is shown is this one; the request carries its
+    `listing_sha256` (FR-065). GateDecisionError for a request that resolves to no step, and `approval.view_stale`
+    with no view when the call gives no listing or the request names no version."""
+    if _is_release_step(context, request):
+        gate, transition = RELEASE, None
+    else:
+        step = _approval_step(context, request)
+        gate, transition = step.gate or "", step.transition
+    found = _view(context, request, gate, transition)
+    if found is None:
+        raise _stale(request, None, None, _VIEW_UNKNOWN)
+    return found
 
 
 def _approved(context: RequestContext, request: TransitionRequest, step: _Step) -> Decision:
@@ -467,16 +644,31 @@ def _approved(context: RequestContext, request: TransitionRequest, step: _Step) 
     supplied = _human(request)  # a supplied approval is checked even on a step that needs none (fail closed)
     if not _needs_approval(context, gate):
         approval, cited = _auto(context, gate)
-        return _front(context, **common, scope=_scope(context), approval=approval, body=cited)
+        return _front(context, **common, scope=_scope(_complete(context)), approval=approval, body=cited)
+    view = _view(context, request, gate, step.transition)
     if supplied is None:
-        raise _approval_missing(request, step, _APPROVAL_MISSING)
-    return _front(context, **common, scope=_scope(context), approval=supplied, body="Approved by the user.")
+        raise _approval_missing(request, step, _APPROVAL_MISSING, view)
+    found = _complete(context)
+    listing = _confirmed(context, request, step, view)
+    _sealed_agrees(context)
+    return _front(
+        context,
+        **common,
+        **_confirmations(listing),
+        scope=_scope(found, listing),
+        approval=supplied,
+        body="Approved by the user.",
+    )
 
 
 def _release(context: RequestContext, request: TransitionRequest) -> Decision:
     approval = _human(request)
+    view = _view(context, request, RELEASE, None)
     if approval is None:
-        raise _approval_missing(request, None, _APPROVAL_MISSING)
+        raise _approval_missing(request, None, _APPROVAL_MISSING, view)
+    found = _complete(context)
+    listing = _confirmed(context, request, None, view)
+    _sealed_agrees(context)
     return _front(
         context,
         title=_titled(RELEASE, "approved", request.version),
@@ -486,7 +678,8 @@ def _release(context: RequestContext, request: TransitionRequest) -> Decision:
         version=request.version,
         evidence=list(context.evidence) or None,
         relaxation=_relaxation(context, RELEASE),
-        scope=_scope(context),
+        **_confirmations(listing),
+        scope=_scope(found, listing),
         approval=approval,
         body="Approved by the user.",
     )
@@ -709,4 +902,5 @@ __all__ = [
     "decision_for_request",
     "engine_void",
     "provisional_for_request",
+    "view_for_request",
 ]

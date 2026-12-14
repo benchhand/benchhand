@@ -44,6 +44,7 @@ from dataclasses import dataclass
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
+from benchhand_contracts.models.flow.flow_schema import GateView
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
 from benchhand_core.flow.definition import Flow
@@ -77,18 +78,21 @@ class GateDecisionError(RecordError):
     """A decision the writer refuses, with its one finding: a code, the decision file's path, the field's JSON
     pointer and the action that fixes it. A refusal of a request (`decision_request`) also carries the calls that
     fix it, `next_actions`, each one a call of `flow.transition`, and `related`, a finding on each record item the
-    refusal names, such as each item an approval scope can't fingerprint."""
+    refusal names, such as each item an approval scope can't fingerprint. `gate_view` is the gate view a refusal
+    that asks for the user's approval carries: the fresh one when the request's view was stale (FR-073)."""
 
     def __init__(
         self,
         finding: Finding,
         next_actions: Sequence[EnvelopeNextAction] = (),
         related: Sequence[Finding] = (),
+        gate_view: GateView | None = None,
     ) -> None:
         super().__init__(finding.path or "", finding.message, code=finding.code)
         self.finding = finding
         self.next_actions = tuple(next_actions)
         self.related = tuple(related)
+        self.gate_view = gate_view
 
     def findings(self) -> list[Finding]:
         return [self.finding, *self.related]

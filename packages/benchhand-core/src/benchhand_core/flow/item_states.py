@@ -31,8 +31,9 @@ fingerprint matches, it is `approved`. A selector that fails on an item, or give
 item `changed_since_approval` with the finding `approval.selector_failed`.
 
 An item the record holds that no effective scope lists is an addition (FR-031), of any of the nine kinds. It is no
-change to an approval, and it goes through the current stage's checks. Additions are listed only once the record
-has an effective scoped approval at all, as the first approval has nothing to add to. An item that was never
+change to an approval, and it goes through the current stage's checks. Before the first effective scoped approval
+every item the record holds is an addition: the first approval's scope records each of them, so its gate view lists
+and hashes each one (FR-034, FR-065), and an edit after the view changes the view's digest. An item that was never
 approved and can't be fingerprinted is in `incomplete_scope`, never an `ApprovedItemState` (FR-069).
 """
 
@@ -234,8 +235,7 @@ def _state(
 
 def item_states(record: Record, scope: ItemScope, selector: Selector | None = None) -> ItemStates:
     """The states of the approved items of `record`, with `scope` as the items it holds now."""
-    approvals = _approvals(record)
-    base = _baselines(approvals)
+    base = baselines(record)
     held = {(item.kind, item.id): item.fingerprint for item in scope.items}
     incomplete = {(entry.kind, entry.id): entry for entry in scope.incomplete}
     own = {key: _own_status(key, found, held, incomplete) for key, found in base.items()}
@@ -256,7 +256,7 @@ def item_states(record: Record, scope: ItemScope, selector: Selector | None = No
     findings += [_selector_finding(key) for key in _sorted(failed)]
     return ItemStates(
         states=tuple(_state(key, base[key], states[key], held) for key in _sorted(states)),
-        additions=tuple(item for item in scope.items if approvals and (item.kind, item.id) not in base),
+        additions=tuple(item for item in scope.items if (item.kind, item.id) not in base),
         incomplete_scope=tuple(entry for entry in scope.incomplete if (entry.kind, entry.id) not in base),
         findings=tuple(findings),
     )
