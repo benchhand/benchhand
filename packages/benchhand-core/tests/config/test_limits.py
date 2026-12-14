@@ -365,6 +365,17 @@ MOVED_LIMITS = {
     # spec 010, research R9
     "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds),
     "providers.long_hook_timeout_s": (3600, 1, 57_600, LimitUnit.seconds),
+    "providers.initialize_timeout_s": (60, 1, 960, LimitUnit.seconds),
+    "providers.shutdown_timeout_s": (5, 1, 80, LimitUnit.seconds),
+    "providers.stderr_ring_bytes": (65_536, 65_536, 1_048_576, LimitUnit.bytes),
+    "providers.stderr_tail_bytes": (4_096, 1, 65_536, LimitUnit.bytes),
+    "providers.build_timeout_s": (900, 1, 14_400, LimitUnit.seconds),
+    "providers.build_lock_wait_s": (900, 1, 14_400, LimitUnit.seconds),
+    "providers.download_timeout_s": (600, 1, 9_600, LimitUnit.seconds),
+    "providers.download_max_bytes": (2_147_483_648, 1, 34_359_738_368, LimitUnit.bytes),
+    "providers.warm_pool_size": (4, 1, 64, LimitUnit.entries),
+    "providers.build_queue_keys": (16, 1, 256, LimitUnit.entries),
+    "providers.request_queue_length": (64, 1, 1_024, LimitUnit.entries),
     # spec 011, research R21
     "chain.max_arguments_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
     "chain.max_arguments_depth": (64, 1, 256, LimitUnit.levels),
@@ -372,8 +383,8 @@ MOVED_LIMITS = {
     "audit.rotate_bytes": (8_388_608, 1, 134_217_728, LimitUnit.bytes),
 }
 """The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
-default, minimum, ceiling and unit, from its owner's limits table. The minimum is
-1 for each, held by its contract field."""
+default, minimum, ceiling and unit, from its owner's limits table, and spec 010's other host limits (bead
+bhn-mol-psm3.7, research R9). The minimum is 1 for each but the stderr ring's, 64 KiB, held by its contract field."""
 
 
 def test_each_moved_limit_has_the_values_of_its_owners_table() -> None:

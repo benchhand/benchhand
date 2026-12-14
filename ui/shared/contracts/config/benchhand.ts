@@ -51,6 +51,50 @@ export interface BenchhandProviderSettingsProvisional {
    * The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds
    */
   long_hook_timeout_s?: number;
+  /**
+   * The reply timer of initialize, in seconds (FR-019, protocol §8)
+   */
+  initialize_timeout_s?: number;
+  /**
+   * The reply timer of shutdown, in seconds, before the host sends exit (FR-022, protocol §2)
+   */
+  shutdown_timeout_s?: number;
+  /**
+   * The last bytes of a provider's standard error that the host keeps (FR-004). At least 64 KiB, so the failure tail always fits
+   */
+  stderr_ring_bytes?: number;
+  /**
+   * The bytes of standard error that the host shows when a provider fails (FR-004, FR-073). Its ceiling is the ring's minimum
+   */
+  stderr_tail_bytes?: number;
+  /**
+   * The time one environment build may take, in seconds (FR-075)
+   */
+  build_timeout_s?: number;
+  /**
+   * The time a build waits for another server's build lock on the same key, in seconds (FR-038, FR-075)
+   */
+  build_lock_wait_s?: number;
+  /**
+   * The time one pinned-file download may take, in seconds (FR-075)
+   */
+  download_timeout_s?: number;
+  /**
+   * The bytes one pinned-file download may hold (FR-075)
+   */
+  download_max_bytes?: number;
+  /**
+   * The environment builds that run at once (FR-036, FR-075)
+   */
+  warm_pool_size?: number;
+  /**
+   * The distinct environment keys that may wait for the build pool, across all providers; a build past it gets provider-busy (FR-075)
+   */
+  build_queue_keys?: number;
+  /**
+   * The requests that may wait for one provider, for a maxInFlight slot or for its environment's build; a request past it gets provider-busy (FR-075)
+   */
+  request_queue_length?: number;
 }
 /**
  * A manifest entry with a sha256, kept so files written before the pin was dropped still parse. The entry is read as its path and the sha256 is ignored: benchhand doesn't compare it with the manifest's bytes. It authorizes only in the user's own file, as a plain path there does
