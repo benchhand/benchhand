@@ -391,6 +391,8 @@ def on_shutdown(request_id: int) -> None:
         send(result(request_id, None))
         for event in CANCELLED.values():
             event.set()
+        for worker in list(WORKERS):
+            worker.join(5)  # the late replies are written before ``exit`` is read, so none is lost to it
         return
     if MODE == "progress-after-shutdown":  # abandons its calls, then still reports on them
         send(result(request_id, None))
