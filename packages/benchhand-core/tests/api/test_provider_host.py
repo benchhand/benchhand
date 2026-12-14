@@ -2765,7 +2765,7 @@ def test_failure_a_call_on_a_closed_connection_is_an_outcome_and_not_an_exceptio
     assert outcome.failure.code == "infra.provider.exited"
 
 
-def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_an_in_flight_one_is_not(
+def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_the_one_in_flight_is_untouched(
     session: Callable[..., Session], release: Release, tmp_path: Path
 ) -> None:
     each = session(release.config(**limits(1)))
@@ -2773,7 +2773,7 @@ def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_a
     running_call = call_hook([each.connection], request_in(0, hold="h0"))
     waiting = call_hook([each.connection], request_in(1, hold="h1"))
     assert waiting.cancel()
-    assert not running_call.cancel()  # the provider has it: its cancel comes with the deadlines
+    assert cancels(each) == []  # nothing went to the provider for the waiting one
     cancelled = waiting.result(timeout=WAIT_SECONDS)
     assert (cancelled.coverage, cancelled.failure.code if cancelled.failure else None) == (
         "unknown",
@@ -2782,6 +2782,27 @@ def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_a
     release.release("h0")
     assert running_call.result(timeout=WAIT_SECONDS).coverage == "pass"
     assert hook_out_dirs(each) == ["/project/out/0"]
+
+
+def test_outcome_cancelling_a_sent_request_cancels_it_at_the_provider_and_ends_it_cancelled_within_the_grace(
+    session: Callable[..., Session], release: Release, tmp_path: Path
+) -> None:
+    each = session(release.config())
+    each.connection.start()
+    pending = call_hook([each.connection], held_out_request(tmp_path, BUILD, on_cancel="cancelled"))
+    assert wait_until(lambda: "kernel/build" in each.methods())  # the request is on the wire
+    started = time.monotonic()
+    assert pending.cancel()
+    outcome = pending.result(timeout=GRACE - 1.0)
+    assert time.monotonic() - started < GRACE - 1.0  # the provider's answer, not the grace's end
+    assert (outcome.coverage, outcome.failure.code if outcome.failure else None) == (
+        "unknown",
+        "provider.request_cancelled",
+    )
+    assert cancels(each) == [2]  # initialize is 1, the hook 2
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.3)  # the provider answered in the grace and was not killed
+    assert not pending.cancel()  # the request is over
 
 
 def test_failure_every_host_diagnostic_and_provider_reason_derives_a_registered_finding_code() -> None:
