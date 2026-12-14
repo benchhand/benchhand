@@ -1,0 +1,27 @@
+...@../../classes
+direction: right
+
+"record_write_decision": {
+  class: document
+  label: "write-decision  «document»"
+  shape: sql_table
+  "decision_id": "decision"
+  "title": "title"
+  "status": "DesignDecisionStatus = proposed|accepted|rejected|superseded"
+  "superseded_by": "decisions"
+  "slug": "string"
+  "body": "string"
+}
+"record_write_decision__RecordWriteDecisionPayload": {
+  class: owned
+  label: "RecordWriteDecisionPayload  «type»"
+  shape: sql_table
+  "decision": "decision" { constraint: "req" }
+  "path": "project_path" { constraint: "req" }
+  "title": "title" { constraint: "req" }
+  "status": "DesignDecisionStatus = proposed|accepted|rejected|superseded" { constraint: "req" }
+  "superseded_by": "decisions"
+  "created": "boolean" { constraint: "req" }
+  "rewritten": "project_path[]" { constraint: "req" }
+}
+
