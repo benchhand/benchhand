@@ -2043,9 +2043,11 @@ def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm
     assert "10" not in findings[0].message
 
 
-def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver(lamp_arm: Path) -> None:
+def test_an_assembly_frame_direction_of_a_rotated_receiver_gives_no_warning(lamp_arm: Path) -> None:
     """Spec 006 US8 scenario 3 (FR-028): base_sub turns the base plate LMP-0001 90 degrees about a diagonal, so
-    the bushing step's direction, -Z, is an assembly axis and none of the plate's. It warns and never blocks."""
+    the bushing step's direction, -Z, is an assembly axis and none of the plate's. FR-028 as amended: the record
+    can't tell that from a correct model-frame direction, so there is no direction-frame finding; IR-220's access
+    check is the replacement."""
     for pn in ("LMP-0001", "LMP-0008"):
         part = lamp_arm / "design/parts" / pn / "part.yaml"
         part.write_text(part.read_text(encoding="utf-8") + "model_frame: part_local\n", encoding="utf-8")
@@ -2055,12 +2057,7 @@ def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_recei
         assembly["subassemblies"][0]["placement"] = {"rotation": {"axis": [1, 1, 0], "angle_deg": 90}}
 
     edit(lamp_arm, "assembly.yaml", rotate_base)
-    [warning] = validate(lamp_arm)
-    assert (warning.code, warning.severity) == ("assembly.direction_frame", Severity.warning)
-    assert (warning.path, warning.pointer) == ("design/assembly.yaml", "/operations/0/direction")
-    assert warning.subject == "heat_set_base_bushing"
-    assert "receiving part's model frame" in warning.message
-    assert "LMP-0001" not in warning.message
+    assert validate(lamp_arm) == []
 
 
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:

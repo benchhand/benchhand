@@ -8,13 +8,16 @@ spec 007, FR-039; ADR-0026, cut 7).
 Validate and the evidence reader credit a sealed file by its manifest and don't re-hash it. A sealed file that
 bit-rots or is edited by hand is found here, or by the acceptance digest at the freeze-to-release check.
 
-`verify_versions` takes one label, or every taken label when `version` is None, and returns the findings; an empty
-tuple means every file of every bundle of those versions was hashed and matched. For each label it checks:
+`verify_version_bundles` takes one label, or every taken label when `version` is None, and returns each bundle it
+verified with that bundle's findings, every finding, and each file it read with its sha256 (FR-051);
+`verify_versions` returns the findings alone. `latest_label` is the highest taken label, the one the `version.verify`
+tool verifies when the call names none, so a synchronous call stays bounded (spec 011, FR-011). No finding means
+every file of every bundle of those versions was hashed and matched. For each label it checks:
 
 - the version's bundle, `.benchhand/sealed/versions/<V>`, or with `legacy_record` the prototype's `hw/versions/<V>`
   when no sealed folder stands there (a sealed folder wins), through `verify_bundle`;
 - each check bundle carried under it, `.benchhand/sealed/<kind>/<V>/<subject>` for every kind but `versions`,
-  through `verify_bundle`; with `legacy_record` also each `hw/checks/<V>/<subject>`, read only through the
+  through `verify_bundle`, a link standing there among them, which `verify_bundle` refuses as `version.symlink`; with `legacy_record` also each `hw/checks/<V>/<subject>`, read only through the
   `hw/` tree, so a bundle that resolves outside `hw/` is `storage.path_refused` and never verified;
 - each check the version's own manifest lists as carried (`carried`, FR-060), whether or not a folder stands there:
   a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, so a check folder removed
@@ -27,7 +30,9 @@ tuple means every file of every bundle of those versions was hashed and matched.
 - each carried check a seal intent lists for the label (`carried_inventory`, FR-060), whether or not a folder
   stands there: a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, and an intent
   that can't be read is a `version.file_changed` finding, so a carried check never drops out of the verification;
-- the label's `version.label_collision` findings.
+- the label's `version.label_collision` findings;
+- its claim: a version folder under `.benchhand/sealed/versions/` that no claim file names is a seal that stopped
+  before its claim (FR-060), `version.seal_incomplete`, so it never passes.
 
 A label that no folder and no claim holds, or a project with no version to verify, is `version.not_sealed`. A label whose claim stands and whose folder is
 gone is `version.file_missing` on its `manifest.json`. Findings of `verify_bundle`, `version.bytes_absent`
@@ -40,6 +45,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -53,14 +59,20 @@ from benchhand_core.record.ignore import is_junk
 from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.carried_inventory import carried_bundles
 from benchhand_core.storage.inside import read_regular
-from benchhand_core.storage.labels import check_label_collisions, claimed_manifest_digests, taken_labels
+from benchhand_core.storage.labels import (
+    check_label_collisions_reading,
+    claimed_manifest_digests,
+    taken_labels,
+    unclaimed_versions,
+)
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
 from benchhand_core.storage.objects import escaped
-from benchhand_core.storage.verify import verify_bundle
+from benchhand_core.storage.verify import verify_bundle_hashing
 
 NOT_SEALED = "version.not_sealed"
 FILE_CHANGED = "version.file_changed"
+SEAL_INCOMPLETE = "version.seal_incomplete"
 
 _SEALED_VERSIONS = ".benchhand/sealed/versions"
 _LEGACY_VERSIONS = "hw/versions"
@@ -79,6 +91,19 @@ def _not_sealed(version: str | None) -> Finding:
             "subject": "versions" if version is None else escaped(version),
             "message": f"{named} sealed in this project, so nothing was verified.",
             "action": "Seal a version first, or name a sealed one.",
+        }
+    )
+
+
+def _claim_missing(label: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": SEAL_INCOMPLETE,
+            "severity": Severity.error,
+            "subject": label,
+            "path": f"{_SEALED_VERSIONS}/{label}",
+            "message": f"The version {label} stands, but its label claim is missing, so its seal is incomplete.",
+            "action": "Restore its claim from a copy or a Git checkout.",
         }
     )
 
@@ -104,7 +129,7 @@ def _check_bundles(layout: ProjectLayout, label: str) -> list[str]:
         found.extend(
             f".benchhand/sealed/{kind.value}/{label}/{name}"
             for name in names
-            if not is_junk(PurePosixPath(name)) and (folder / name).is_dir()
+            if not is_junk(PurePosixPath(name)) and ((folder / name).is_dir() or (folder / name).is_symlink())
         )
     return found
 
@@ -192,25 +217,66 @@ def _by_number(label: str) -> tuple[int, str]:
     return (int(label[1:]), label)
 
 
-def verify_versions(
+@dataclass(frozen=True)
+class BundleVerification:
+    """One bundle `verify_bundle` verified: its project-relative folder and its findings, none of them a pass."""
+
+    path: str
+    findings: tuple[Finding, ...]
+
+
+@dataclass(frozen=True)
+class VersionVerification:
+    """What `verify_version_bundles` found: each bundle it verified, by version and then in path order, and every
+    finding, those of no bundle (a label collision, an unreadable seal intent, a refused prototype path) among them.
+    No bundle means nothing was verified: the findings then hold `version.not_sealed`. `reads` holds each file
+    read, by project-relative path, with its sha256: the claim files and version manifests of the collision check
+    and each manifest and listed file the bundles' verification hashed."""
+
+    bundles: tuple[BundleVerification, ...]
+    findings: tuple[Finding, ...]
+    reads: dict[str, str] = field(default_factory=dict)
+
+
+def verify_version_bundles(
     layout: ProjectLayout, *, version: str | None = None, sealed_binaries: SealedBinaries | None = None
-) -> tuple[Finding, ...]:
+) -> VersionVerification:
     """Verify the sealed version `version`, or every taken label when it is None, under the storage choice
     `sealed_binaries` (`None` is the default, `ignored`). The module docstring lists what is checked and found."""
     labels = sorted(set(taken_labels(layout)), key=_by_number)
     if version is not None:
         labels = [version] if version in labels else []
     if not labels:
-        return (_not_sealed(version),)
-    collided = check_label_collisions(layout)
+        return VersionVerification((), (_not_sealed(version),))
+    collided = check_label_collisions_reading(layout)
+    unclaimed = unclaimed_versions(layout)
     expected, intended, unlisted = carried_bundles(layout)
     claimed = claimed_manifest_digests(layout)
     findings: list[Finding] = list(unlisted)
+    bundles: list[BundleVerification] = []
+    reads = dict(collided.reads)
     for label in labels:
-        findings.extend(finding for finding in collided if finding.subject == label)
+        findings.extend(finding for finding in collided.findings if finding.subject == label)
         vouched = claimed.get(label, frozenset()) | intended.get(label, set())
-        bundles, refused = _label_bundles(layout, label, expected.get(label, []), vouched)
+        paths, refused = _label_bundles(layout, label, expected.get(label, []), vouched)
+        if label in unclaimed and paths[0] == f"{_SEALED_VERSIONS}/{label}":
+            findings.append(_claim_missing(label))
         findings.extend(refused)
-        for bundle in bundles:
-            findings.extend(verify_bundle(layout, bundle, sealed_binaries))
-    return tuple(findings)
+        for path in paths:
+            hashing = verify_bundle_hashing(layout, path, sealed_binaries)
+            bundles.append(BundleVerification(path, hashing.findings))
+            findings.extend(hashing.findings)
+            reads.update(hashing.hashed)
+    return VersionVerification(tuple(bundles), tuple(findings), reads)
+
+
+def latest_label(layout: ProjectLayout) -> str | None:
+    """The highest taken label, None when no label is taken."""
+    return max(taken_labels(layout), key=_by_number, default=None)
+
+
+def verify_versions(
+    layout: ProjectLayout, *, version: str | None = None, sealed_binaries: SealedBinaries | None = None
+) -> tuple[Finding, ...]:
+    """The findings of `verify_version_bundles`; an empty tuple means every bundle verified in full."""
+    return verify_version_bundles(layout, version=version, sealed_binaries=sealed_binaries).findings

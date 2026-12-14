@@ -9,8 +9,8 @@ copy gets its own ``.git``, built with real ``git`` with the inherited ``GIT_*``
 stopped at the copy's parent, and it is checked to be in its state by what git reports. Each cell runs every
 runnable tool of its family with its seed arguments on the copy, and ``recheck.verify`` once more on HEAD, through
 the debug entry, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives; a
-call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today only the
-``recheck`` family runs."""
+call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today the
+``recheck`` family and the ``version`` family (``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -71,11 +71,15 @@ OUTCOMES: dict[GitState, tuple[ExpectedOutcome, ExpectedOutcome, ExpectedOutcome
 }
 """The literal result of each call in each git state: the index and HEAD each have their own reads, and a shallow
 clone's HEAD has no parent for the baseline."""
+NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
+"""``version.verify`` in every git state: it reads no git, and the seeded project has no sealed version."""
 COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 
 
 def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
+    if tool == "version.verify":
+        return NOT_SEALED
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]
     if tool == "recheck.stamp":
         return stamp

@@ -42,7 +42,10 @@ def store(layout: ProjectLayout) -> FilesystemObjectStore:
     return FilesystemObjectStore(layout, bundles_naming(layout))
 
 
-def seal_version(layout: ProjectLayout, store: FilesystemObjectStore, label: str = "v1") -> Path:
+def seal_version(
+    layout: ProjectLayout, store: FilesystemObjectStore, label: str = "v1", *, claim: bool = True
+) -> Path:
+    """The version `label` published, and with `claim` its label claim written, as a completed seal leaves it."""
     source = layout.root.parent / "step-source"
     source.write_bytes(STEP)
     staged = assemble_bundle(
@@ -54,7 +57,10 @@ def seal_version(layout: ProjectLayout, store: FilesystemObjectStore, label: str
         binaries={"build/arm.step": store.put(source)},
         fields={"version": label, "build_digest": BUILD_DIGEST},
     )
-    return publish_bundle(layout, staged)
+    folder = publish_bundle(layout, staged)
+    if claim:
+        write_label_claim(layout, label)
+    return folder
 
 
 def seal_check(layout: ProjectLayout, store: FilesystemObjectStore, label: str = "v1") -> Path:
@@ -354,7 +360,7 @@ def test_a_list_with_no_claim_or_intent_to_vouch_for_it_is_not_used(
 ) -> None:
     seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}], claim=False)
 
-    assert found(layout, version="v1") == []
+    assert found(layout, version="v1") == [("version.seal_incomplete", "error", ".benchhand/sealed/versions/v1")]
 
 
 def test_a_list_the_seal_intent_digest_vouches_for_is_used_without_a_claim_file(
@@ -365,7 +371,10 @@ def test_a_list_the_seal_intent_digest_vouches_for_is_used_without_a_claim_file(
     intent = write_intent(layout, [])
     intent.write_text(intent.read_text(encoding="utf-8").replace("a" * 64, digest), encoding="utf-8")
 
-    assert found(layout, version="v1") == [("version.file_missing", "error", f"{CHECK}/manifest.json")]
+    assert found(layout, version="v1") == [
+        ("version.seal_incomplete", "error", ".benchhand/sealed/versions/v1"),
+        ("version.file_missing", "error", f"{CHECK}/manifest.json"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -412,7 +421,7 @@ def test_a_carried_check_folder_linked_to_another_intact_one_fails(
     linked = publish_bundle(layout, elsewhere)
     other.symlink_to(linked)
 
-    assert found(layout, version="v1") == [("version.symlink", "error", CHECK)]
+    assert found(layout, version="v1") == [("version.symlink", "error", None)]
 
 
 def seal_legacy_check(root: Path, label: str = "v1", subject: str = "lamp") -> Path:

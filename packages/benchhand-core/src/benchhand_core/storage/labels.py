@@ -316,6 +316,20 @@ def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:
     return frozenset(seal.claim.build_digest for held in _seals(layout, None).values() for seal in held)
 
 
+def unclaimed_versions(layout: ProjectLayout) -> frozenset[str]:
+    """The labels whose version folder stands in `sealed/versions/` and that no valid claim file names: a seal that
+    published the version and stopped before its claim (FR-060). Whether a claim's digest matches its folder is
+    `check_label_collisions`'s. Only reads."""
+    names = _names(layout.sealed(BundleKind.versions))
+    claimed = _claim_seals(layout, names, None)
+    versions = layout.sealed(BundleKind.versions)
+    return frozenset(
+        name
+        for name in names
+        if _is_label(layout, name) and name not in claimed and (versions / name).is_dir()
+    )
+
+
 def check_label_collisions(layout: ProjectLayout) -> list[Finding]:
     """One `version.label_collision` finding for each label with two or more different seals, in label order. It
     names each seal's manifest sha256, build digest and claim path. A label left with one claim that its folder's

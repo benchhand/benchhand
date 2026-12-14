@@ -87,8 +87,8 @@ example:
   `assembly.sub_build_not_installed`;
 - a cure temperature with no datasheet source gives `assembly.cure_unsourced`;
 - an existing part as a `fasten`'s `part` gives `existing.installed`;
-- a rotated receiver with an assembly-axis direction gives the `assembly.direction_frame` warning, naming the step
-  and the frame.
+- a rotated receiver with an assembly-axis direction gives no finding: the frame check is IR-220's access check
+  (FR-028, research R14).
 
 ## 5. The assembly evidence (B5; FR-020, FR-021, FR-026, FR-027, FR-029, FR-049)
 
