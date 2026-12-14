@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
 from benchhand_core.jobs.service import WorkSpec
-from benchhand_core.jobs.work import WorkLaunch
+from benchhand_core.jobs.work import WaitTimedOut, WorkLaunch
 from benchhand_core.providers import deadlines
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.residency import LeasedCall, ManagedProvider, ProviderLease
@@ -132,14 +132,14 @@ class ProviderRequestWork:
         """Cancel the request when it has no answer yet, and wait for its end and for its answer to be kept: the
         provider's reply during the cancel grace, or the group kill after it. A request that has its answer is
         sent nothing. `grace_seconds` is not used: the protocol fixes the cancel grace (FR-020). Returns 0 for a
-        request that was answered and 1 for one that failed. Raises TimeoutError when the request is not over and
+        request that was answered and 1 for one that failed. Raises `WaitTimedOut` (a TimeoutError) when the request is not over and
         kept `STOP_MARGIN_SECONDS` after the grace, which the host's own bounds don't allow: the work has not
         exited then, so it keeps the job and the lease until the write ends. Idempotent."""
         assert self._call is not None
         if not self._call.done():
             self._call.cancel()
         if not self._done.wait(deadlines.CANCEL_GRACE_SECONDS + STOP_MARGIN_SECONDS):
-            raise TimeoutError("the provider request did not end after its cancel")
+            raise WaitTimedOut("the provider request did not end after its cancel")
         return self._status
 
 
