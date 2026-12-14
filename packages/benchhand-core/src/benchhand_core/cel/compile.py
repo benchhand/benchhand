@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 from benchhand_contracts.checked import ContractRefusal
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile
@@ -343,10 +343,9 @@ def _relayed(source: RuleListSource, stdout: bytes) -> list[Finding]:
         given = _tool_finding(line)
         if given is None:
             continue
-        code, where = given
-        message = f"{place.name}: the compile tool refused the list with {code}"
+        message = f"{place.name}: the compile tool refused the list with {given.code}"
         try:
-            relayed.append(_finding(source, place, code, message, None, **where))
+            relayed.append(_finding(source, place, given.code, message, None, **given.where))
         except (ValidationError, ContractRefusal):
             continue  # a code or a location the contract doesn't accept isn't relayed
     if not any(finding.code == COMPILE_FAILED for finding in relayed):
@@ -355,7 +354,12 @@ def _relayed(source: RuleListSource, stdout: bytes) -> list[Finding]:
     return relayed
 
 
-def _tool_finding(line: bytes) -> tuple[str, dict[str, int]] | None:
+class _ToolFinding(NamedTuple):
+    code: str
+    where: dict[str, int]
+
+
+def _tool_finding(line: bytes) -> _ToolFinding | None:
     """The code and the line and column of one line of the tool's refusal, and nothing else of it."""
     try:
         document = json.loads(line)
@@ -364,7 +368,7 @@ def _tool_finding(line: bytes) -> tuple[str, dict[str, int]] | None:
     if not isinstance(document, dict) or not isinstance(document.get("code"), str):
         return None
     where = {name: document[name] for name in ("line", "column") if type(document.get(name)) is int}
-    return document["code"], where
+    return _ToolFinding(document["code"], where)
 
 
 def _published_sha256(source: RuleListSource, text: bytes) -> str:
