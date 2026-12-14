@@ -320,7 +320,7 @@ class _Run:
             return
         if not self.profiles.get(source.scope, False):
             place = source.list_place
-            message = f"{place.name}: the profile manifest of {source.scope} lies under no root of the call"
+            message = f"the profile manifest of {source.scope} lies under no root of the call"
             self.findings.append(_finding(source, place, MANIFEST_UNREPORTED, message, _MANIFEST_ACTION))
             return
         try:
@@ -338,9 +338,7 @@ class _Run:
             self.findings.extend(refused.findings)
         except OSError:
             place = source.list_place
-            self.findings.append(
-                _finding(source, place, COMPILE_FAILED, f"{place.name}: the list can't be read")
-            )
+            self.findings.append(_finding(source, place, COMPILE_FAILED, "the list can't be read"))
         return None
 
 

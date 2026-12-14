@@ -28,7 +28,6 @@ from benchhand_core.cel.findings import (
     LATER_ISSUE_MESSAGE,
     LIMIT_EXCEEDED,
     NESTING_MESSAGE,
-    located_message,
 )
 from benchhand_core.cel.host import (
     PACKAGED_PROFILES,
@@ -299,12 +298,6 @@ def test_nesting_at_the_bound_checks_and_one_level_past_it_gets_the_bounds_code(
     assert host.check(ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH)).issues == ()
     assert _issue(host, ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH + 1)) == CheckIssue(
         LIMIT_EXCEEDED, 1, 1, NESTING_MESSAGE
-    )
-
-
-def test_located_message_names_the_file_line_and_column() -> None:
-    assert located_message("flow.yaml", 2, 15, "no overload of _==_ takes (string, int)") == (
-        "flow.yaml, line 2, column 15: no overload of _==_ takes (string, int)"
     )
 
 

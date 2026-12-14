@@ -660,7 +660,7 @@ def test_eval_refuses_a_scope_without_its_packaged_declaration(profiles: Path) -
     assert spy.calls == []
     [finding] = refused.value.findings
     assert finding.code == PROFILE_INVALID
-    assert f"{VOID}{DECLARATION_SUFFIX}" in finding.message
+    assert finding.host_path == f"benchhand_contracts/cel/{VOID}{DECLARATION_SUFFIX}"
 
 
 @pytest.mark.parametrize(
