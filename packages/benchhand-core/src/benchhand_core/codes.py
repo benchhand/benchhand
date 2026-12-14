@@ -518,7 +518,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "chain.audit.failed",
         "chain.provenance.failed",
         "chain.result.over_bound",
-        "infra.provider.busy",
         "infra.provider.environment_failed",
         "infra.provider.output_invalid",
         "infra.provider.spawn_failed",
