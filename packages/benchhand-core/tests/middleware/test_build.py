@@ -248,13 +248,22 @@ def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_un
     assert "tool.not_built" not in [finding.code for finding in result.findings]
 
 
-@pytest.mark.parametrize("surface", [Surface.mcp, Surface.debug])
-def test_result_retrieve_is_bound_and_listed(surface: Surface) -> None:
-    """Its body is bound (spec 008, bhn-q0xm), so the shipped registry lists and runs it."""
+@pytest.mark.parametrize("surface", list(Surface))
+def test_result_retrieve_is_bound_listed_and_refuses_an_unknown_handle(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its body is bound (spec 008, bhn-q0xm): the shipped registry lists it on every surface, and a handle no store
+    holds is refused by the body, not by dispatch."""
     assert not isinstance(wiring.BODIES["result.retrieve"](Inputs()), PlaceholderBody)
-    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
     assert registry.schemas("result.retrieve").input.id.endswith("/contracts/envelope/retrieve.schema.json")
     assert "result.retrieve" in registry.view(surface)
+    result = chain.call(
+        "result.retrieve", b'{"handle": "5d41402abc4b2a76b9719d911017c592"}', _context(tmp_path, surface)
+    )
+    assert result.status.value == "refused"
+    assert result.payload is None
+    assert result.findings[0].code == "envelope.handle_unknown"
 
 
 @pytest.mark.parametrize("surface", list(Surface))
