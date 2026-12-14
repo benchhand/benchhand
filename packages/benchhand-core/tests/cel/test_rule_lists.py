@@ -1278,7 +1278,7 @@ class TestCompileDiagnostics:
     def test_an_unknown_code_of_a_tool_is_not_relayed(
         self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        sentinel = "cel.leak.SECRET-IN-SOURCE"
+        sentinel = "cel.leak.sentinel_of_source_text"
         known = {"code": "cel.check.failed", "line": 2, "column": 3}
         lines = [{"code": sentinel, "line": 1, "column": 1}, known]
         refuse = "".join(f"print(json.dumps({line!r}))\n" for line in lines) + "sys.exit(1)"
@@ -1290,7 +1290,9 @@ class TestCompileDiagnostics:
             ("cel.compile.failed", None, None),
             ("cel.check.failed", 2, 3),
         ]
-        assert "SECRET-IN-SOURCE" not in json.dumps([f.model_dump(mode="json") for f in refused.findings])
+        assert "sentinel_of_source_text" not in json.dumps(
+            [f.model_dump(mode="json") for f in refused.findings]
+        )
 
     def test_the_relayable_codes_are_the_registry_and_the_tools(self) -> None:
         tool = {
