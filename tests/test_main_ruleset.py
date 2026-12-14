@@ -36,10 +36,10 @@ def test_the_merge_queue_squashes_and_builds_three_at_a_time() -> None:
     assert queue["max_entries_to_build"] == 3
 
 
-def test_the_required_checks_are_the_ci_gate_and_the_cla() -> None:
+def test_the_only_required_check_is_the_ci_gate() -> None:
     checks = rule("required_status_checks")["required_status_checks"]
 
-    assert checks == [{"context": "check"}, {"context": "license/cla"}]
+    assert checks == [{"context": "check"}]
 
 
 def test_ci_runs_on_a_merge_queue_entry() -> None:

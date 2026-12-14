@@ -190,11 +190,10 @@ The release workflows run on `main` and on tags, not on pull requests ([docs/rel
 
 Two pull requests that were each green broke `main` together twice (#477 with #480, and #496's rename). A "require up to date" rule would make every author rebase and wait in turn. A merge queue instead builds each entry on top of the ones ahead of it and tests that tree before it lands (owner decision 2026-12-14).
 
-- **The ruleset:** `.github/rulesets/main.json` is the ruleset of `main`. It has a merge queue (squash, up to 3 entries building at once, one entry merged at a time) and two required status checks: `check`, the CI gate, and `license/cla`. `hooks` is not required. `tests/test_main_ruleset.py` checks the file.
+- **The ruleset:** `.github/rulesets/main.json` is the ruleset of `main`. It has a merge queue (squash, up to 3 entries building at once, one entry merged at a time) and one required status check: `check`, the CI gate. `hooks` is not required. `license/cla` is not required here: cla-assistant.io sets it on the pull request's head, never on a queue entry's temporary commit, so a queue that required it would time out every entry. `delivery_land` (`requireGreenChecks`) requires every check on the head it enqueues, `license/cla` included, so the CLA is still checked before a pull request joins the queue. `tests/test_main_ruleset.py` checks the file.
 - **CI on the queue:** `ci.yml` has a `merge_group` trigger, so the queue's temporary branch gets the same run as a pull request. `prose` runs for pull requests only; `check` accepts its skip on a queue entry. `merge_group` takes no path filter, so the pull request trigger has none either.
 - **Applying it:** a file in the repository changes nothing by itself, and the ruleset must go on only after the `merge_group` trigger is on `main`: with the queue on and no `merge_group` run, no entry ever gets its `check`. A repository admin runs `gh api --method POST repos/benchhand/benchhand-next/rulesets --input .github/rulesets/main.json`, or `--method PUT .../rulesets/<id>` to update the ruleset that exists. The bypass list stays empty.
-- **Landing:** a pull request lands by joining the queue, not by a direct squash merge: `gh pr merge <number>` (with no `--squash`, `--auto` or `--admin`) adds it, and the queue merges it when its entry is green. `delivery_land` is a tool outside this repository; it must call the same and wait for the merge. Until it does, land with `gh pr merge`.
-- **Open risk:** `license/cla` is a status that cla-assistant.io sets on the pull request. If it isn't reported for a queue entry's commit, entries wait for it until `check_response_timeout_minutes` (60) and fail. If that happens, drop `license/cla` from the entry's required checks and ask the owner.
+- **Landing:** a pull request lands by joining the queue, not by a direct squash merge. `delivery_land` sees the queue on the base branch and enqueues the reviewed head instead of merging it; it reports `queued` until the queue merges it, then proves the merge and writes the receipt. By hand, `gh pr merge <number>` (with no `--squash`, `--auto` or `--admin`) adds it.
 
 ## Skipping regeneration when nothing changed: not done
 
@@ -267,7 +266,7 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 - **`reference/`:** the prototype is the owner's, so one table entry covers it. Its 3MF and W3C schema files keep BSD-2-Clause and the W3C licence, as in the owner's `benchhand-test-src`.
 - **Package metadata:** `license = "MPL-2.0"` and `license-files = ["LICENSE"]` (PEP 639) in the five package `pyproject.toml` files and the workspace root, with `hatchling>=1.27`, which supports PEP 639. Each package has its own `LICENSE`, a regular file with the root file's bytes, because hatchling reads only files inside the package directory, and a symlink turns into a text file holding its target path where `core.symlinks` is false. `tests/test_package_licences.py` checks that each copy is not a symlink and equals the root file, and (marked `wheel`) that a wheel built from each package's unpacked sdist, with no workspace around it, holds `licenses/LICENSE` with the same bytes. The whitespace fixers skip every `LICENSE`. `license` is also set in `research/cel-neutral/py/pyproject.toml` and in the four `package.json` files.
 - **Enforcement:** `just reuse` runs `reuse lint` and is part of `just check`. The `reuse` hook comes from `fsfe/reuse-tool` at `v6.3.0`. `fsfe/reuse-action` v6.0.0, pinned by SHA, runs in the CI `check` job, and the `hooks` job skips the hook so the check runs once. `"pipx:reuse"` 6.3.0 with the `charset-normalizer` extra is in `mise.toml`, and `mise.lock` pins it with a uv lock under `.mise/locks/`, which is committed.
-- **Required job:** the `main` ruleset requires `check` and `license/cla` (see "Merge queue"). The REUSE step sits in `check`.
+- **Required job:** the `main` ruleset requires `check` (see "Merge queue"). The REUSE step sits in `check`.
 
 ## CLA
 
@@ -290,7 +289,6 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 
 ## Left for the owner
 
-- Applying `.github/rulesets/main.json` to the repository, after the `merge_group` trigger is on `main` (see "Merge queue"), and teaching `delivery_land` to land through the queue.
 - ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, weekly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
