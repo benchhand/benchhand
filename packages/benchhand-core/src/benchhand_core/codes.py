@@ -17,6 +17,12 @@ A code is found where it is emitted, not by the shape of a string. The scan read
 - a `code=` keyword, the default of a `code` parameter, a `code =` in a class body, and the value of a `"code"` key
   of a dict.
 
+The provider host derives its codes from a protocol name (FR-065): `finding_code(name, infra=<bool>)` makes
+`infra.provider.<name>` or `provider.<name>`, and its wrappers `host_failure(name, …)` (infra) and
+`provider_failure(name, …)` take the name as their first argument. A literal, or a module-level name that holds one,
+in that position stands for the code derived from it, so `provider.hook_missing` is registered like any other. A
+name that is a parameter of the enclosing function passes on, like `code`, and is checked where the function is called.
+
 A literal there is a code. So is a module-level name that holds one (`PATH_REFUSED = "storage.path_refused"`, in this
 module or imported), and either branch of a choice between those. What passes on a code already set, `code` itself
 as a parameter, `.code`, `["code"]` and `getattr(x, "code")`, adds none, because the code is checked where it is set.
@@ -40,6 +46,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from benchhand_core.flow import findings as flow_findings
+from benchhand_core.providers.diagnostics import finding_code
 
 __all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered", "used_codes"]
 
@@ -437,6 +444,32 @@ _OWN: Mapping[str, str] = {
     "settings.retired_key": "a settings key is retired and has no effect",
     "settings.unknown_key": "a settings key is unknown",
     "settings.unreadable": "a settings file can't be read",
+    # provider: the provider host (spec 010, FR-065). `infra.provider.<name>` is a start or transport failure and
+    # `provider.<name>` a provider's own error or a host reason; the name is a protocol section 10 name with
+    # its hyphens written as underscores.
+    "infra.provider.busy": "the host can't start a call, because the provider is busy with another",
+    "infra.provider.declaration_mismatch": "the provider's declaration of its hooks differs from its manifest's",
+    "infra.provider.environment_failed": "the provider's environment can't be made ready, so it isn't started",
+    "infra.provider.exited": "the provider's process ended, or its connection closed, before the call finished",
+    "infra.provider.output_invalid": "a provider's output, such as an artifact it lists, fails the host's checks",
+    "infra.provider.protocol_version_unsupported": "the provider and the host have no protocol version in common",
+    "infra.provider.protocol_violation": "a message of the provider breaks the protocol or its schema",
+    "infra.provider.required_feature_missing": "the provider requires a protocol feature the host lacks",
+    "infra.provider.spawn_failed": "the provider's process can't be started",
+    "infra.provider.timeout": "the provider didn't answer in time",
+    "provider.external_missing": "the provider needs something outside it that is missing, and says how to fix it",
+    "provider.hook_missing": "no provider declares the hook a call names, so its outcome is UNKNOWN",
+    "provider.input_unsupported": "the provider can't process this input, so its outcome is UNKNOWN",
+    "provider.internal_error": "the provider, or the host reading its message, failed unexpectedly",
+    "provider.invalid_params": "the params of a request break the hook's schema",
+    "provider.invalid_request": "the provider received a request that is not valid",
+    "provider.message_too_large": "a message is over the limit of message bytes the connection agreed",
+    "provider.method_not_found": "the provider has no method of the name a request gives",
+    "provider.not_initialized": "a request reached the provider before its initialize completed",
+    "provider.parse_error": "the provider couldn't parse a message as JSON",
+    "provider.protocol_version_unsupported": "the provider answered that it supports no protocol version the host offers",
+    "provider.request_cancelled": "a request was cancelled before the provider answered it",
+    "provider.required_feature_missing": "the provider answered that the host lacks a feature it requires",
     # setup: project setup
     "setup.consent_missing": "setup changes nothing without consent to the plan",
     "setup.freecad_declined": "the FreeCAD download was declined, so what needs FreeCAD stays unavailable",
@@ -474,10 +507,30 @@ _OWN: Mapping[str, str] = {
 
 CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 
-# Registered codes with no emission site yet: a constant of the chain's findings (`middleware/findings.py`) that spec
-# 011 names, and nothing raises. When one gets a site, take it out of this list.
+# Registered codes with no emission site that names them. A constant of the chain's findings
+# (`middleware/findings.py`) that spec 011 names, and nothing raises. A provider host diagnostic that nothing raises
+# yet (`infra.provider.busy`, `.environment_failed`, `.output_invalid`, `.spawn_failed`). The `provider.<name>` of a
+# protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
+# no site names it. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
-    {"chain.audit.failed", "chain.provenance.failed", "chain.result.over_bound"}
+    {
+        "chain.audit.failed",
+        "chain.provenance.failed",
+        "chain.result.over_bound",
+        "infra.provider.busy",
+        "infra.provider.environment_failed",
+        "infra.provider.output_invalid",
+        "infra.provider.spawn_failed",
+        "provider.external_missing",
+        "provider.input_unsupported",
+        "provider.invalid_request",
+        "provider.method_not_found",
+        "provider.not_initialized",
+        "provider.parse_error",
+        "provider.protocol_version_unsupported",
+        "provider.request_cancelled",
+        "provider.required_feature_missing",
+    }
 )
 
 
@@ -488,6 +541,9 @@ class Emission(NamedTuple):
     line: int
     code: str | None
 
+
+# The wrappers that derive a finding code from a protocol name, with whether the code is `infra.provider.<name>`.
+_DERIVING: Mapping[str, bool] = {"host_failure": True, "provider_failure": False}
 
 # The functions that take a finding's code as their first argument, wherever a module gets them from.
 _EMITTERS: Mapping[str, int] = {"error": 0, "warning": 0, "info": 0}
@@ -646,6 +702,11 @@ def _assigned(function: ast.AST) -> list[ast.expr]:
     ]
 
 
+def _parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    args = function.args
+    return {arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+
+
 def _own_code(node: ast.expr) -> bool:
     """Whether an expression reads the `code` an object already has: `.code`, `["code"]` or `getattr(x, "code")`."""
     if isinstance(node, ast.Attribute):
@@ -676,6 +737,10 @@ class _Walker(ast.NodeVisitor):
                 return [text]
             case ast.Constant(value=None):
                 return []
+            case ast.Call(
+                func=ast.Name(id="finding_code"), args=[name], keywords=[ast.keyword("infra", infra)]
+            ):
+                return self._derived(name, infra)
             case ast.Name(id="code"):
                 return self._local_codes()
             case _ if _own_code(node):
@@ -691,6 +756,18 @@ class _Walker(ast.NodeVisitor):
             case _:
                 return [None]
 
+    def _derived(self, name: ast.expr, infra: ast.expr) -> list[str | None]:
+        """The codes `finding_code(name, infra=infra)` stands for: none for a parameter of the enclosing function, which
+        passes on a name checked where the function is called, and a computed one unless `infra` is a literal."""
+        function = next(
+            (n for n in reversed(self.stack) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)), None
+        )
+        if isinstance(name, ast.Name) and function is not None and name.id in _parameters(function):
+            return []
+        if not (isinstance(infra, ast.Constant) and isinstance(infra.value, bool)):
+            return [None]
+        return [None if code is None else finding_code(code, infra=infra.value) for code in self._codes(name)]
+
     def _constants_of(self, alias: str) -> Mapping[str, str]:
         module = self.module.modules.get(alias)
         return module.constants if module else {}
@@ -701,9 +778,7 @@ class _Walker(ast.NodeVisitor):
         )
         if function is None:
             return [None]
-        if "code" in {
-            a.arg for a in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)
-        }:
+        if "code" in _parameters(function):
             return []
         assigned = _assigned(function)
         return [code for value in assigned for code in self._codes(value)] if assigned else [None]
@@ -754,8 +829,17 @@ class _Walker(ast.NodeVisitor):
         if isinstance(name, ast.Constant) and name.value == "code" and "value" in named:
             self._take(named["value"])
 
+    def _take_derived(self, node: ast.Call) -> None:
+        """The first argument of `host_failure` or `provider_failure` is a name that a code derives from."""
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in _DERIVING and node.args:
+            infra = ast.Constant(value=_DERIVING[func.id])
+            for code in self._derived(node.args[0], infra):
+                self.found.append(Emission(self.module.path, node.lineno, code))
+
     def visit_Call(self, node: ast.Call) -> None:
         self._take_doctor_fact(node)
+        self._take_derived(node)
         for keyword in node.keywords:
             if keyword.arg == "code":
                 self._take(keyword.value)
