@@ -512,7 +512,8 @@ def _read_refusal(failure: Exception) -> tuple[Finding, ...]:
 def _policy_bytes(at: ProjectAnchor, path: str) -> bytes | None:
     """The confined read of design/policy.yaml up to the fixed text-read cap, `MAX_TEXT_BYTES` (FR-063): a file
     over it gives `FileOverBoundError`, and one under it but past the record YAML bound, `record.yaml_max_bytes`,
-    `RecordTooLargeError` (`read_confined`). A refused or failed read raises one of `_READ_FAILURES`."""
+    `RecordTooLargeError` (`read_confined`), each by its size before a byte of it is read. A refused or failed read
+    raises one of `_READ_FAILURES`."""
     return read_confined(at, path, max_bytes=MAX_TEXT_BYTES)
 
 

@@ -106,27 +106,24 @@ def project_anchor(root: Root) -> Iterator[ProjectAnchor]:
 def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> bytes | None:
     """The bytes of the regular file at the relative `path` inside the folder `root`, None when it or one of its
     folders is absent. A file past the record store's bound gives RecordTooLargeError. With the caller's bound
-    `max_bytes`, the read is bounded by the larger of the two: a file past the caller's bound gives
-    FileOverBoundError, whether or not it is also past the record store's, and only a file past the record store's
-    bound alone gives RecordTooLargeError."""
+    `max_bytes` as well, a file past the caller's bound gives FileOverBoundError, whether or not it is also past
+    the record store's, and only a file past the record store's bound alone gives RecordTooLargeError. The file's
+    size is checked against both bounds before a byte of it is read, so the read stops at the smaller."""
     record = store.byte_limit(path)
+    cap = record.value if max_bytes is None else min(max_bytes, record.value)
     try:
-        data = read_regular(inside(root_path(root), path), max(max_bytes or 0, record.value))
+        return read_regular(inside(root_path(root), path), cap)
     except PathOutsideRootError:
         raise FlowFileError(OUTSIDE_ROOT, path) from None
     except (FileNotFoundError, NotADirectoryError):
         return None
     except NotRegularFileError:
         raise FlowFileError(NOT_REGULAR, path) from None
-    except FileOverCapError:
-        if max_bytes is None:
-            raise RecordTooLargeError(path, record) from None
-        raise FileOverBoundError(path, max_bytes) from None
-    if max_bytes is not None and len(data) > max_bytes:
-        raise FileOverBoundError(path, max_bytes)
-    if len(data) > record.value:
-        raise RecordTooLargeError(path, record)
-    return data
+    except FileOverCapError as over:
+        size = over.cap + 1 if over.size is None else over.size
+        if max_bytes is not None and size > max_bytes:
+            raise FileOverBoundError(path, max_bytes) from None
+        raise RecordTooLargeError(path, record) from None
 
 
 def decision_files(root: Root) -> tuple[str, ...]:

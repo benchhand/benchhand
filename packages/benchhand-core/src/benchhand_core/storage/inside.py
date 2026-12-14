@@ -35,11 +35,13 @@ class NotRegularFileError(OSError):
 
 
 class FileOverCapError(OSError):
-    """A regular file larger than the cap its reader allows."""
+    """A regular file larger than the cap its reader allows. `size` is its size when the reader knows it: the
+    size `read_regular` found before reading, or the bytes it read of a file that grew past the cap."""
 
-    def __init__(self, path: Path, cap: int) -> None:
+    def __init__(self, path: Path, cap: int, size: int | None = None) -> None:
         super().__init__(f"{path.name}: larger than {cap} bytes")
         self.cap = cap
+        self.size = size
 
 
 def inside(root: Path, relative: str | Path) -> Path:
@@ -67,7 +69,7 @@ def read_regular(path: Path, cap: int) -> bytes:
         if not stat.S_ISREG(info.st_mode):
             raise NotRegularFileError(f"{path.name}: not a regular file")
         if info.st_size > cap:
-            raise FileOverCapError(path, cap)
+            raise FileOverCapError(path, cap, info.st_size)
         chunks: list[bytes] = []
         size = 0
         while size <= cap:
@@ -79,7 +81,7 @@ def read_regular(path: Path, cap: int) -> bytes:
     finally:
         os.close(fd)
     if size > cap:
-        raise FileOverCapError(path, cap)
+        raise FileOverCapError(path, cap, size)
     return b"".join(chunks)
 
 

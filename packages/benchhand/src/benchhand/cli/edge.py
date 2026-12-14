@@ -165,11 +165,13 @@ class Host:
 class EdgeInputs:
     """What a body factory may bind into a tool body: the decisions and the configuration of this run, never
     the host. The configuration files are each file the loader read, user file first, with the digest of the
-    bytes it parsed, including a file it couldn't use (critique C7)."""
+    bytes it parsed, including a file it couldn't use (critique C7). ``yaml_max_bytes`` is the value of
+    ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body."""
 
     flags: FlagDecisions
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
+    yaml_max_bytes: int | None
     _config: BenchhandConfig
 
     def config(self) -> BenchhandConfig:
@@ -383,6 +385,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         flags=decisions,
         config_files=loaded.reads,
         project_root=project,
+        yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
         _config=loaded.config,
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits))

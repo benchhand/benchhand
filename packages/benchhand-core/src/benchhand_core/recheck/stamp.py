@@ -52,7 +52,7 @@ from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version_from
 from benchhand_core.record.evidence.source import FixedFiles
 from benchhand_core.record.model import Record
-from benchhand_core.record.store import load_record
+from benchhand_core.record.store import byte_limit, load_record
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside
 from benchhand_core.storage.lock import ProjectLock
@@ -243,13 +243,23 @@ def _read_blobs(
     give refuses the packet, since the assessment can't be formed without it; a work bound keeps its finding."""
     blobs: dict[str, bytes] = {}
     for file in (*files, *sealed_files):
-        data = git.read(file)
+        data = _read_blob(git, file, record=file not in sealed_files)
         if isinstance(data, GitRefusal):
             if data.code == SNAPSHOT_UNAVAILABLE and file in sealed_files:
                 return _packet("assessment", _UNFORMED)
             return data.finding()
         blobs[file.path] = data
     return blobs
+
+
+def _read_blob(git: RecheckGit, file: TrackedFile, *, record: bool) -> bytes | GitRefusal:
+    """The bytes of ``file``'s blob. A record YAML file listed past the bound in force, ``record.yaml_max_bytes``
+    (``byte_limit``), is ``recheck.read_limit`` unread, as verify's read of the product record is, so it is never
+    fetched or written to scratch; the record store's own load would refuse it anyway."""
+    if not (record and file.path.endswith(".yaml")):
+        return git.read(file)
+    limit = byte_limit(file.path)
+    return git.read(file, max_bytes=limit.value, bound=limit.name)
 
 
 def _materialise(scratch: Path, blobs: Mapping[str, bytes]) -> None:

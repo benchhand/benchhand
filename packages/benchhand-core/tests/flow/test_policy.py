@@ -277,6 +277,28 @@ def test_a_policy_file_past_the_record_yaml_limit_and_under_the_text_cap_gives_r
     )
 
 
+def test_a_policy_file_between_the_two_bounds_is_refused_before_it_is_read(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 3 MiB policy file is past `record.yaml_max_bytes` and under the text-read cap: its size is checked
+    against both before a byte of it is read, so the read never takes it whole (bead bhn-kbhak)."""
+    _write_policy(lamp_arm, "policy_version: 1\n" + "#" * (3 * YAML_LIMIT) + "\n")
+    read_sizes: list[int] = []
+    real_read = os.read
+
+    def read(fd: int, size: int) -> bytes:
+        data = real_read(fd, size)
+        read_sizes.append(len(data))
+        return data
+
+    monkeypatch.setattr(os, "read", read)
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path) == ("record.too_large", POLICY)
+    assert max(read_sizes, default=0) < YAML_LIMIT
+
+
 def test_a_policy_file_deeper_than_the_fixed_yaml_depth_gives_one_limit_finding(
     lamp_arm: Path, legacy: Flow
 ) -> None:
