@@ -29,6 +29,7 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | audit.rotate_bytes | 011 | 8,388,608 | 1 | 134,217,728 | bytes |
 | chain.max_arguments_bytes | 011 | 1,048,576 | 1 | 16,777,216 | bytes |
 | chain.max_arguments_depth | 011 | 64 | 1 | 256 | levels |
+| envelope.result_bound_bytes | 008 | 20,000 | 16,384 | 320,000 | bytes |
 | envelope.store_max_result_bytes | 008 | 16,777,216 | 1 | 268,435,456 | bytes |
 | envelope.store_max_session_bytes | 008 | 67,108,864 | 1 | 1,073,741,824 | bytes |
 | envelope.store_max_session_results | 008 | 256 | 1 | 4,096 | entries |

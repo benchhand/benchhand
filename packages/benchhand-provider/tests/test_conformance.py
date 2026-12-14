@@ -13,6 +13,7 @@ import json
 import re
 import sys
 import threading
+import time
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ import pytest
 from benchhand_provider import command, contract, framing
 from benchhand_provider.conformance import EXIT_FAILED, EXIT_INCOMPLETE, EXIT_PASSED, Timers
 from benchhand_provider.conformance import messages as kit_messages
+from benchhand_provider.conformance import session as kit_session
 from benchhand_provider.conformance.cases import CASES, Kit, refusals
 from benchhand_provider.conformance.session import CaseFailure, Session, provider_environment
 
@@ -325,6 +327,29 @@ def test_a_notification_read_before_initialized_is_early_however_long_it_takes_t
             session.initialized()
             release.set()
             session.sentinel()
+
+
+def test_closing_a_session_keeps_the_last_of_the_log_a_slow_stderr_reader_has_not_read_yet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_read = kit_session.os.read
+
+    def slow_read(fd: int, size: int) -> bytes:
+        if threading.current_thread().name == kit_session.STDERR_READER:
+            time.sleep(0.2)  # the reader lags behind a provider that has already exited
+        return real_read(fd, size)
+
+    monkeypatch.setattr(kit_session.os, "read", slow_read)
+    session = Session(
+        [sys.executable, "-c", "import sys; sys.stderr.write('last words')"],
+        project_root=tmp_path,
+        tmp_dir=tmp_path,
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+    )
+    session.process.wait(WAIT)
+    session.close()
+    assert session.stderr_tail() == "last words"
 
 
 # Every invalid example of the schema is refused with its schema path (SC-012) --------------------------
