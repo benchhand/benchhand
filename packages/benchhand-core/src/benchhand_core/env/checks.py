@@ -25,6 +25,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
 
+from benchhand_core.config.limits import LimitSource, ResolvedLimits
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 
@@ -249,8 +250,12 @@ class UvCheck:
 
 
 class ConfigCheck:
-    """``config`` (required; owner ``cli``): passive. ``findings`` are the loader's (``LoadedConfig.findings``);
-    none is a pass, and otherwise the check carries them, failed when one is an error (FR-063)."""
+    """``config`` (required; owner ``cli``): passive. ``findings`` are the loader's (``LoadedConfig.findings``)
+    and, with ``limits``, the resolver's (``ResolvedLimits.findings``): none is a pass, and otherwise the check
+    carries them, failed when one is an error (FR-063, FR-073). ``limits`` also gives one fact per limit whose
+    value isn't its default, named by the limit, with the value and its source: ``user``, ``project`` or ``cli``,
+    and the file for the first two, shown as a finding shows it (FR-065, FR-076). A project value above the user's
+    is a plain override, never a warning (FR-074; ADR-0026)."""
 
     id = "config"
     title = "benchhand.toml"
@@ -258,14 +263,31 @@ class ConfigCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, findings: Iterable[Finding]) -> None:
-        self._findings = tuple(finding.model_copy(deep=True) for finding in findings)
+    def __init__(self, findings: Iterable[Finding], limits: ResolvedLimits | None = None) -> None:
+        resolved = limits.findings if limits is not None else ()
+        self._findings = tuple(finding.model_copy(deep=True) for finding in (*findings, *resolved))
+        self._limit_facts = _limit_facts(limits) if limits is not None else []
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if not self._findings:
-            return [DoctorCheck(**identity, status=CheckStatus.pass_)]
-        return [check_from_findings(self._findings, **identity)]
+            return [DoctorCheck(**identity, status=CheckStatus.pass_, facts=list(self._limit_facts) or None)]
+        check = check_from_findings(self._findings, **identity)
+        facts = [*(check.facts or []), *self._limit_facts]
+        return [check.model_copy(update={"facts": facts})]
+
+
+def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
+    """A fact for each limit not at its default, by name: ``<value> (<source>)``, with ``, <file>`` after a file's
+    source (FR-076)."""
+    facts = []
+    for name in sorted(limits.values):
+        limit = limits.values[name]
+        if limit.source is LimitSource.default:
+            continue
+        where = limit.source.value if limit.file is None else f"{limit.source.value}, {limit.file}"
+        facts.append(DoctorFact(name=name, value=f"{limit.value} ({where})"))
+    return facts
 
 
 # --- fea.solver ----------------------------------------------------------------------------------------------
@@ -408,6 +430,7 @@ def phase3_sources(
     *,
     environ: Mapping[str, str],
     config_findings: Iterable[Finding],
+    limits: ResolvedLimits | None = None,
     project_root: Path | None,
     provider_names: Iterable[str] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
@@ -415,7 +438,7 @@ def phase3_sources(
     """The doctor's sources in research R7's order. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
     return (
         UvCheck(environ, budget=budget),
-        ConfigCheck(config_findings),
+        ConfigCheck(config_findings, limits),
         *provider_placeholders(provider_names),
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,

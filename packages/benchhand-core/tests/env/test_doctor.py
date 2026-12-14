@@ -26,7 +26,7 @@ import pytest
 import yaml
 from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
-from benchhand_core.config import ConfigPaths, load_config
+from benchhand_core.config import REGISTRY, ConfigPaths, ResolvedLimits, load_config, resolve_limits
 from benchhand_core.env import (
     CHROMIUM_PLACEHOLDER,
     DEFAULT_PROBE_LIMITS,
@@ -711,6 +711,67 @@ def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], 
     config = next(check for check in report.checks if check.id == "config")
     assert config.status is F
     assert SECRET not in report.model_dump_json()
+
+
+def resolved(
+    tmp_path: Path, user: str | None = None, project: str | None = None, cli: dict[str, int] | None = None
+) -> tuple[tuple[Finding, ...], ResolvedLimits]:
+    """The loader's findings and the limits of the real registry, from the files given and ``cli`` (FR-072)."""
+    home = tmp_path / "home"
+    user_file = home / ".config" / "benchhand" / "benchhand.toml"
+    project_file = tmp_path / "project" / "benchhand.toml"
+    for file, text in ((user_file, user), (project_file, project)):
+        if text is not None:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text, encoding="utf-8")
+    loaded = load_config(
+        ConfigPaths(user_file=user_file, project_file=project_file, home=home),
+        limit_paths=REGISTRY.key_paths(),
+    )
+    return loaded.findings, resolve_limits(loaded.layers, cli)
+
+
+def test_config_lists_each_limit_off_its_default_with_its_source(tmp_path: Path) -> None:
+    findings, limits = resolved(
+        tmp_path,
+        user="[audit]\nretention_days = 7\n",
+        project="[jobs]\nmax_running_jobs = 2\n",
+        cli={"chain.max_arguments_depth": 10},
+    )
+    check = only(ConfigCheck(findings, limits))
+    assert check.status is P
+    assert [(fact.name, fact.value) for fact in check.facts or []] == [
+        ("audit.retention_days", "7 (user, ~/.config/benchhand/benchhand.toml)"),
+        ("chain.max_arguments_depth", "10 (cli)"),
+        ("jobs.max_running_jobs", "2 (project, benchhand.toml)"),
+    ]
+
+
+def test_config_with_no_files_passes_with_no_limit_facts(tmp_path: Path) -> None:
+    findings, limits = resolved(tmp_path)
+    check = only(ConfigCheck(findings, limits))
+    assert (check.status, check.facts) == (P, None)
+
+
+def test_config_fails_on_a_project_value_out_of_range_and_never_shows_it(tmp_path: Path) -> None:
+    findings, limits = resolved(tmp_path, project="[jobs]\nmax_running_jobs = 987654321\n")
+    check = only(ConfigCheck(findings, limits))
+    assert check.status is F
+    assert facts_of(check)["code"] == "settings.limit_out_of_range"
+    assert facts_of(check)["path"] == "benchhand.toml"
+    assert "987654321" not in check.model_dump_json()
+    assert not any(fact.name == "jobs.max_running_jobs" for fact in check.facts or [])
+
+
+def test_config_does_not_warn_when_a_project_value_raises_a_limit(tmp_path: Path) -> None:
+    """FR-074 (ADR-0026): the project's file raises a limit over the user's value, with no
+    ``settings.limit_project_raise`` warning; the bead's text for that warning is superseded."""
+    findings, limits = resolved(
+        tmp_path, user="[jobs]\nmax_running_jobs = 2\n", project="[jobs]\nmax_running_jobs = 64\n"
+    )
+    check = only(ConfigCheck(findings, limits))
+    assert check.status is P
+    assert facts_of(check) == {"jobs.max_running_jobs": "64 (project, benchhand.toml)"}
 
 
 # fea.solver
