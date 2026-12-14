@@ -54,7 +54,9 @@ model VersionVerifyPayload {
 /** One bundle version.verify hashed against its manifest.json */
 model verified_bundle {
   /** The bundle folder, project-relative: .benchhand/sealed/versions/<V> or a check bundle .benchhand/sealed/<kind>/<V>/<S>, or with the record-migration flag on a prototype bundle where it lies, hw/versions/<V> or hw/checks/<V>/<S>. <S> is one path segment with no NUL */
-  path: @pattern("^(\\.benchhand/sealed|hw)/(versions/v[1-9][0-9]*|[a-z]+/v[1-9][0-9]*/[^/\\\\\\u0000]+)$") scalar extends string;
+  path:
+    @pattern("^(\\.benchhand/sealed|hw)/(versions/v[1-9][0-9]*|[a-z]+/v[1-9][0-9]*/[^/\\\\\\u0000]+)$")
+    scalar extends string;
 
   verdict: bundle_verdict;
 }
