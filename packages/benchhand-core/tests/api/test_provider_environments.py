@@ -212,6 +212,32 @@ def test_reuse_refuses_a_marker_that_does_not_hold_the_key(tmp_path: Path, conte
     assert locate_environment(key, (), cache=cache).found is None
 
 
+def test_reuse_falls_back_to_the_valid_cache_entry_past_a_deeply_nested_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # This interpreter decodes 4 KiB of `[` without recursing out, so the decoder is made to hit its recursion
+    # limit the way one with a lower limit does. The marker file is the real 4 KiB of nesting either way.
+    real_loads = json.loads
+
+    def decode(text: str, **options: object) -> object:
+        if text.startswith("[" * 100):
+            raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+        return real_loads(text, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("benchhand_core.providers.environments.store.json.loads", decode)
+    key = key_of(lock_text(WHEEL_A))
+    prebuilt, cache = tmp_path / "image-envs", tmp_path / "cache"
+    deep = make_environment(prebuilt / key.digest, key)
+    (deep / MARKER_FILE).write_bytes(b"[" * 4096)
+    ready = make_environment(env_path(cache, key), key)
+
+    lookup = locate_environment(key, (), cache=cache, prebuilt=prebuilt)
+
+    assert lookup.found is not None
+    assert (lookup.found.path, lookup.found.availability) == (ready, "ready")
+    assert [(r.path, r.reason) for r in lookup.refused] == [(deep, "the marker isn't one unambiguous key")]
+
+
 def refusals(key: EnvironmentKey, cache: Path, files: tuple[PinnedFileRef, ...] = ()) -> list[str]:
     lookup = locate_environment(key, files, cache=cache)
     assert lookup.found is None

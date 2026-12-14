@@ -337,3 +337,81 @@ def test_a_lock_without_an_index_url_and_without_a_configured_default_index_is_r
     with pytest.raises(ResolvedSetError) as refusal:
         parse(f"--extra-index-url https://extra.test/simple\n{PIN}", default_index="")
     assert str(refusal.value) == "the lock names no index and no configured default index was given"
+
+
+RELATIVE = "a lock names a relative {directive}: use an absolute path or a URL"
+
+
+@pytest.mark.parametrize(
+    ("line", "directive"),
+    [
+        ("--find-links ./wheels", "--find-links"),
+        ("--find-links wheels", "--find-links"),
+        ("-f ../wheels", "--find-links"),
+        ("--find-links file:wheels", "--find-links"),
+        ("--index-url ./index", "--index-url"),
+        ("-i index/simple", "--index-url"),
+        ("--extra-index-url ./extra", "--extra-index-url"),
+        ("--extra-index-url file:extra", "--extra-index-url"),
+    ],
+)
+def test_a_relative_source_directive_is_refused_and_names_the_directive(line: str, directive: str) -> None:
+    with pytest.raises(ResolvedSetError) as refusal:
+        parse(f"--index-url https://index.test/simple\n{line}\n{PIN}")
+    assert str(refusal.value) == RELATIVE.format(directive=directive)
+
+
+@pytest.mark.parametrize("url", ["file:wheels/meshio.whl", "file://./wheels/meshio.whl", "file://wheels/m.whl"])
+def test_a_relative_direct_file_url_is_refused(url: str) -> None:
+    with pytest.raises(ResolvedSetError) as refusal:
+        parse(f"meshio @ {url} --hash=sha256:{B}\n")
+    assert str(refusal.value) == "a lock names a relative direct file: URL: use an absolute path"
+
+
+def test_absolute_paths_and_urls_stay_accepted_as_sources() -> None:
+    [only] = parse(
+        "--index-url https://index.test/simple\n--extra-index-url file:///extra\n"
+        f"--find-links /wheels\n-f https://links.test/\n{PIN}"
+    )
+    assert only.source == IndexSource(
+        "https://index.test/simple", ("file:///extra",), ("/wheels", "https://links.test/")
+    )
+    [direct] = parse(f"meshio @ file:///wheels/meshio.whl --hash=sha256:{B}\n")
+    assert direct.source == DirectSource("file:///wheels/meshio.whl")
+
+
+def test_extras_that_are_not_pep_508_extras_are_refused() -> None:
+    with pytest.raises(ResolvedSetError) as refusal:
+        parse(f"pkg[?]==1 --hash=sha256:{B}\n")
+    assert str(refusal.value) == "a lock line has extras PEP 508 doesn't allow: ?"
+
+
+@pytest.mark.parametrize("extras", ["a,,b", ",a", "a b", "-a"])
+def test_malformed_extras_lists_are_refused(extras: str) -> None:
+    with pytest.raises(ResolvedSetError):
+        parse(f"pkg[{extras}]==1 --hash=sha256:{B}\n")
+
+
+def test_a_requirement_with_extras_keys_differently_from_the_same_pin_without() -> None:
+    with_extras = f"pkg[a]==1 --hash=sha256:{B}\n"
+    without = f"pkg==1 --hash=sha256:{B}\n"
+    assert lock_key(with_extras) != lock_key(without)
+
+
+def test_extras_are_normalised_and_sorted_in_the_key() -> None:
+    spelled = f"pkg[B_x, a.y]==1 --hash=sha256:{B}\n"
+    plain = f"pkg[a-y,b-x,a-y]==1 --hash=sha256:{B}\n"
+    assert lock_key(spelled) == lock_key(plain)
+    assert lock_key(spelled) != lock_key(f"pkg[a-y]==1 --hash=sha256:{B}\n")
+
+
+def test_a_direct_wheel_url_with_a_literal_semicolon_and_no_marker_keeps_the_semicolon() -> None:
+    url = "https://files.test/dl;v=1/pkg-1-py3-none-any.whl"
+    [only] = parse(f"pkg @ {url} --hash=sha256:{B}\n")
+    assert (only.source, only.marker) == (DirectSource(url), "")
+
+
+def test_a_direct_url_marker_starts_at_the_first_semicolon_after_whitespace() -> None:
+    url = "https://files.test/dl;v=1/pkg-1-py3-none-any.whl"
+    [only] = parse(f'pkg @ {url} ; python_version >= "3.12" --hash=sha256:{B}\n')
+    assert (only.source, only.marker) == (DirectSource(url), 'python_version >= "3.12"')
