@@ -12,18 +12,21 @@ its path relative to it, and the policy providers whose lists were applied. It s
 inputs read before it are the ones reported. The adapter neither stamps nor audits: the calling tool does, from
 this report (FR-050).
 
-The manifest and descriptor set of each scope are inputs of the load too. With the caller's ``Opener`` (spec 011's
-``ToolReport.open_input``, FR-046) every input, those two included, is read once through it, and only those bytes
-are evaluated: the host builds the scope's environment from them, replacing any it held. Without an opener the
-reads are the confined default of ``bundle`` and the packaged folder. The per-user key is not an input, and
-nothing here names it. A list that isn't there raises ``FileNotFoundError``, as ``load_bundle`` does.
+The manifest, descriptor set and declaration of each scope are inputs of the load too. With the caller's
+``Opener`` (spec 011's ``ToolReport.open_input``, FR-046) every input, those three included, is read once through
+it, and only those bytes are evaluated: the host builds the scope's environment from them and binds the
+declaration to it, replacing any it held. Without an opener the reads are the confined default of ``bundle`` and
+the packaged folder. The per-user key is not an input, and nothing here names it. A list that isn't there is
+refused, as ``load_bundle`` refuses it, and the report names what was read before it.
 
-``evaluate_rule_list`` evaluates a loaded list's output and, when the list has explanations, its explanation on the
-same activation, each as ``CelHost.eval`` does, without checking either again (FR-025, FR-029). The result holds
-the value, the explanation's text and the list's own unknown finding: a failed evaluation gives
-``cel.eval.unknown`` and no value, and a dispatch that gave ``"unknown"`` gives ``cel.dispatch.unknown`` and keeps
-the value, which spec 001's merge reads for its fall-through (FR-030). A failed evaluation is never a no-match, and
-an explanation that fails fails the list's evaluation, so no value stands on text that couldn't be evaluated.
+``evaluate_rule_list`` types the activation once (``CelHost.prepare``) and evaluates a loaded list's output and,
+when the list has explanations, its explanation on that one typed activation, each as ``CelHost.eval`` does,
+without checking either again (FR-025, FR-029). The result holds the value, the explanation's text and the list's
+own unknown finding, at the list's path: a failed evaluation gives ``cel.eval.unknown`` and no value, and a
+dispatch that gave ``"unknown"`` gives ``cel.dispatch.unknown``, whose message is the explanation's text when there
+is one, and keeps the value, which spec 001's merge reads for its fall-through (FR-030). A failed evaluation is
+never a no-match, and an explanation that fails fails the list's evaluation, so no value stands on text that
+couldn't be evaluated.
 
 An explanation's result is authored text (FR-049): bounded to ``MAX_AUTHORED_TEXT_BYTES`` and with its control
 characters escaped. It is the one place an activation value may show, and no other finding quotes one."""
@@ -119,7 +122,7 @@ def load_rule_lists(
     compiler: Compiler | None = None,
 ) -> RuleLoadReport:
     """Load each of ``sources`` in order, and report. Raises ``ValueError`` for a provider's list that names no
-    provider, and ``FileNotFoundError`` for a list that isn't there."""
+    provider."""
     run = _Run(host, opener, compiler)
     for source in sources:
         if not run.load(source):
@@ -211,26 +214,37 @@ def _outside(scope: str) -> Finding:
 def evaluate_rule_list(
     host: CelHost, loaded: LoadedBundle, activation: Mapping[str, object]
 ) -> RuleListResult:
-    """Evaluate ``loaded`` on ``activation``, its explanation on the same one, without checking either again
-    (FR-025, FR-029). Raises ``EvalRefused`` for an activation that fails its scope's schema, as ``CelHost.eval``
-    does (FR-027)."""
-    output = host.eval(loaded.output, activation)
+    """Evaluate ``loaded`` on ``activation``, typed once, and its explanation on the same typed activation,
+    without checking either again (FR-025, FR-029). Raises ``EvalRefused`` for an activation that fails its scope's
+    schema, as ``CelHost.prepare`` does (FR-027)."""
+    prepared = host.prepare(loaded.output, activation)
+    output = host.eval(loaded.output, prepared)
     if output.unknown is not None:
-        return RuleListResult(None, None, output.unknown)
+        return RuleListResult(None, None, _at_list(loaded.source, output.unknown))
     text = None
     if loaded.explanation is not None:
-        explained = host.eval(loaded.explanation, activation)
+        explained = host.eval(loaded.explanation, prepared)
         if explained.unknown is not None:
-            return RuleListResult(None, None, explained.unknown)
+            return RuleListResult(None, None, _at_list(loaded.source, explained.unknown))
         text = authored_text(str(explained.value))
     return RuleListResult(output.value, text, _dispatch_unknown(loaded, output.value, text))
 
 
 def _dispatch_unknown(loaded: LoadedBundle, value: object, text: str | None) -> Finding | None:
+    """``cel.dispatch.unknown`` for a dispatch that gave ``"unknown"``: its text is the explanation's result when
+    there is one (FR-029), else a fixed message."""
     if loaded.source.kind is not RuleListKind.dispatch or value != UNKNOWN_VALUE:
         return None
-    message = DISPATCH_UNKNOWN_MESSAGE if text is None else f"{DISPATCH_UNKNOWN_MESSAGE}: {text}"
-    return eval_finding(DISPATCH_UNKNOWN, loaded.source.scope, message)
+    message = text or DISPATCH_UNKNOWN_MESSAGE
+    return _at_list(loaded.source, eval_finding(DISPATCH_UNKNOWN, loaded.source.scope, message))
+
+
+def _at_list(source: RuleListSource, finding: Finding) -> Finding:
+    """``finding`` at the list's path (FR-049): a project's list by its ``path``, any other by its root and relative
+    path as ``host_path``."""
+    place = source.list_place
+    where = "path" if place.root is None else "host_path"
+    return Finding.model_validate(finding.model_dump(mode="json", exclude_none=True) | {where: place.name})
 
 
 _NAMED = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}

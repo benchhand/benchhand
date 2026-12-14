@@ -61,7 +61,7 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.validation import violations
 from pydantic import JsonValue, ValidationError
 
-from benchhand_core.cel.findings import LIMIT_EXCEEDED
+from benchhand_core.cel.findings import COMPILE_FAILED, LIMIT_EXCEEDED
 from benchhand_core.cel.host import (
     SLOT_OUTPUT_TYPES,
     CelHost,
@@ -72,7 +72,7 @@ from benchhand_core.cel.host import (
     _verified_bundle_program,
 )
 from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES, MAX_JSON_DEPTH
-from benchhand_core.cel.profile import ScopeRefused
+from benchhand_core.cel.profile import ScopeProfile, ScopeRefused
 from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, Severity
@@ -185,9 +185,10 @@ class RuleListSource:
         return BundleFile("package" if self.origin is Origin.benchhand else "provider", relative)
 
 
-Compiler = Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]
+Compiler = Callable[[RuleListSource, bytes, CompileReason, ScopeProfile], RuleListCompile]
 """Compiles a project's list once and writes its bundle under ``.benchhand/rules/``: given the source, the list's
-bytes (read once, FR-046) and the reason, it returns the compile it ran. It is ``compile.compile_rule_list``;
+bytes (read once, FR-046), the reason and the scope's profile as the load read it, it returns the compile it ran,
+whose ``sha256`` the bundle the load then judges must match. It is ``compile.compile_rule_list``;
 a failed compile raises ``CompileRefused``, which stops the load with no older bundle evaluated (FR-040)."""
 
 
@@ -241,7 +242,8 @@ def load_bundle(
 
     ``host`` must type the scope ``rule_list.<kind>`` by the slot of the same name. A project's list whose bundle
     isn't valid is compiled once through ``compiler`` and the new bundle judged again; with no ``compiler`` it is
-    refused like any other list. Raises ``FileNotFoundError`` for a list that isn't there."""
+    refused like any other list. A list that isn't there is refused with ``cel.path.outside_root``: it isn't a
+    regular file."""
     files = _Files(source, opener)
     try:
         loaded = host.load(source.scope)
@@ -255,11 +257,17 @@ def load_bundle(
         if first.reason is None or source.origin is not Origin.project or compiler is None:
             raise BundleRefused([first.finding], files.reads) from None
         try:
-            compiled = compiler(source, text, first.reason)  # once; the bytes are the ones read once (FR-046)
+            # once; the bytes are the ones read once, and the profile the one loaded (FR-046)
+            compiled = compiler(source, text, first.reason, loaded.profile)
         except CompileRefused as refused:
             raise BundleRefused(list(refused.findings), files.reads) from None
+    written = files.written_bundle_bytes()
+    if isinstance(written, bytes) and hashlib.sha256(written).hexdigest() != compiled.sha256:
+        place = source.bundle_place
+        message = f"{place.name}: the bundle changed after the compile published it"
+        raise BundleRefused([_finding(source, place, COMPILE_FAILED, message)], files.reads, compiled)
     try:
-        return judge.verified(files.written_bundle_bytes(), files.reads, compiled)
+        return judge.verified(written, files.reads, compiled)
     except _NotValid as again:
         raise BundleRefused([again.finding], files.reads, compiled) from None
 
@@ -292,11 +300,14 @@ class _Files:
 
     def list_bytes(self) -> bytes:
         """The list's bytes, read once. Raises ``BundleRefused`` for a path outside its root, a file that isn't
-        regular and a list past the text-read cap, and ``FileNotFoundError`` for no file."""
+        regular, no file and a list past the text-read cap."""
         source = self._source
         place = source.list_place
         try:
             return self._read(source.list_root, source.file, MAX_TEXT_BYTES, place, self._opener)
+        except FileNotFoundError:
+            message = f"{place.name}: the list isn't a regular file: no file is there"
+            raise BundleRefused([_finding(source, place, PATH_OUTSIDE_ROOT, message)], self.reads) from None
         except FileOverCapError:
             message = f"{place.name}: the list is larger than {MAX_TEXT_BYTES} bytes, the fixed text-read cap (FR-048)"
             raise BundleRefused(

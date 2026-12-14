@@ -257,11 +257,12 @@ class ScopeRefused(ValueError):
 @dataclass(frozen=True)
 class ScopeProfile:
     """A scope's verified profile: its manifest, its descriptor set's bytes, which match the manifest's SHA-256,
-    and its profile digest."""
+    its profile digest, and the manifest's bytes as read, which a compile hands the tool (FR-046)."""
 
     manifest: EnvironmentProfile
     descriptor_set: bytes
     profile_digest: str
+    manifest_bytes: bytes
 
 
 FileOpener = Callable[[str], IO[bytes]]
@@ -299,19 +300,25 @@ def read_scope_profile(
             f"{packaged_file(manifest_file)} records, so its types can't be trusted"
         )
         raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, message)])
-    return ScopeProfile(manifest, descriptor_set, digest)
+    return ScopeProfile(manifest, descriptor_set, digest, data)
 
 
 def read_scope_declaration(
-    root: Traversable, scope: str, *, max_artifact_bytes: int = MAX_ARTIFACT_BYTES
+    root: Traversable,
+    scope: str,
+    *,
+    max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
+    open_file: FileOpener | None = None,
 ) -> ScopeDeclaration:
     """Read the packaged ``Cel.Scope.ScopeDeclaration`` of ``scope`` from ``root``, the folder of the packaged
     profiles, as ``read_scope_profile`` reads a manifest: its size, its JSON, its contract, and its name. The
     generator writes it from ``contracts/cel/scopes.yaml``; no caller supplies one. Raises ``ScopeRefused`` at the
-    first step that refuses, and ``ValueError`` as ``read_scope_profile`` does."""
+    first step that refuses, and ``ValueError`` as ``read_scope_profile`` does. The file is opened once, through
+    ``open_file`` when given."""
     _check_arguments(scope, max_artifact_bytes)
     file = f"{scope}{DECLARATION_SUFFIX}"
-    data = _read_bounded(lambda name: root.joinpath(name).open("rb"), file, scope, max_artifact_bytes)
+    opened = open_file or (lambda name: root.joinpath(name).open("rb"))
+    data = _read_bounded(opened, file, scope, max_artifact_bytes)
     document = _parsed(data, scope, file, "declaration")
     found = violations(SCOPE_DECLARATION_SCHEMA_ID, document)
     if found:

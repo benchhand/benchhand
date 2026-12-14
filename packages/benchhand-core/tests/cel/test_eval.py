@@ -975,6 +975,7 @@ def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
         "load": ["self", "scope", "opener", "reads"],
         "check": ["self", "scope", "expression"],
         "program": ["self", "scope", "checked"],
+        "prepare": ["self", "program", "activation"],
         "eval": ["self", "program", "activation"],
         "constant": ["self", "scope", "checked"],
         "identity": ["self", "scope"],

@@ -29,6 +29,7 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, CheckIssue, ScopeRefused, host
 from benchhand_core.cel.bundle import BundleRefused, Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES, Evaluation, ProgramRole
+from benchhand_core.cel.profile import ScopeProfile
 
 from .conftest import REPO_ROOT, generated_host
 
@@ -459,10 +460,12 @@ def test_a_providers_tampered_bundles_are_refused_with_their_code_and_reason(tmp
 
 def _tool_compiler(
     tool: Path, calls: list[str]
-) -> Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]:
+) -> Callable[[RuleListSource, bytes, CompileReason, ScopeProfile], RuleListCompile]:
     """The real compiler, the built tool, with each call's reason noted in ``calls``."""
 
-    def compile_list(source: RuleListSource, _text: bytes, reason: CompileReason) -> RuleListCompile:
+    def compile_list(
+        source: RuleListSource, _text: bytes, reason: CompileReason, _profile: ScopeProfile
+    ) -> RuleListCompile:
         calls.append(reason.value)
         bundle = source.bundle_root / source.bundle_file
         _compile(
