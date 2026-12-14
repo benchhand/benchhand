@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -95,3 +96,24 @@ def guideline(stem: str) -> DocumentSpec:
 
 def decision_path(file_name: str) -> str:
     return f"{DECISIONS_DIR}/{file_name}"
+
+
+_DOCUMENT_NAMES = "|".join(
+    re.escape(Path(spec.path).name) for spec in (PRODUCT, REQUIREMENTS, INTERFACES, ASSEMBLY, POLICY, TRIALS)
+)
+_PARSED_YAML = re.compile(
+    rf"(?:{_DOCUMENT_NAMES}|parts/[^/]+/part\.yaml"
+    rf"|manufacturing/(?:{'|'.join(MANUFACTURING_DOCUMENTS)})\.yaml"
+    r"|manufacturing/guidelines/[^/]+\.yaml)"
+)
+
+
+def is_parsed_yaml(path: str) -> bool:
+    """Whether the project path `path`, under design/ or at its prototype place under hw/, is a YAML file the record
+    loader parses: a record document or the policy (`documents`), a part's, a manufacturing document or a guideline
+    set. Any other `.yaml` file, a supporting file under a `sources/` folder for one, is hashed and never parsed, so
+    the record YAML bound doesn't apply to it."""
+    for folder in (DESIGN, LEGACY):
+        if path.startswith(f"{folder}/"):
+            return _PARSED_YAML.fullmatch(path.removeprefix(f"{folder}/")) is not None
+    return False
