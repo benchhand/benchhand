@@ -303,6 +303,13 @@ def check_label_collisions_reading(layout: ProjectLayout) -> CollisionCheck:
     return CollisionCheck(findings, reads)
 
 
+def claimed_manifest_digests(layout: ProjectLayout) -> dict[str, frozenset[str]]:
+    """The version digests that the claim files name, by label: the sha256 of the raw bytes of the manifest each
+    claim seals. A claim computed from a folder is no claim file and names none. Nothing is written."""
+    claims = _claim_seals(layout, _names(layout.sealed(BundleKind.versions)), None)
+    return {label: frozenset(seal.claim.manifest_sha256 for seal in held) for label, held in claims.items()}
+
+
 def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:
     """The build digests that a seal of some label names: each valid claim file's, and each version folder's own when no
     claim file names it (FR-060). A staged build with one of these digests is sealed already. Nothing is written."""

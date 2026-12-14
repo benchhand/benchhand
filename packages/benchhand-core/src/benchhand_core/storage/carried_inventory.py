@@ -64,9 +64,9 @@ def _paths(intent: SealIntent) -> list[str] | None:
     return paths
 
 
-def _read(layout: ProjectLayout, job: str) -> tuple[str, list[str]] | Finding | None:
-    """The label and the sealed folders of the intent of staged build `job`; a finding when it can't be read, None
-    where no intent stands."""
+def _read(layout: ProjectLayout, job: str) -> tuple[str, str, list[str]] | Finding | None:
+    """The label, the version digest and the sealed folders of the intent of staged build `job`; a finding when it
+    can't be read, None where no intent stands."""
     path = f"{_STAGING}/{job}/seal.json"
     try:
         raw = read_regular(layout.staging / job / "seal.json", _INTENT_CAP)
@@ -80,18 +80,22 @@ def _read(layout: ProjectLayout, job: str) -> tuple[str, list[str]] | Finding | 
         return _unreadable(path, "doesn't read as a seal intent")
     if (paths := _paths(intent)) is None:
         return _unreadable(path, "lists a carried check that no check bundle can be")
-    return intent.version, paths
+    return intent.version, intent.manifest_sha256, paths
 
 
-def carried_bundles(layout: ProjectLayout) -> tuple[dict[str, list[str]], list[Finding]]:
+def carried_bundles(
+    layout: ProjectLayout,
+) -> tuple[dict[str, list[str]], dict[str, set[str]], list[Finding]]:
     """The check bundles each label is meant to carry, by label and in path order, from the seal intents under
-    `staging/`, and a finding for each intent that can't be read. A staging folder that can't be listed raises
-    `OSError`; none standing is no intent."""
+    `staging/`; the version digests those intents name, by label (a version manifest with one of them is the one
+    the seal published); and a finding for each intent that can't be read. A staging folder that can't be listed
+    raises `OSError`; none standing is no intent."""
     try:
         jobs = sorted(os.listdir(layout.staging))
     except (FileNotFoundError, NotADirectoryError):
-        return {}, []
+        return {}, {}, []
     expected: dict[str, list[str]] = {}
+    digests: dict[str, set[str]] = {}
     findings: list[Finding] = []
     for job in jobs:
         if job.startswith("."):  # a seal assembly or a removing build: never a staged build
@@ -100,5 +104,6 @@ def carried_bundles(layout: ProjectLayout) -> tuple[dict[str, list[str]], list[F
         if isinstance(read, Finding):
             findings.append(read)
         elif read is not None:
-            expected.setdefault(read[0], []).extend(read[1])
-    return {label: sorted(set(paths)) for label, paths in expected.items()}, findings
+            expected.setdefault(read[0], []).extend(read[2])
+            digests.setdefault(read[0], set()).add(read[1])
+    return {label: sorted(set(paths)) for label, paths in expected.items()}, digests, findings
