@@ -59,7 +59,12 @@ Condition:
           "body"
         ]
       }
-    ]
+    ],
+    "not": {
+      "required": [
+        "confirm"
+      ]
+    }
   },
   "else": {
     "required": [
@@ -88,50 +93,18 @@ Condition:
           ]
         }
       ]
-    }
-  }
-}
-```
-
-Condition:
-
-```json
-{
-  "if": {
-    "required": [
-      "confirm"
-    ]
-  },
-  "then": {
-    "required": [
-      "title",
-      "status"
-    ],
-    "properties": {
-      "status": {
-        "enum": [
-          "accepted"
-        ]
-      }
     },
-    "not": {
-      "anyOf": [
-        {
-          "required": [
-            "decision_id"
-          ]
-        },
-        {
-          "required": [
-            "slug"
-          ]
-        },
-        {
-          "required": [
-            "superseded_by"
-          ]
-        }
+    "if": {
+      "required": [
+        "confirm"
       ]
+    },
+    "then": {
+      "properties": {
+        "status": {
+          "const": "accepted"
+        }
+      }
     }
   }
 }

@@ -49,26 +49,8 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
       #{ required: #["slug"] },
       #{ required: #["body"] }
     ],
+    not: #{ required: #["confirm"] },
   }
-)
-@extension(
-  "allOf",
-  #[
-    #{
-      `if`: #{ required: #["confirm"] },
-      `then`: #{
-        required: #["title", "status"],
-        properties: #{ status: #{ `enum`: #["accepted"] } },
-        not: #{
-          anyOf: #[
-            #{ required: #["decision_id"] },
-            #{ required: #["slug"] },
-            #{ required: #["superseded_by"] }
-          ],
-        },
-      },
-    }
-  ]
 )
 @extension(
   "else",
@@ -78,6 +60,8 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
     not: #{
       anyOf: #[#{ required: #["slug"] }, #{ required: #["superseded_by"] }],
     },
+    `if`: #{ required: #["confirm"] },
+    then: #{ properties: #{ status: #{ `const`: "accepted" } } },
   }
 )
 model RecordWriteDecisionArguments {

@@ -18,6 +18,8 @@ import datetime
 import os
 from pathlib import Path
 
+from benchhand_contracts.models.record.write_decision_schema import SelectionConfirmation
+
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.files import ProjectAnchor
 from benchhand_core.record import documents
@@ -54,19 +56,18 @@ def confirm_and_commit(
     boundary: WriteBoundary,
     root: Path,
     decision: Decision,
-    *,
-    reviewed_sha256: str,
-    part: str,
-    candidate: str,
+    confirm: SelectionConfirmation,
     today: datetime.date,
 ) -> WriteOutcome:
     """The decision and the confirmed ``selection.yaml``, written in one commit; or the findings that refused
     them, with nothing written."""
     with boundary.write(selection_paths) as session:
         confirmation = SelectionRefresh(root, lambda: today).confirm(
-            decision, reviewed_sha256, part=part, candidate=candidate, lock=session.lock
+            decision, confirm.report_sha256, part=confirm.part, candidate=confirm.candidate, lock=session.lock
         )
         if confirmation.decision is None:
             return WriteOutcome(None, confirmation.findings)
-        outcome = session.commit(confirmation.decision, confirmation.effects, expect_id=confirmation.decision.id)
+        outcome = session.commit(
+            confirmation.decision, confirmation.effects, expect_id=confirmation.decision.id
+        )
     return WriteOutcome(outcome.decision_id, (*confirmation.findings, *outcome.findings), outcome.committed)

@@ -17,8 +17,6 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.record.selection import refresh
 from benchhand_core.record.selection.digest import is_current
 from benchhand_core.record.store import load_record
-
-from api.test_record_write_decision import call, files_under
 from flow.conftest import lamp_arm as lamp_arm  # noqa: F401  (a fixture the `ready` fixture needs)
 from record.selection.test_confirm import (  # noqa: F401  (`ready` is a fixture)
     FIRST_PART,
@@ -27,6 +25,8 @@ from record.selection.test_confirm import (  # noqa: F401  (`ready` is a fixture
     reviewed,
     selection_data,
 )
+
+from api.test_record_write_decision import call, files_under
 
 SELECTION = "design/manufacturing/selection.yaml"
 DECISION_FILE = "design/decisions/DR-011-confirm-the-machined-bracket.md"
@@ -42,7 +42,7 @@ def arguments(digest: str, candidate: str = "machined") -> dict[str, Any]:
     }
 
 
-def test_a_matching_digest_writes_the_decision_and_the_confirmed_selection_in_one_commit(ready: Path) -> None:
+def test_a_matching_digest_writes_the_decision_and_the_confirmed_selection_in_one_commit(ready: Path) -> None:  # noqa: F811
     digest = reviewed(ready)
     before = files_under(ready)
 
@@ -60,7 +60,7 @@ def test_a_matching_digest_writes_the_decision_and_the_confirmed_selection_in_on
     assert is_current(load_record(ready)) is True
 
 
-def test_a_stale_digest_is_refused_with_confirm_stale_and_writes_nothing(ready: Path) -> None:
+def test_a_stale_digest_is_refused_with_confirm_stale_and_writes_nothing(ready: Path) -> None:  # noqa: F811
     digest = reviewed(ready)
     change_input(ready)
     before = files_under(ready)
@@ -73,7 +73,8 @@ def test_a_stale_digest_is_refused_with_confirm_stale_and_writes_nothing(ready: 
 
 
 def test_an_input_changed_between_confirm_and_commit_is_refused_with_a_write_conflict(
-    ready: Path, monkeypatch: pytest.MonkeyPatch
+    ready: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     digest = reviewed(ready)
     original = refresh.SelectionRefresh.confirm
@@ -101,7 +102,8 @@ def test_an_input_changed_between_confirm_and_commit_is_refused_with_a_write_con
     ids=["not accepted", "an update", "a slug"],
 )
 def test_a_confirmation_that_isnt_a_new_accepted_decision_is_refused_before_anything_runs(
-    ready: Path, change: dict[str, Any]
+    ready: Path,  # noqa: F811
+    change: dict[str, Any],
 ) -> None:
     before = files_under(ready)
 

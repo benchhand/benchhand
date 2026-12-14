@@ -168,15 +168,7 @@ def _commit(
     if confirm is None:
         with boundary.write([]) as session:
             return session.commit(decision, {})
-    return confirm_and_commit(
-        boundary,
-        root,
-        decision,
-        reviewed_sha256=confirm.report_sha256,
-        part=confirm.part,
-        candidate=confirm.candidate,
-        today=today,
-    )
+    return confirm_and_commit(boundary, root, decision, confirm, today)
 
 
 def _read_back(root: Path, written: Decision, decision_id: str) -> UpdateOutcome:
