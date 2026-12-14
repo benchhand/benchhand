@@ -16,6 +16,7 @@ class SetupInput(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand setup arguments, provisional",
         populate_by_name=True,
     )
     apply: bool = False

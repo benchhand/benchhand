@@ -363,7 +363,7 @@ class Job(RootModel[JobJournalEntry | JobHandle]):
                     "finishedAt": "2026-03-02T10:41:37Z",
                 },
             ],
-            title="Job",
+            title="benchhand job",
         ),
     ]
     """

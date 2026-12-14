@@ -38,6 +38,7 @@ class ProviderSettings(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand provider settings, provisional",
         populate_by_name=True,
     )
     manifests: list[PinnedManifest | Annotated[str, StringConstraints(pattern=r"^[^/]")]] | None = None

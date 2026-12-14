@@ -16,6 +16,7 @@ class RulesCompileInput(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand rules compile arguments, provisional",
         populate_by_name=True,
     )
     root: Annotated[str, Field(min_length=1)]

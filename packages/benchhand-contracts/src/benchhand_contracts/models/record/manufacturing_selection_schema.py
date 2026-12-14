@@ -264,6 +264,7 @@ class ManufacturingSelection(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand material, process and architecture selection (design/manufacturing/selection.yaml)",
         populate_by_name=True,
     )
     status: Status

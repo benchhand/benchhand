@@ -306,7 +306,7 @@ class PhaseView(
                     "outputs": [],
                 },
             ],
-            title="PhaseView",
+            title="benchhand per-phase view data, provisional",
         ),
     ]
     """

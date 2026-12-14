@@ -559,7 +559,7 @@ class DecisionFrontMatter(RootModel[DecisionFrontMatter1 | DecisionFrontMatter2]
                     "decision_makers": ["the user"],
                 },
             ],
-            title="DecisionFrontMatter",
+            title="benchhand decision record front matter (design/decisions/DR-###-<slug>.md)",
         ),
     ]
     """

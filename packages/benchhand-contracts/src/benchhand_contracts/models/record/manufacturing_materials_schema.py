@@ -272,6 +272,7 @@ class ManufacturingMaterials(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand material profiles (design/manufacturing/materials.yaml)",
         populate_by_name=True,
     )
     profiles: list[Profile]

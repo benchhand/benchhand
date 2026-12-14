@@ -105,6 +105,7 @@ class ManufacturingFindings(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand finding dispositions (design/manufacturing/findings.yaml)",
         populate_by_name=True,
     )
     dispositions: list[Disposition]

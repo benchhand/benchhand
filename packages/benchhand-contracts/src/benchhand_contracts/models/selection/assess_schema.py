@@ -14,5 +14,6 @@ class SelectionAssessArguments(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand selection.assess arguments, provisional",
         populate_by_name=True,
     )

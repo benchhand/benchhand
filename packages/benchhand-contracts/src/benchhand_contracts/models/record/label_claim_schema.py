@@ -15,6 +15,7 @@ class LabelClaim(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand label claim (<V>.<sha12>.claim.json), provisional",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

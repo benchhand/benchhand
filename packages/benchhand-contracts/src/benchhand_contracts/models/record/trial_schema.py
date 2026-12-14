@@ -135,6 +135,7 @@ class Trials(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand trial record (design/trials.yaml), provisional",
         populate_by_name=True,
     )
     trials: Annotated[list[Trial], Field(min_length=1)]

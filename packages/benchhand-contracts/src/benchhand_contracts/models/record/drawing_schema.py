@@ -22,7 +22,7 @@ class Drawing(RootModel[Any]):
                     "shaft": {"PN": "LMP-0005", "feature": "press_band"},
                 }
             ],
-            title="Drawing",
+            title="Drawing intent definitions shared by the product, part and interface records",
         ),
     ]
     """

@@ -68,6 +68,7 @@ class ToolRegistry(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand tool registry, provisional",
         populate_by_name=True,
     )
     tools: list[ToolRegistryEntry]

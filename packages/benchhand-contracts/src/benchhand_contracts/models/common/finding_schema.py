@@ -42,6 +42,7 @@ class Finding(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand finding",
         populate_by_name=True,
     )
     code: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]

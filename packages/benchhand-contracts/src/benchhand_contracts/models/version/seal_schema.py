@@ -17,6 +17,7 @@ class VersionSealInput(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="version.seal arguments, provisional",
         populate_by_name=True,
     )
     idempotency_key: Annotated[

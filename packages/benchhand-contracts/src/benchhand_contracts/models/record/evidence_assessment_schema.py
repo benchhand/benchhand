@@ -163,6 +163,7 @@ class EvidenceAssessment(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand evidence assessment of one built version",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

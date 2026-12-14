@@ -19,7 +19,7 @@ class Common(RootModel[Any]):
                 "LMP-0001",
                 "DR-004",
             ],
-            title="Common",
+            title="Definitions shared by every benchhand record document",
         ),
     ]
     """

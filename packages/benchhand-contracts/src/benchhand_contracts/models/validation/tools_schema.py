@@ -15,6 +15,7 @@ class EvidenceDigest(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand evidence.digest payload and spec 007's tool arguments, provisional",
         populate_by_name=True,
     )
     evidence_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]

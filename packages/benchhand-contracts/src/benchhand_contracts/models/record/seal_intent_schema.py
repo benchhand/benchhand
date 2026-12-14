@@ -39,6 +39,7 @@ class SealIntent(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand seal intent (seal.json), provisional",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

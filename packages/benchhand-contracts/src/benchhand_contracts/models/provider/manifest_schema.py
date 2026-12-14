@@ -174,6 +174,7 @@ class Manifest(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand-provider.toml",
         populate_by_name=True,
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9-]{1,63}$")]

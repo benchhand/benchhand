@@ -50,6 +50,7 @@ class ServiceScopeTable(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand service-class table (service-scope.yaml), provisional",
         populate_by_name=True,
     )
     always_in_scope: list[

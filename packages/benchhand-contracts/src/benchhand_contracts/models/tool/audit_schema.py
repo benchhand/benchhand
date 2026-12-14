@@ -155,7 +155,7 @@ class AuditEntry1(ContractModel):
                     "cached": False,
                 },
             ],
-            title="ProvenanceStamp",
+            title="benchhand provenance stamp, provisional",
         ),
     ] = None
     """
@@ -289,7 +289,7 @@ class AuditEntry2(ContractModel):
                     "cached": False,
                 },
             ],
-            title="ProvenanceStamp",
+            title="benchhand provenance stamp, provisional",
         ),
     ] = None
     """
@@ -399,7 +399,7 @@ class AuditEntry(RootModel[AuditEntry1 | AuditEntry2]):
                     "job_id": "3f9c1a7b02de",
                 },
             ],
-            title="AuditEntry",
+            title="benchhand audit entry, provisional",
         ),
     ]
     """

@@ -602,7 +602,7 @@ class Protocol(RootModel[Request | Notification | SuccessResponse | ErrorRespons
                     },
                 },
             ],
-            title="Protocol",
+            title="benchhand provider protocol",
         ),
     ]
     """

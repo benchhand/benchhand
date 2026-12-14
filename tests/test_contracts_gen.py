@@ -28,7 +28,7 @@ from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
 from contracts_gen.generate import drift, generate, generate_from_schemas, publish
-from contracts_gen.python_models import write_python
+from contracts_gen.python_models import PythonGenerationError, write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
     DOCS_OUT,
@@ -484,6 +484,36 @@ def test_a_root_name_that_a_defs_class_would_also_take_is_refused(tmp_path: Path
         write_class_named(
             [Contract("demo/size.schema.json", schema)], {"demo/size.schema.json": "SizeUnit"}, tmp_path
         )
+
+
+def test_a_root_class_the_generator_numbers_against_a_class_of_another_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    # The case of record/decision's root named Decision: common's $defs/decision takes the class name Decision,
+    # so datamodel-codegen numbers the oneOf root (Decision3). No local $defs name collides with it.
+    base = "https://benchhand.github.io/benchhand/contracts/demo"
+    common = {
+        "$id": f"{base}/common.schema.json",
+        "title": "DemoCommon",
+        "$defs": {"decision": {"type": "string"}},
+    }
+    decision = {
+        "$id": f"{base}/decision.schema.json",
+        "title": "benchhand decision, provisional",
+        "type": "object",
+        "properties": {"id": {"$ref": "common.schema.json#/$defs/decision"}},
+        "oneOf": [{"$ref": "#/$defs/gate"}, {"$ref": "#/$defs/design"}],
+        "$defs": {
+            "gate": {"type": "object", "properties": {"g": {"type": "string"}}},
+            "design": {"type": "object", "properties": {"d": {"type": "string"}}},
+        },
+    }
+    contracts = [Contract("demo/common.schema.json", common), Contract("demo/decision.schema.json", decision)]
+    names = {"demo/common.schema.json": "DemoCommon", "demo/decision.schema.json": "Decision"}
+    write_class_named(contracts, names, tmp_path / "named")
+
+    with pytest.raises(PythonGenerationError, match=r"class is Decision\d+, not its TypeSpec name Decision"):
+        write_python(contracts, tmp_path / "named", tmp_path / "models", names)
 
 
 def _synthetic_schema(name: str, body: dict[str, Any]) -> dict[str, Any]:

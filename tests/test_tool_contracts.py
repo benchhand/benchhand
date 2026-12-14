@@ -386,13 +386,10 @@ def test_the_stamp_wraps_the_generated_root_of_the_published_one_of() -> None:
     ]
 
 
-def test_the_stamp_root_keeps_the_published_examples_and_is_titled_with_its_typespec_name() -> None:
-    # The generated root is named and titled after its TypeSpec declaration (bhn-difs); the published schema
-    # keeps its prose title.
+def test_the_stamp_root_keeps_the_published_title_and_examples() -> None:
     published = _schema("tool/provenance")
     root = ProvenanceStamp.model_json_schema()
-    assert (root["title"], root["examples"]) == ("ProvenanceStamp", published["examples"])
-    assert published["title"] == "benchhand provenance stamp, provisional"
+    assert (root["title"], root["examples"]) == (published["title"], published["examples"])
 
 
 def _audit_examples() -> list[dict[str, Any]]:

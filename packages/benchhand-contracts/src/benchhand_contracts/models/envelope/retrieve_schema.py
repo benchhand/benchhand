@@ -18,6 +18,7 @@ class RetrieveRequest(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand retrieve request, provisional",
         populate_by_name=True,
     )
     handle: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
@@ -144,7 +145,7 @@ class RetrievedPart(ContractModel):
                     "cached": False,
                 },
             ],
-            title="ProvenanceStamp",
+            title="benchhand provenance stamp, provisional",
         ),
     ] = None
     """

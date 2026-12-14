@@ -53,6 +53,7 @@ class BundleManifest(ContractModel):
     """
 
     model_config = ConfigDict(
+        title="benchhand sealed bundle manifest (manifest.json)",
         populate_by_name=True,
     )
     files: dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]]

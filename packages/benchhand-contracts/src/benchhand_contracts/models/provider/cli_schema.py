@@ -15,6 +15,7 @@ class ProviderCliArguments(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand provider CLI arguments, provisional",
         populate_by_name=True,
     )
     provider: Annotated[str, Field(pattern="^[a-z][a-z0-9-]{1,63}$")]

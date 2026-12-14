@@ -95,6 +95,7 @@ class BenchhandConfig(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="BenchhandConfig",
         populate_by_name=True,
     )
     providers: settings_schema.ProviderSettings | None = None

@@ -66,7 +66,7 @@ class Activation(RootModel[Any]):
                     },
                 },
             ],
-            title="Activation",
+            title="benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
         ),
     ]
     """

@@ -88,6 +88,7 @@ class RuleList(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand rule list (flow/<name>.celpolicy, restricted cel-policy), provisional",
         populate_by_name=True,
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]

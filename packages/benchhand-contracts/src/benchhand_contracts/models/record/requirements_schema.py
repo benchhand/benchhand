@@ -248,6 +248,7 @@ class Requirements(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand requirements record (design/requirements.yaml)",
         populate_by_name=True,
     )
     preferences: list[Preference] | None = None

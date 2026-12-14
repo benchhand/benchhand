@@ -83,6 +83,7 @@ class MigrationInput(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="flow.migrate arguments, provisional",
         populate_by_name=True,
     )
     apply: bool = False

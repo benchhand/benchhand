@@ -988,6 +988,7 @@ class Part(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand part record (design/parts/<PN>/part.yaml)",
         populate_by_name=True,
     )
     pn: Annotated[str, Field(alias="PN", pattern="^[A-Z]{2,5}-[0-9]{4}$")]

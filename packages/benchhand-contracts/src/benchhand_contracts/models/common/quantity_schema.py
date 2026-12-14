@@ -10,7 +10,9 @@ from benchhand_contracts.base import ContractModel
 
 
 class QuantityTable(RootModel[Any]):
-    root: Annotated[Any, Field(examples=[{"value": 3, "units": "mm"}], title="QuantityTable")]
+    root: Annotated[
+        Any, Field(examples=[{"value": 3, "units": "mm"}], title="benchhand quantity and unit table")
+    ]
     """
     The one quantity type of every benchhand contract: a value or a closed interval, in a unit of one closed list. Each unit has one dimension and an exact conversion to its dimension's canonical unit, which the x-units table of units gives. The record service adds the checks a schema cannot state: finite numbers, ordered intervals and unit dimensions
     """

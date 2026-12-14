@@ -228,7 +228,7 @@ class ProvenanceStamp(RootModel[ProvenanceStamp1 | ProvenanceStamp2]):
                     "cached": False,
                 },
             ],
-            title="ProvenanceStamp",
+            title="benchhand provenance stamp, provisional",
         ),
     ]
     """

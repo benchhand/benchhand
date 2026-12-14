@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+import shutil
 import subprocess
 import sys
 import types
@@ -67,7 +68,7 @@ from benchhand_core.middleware.validation import (
     unreadable_result,
 )
 from benchhand_core.record.finding import Finding, Severity
-from contracts_gen.emit import read_source
+from contracts_gen.emit import TSP, read_source
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
 from contracts_gen.sources import CONTRACTS_DIR, MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
@@ -93,6 +94,8 @@ ENVELOPE_ID = f"{CONTRACTS}envelope/envelope.schema.json"
 DESCRIPTOR_ID = f"{CONTRACTS}tool/descriptor.schema.json"
 STAND_IN_INPUTS = {ENVELOPE_TOOL: ENVELOPE_ID, DESCRIPTOR_TOOL: DESCRIPTOR_ID}
 KEY_FIELD = "warm_reason"
+TYPESPEC_READY = shutil.which("node") is not None and (REPO_ROOT / CONTRACTS_DIR / TSP).is_file()
+"""Whether ``read_source`` can run: it needs Node and the TypeSpec compiler, which ``just test-fast`` may lack."""
 SEED = "seed-5c9e"
 """A value no finding may quote (FR-026 style)."""
 VALID_ENVELOPE: JsonObject = {
@@ -932,11 +935,11 @@ def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
         input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
-def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
-    # emits FooBar, FooBar1 and FOOBAR, so no class name tells the root from a definition.
+    # emits FooBar, FooBar1 and FOOBAR, so no class name tells one definition from the other.
     schema = {
         "title": "FOOBAR",
         "type": "object",
@@ -1015,18 +1018,53 @@ def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_co
         )
 
 
+def test_a_root_whose_published_title_reads_as_a_defs_name_is_not_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # As if flow/guide's root were retitled "Guide payload": the title is prose and names no class, since the
+    # generator names the root GuideRequest after its TypeSpec declaration, not after the title.
+    named = {
+        "title": "GuideRequest",
+        "type": "object",
+        "properties": {"payload": {"$ref": "#/$defs/GuidePayload"}},
+        "$defs": {"GuidePayload": {"type": "object", "properties": {"x": {"type": "string"}}}},
+    }
+    _generate_collision_module(monkeypatch, tmp_path, named)
+    published = named | {"title": "Guide payload"}
+    monkeypatch.setattr(validation, "schema_at", lambda _document: published)
+    document = f"{CONTRACTS}tool/collision.schema.json"
+    schemas = no_argument_schemas("example.kernel")
+    schemas.input.id = document
+
+    Chain(
+        {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+        schemas={"example.kernel": schemas},
+    )
+    assert input_model(document).__name__ == "GuideRequest"
+    assert input_model(f"{document}#/$defs/GuidePayload").__name__ == "GuidePayload"
+
+
 def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
+    # The root's model is the one whose JSON Schema carries the contract's published title (bhn-difs).
     inputs = _registered_inputs()
     assert inputs
-    # A root's model takes the name of its TypeSpec declaration (bhn-difs).
-    root_names = read_source(REPO_ROOT / CONTRACTS_DIR).root_names
     for schema_id in inputs.values():
         document, _, fragment = schema_id.partition("#")
         model = input_model(schema_id)
         if fragment:
             assert model.__name__ == fragment.rsplit("/", 1)[-1]
         else:
-            assert model.__name__ == root_names[document.removeprefix(CONTRACTS)]
+            assert model.model_json_schema()["title"] == validation.schema_at(document)["title"]
+
+
+@pytest.mark.skipif(not TYPESPEC_READY, reason="needs node and `pnpm install` in contracts/")
+def test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name() -> None:
+    # A root's model takes the name of its TypeSpec declaration (bhn-difs), which only the compiler reads.
+    root_names = read_source(REPO_ROOT / CONTRACTS_DIR).root_names
+    for schema_id in _registered_inputs().values():
+        document, _, fragment = schema_id.partition("#")
+        if not fragment:
+            assert input_model(schema_id).__name__ == root_names[document.removeprefix(CONTRACTS)]
 
 
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:

@@ -47,6 +47,7 @@ class RecheckVerdict(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand recheck.verify verdict, provisional",
         populate_by_name=True,
     )
     mode: RecheckMode

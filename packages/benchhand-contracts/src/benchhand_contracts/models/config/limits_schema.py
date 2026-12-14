@@ -147,6 +147,7 @@ class LimitList(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand limit list, provisional",
         populate_by_name=True,
     )
     limits: list[LimitReport]

@@ -150,6 +150,7 @@ class RulesBundle(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand CEL rules bundle, provisional",
         populate_by_name=True,
     )
     profile_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]

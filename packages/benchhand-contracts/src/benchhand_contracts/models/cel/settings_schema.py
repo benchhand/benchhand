@@ -15,6 +15,7 @@ class CelSettings(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand CEL settings, provisional",
         populate_by_name=True,
     )
     celcheck_path: Annotated[str | None, Field(min_length=2, pattern="^/")] = None

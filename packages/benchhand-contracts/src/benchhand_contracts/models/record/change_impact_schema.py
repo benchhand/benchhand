@@ -111,6 +111,7 @@ class ChangeImpact(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand change impact (flow.impact payload), provisional",
         populate_by_name=True,
     )
     since: ImpactSince

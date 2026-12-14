@@ -16,6 +16,7 @@ class ManufacturingCheckResult(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand manufacturing-intent check result (result.json of a .benchhand/sealed/checks/<V>/<S> bundle)",
         populate_by_name=True,
     )
     schema_version: Literal[1]

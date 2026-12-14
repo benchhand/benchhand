@@ -211,6 +211,7 @@ class ManufacturingEvidence(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand evidence ledger (design/manufacturing/evidence.yaml)",
         populate_by_name=True,
     )
     entries: list[Entry1 | Entry2]

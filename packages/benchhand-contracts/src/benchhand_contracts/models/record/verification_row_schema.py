@@ -34,6 +34,7 @@ class VerificationRow(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand verification matrix row (design/verification.csv)",
         populate_by_name=True,
     )
     requirement: Annotated[str, Field(pattern="^REQ-[0-9]{3}$")]

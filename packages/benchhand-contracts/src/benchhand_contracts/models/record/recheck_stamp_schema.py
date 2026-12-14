@@ -44,6 +44,7 @@ class RecheckStamp(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand recheck stamp (recheck.json), provisional",
         populate_by_name=True,
     )
     stage: common_schema.Stage

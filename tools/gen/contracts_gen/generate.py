@@ -104,11 +104,12 @@ def generate_from_schemas(
     contracts = load_contracts(schemas_dir)
     with tempfile.TemporaryDirectory(prefix="contracts-named-") as scratch:
         named_dir = Path(scratch)
-        write_class_named(contracts, root_names or {}, named_dir)
-        write_python(contracts, named_dir, out_root / MODELS_OUT)
+        names = root_names or {}
+        write_class_named(contracts, names, named_dir)
+        write_python(contracts, named_dir, out_root / MODELS_OUT, names)
         write_tool_registry(tools, contracts, out_root / MODELS_OUT, out_root / TOOLS_OUT)
         write_examples(contracts, out_root / EXAMPLES_OUT)
-        write_typescript(contracts, schemas_dir, out_root / TYPESCRIPT_OUT, named_dir)
+        write_typescript(contracts, schemas_dir, out_root / TYPESCRIPT_OUT, named_dir, names)
     write_docs(contracts, out_root / DOCS_OUT)
 
 

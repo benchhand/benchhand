@@ -130,11 +130,12 @@ def input_model(schema_id: str) -> type[BaseModel]:
 
 
 def _refuse_collision(schema_id: str, schema: Any) -> None:
-    """Raise ``InputModelMissing`` when two names of the schema (its root title and its ``$defs`` keys) share a
-    ``_class_key``: the generator suffixes the later class (``FooBar1``), so no name tells the root apart."""
-    names = [*schema.get("$defs", {}), *([schema["title"]] if isinstance(schema.get("title"), str) else [])]
+    """Raise ``InputModelMissing`` when two ``$defs`` keys of the schema share a ``_class_key``: the generator
+    suffixes the later class (``FooBar1``), so no name tells them apart. The root's title is prose and names no
+    class: the root's class takes its TypeSpec name, which ``contracts_gen`` refuses when a class of a
+    ``$defs`` entry would take it too."""
     seen: dict[str, str] = {}
-    for name in names:
+    for name in schema.get("$defs", {}):
         key = _class_key(name)
         if key in seen:
             raise InputModelMissing(f"{schema_id}: {seen[key]!r} and {name!r} collide as {key!r}")

@@ -15,6 +15,7 @@ class FlowImpactArguments(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand flow.impact arguments, provisional",
         populate_by_name=True,
     )
     since_version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

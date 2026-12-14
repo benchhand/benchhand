@@ -14,5 +14,6 @@ class RecheckStampArguments(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand recheck.stamp arguments, provisional",
         populate_by_name=True,
     )

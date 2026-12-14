@@ -39,6 +39,7 @@ class Policy(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand gate policy (design/policy.yaml)",
         populate_by_name=True,
     )
     policy_version: Literal[1]

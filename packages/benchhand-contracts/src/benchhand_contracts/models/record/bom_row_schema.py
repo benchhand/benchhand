@@ -23,6 +23,7 @@ class BomRow(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand EBOM row (design/bom.csv)",
         populate_by_name=True,
     )
     level: Annotated[int, Field(ge=0)]

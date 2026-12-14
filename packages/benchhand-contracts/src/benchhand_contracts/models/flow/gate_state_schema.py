@@ -28,6 +28,7 @@ class GateState(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand gate state, provisional",
         populate_by_name=True,
     )
     gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]

@@ -761,6 +761,7 @@ class Assembly(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand assembly record (design/assembly.yaml)",
         populate_by_name=True,
     )
     operations: list[AssemblyOperation] | common_schema.FactUnknown | None = None

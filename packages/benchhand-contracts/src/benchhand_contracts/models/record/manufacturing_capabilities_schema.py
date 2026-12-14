@@ -844,6 +844,7 @@ class ManufacturingCapabilities(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand manufacturing capability profiles (design/manufacturing/capabilities.yaml)",
         populate_by_name=True,
     )
     profiles: list[Profile]

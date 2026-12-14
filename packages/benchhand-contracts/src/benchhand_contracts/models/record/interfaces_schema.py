@@ -381,6 +381,7 @@ class Interfaces(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand interfaces record (design/interfaces.yaml)",
         populate_by_name=True,
     )
     interfaces: list[Interface]

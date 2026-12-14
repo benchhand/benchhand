@@ -124,6 +124,7 @@ class RuleScopeFile(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand CEL rule-scope file, provisional",
         populate_by_name=True,
     )
     profile: ProfileSettings

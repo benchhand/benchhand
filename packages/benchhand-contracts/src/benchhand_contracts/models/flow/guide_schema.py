@@ -17,6 +17,7 @@ class GuideRequest(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand guide request, provisional",
         populate_by_name=True,
     )
     role: Annotated[str | None, Field(min_length=1)] = None

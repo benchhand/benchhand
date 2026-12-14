@@ -147,6 +147,7 @@ class EnvironmentProfile(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand CEL environment profile manifest, provisional",
         populate_by_name=True,
     )
     manifest_version: Literal[1]

@@ -8,7 +8,13 @@ from pydantic import Field, RootModel
 
 
 class Cel(RootModel[Any]):
-    root: Annotated[Any, Field(examples=['version.fast_checks.all(c, c.status == "pass")'], title="Cel")]
+    root: Annotated[
+        Any,
+        Field(
+            examples=['version.fast_checks.all(c, c.status == "pass")'],
+            title="benchhand CEL expression types, provisional",
+        ),
+    ]
     """
     Provisional: the CEL expression types (ADR-0014). Every CEL field of every contract refers to CelExpression or CelExpressions here, and that $ref is how the flow interpreter finds them all
     """

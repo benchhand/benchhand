@@ -708,6 +708,7 @@ class Flow(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand flow definition (flow.yaml), provisional",
         populate_by_name=True,
     )
     flow_version: Literal[1]

@@ -59,6 +59,7 @@ class RecordWriteDecisionArguments(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand record.write_decision arguments, provisional",
         populate_by_name=True,
     )
     decision_id: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None

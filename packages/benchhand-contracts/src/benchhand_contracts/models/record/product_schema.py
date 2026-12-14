@@ -871,6 +871,7 @@ class Product(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand product record (design/product.yaml)",
         populate_by_name=True,
     )
     record_version: Literal[3]

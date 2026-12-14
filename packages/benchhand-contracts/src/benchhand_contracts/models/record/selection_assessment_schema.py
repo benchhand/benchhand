@@ -230,6 +230,7 @@ class SelectionAssessment(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand selection assessment (selection.assess payload), provisional",
         populate_by_name=True,
     )
     input_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]

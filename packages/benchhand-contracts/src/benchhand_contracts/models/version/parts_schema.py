@@ -15,6 +15,7 @@ class VersionPartsInput(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="version.parts arguments, provisional",
         populate_by_name=True,
     )
     version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None

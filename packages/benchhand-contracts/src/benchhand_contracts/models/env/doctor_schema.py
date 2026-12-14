@@ -16,6 +16,7 @@ class DoctorInput(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand doctor arguments, provisional",
         populate_by_name=True,
     )
     allow_unsupported: bool = False

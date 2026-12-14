@@ -125,6 +125,7 @@ class Envelope(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand MCP tool result envelope, provisional",
         populate_by_name=True,
     )
     status: EnvelopeStatus
@@ -234,7 +235,7 @@ class Envelope(ContractModel):
                     "cached": False,
                 },
             ],
-            title="ProvenanceStamp",
+            title="benchhand provenance stamp, provisional",
         ),
     ] = None
     """

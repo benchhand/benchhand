@@ -55,6 +55,7 @@ class PolicyContribution(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand policy provider contribution, provisional",
         populate_by_name=True,
     )
     rules: PolicyRuleLists | None = None

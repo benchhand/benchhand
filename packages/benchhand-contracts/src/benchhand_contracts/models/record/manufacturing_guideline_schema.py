@@ -312,6 +312,7 @@ class ManufacturingGuideline(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand manufacturing guideline set (design/manufacturing/guidelines/*.yaml)",
         populate_by_name=True,
     )
     schema_version: Literal[1]

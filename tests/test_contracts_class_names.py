@@ -96,6 +96,15 @@ def test_every_root_has_a_python_class_and_a_typescript_type_of_its_typespec_nam
             root.model_validate(example)
 
 
+@needs_node
+def test_every_root_model_keeps_its_published_title_in_its_json_schema(root_names: dict[str, str]) -> None:
+    # The class takes the TypeSpec name, and its JSON Schema the published prose title: an object root's
+    # model_config and a RootModel's root field carry it.
+    for contract in load_contracts(REPO_ROOT / SCHEMAS_OUT):
+        root = getattr(_module(contract.stem), root_names[contract.rel_path])
+        assert root.model_json_schema()["title"] == contract.schema["title"], contract.rel_path
+
+
 def test_each_provisional_root_keeps_x_status_and_its_class_names_no_status() -> None:
     assert (_published(ENVELOPE)["x-status"], _published(CONTRIBUTION)["x-status"]) == (
         "provisional",
