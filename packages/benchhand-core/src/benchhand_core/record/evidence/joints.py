@@ -269,10 +269,16 @@ def _findings(op: JsonMap, record: RecordView, part_of: PartOf) -> list[JointFin
             )
         )
     if op.get("kind") == "fasten":
-        for name in ("engagement", "torque"):
-            if not sourced(op.get(name)):
-                text = f"thread {name} is not a sourced fact"
-                found.append(_finding(op, "unknown", f"joint.{name}_unsourced", text))
+        if not sourced(op.get("engagement")):
+            found.append(
+                _finding(
+                    op, "unknown", "joint.engagement_unsourced", "thread engagement is not a sourced fact"
+                )
+            )
+        if not sourced(op.get("torque")):
+            found.append(
+                _finding(op, "unknown", "joint.torque_unsourced", "thread torque is not a sourced fact")
+            )
     for finding in (_edge_distance(op), _host_temperature(op, record, part_of)):
         if finding is not None:
             found.append(finding)

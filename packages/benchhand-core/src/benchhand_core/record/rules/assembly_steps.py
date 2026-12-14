@@ -2426,6 +2426,14 @@ SUB_BUILD_FLOATING = (
 )
 
 
+def _step_finding(step: str, code: str, text: tuple[str, str], position: Mapping[str, int]) -> Finding:
+    """The producer finding of an order rule about the step `step`: fixed text, at the step's pointer."""
+    message, action = text
+    return error(
+        code, ASSEMBLY, message, pointer=pointer("operations", position[step]), subject=step, action=action
+    )
+
+
 def _validate_text(item: Mapping[str, Any]) -> tuple[str, str]:
     """The message and action validate gives a producer finding: fixed text, never a record value."""
     code = item["code"]
@@ -2509,24 +2517,17 @@ def validator_findings(
         return [error(problem.code, ASSEMBLY, str(problem), subject=problem.subject)]
     position = {op.id: op.index for op in operations.items}
     report = check_order(operations, inventory, facts)
-    found = [
-        (item["subject"].get("assembly_operation"), item["code"], *_validate_text(item))
-        for item in report.findings
-    ]
-    found += [(step, STEP_REFERENCE, *VALIDATE_TEXT[STEP_REFERENCE]) for step in report.unresolved]
-    found.sort(key=lambda row: position.get(row[0], len(position)))
     steps = [
-        error(
-            code,
-            ASSEMBLY,
-            message,
-            pointer=pointer("operations", position[step]),
-            subject=step,
-            action=action,
-        )
-        for step, code, message, action in found
+        _step_finding(step, item["code"], _validate_text(item), position)
+        for item in report.findings
+        if (step := item["subject"].get("assembly_operation")) in position
+    ]
+    steps += [
+        _step_finding(step, STEP_REFERENCE, VALIDATE_TEXT[STEP_REFERENCE], position)
+        for step in report.unresolved
         if step in position
     ]
+    steps.sort(key=lambda finding: position[finding.subject or ""])
     return [*steps, *_floating_findings(assembly, operations, report, inventory)]
 
 

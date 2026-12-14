@@ -29,6 +29,8 @@ from benchhand_contracts.models.jobs.tools_schema import JobResult, JobStartInpu
 from pydantic import ValidationError
 
 from benchhand_core.jobs.errors import (
+    JOURNAL_UNAVAILABLE,
+    UNVERIFIABLE,
     ExecutableNotApproved,
     JobResultTooLarge,
     JobUnverifiable,
@@ -55,9 +57,7 @@ JOBS_START_TOOL = "jobs.start"
 JOBS_CANCEL_TOOL = "jobs.cancel"
 JOBS_RESULT_TOOL = "jobs.result"
 UNKNOWN_JOB = "jobs.unknown_job"
-UNVERIFIABLE = JobUnverifiable.code
 JOURNAL_BUSY = "jobs.journal_busy"
-JOURNAL_UNAVAILABLE = JournalUnavailableRefusal.code
 
 # The errors the finding table answers `refused`; every other one it answers `error`.
 _REFUSALS = (
@@ -240,22 +240,23 @@ def _unknown(service: JobService, error: UnknownJob) -> str:
 
 def _refused(error: BaseException, tool: str) -> Refused:
     status = EnvelopeStatus.refused if isinstance(error, _REFUSALS) else EnvelopeStatus.error
-    code = _code(error)
-    return Refused(status, _finding(code, tool, _message(error)), _next_actions(error))
+    return Refused(status, _finding_of(error, tool), _next_actions(error))
 
 
-def _code(error: BaseException) -> str:
-    """The finding table's code of `error`: its own `code`, or the one the table gives its kind."""
+def _finding_of(error: BaseException, tool: str) -> Finding:
+    """The finding table's finding for `error`: its own `code`, or the one the table gives its kind."""
+    message = _message(error)
     code = getattr(error, "code", None)
     if isinstance(code, str):
-        return code
+        return _finding(code, tool, message)
     if isinstance(error, UnknownJob):
-        return UNKNOWN_JOB
+        return _finding(UNKNOWN_JOB, tool, message)
     if isinstance(error, RecordError):
-        return UNVERIFIABLE
+        return _finding(UNVERIFIABLE, tool, message)
     if isinstance(error, JournalUnavailable):
-        return JOURNAL_UNAVAILABLE
-    return JOURNAL_BUSY  # JournalBusy, and a write that failed and rolled back with the journal still on
+        return _finding(JOURNAL_UNAVAILABLE, tool, message)
+    # JournalBusy, and a write that failed and rolled back with the journal still on
+    return _finding(JOURNAL_BUSY, tool, message)
 
 
 def _message(error: BaseException) -> str:

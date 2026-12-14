@@ -16,6 +16,8 @@ on:
       - "packages/benchhand-provider/**"
       - "packages/benchhand-sdk/**"
       - "packages/benchhand/**"
+      # The finding code registry, and the scan that fails the build on a code it doesn't hold.
+      - "packages/benchhand-core/**"
       # The generated contract docs and the drift check read the sources and the generator.
       - "contracts/**"
       - "tools/gen/**"

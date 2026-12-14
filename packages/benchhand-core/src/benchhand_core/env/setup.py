@@ -338,8 +338,8 @@ class _Run:
                 return _settled(step, StepState.done)
             case StepSkipped(reason=reason):
                 return _settled(step, StepState.skipped, skip_reason=reason)
-            case StepFailed(code=code, fix=fix):
-                self.findings.append(_step_failure(step, code, fix, cause))
+            case StepFailed(fix=fix) as failed:
+                self.findings.append(_step_failure(step, failed.code, fix, cause))
                 return _settled(step, StepState.failed, fix=fix)
 
 
