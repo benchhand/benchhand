@@ -232,7 +232,9 @@ def test_the_ajv_assembly_validator_agrees_on_the_new_fields() -> None:
 def test_the_generated_typescript_type_takes_each_published_example(contract: str, tmp_path: Path) -> None:
     """Each published root example, the existing part's included, assigns to the contract's generated root type."""
     types = UI_SHARED / f"contracts/record/{contract}.ts"
-    [root] = re.findall(r"^export (?:type|interface) (Benchhand\w+)", types.read_text(), re.M)[:1]
+    # The root type takes the name of the contract's TypeSpec root declaration.
+    root = {"part": "Part", "assembly": "Assembly"}[contract]
+    assert re.search(rf"^export (?:type|interface) {root}\b", types.read_text(), re.M)
     examples = json.dumps(_published_examples(contract), indent=2)
     (tmp_path / "check.ts").write_text(
         f"import type {{ {root} }} from {json.dumps(types.with_suffix('.js').as_posix())};\n"

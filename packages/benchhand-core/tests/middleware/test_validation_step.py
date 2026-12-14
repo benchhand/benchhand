@@ -15,7 +15,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
-import re
 import subprocess
 import sys
 import types
@@ -68,9 +67,10 @@ from benchhand_core.middleware.validation import (
     unreadable_result,
 )
 from benchhand_core.record.finding import Finding, Severity
+from contracts_gen.emit import read_source
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
-from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.sources import CONTRACTS_DIR, MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
 from pydantic import AwareDatetime, BaseModel, ConfigDict, RootModel, ValidationError, create_model
 from referencing import Registry, Resource
@@ -1018,15 +1018,15 @@ def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_co
 def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
     inputs = _registered_inputs()
     assert inputs
+    # A root's model takes the name of its TypeSpec declaration (bhn-difs).
+    root_names = read_source(REPO_ROOT / CONTRACTS_DIR).root_names
     for schema_id in inputs.values():
         document, _, fragment = schema_id.partition("#")
         model = input_model(schema_id)
         if fragment:
             assert model.__name__ == fragment.rsplit("/", 1)[-1]
         else:
-            assert model.__name__.lower() == re.sub(
-                r"[^0-9a-z]", "", validation.schema_at(document)["title"].lower()
-            )
+            assert model.__name__ == root_names[document.removeprefix(CONTRACTS)]
 
 
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:
