@@ -414,8 +414,18 @@ func TestConformancePresenceCasesGiveTheirVerdict(t *testing.T) {
 		Cases []presenceCase `yaml:"cases"`
 	}](t, "presence")
 	generated := generatedScopes(t)
-	want, got := verdicts{}, verdicts{}
+	want, got := wantPresence(file.Cases), verdicts{}
 	for _, c := range file.Cases {
+		got[c.Name] = checkVerdict(t, file.Scope, generated, c.Expression)
+	}
+	requireSame(t, want, got)
+}
+
+// wantPresence is the case file's verdict of every case, built from the whole file before any case runs, so a case
+// the run skips is missing from got only.
+func wantPresence(cases []presenceCase) verdicts {
+	want := verdicts{}
+	for _, c := range cases {
 		var refused []string
 		for _, entry := range c.Refused {
 			refused = append(refused, fmt.Sprintf("%v@%v:%v", entry[0], entry[1], entry[2]))
@@ -424,9 +434,8 @@ func TestConformancePresenceCasesGiveTheirVerdict(t *testing.T) {
 		if len(refused) == 0 {
 			want[c.Name] = "accepted"
 		}
-		got[c.Name] = checkVerdict(t, file.Scope, generated, c.Expression)
 	}
-	requireSame(t, want, got)
+	return want
 }
 
 // --- the lists that compile, and those that refuse --------------------------------------------------------------
@@ -541,11 +550,13 @@ func TestConformanceStaleBundlesAreRefusedWithTheirCodeAndReason(t *testing.T) {
 		Cases []staleCase `yaml:"cases"`
 	}](t, "stale").Cases
 	want, got := verdicts{"valid": "loads"}, verdicts{}
+	for _, c := range cases {
+		want[c.File] = c.Code + "/" + c.Reason
+	}
 	if code, findings := verifyFixture(t, "valid"); code == 0 && findings == nil {
 		got["valid"] = "loads"
 	}
 	for _, c := range cases {
-		want[c.File] = c.Code + "/" + c.Reason
 		code, findings := verifyFixture(t, c.File)
 		if code != 1 || len(findings) != 1 {
 			t.Fatalf("%s: exit %d, findings %+v", c.File, code, findings)

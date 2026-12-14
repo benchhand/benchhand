@@ -28,7 +28,7 @@ from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleList
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, CheckIssue, ScopeRefused, host
 from benchhand_core.cel.bundle import BundleRefused, Origin, RuleListSource, load_bundle
-from benchhand_core.cel.host import PACKAGED_PROFILES, ProgramRole
+from benchhand_core.cel.host import EXPLANATION_UNBOUND_MESSAGE, PACKAGED_PROFILES, Evaluation, ProgramRole
 
 from .conftest import REPO_ROOT, generated_host
 
@@ -78,6 +78,20 @@ def assert_same(want: Mapping[str, str], got: Mapping[str, str]) -> None:
     assert not (differences := diff_verdicts(want, got)), "\n".join(differences)
 
 
+def assert_values(want: Mapping[str, object], got: Mapping[str, Evaluation]) -> None:
+    """Each evaluation gave exactly its case's typed value and no ``unknown``: the value and the type are compared as
+    they are, never through a formatted string, so ``"True"`` isn't ``true`` and a tuple isn't its text."""
+    assert_same(dict.fromkeys(want, ""), dict.fromkeys(got, ""))
+    wrong = [
+        f"{name}: gave {got[name].value!r} (unknown {got[name].unknown!r}), the case file expects {expected!r}"
+        for name, expected in want.items()
+        if got[name].unknown is not None
+        or type(got[name].value) is not type(expected)
+        or got[name].value != expected
+    ]
+    assert not wrong, "\n".join(wrong)
+
+
 def uncovered(cases: list[dict[str, Any]], scopes: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Each shipped scope that lacks an SC-001 reject case: all but the omitted field's, which a scope needs when it
     omits a field."""
@@ -119,18 +133,18 @@ def run_reject(cases: list[dict[str, Any]], generated: Path) -> Verdicts:
     return verdicts
 
 
-def run_presence(document: dict[str, Any], generated: Path) -> Verdicts:
+def run_presence(document: dict[str, Any], generated: Path) -> tuple[Verdicts, dict[str, Evaluation]]:
     scope, slot = document["scope"], ScopeSlot(document["slot"])
     cel_host = generated_host(generated, {slot: scope})
-    verdicts = {}
+    verdicts, evaluations = {}, {}
     for case in document["cases"]:
         result = cel_host.check(slot, case["expression"])
         verdicts[case["name"]] = _issues(result.issues) or "accepted"
         if "activation" in case:
             assert result.program is not None, case["name"]
             evaluation = cel_host.eval(cel_host.program(scope, result.program), case["activation"])
-            verdicts[f"{case['name']}/value"] = f"{evaluation.value}/{evaluation.unknown}"
-    return verdicts
+            evaluations[case["name"]] = evaluation
+    return verdicts, evaluations
 
 
 def run_profile(document: dict[str, Any], work: Path, environments: list[object]) -> Verdicts:
@@ -178,14 +192,14 @@ def want_reject(cases: list[dict[str, Any]]) -> Verdicts:
 
 
 def want_presence(document: dict[str, Any]) -> Verdicts:
-    want = {}
-    for case in document["cases"]:
-        want[case["name"]] = (
-            ",".join(f"{c}@{line}:{col}" for c, line, col in case.get("refused", [])) or "accepted"
-        )
-        if "activation" in case:
-            want[f"{case['name']}/value"] = f"{case['value']}/None"
-    return want
+    return {
+        case["name"]: ",".join(f"{c}@{line}:{col}" for c, line, col in case.get("refused", [])) or "accepted"
+        for case in document["cases"]
+    }
+
+
+def want_presence_values(document: dict[str, Any]) -> dict[str, object]:
+    return {case["name"]: case["value"] for case in document["cases"] if "activation" in case}
 
 
 def want_profile(document: dict[str, Any]) -> Verdicts:
@@ -313,7 +327,9 @@ def test_the_presence_cases_give_their_verdict_on_check_and_their_value_on_eval(
 
     monkeypatch.setattr(CelHost, "eval", counting)
     document = _cases("presence")
-    assert_same(want_presence(document), run_presence(document, generated_profiles))
+    verdicts, evaluations = run_presence(document, generated_profiles)
+    assert_same(want_presence(document), verdicts)
+    assert_values(want_presence_values(document), evaluations)
     assert len(evaluated) == sum("activation" in case for case in document["cases"]) > 0
 
 
@@ -371,35 +387,57 @@ def test_the_host_evaluates_every_compiled_output_to_the_value_of_its_case(
         cel_host = _slot_host(case["kind"])
         loaded = load_bundle(cel_host, source)
         for index, evaluation in enumerate(case["evaluations"]):
-            result = cel_host.eval(loaded.output, evaluation["activation"])
-            key = f"{case['file']}/{index}"
-            got[key] = f"{result.value}/{result.unknown}"
-            want[key] = f"{_value(evaluation['value'])}/None"
+            got[f"{case['file']}/{index}"] = cel_host.eval(loaded.output, evaluation["activation"])
+            want[f"{case['file']}/{index}"] = _value(evaluation["value"])
     assert len(want) == sum(len(case["evaluations"]) for case in cases) > 0
-    assert_same(want, got)
+    assert_values(want, got)
 
 
-@pytest.mark.xfail(strict=True, reason=EXPLANATION_BLOCKER)
-def test_the_host_evaluates_every_compiled_explanation_to_the_text_of_its_case(
-    tool: Path, tmp_path: Path
-) -> None:
-    """Fails closed today: ``CelHost.eval`` gives an explanation program ``cel.eval.unknown`` until the integrated
-    load binds it. The cases carry the expected texts, so this passes (and the strict xfail asks for its mark to be
-    removed) when it does."""
-    got, want = {}, {}
+def _explanation_run(tool: Path, work: Path) -> tuple[dict[str, str], dict[str, Evaluation]]:
+    """The expected text and the host's evaluation of each explanation of a list that compiles with one. A list that
+    lost its explanation, or a case without its text, fails here: that is no case of the unbound result."""
+    texts, evaluations = {}, {}
     for case in _compiling(_cases("explanations")["cases"]):
         if not case["explanations"]:
             continue
-        source = _provider_list(tool, tmp_path, case)
         cel_host = _slot_host(case["kind"])
-        loaded = load_bundle(cel_host, source)
-        assert loaded.explanation is not None
-        assert loaded.explanation._role is ProgramRole.explanation
+        loaded = load_bundle(cel_host, _provider_list(tool, work, case))
+        if loaded.explanation is None or loaded.explanation._role is not ProgramRole.explanation:
+            pytest.fail(f"{case['file']}: the list compiled without an explanation program")
         for index, evaluation in enumerate(case["evaluations"]):
-            result = cel_host.eval(loaded.explanation, evaluation["activation"])
-            got[f"{case['file']}/{index}"] = f"{result.value}/{result.unknown}"
-            want[f"{case['file']}/{index}"] = f"{evaluation['explanation']}/None"
-    assert_same(want, got)
+            key = f"{case['file']}/{index}"
+            text = evaluation.get("explanation")
+            if not isinstance(text, str) or not text:
+                pytest.fail(f"{key}: the case file holds no expected explanation text")
+            texts[key] = text
+            evaluations[key] = cel_host.eval(loaded.explanation, evaluation["activation"])
+    assert texts, "no explanation case to run"
+    return texts, evaluations
+
+
+def test_every_compiled_explanation_has_its_text_and_the_host_gives_the_unbound_unknown(
+    tool: Path, tmp_path: Path
+) -> None:
+    """The one known gap: until bhn-jyf5 binds explanation evaluation, ``CelHost.eval`` gives an explanation program
+    ``cel.eval.unknown`` and no value. Any other result fails here, and so does binding it: then drop the xfail
+    below and this test."""
+    texts, evaluations = _explanation_run(tool, tmp_path)
+    assert texts.keys() == evaluations.keys()
+    for name, result in evaluations.items():
+        assert result.value is None, name
+        assert result.unknown is not None, name
+        assert result.unknown.code == "cel.eval.unknown", name
+        assert EXPLANATION_UNBOUND_MESSAGE in result.unknown.message, name
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=EXPLANATION_BLOCKER)
+def test_the_host_evaluates_every_compiled_explanation_to_the_text_of_its_case(
+    tool: Path, tmp_path: Path
+) -> None:
+    """The text comparison, strict xfail for the unbound result only: a missing text or a list that compiled without
+    its explanation fails the run (``_explanation_run``), and so does a pass, which asks for the mark's removal."""
+    texts, evaluations = _explanation_run(tool, tmp_path)
+    assert_values(texts, evaluations)
 
 
 STALE = CASES / "stale"
@@ -425,19 +463,24 @@ def _refused(source: RuleListSource) -> BundleRefused:
 
 
 def test_a_providers_tampered_bundles_are_refused_with_their_code_and_reason(tmp_path: Path) -> None:
+    cases = _stale_cases()
+    want = {"valid": "loads", **{case["file"]: f"{case['code']}/{case['reason']}" for case in cases}}
     got = {"valid": "loads"}
     load_bundle(CelHost(DISPATCH), _provider_bundle(tmp_path, "valid"))
-    want = {"valid": "loads"}
-    for case in _stale_cases():
+    for case in cases:
         (found,) = _refused(_provider_bundle(tmp_path, case["file"])).findings
         reason = case["reason"]
         got[case["file"]] = f"{found.code}/{reason if reason in found.message else '?'}"
-        want[case["file"]] = f"{case['code']}/{reason}"
     assert_same(want, got)
 
 
-def _tool_compiler(tool: Path) -> Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]:
+def _tool_compiler(
+    tool: Path, calls: list[str]
+) -> Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]:
+    """The real compiler, the built tool, with each call's reason noted in ``calls``."""
+
     def compile_list(source: RuleListSource, _text: bytes, reason: CompileReason) -> RuleListCompile:
+        calls.append(reason.value)
         bundle = source.bundle_root / source.bundle_file
         _compile(
             tool, source.kind.value, "--root", source.root, "--file", source.file, "--out", bundle,
@@ -455,18 +498,34 @@ def _tool_compiler(tool: Path) -> Callable[[RuleListSource, bytes, CompileReason
     return compile_list
 
 
-def test_a_projects_tampered_bundles_are_recompiled_once_with_their_reason(
+def _project_source(work: Path, file: str) -> RuleListSource:
+    source = RuleListSource(
+        Origin.project, RuleListKind.dispatch, "dispatch.celpolicy", work / f"project-{file}"
+    )
+    source.list_root.mkdir(parents=True)
+    source.bundle_root.mkdir(parents=True)
+    shutil.copy(STALE / "dispatch.celpolicy", source.list_root)
+    shutil.copy(STALE / f"{file}.celbundle.json", source.bundle_root / "dispatch.celbundle.json")
+    return source
+
+
+def test_a_projects_tampered_bundles_are_recompiled_once_and_the_new_bundle_evaluates(
     tool: Path, tmp_path: Path
 ) -> None:
-    got, want = {}, {}
-    for case in _stale_cases():
-        root = tmp_path / f"project-{case['file']}"
-        source = RuleListSource(Origin.project, RuleListKind.dispatch, "dispatch.celpolicy", root)
-        source.list_root.mkdir(parents=True)
-        source.bundle_root.mkdir(parents=True)
-        shutil.copy(STALE / "dispatch.celpolicy", source.list_root)
-        shutil.copy(STALE / f"{case['file']}.celbundle.json", source.bundle_root / "dispatch.celbundle.json")
-        loaded = load_bundle(CelHost(DISPATCH), source, compiler=_tool_compiler(tool))
-        got[case["file"]] = f"recompiled:{loaded.compiled.reason.value if loaded.compiled else None}"
-        want[case["file"]] = f"recompiled:{case['compile_reason']}"
+    """FR-040: one call to the real compiler per stale bundle, with the case's reason, and a replacement bundle that
+    the host evaluates to the fixture's literal."""
+    cases = _stale_cases()
+    probe = _cases("stale")["evaluation"]
+    want = {case["file"]: f"recompiled:{case['compile_reason']} in 1 call" for case in cases}
+    got, evaluations = {}, {}
+    cel_host = CelHost(DISPATCH)
+    for case in cases:
+        calls: list[str] = []
+        loaded = load_bundle(
+            cel_host, _project_source(tmp_path, case["file"]), compiler=_tool_compiler(tool, calls)
+        )
+        reason = loaded.compiled.reason.value if loaded.compiled else None
+        got[case["file"]] = f"recompiled:{reason} in {len(calls)} call" + ("" if len(calls) == 1 else "s")
+        evaluations[case["file"]] = cel_host.eval(loaded.output, probe["activation"])
     assert_same(want, got)
+    assert_values(dict.fromkeys(want, probe["value"]), evaluations)

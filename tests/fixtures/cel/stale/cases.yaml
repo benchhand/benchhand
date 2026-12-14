@@ -9,9 +9,23 @@
 #
 # compile_reason is the reason the host gives a project's compile for the case (FR-040, FR-045).
 #
+# evaluation is what the host's project test evaluates a recompiled bundle on: the activation, and the value that
+# dispatch.celpolicy's output gives on it, as the replacement bundle of every case must.
+#
 # The valid bundle holds the profile digest of the shipped manifest, so a change to a manifest or to the tool's
 # version makes bundle/test_stale_fixtures fail until the bundles are made again: run `compile` on
 # dispatch.celpolicy in this folder and change the one field of each case.
+evaluation:
+  activation:
+    obligation:
+      id: process@product
+      family: process
+      subject: {PN: LMP-0002}
+      level: process_planned
+      stage: parts
+      basis: the fdm route operation print
+    operation: {kind: fdm}
+  value: process-check
 cases:
   - file: source-changed
     compile_reason: source_changed
