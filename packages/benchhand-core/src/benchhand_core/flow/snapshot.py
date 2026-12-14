@@ -19,7 +19,9 @@ and a later diff reads the values of the decision's version, so the two must agr
 item of an approval's scope whose value the version's snapshot holds otherwise than the record now, which the
 decision writer refuses (`decision_request`), and the gate view uses a snapshot's values for an item only where the
 snapshot fingerprints it as its baseline decision recorded (`gate_view`). The approval compares values, not
-fingerprints: a file the item relies on that changed since the build is the evidence digest's (FR-068).
+fingerprints: a file the item relies on that changed since the build is the evidence digest's (FR-068). A part's
+model source is the exception: its sha256 as the approval scope read it is compared with the `source_sha256` the
+version's manifest records, whether or not any evidence cites it, since the snapshot holds no copy of it.
 
 Reading a snapshot writes nothing. Only the record snapshot under the version folder is hashed, never the
 version's binaries.
@@ -28,7 +30,7 @@ version's binaries.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -61,6 +63,8 @@ class Sealed:
     version: str
     values: Mapping[Key, Any]
     fingerprints: Mapping[Key, str]
+    # PN -> the model source sha256 the version's manifest records for the part (`source_sha256`), None for none.
+    geometry: Mapping[str, str | None] = field(default_factory=dict)
 
 
 def record_values(record: Record) -> dict[Key, Any]:
@@ -131,12 +135,24 @@ def sealed_snapshot(root: Path, record: Record, version: str, *, legacy_record: 
         return f"the seal of {version} doesn't check, so its record snapshot isn't used: {problem}"
     scope = side_scope(side.record, side)
     fingerprints = {(item.kind, item.id): item.fingerprint for item in scope.items}
-    return Sealed(version, record_values(side.record), fingerprints)
+    return Sealed(version, record_values(side.record), fingerprints, dict(side.geometry))
+
+
+def _model_moved(sealed: Sealed, scope: ItemScope, key: Key) -> bool:
+    """Whether `key` is a part whose model source, as the scope's fingerprint read it, isn't the one `sealed`
+    built: a part item the scope holds no model state for counts as moved (fail closed)."""
+    kind, pn = key
+    return kind is ApprovedItemKind.part and scope.models.get(pn, ABSENT) != sealed.geometry.get(pn)
 
 
 def unsealed_items(sealed: Sealed, record: Record, scope: ItemScope) -> tuple[Key, ...]:
     """Each item of `scope`, the approval scope of `record`, whose value `sealed` holds otherwise or not at all,
-    in the scope's order."""
+    and each part whose model source as the scope read it differs from the one `sealed`'s manifest records
+    (`source_sha256`), whether or not any evidence cites it, in the scope's order."""
     now = record_values(record)
     keys = [(item.kind, item.id) for item in scope.items]
-    return tuple(key for key in keys if sealed.values.get(key, ABSENT) != now.get(key, ABSENT))
+    return tuple(
+        key
+        for key in keys
+        if sealed.values.get(key, ABSENT) != now.get(key, ABSENT) or _model_moved(sealed, scope, key)
+    )

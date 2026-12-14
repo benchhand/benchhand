@@ -420,6 +420,28 @@ def test_an_approval_on_a_version_that_does_not_hold_its_values_is_refused_and_a
     )
 
 
+def test_an_approval_on_a_version_built_from_another_model_source_is_refused_though_no_evidence_cites_it(
+    approved: Path, hybrid: Flow
+) -> None:
+    model = approved / "design/parts/PRT-0001/model.py"
+    model.write_text("# the part as built\n", encoding="utf-8")
+    build(approved, "v4")
+    assert _context(approved, hybrid, version="v4").unsealed == ()  # v4 holds this model source
+    model.write_text("# the part edited after the build\n", encoding="utf-8")  # no evidence cites it
+    fresh = _view(approved, hybrid, "v4")
+    request = _request(to="concept", version="v4", approval=APPROVAL, listing_sha256=fresh.listing_sha256)
+
+    refusal = _refusal(_context(approved, hybrid, version="v4"), request, approved)
+
+    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.evidence_unavailable", "/version")
+    assert [(f.code, f.pointer, f.subject) for f in refusal.related] == [
+        ("approval.evidence_unavailable", "/version", "part:PRT-0001")
+    ]
+    build(approved, "v5")
+    second = _approve(approved, hybrid, _view(approved, hybrid, "v5"), "v5")
+    assert (second.id, second.version) == ("DR-002", "v5")
+
+
 def test_a_baseline_whose_version_never_held_its_values_shows_fingerprints_only_and_says_why(
     approved: Path, hybrid: Flow
 ) -> None:

@@ -41,7 +41,7 @@ The module writes nothing. `item_scope` reads the model sources and the cited fi
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from benchhand_contracts.models.flow.flow_schema import (
@@ -103,6 +103,8 @@ class ItemScope:
     incomplete: tuple[GateViewIncompleteItem, ...] = ()
     # The findings that left no fingerprint formed, such as a refused assembly inventory or guideline file.
     causes: tuple[Finding, ...] = ()
+    # PN -> sha256 of the model source each part item's fingerprint read, None for a part with none (FR-066).
+    models: Mapping[str, str | None] = field(default_factory=dict)
 
     def scope(self) -> ApprovalScope:
         """The approval scope a decision records; an empty one covers no items (FR-057)."""
@@ -237,7 +239,9 @@ def side_scope(record: Record, side: Side | NoSide) -> ItemScope:
     except (ValueError, RecursionError):  # a value no digest can hold forms no fingerprint
         return _scope(values, {}, _unformed(record, side))
     kept = {key: value for key, value in found.items() if key not in relying}
-    return _scope(values, kept, ItemScope((), _incomplete(relying, relying)))
+    scope = _scope(values, kept, ItemScope((), _incomplete(relying, relying)))
+    parts = (item.id for item in scope.items if item.kind is ApprovedItemKind.part)
+    return replace(scope, models={pn: side.geometry.get(pn) for pn in parts})
 
 
 def item_scope(root: Path, record: Record) -> ItemScope:

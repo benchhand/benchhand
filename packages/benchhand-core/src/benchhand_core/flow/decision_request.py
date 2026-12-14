@@ -72,9 +72,10 @@ baseline.
 A person's approval becomes the baseline of each item its scope records, and a later diff of the item reads that
 decision's version (FR-066), so the scope and the version's sealed record snapshot must agree. An approval whose
 scope records an item whose value the version's snapshot holds otherwise or not at all (`RequestContext.unsealed`)
-is refused with `approval.evidence_unavailable`, writing nothing: the named version doesn't hold the record as it
-reads now, so the user builds a new version and approves that one. The refusal comes after the scope and view
-checks.
+is refused with `approval.evidence_unavailable`, writing nothing, and so is one whose scope records a part whose
+model source differs from the one the version's manifest records, cited or not: the named version doesn't hold the
+record as it reads now, so the user builds a new version and approves that one. The refusal comes after the scope
+and view checks.
 
 An approval that reaches the writer, an approval, a user VOID or the release step alike, is checked before anything
 is rendered. A channel that is not `app` or `chat` is refused with `decision.request_channel` (`auto` is only the
