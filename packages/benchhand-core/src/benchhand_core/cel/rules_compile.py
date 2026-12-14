@@ -1,0 +1,279 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The body of ``rules.compile`` (spec 009, FR-043 to FR-045, FR-058, FR-069; research R9), beside spec 002's one
+compile operation, ``compile.compile_rule_list``. It adds no compile path of its own.
+
+The body finds each ``*.celpolicy`` under ``root`` and runs ``compile_rule_list`` on it with reason ``requested``.
+The list's origin decides where its bundle goes, as spec 002's FR-013 says: a root under the project's
+``design/rules/`` is a project's own lists, whose bundles the compile writes under ``.benchhand/rules/`` and nothing
+into ``design/``, exactly as a host load does; a root under the ``package`` root holds benchhand's own lists, and any
+other root a provider's; those bundles go beside the list. A bundle carries no MAC and no per-user key (ADR-0026).
+
+The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
+that ``BENCHHAND_CELCHECK`` selects, else ``infra.celcheck.missing``. A tool that isn't a checker of record ends the
+run at the first list with ``infra.celcheck.version``. Either way the run has one finding and no bundle (FR-045).
+
+Every read goes through ``ToolReport.open_input`` and ``bundle``'s confined read, so a list or a link that resolves
+outside its root is refused, and the stamp names each list read and each scope's profile manifest under its root
+(FR-058). The walk follows no link to a directory: one that leaves the root is a finding, and one that stays inside
+is reached by its target. The walk has no entry, depth or list-count bound (FR-069, ADR-0026). Each list is bounded by
+spec 002's FR-048: past a bound the list has spec 002's finding and no entry, and the other lists still compile.
+
+A list's kind is its file name without the suffix, one of the four kinds of ``RuleListKind``: nothing else says
+which kind a list is (spec 010's provider manifest has no field for it yet, ledger 001-M13), so any
+other name is a finding and no entry."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.rules.compile_schema import (
+    BenchhandRulesCompileArgumentsProvisional as RulesCompileInput,
+)
+from benchhand_contracts.models.rules.compile_schema import RulesCompilePayload
+
+from benchhand_core.cel.bundle import (
+    LIST_SUFFIX,
+    PATH_OUTSIDE_ROOT,
+    PROJECT_LISTS,
+    BundleRefused,
+    CompileRefused,
+    Origin,
+    RuleListSource,
+    _Files,
+    _finding,
+)
+from benchhand_core.cel.compile import COMPILE_FAILED, _manifest, compile_rule_list, find_celcheck
+from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
+from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    InputOutsideRoots,
+    ToolBody,
+    ToolReport,
+)
+from benchhand_core.record.finding import Severity
+
+__all__ = ["TOOL", "rules_compile_body", "run_rules_compile"]
+
+TOOL: Final = "rules.compile"
+ROOT_INVALID = "rules.compile.root_invalid"
+KIND_UNKNOWN = "rules.compile.kind_unknown"
+NO_LISTS = "rules.compile.no_lists"
+CELCHECK_PREFIX: Final = "infra.celcheck."
+"""The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
+
+_ROOT_ACTION = (
+    "Give the directory that holds the rule lists: an absolute path, or one relative to the project."
+)
+_KINDS = ", ".join(kind.value for kind in RuleListKind)
+
+
+def rules_compile_body() -> ToolBody:
+    """The body of ``rules.compile``."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, RulesCompileInput):
+            raise TypeError("rules.compile runs only on its validated arguments")
+        return run_rules_compile(arguments.root, call.context, call.report)
+
+    return body
+
+
+def run_rules_compile(root: str, context: CallContext, report: ToolReport) -> Envelope:
+    """Compile each rule list under ``root`` and give the envelope of the run."""
+    target = _target(root, context)
+    if isinstance(target, Finding):
+        return _envelope([], [target])
+    try:
+        find_celcheck(target.base)
+    except CompileRefused as refused:
+        return _stopped(refused.findings)
+    run = _Run(target, report)
+    files, findings = _walk(target)
+    run.findings.extend(findings)
+    for file in sorted(files):
+        run.compile(file)
+        if run.stopped is not None:
+            return _stopped(run.stopped)
+    if not files and not run.findings:
+        run.findings.append(_note(Severity.info, NO_LISTS, f"no {LIST_SUFFIX} list under the root"))
+    return _envelope(run.entries, run.findings)
+
+
+# --- the root ------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Target:
+    """The folder to compile and how its lists are placed. ``base`` is the ``RuleListSource`` root: the project
+    folder for a project's lists, else the folder itself. ``anchor`` is the folder the lists' ``file`` is relative
+    to."""
+
+    origin: Origin
+    base: Path
+    directory: Path
+    anchor: Path
+
+
+def _note(severity: Severity, code: str, message: str, action: str | None = None) -> Finding:
+    fields = {"code": code, "severity": severity, "subject": TOOL, "message": message}
+    return Finding.model_validate(fields | ({} if action is None else {"action": action}))
+
+
+def _target(root: str, context: CallContext) -> _Target | Finding:
+    """Where ``root`` is, and which origin its lists have, or the finding that refuses it."""
+    project = None if context.project_root is None else context.project_root.resolve()
+    given = Path(root)
+    if not given.is_absolute() and project is None:
+        return _note(Severity.error, ROOT_INVALID, "a relative root needs a project", _ROOT_ACTION)
+    try:
+        directory = (given if project is None else project / given).resolve()
+    except (OSError, RuntimeError):
+        return _note(Severity.error, ROOT_INVALID, "the root can't be resolved", _ROOT_ACTION)
+    if not directory.is_dir():
+        return _note(Severity.error, ROOT_INVALID, "the root isn't a directory", _ROOT_ACTION)
+    if project is not None:
+        lists = (project / PROJECT_LISTS).resolve()
+        if directory.is_relative_to(lists):
+            return _Target(Origin.project, project, directory, lists)
+    package = None if context.package_root is None else context.package_root.resolve()
+    origin = (
+        Origin.benchhand if package is not None and directory.is_relative_to(package) else Origin.provider
+    )
+    return _Target(origin, directory, directory, directory)
+
+
+def _stopped(findings: tuple[Finding, ...]) -> Envelope:
+    """The run that ended before it compiled anything: the first finding of its refusal, and no bundle."""
+    return _envelope([], [findings[0]], payload=False)
+
+
+def _envelope(entries: list[RuleListCompile], findings: list[Finding], *, payload: bool = True) -> Envelope:
+    failed = any(finding.severity is Severity.error for finding in findings)
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.error if failed else EnvelopeStatus.ok,
+            findings=findings,
+            payload=RulesCompilePayload(bundles=entries).model_dump(mode="json", exclude_none=True)
+            if payload
+            else None,
+        )
+    )
+
+
+# --- the walk (FR-069) ---------------------------------------------------------------------------------------
+
+
+def _walk(target: _Target) -> tuple[list[str], list[Finding]]:
+    """Each list under the root, as its path relative to the anchor, and a finding for each link to a directory
+    that leaves the root and each folder that can't be listed."""
+    files: list[str] = []
+    findings: list[Finding] = []
+
+    def unreadable(_error: OSError) -> None:
+        findings.append(_note(Severity.error, ROOT_INVALID, "a folder under the root can't be listed"))
+
+    for current, folders, names in os.walk(target.directory, onerror=unreadable):
+        here = Path(current)
+        folders[:] = [folder for folder in sorted(folders) if not _is_link(here / folder, target, findings)]
+        files.extend(
+            (here / name).relative_to(target.anchor).as_posix()
+            for name in names
+            if name.endswith(LIST_SUFFIX)
+        )
+    return files, findings
+
+
+def _is_link(folder: Path, target: _Target, findings: list[Finding]) -> bool:
+    """Whether ``folder`` is a link, which the walk doesn't enter; one that leaves the root is also a finding."""
+    if not folder.is_symlink():
+        return False
+    try:
+        leaves = not folder.resolve().is_relative_to(target.directory)
+    except (OSError, RuntimeError):
+        leaves = True
+    if leaves:
+        relative = folder.relative_to(target.directory).as_posix()
+        message = f"the link {relative} leads outside the root, and the walk doesn't follow it"
+        findings.append(_note(Severity.error, PATH_OUTSIDE_ROOT, message))
+    return True
+
+
+# --- one list ------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Run:
+    """The state of one run: the compile of each list so far, its findings, the scopes whose manifest the stamp
+    already names, and the refusal that ended the run, if one did."""
+
+    target: _Target
+    report: ToolReport
+    entries: list[RuleListCompile] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+    stopped: tuple[Finding, ...] | None = None
+    _manifests: set[str] = field(default_factory=set)
+
+    def compile(self, file: str) -> None:
+        """Compile ``file``, add its entry or its findings, and set ``stopped`` when the tool can't run."""
+        kind = _kind(file)
+        if kind is None:
+            message = f"{file}: a list's file name is one of {_KINDS}, then {LIST_SUFFIX}"
+            self.findings.append(_note(Severity.error, KIND_UNKNOWN, message))
+            return
+        source = RuleListSource(self.target.origin, kind, file, self.target.base)
+        text = self._read(source)
+        if text is None:
+            return
+        self._report_manifest(source)
+        try:
+            self.entries.append(compile_rule_list(source, text, CompileReason.requested))
+        except CompileRefused as refused:
+            if refused.findings[0].code.startswith(CELCHECK_PREFIX):
+                self.stopped = refused.findings
+            self.findings.extend(refused.findings)
+
+    def _read(self, source: RuleListSource) -> bytes | None:
+        """The list's bytes, read once through the call's report, or None with the finding of the refusal."""
+        try:
+            return _Files(source, self.report.open_input).list_bytes()
+        except BundleRefused as refused:
+            self.findings.extend(refused.findings)
+        except OSError:
+            place = source.list_place
+            self.findings.append(
+                _finding(source, place, COMPILE_FAILED, f"{place.name}: the list can't be read")
+            )
+        return None
+
+    def _report_manifest(self, source: RuleListSource) -> None:
+        """Name the scope's profile manifest in the stamp, once. One that no root of the call holds stays out of
+        the stamp, and the chain's finding for the refused input says so."""
+        if source.scope in self._manifests:
+            return
+        self._manifests.add(source.scope)
+        try:
+            with self.report.open_input(_manifest(source)) as handle:
+                handle.read(MAX_ARTIFACT_BYTES + 1)
+        except (InputOutsideRoots, OSError):
+            pass  # the compile reads the manifest itself and refuses what it can't use
+
+
+def _kind(file: str) -> RuleListKind | None:
+    stem = PurePosixPath(file).name.removesuffix(LIST_SUFFIX)
+    try:
+        return RuleListKind(stem)
+    except ValueError:
+        return None
