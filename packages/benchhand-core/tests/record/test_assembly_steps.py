@@ -37,8 +37,6 @@ from benchhand_core.record.validate import validate
 
 from .test_record_validate import edit, us4_record
 
-DIAGONAL = [1.0, 1.0, 0.0]  # no principal axis, so a 90 degree turn about it maps no axis onto an axis
-
 
 # --------------------------------------------------------------------------- builds (FR-021 to FR-023)
 
