@@ -30,13 +30,7 @@ from typing import Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
-from benchhand_core.providers.connection import (
-    INITIALIZE_SECONDS,
-    Connection,
-    HookRequest,
-    McpLogSink,
-    ProgressCallback,
-)
+from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
 from benchhand_core.providers.diagnostics import (
     HOOK_MISSING,
     INTERNAL_ERROR,
@@ -174,11 +168,12 @@ def start_provider(
     command: list[str],
     *,
     project_root: Path,
-    initialize_seconds: float = INITIALIZE_SECONDS,
+    initialize_seconds: float | None = None,
     mcp_log: McpLogSink | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
-    `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007)."""
+    `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
+    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`)."""
     try:
         process = ProviderProcess(command, project_root=project_root)
     except (OSError, TimeoutError, ValueError) as exc:
