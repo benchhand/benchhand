@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel test-go cel-conformance cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance test-go cel-conformance cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -246,6 +246,13 @@ test-fuzz:
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest -m wheel
+
+# The conformance kit's provider half against every built-in provider (each manifest under
+# benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
+# (spec 010 FR-060, SC-001). Prints every case of each provider. Exit 0 when each case passes or doesn't apply, 1
+# when one fails, 2 when one is incomplete or a provider can't be run.
+provider-conformance:
+    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance
 
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is

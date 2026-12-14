@@ -9,13 +9,13 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, cast, get_args
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import AuditEntry, ContractRefusal, ProvenanceStamp, violations
 from benchhand_contracts.models.tool import audit_schema, provenance_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
@@ -342,12 +342,7 @@ def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 def _ajv_results(validator: Path, instances: list[dict[str, Any]]) -> list[bool]:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
-    script = (
-        f"const {{ validate }} = await import({json.dumps(validator.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    command = ["node", "--input-type=module", "-e", script]
-    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    return ajv_verdicts(validator, instances)
 
 
 STAMP_VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {

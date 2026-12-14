@@ -40,6 +40,10 @@ class EnvelopeSettings(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
+    result_bound_bytes: Annotated[int, Field(ge=16384)] = 20000
+    """
+    The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound
+    """
     store_max_result_bytes: Annotated[int, Field(ge=1)] = 16777216
     """
     The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)

@@ -12,7 +12,6 @@ import copy
 import json
 import re
 import shutil
-import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -20,6 +19,7 @@ from typing import Any, NamedTuple
 import benchhand_contracts
 import pytest
 import yaml
+from ajv_support import ajv_calls
 from benchhand_contracts import violations
 from benchhand_contracts.models.cel.bundle_schema import (
     CompiledRuleList,
@@ -407,22 +407,13 @@ def test_the_bundle_model_refuses_a_rule_list_without_its_source_hash() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_validators_agree_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_validators_agree_with_the_schema() -> None:
     cases = [*ACCEPTED.values(), *REFUSED.values()]
     calls = [
-        [(VALIDATORS / f"{case.path}.validate.js").as_uri(), case.definition, case.instance] for case in cases
+        (VALIDATORS / f"{case.path}.validate.js", f"validate{case.definition}", case.instance)
+        for case in cases
     ]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const calls = {json.dumps(calls)};\n"
-        "const results = [];\n"
-        "for (const [module, definition, instance] of calls) {\n"
-        "  results.push((await import(module))['validate' + definition](instance));\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [case.valid for case in cases]
+    assert ajv_calls(calls) == [case.valid for case in cases]
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -9,13 +9,13 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Envelope, violations
 from benchhand_contracts.models.envelope import envelope_schema
 
@@ -141,13 +141,7 @@ def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
-    module = json.dumps(AJV_VALIDATOR.as_uri())
-    script = (
-        f"const {{ validate }} = await import({module});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    command = ["node", "--input-type=module", "-e", script]
-    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    return ajv_verdicts(AJV_VALIDATOR, instances)
 
 
 VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {
@@ -269,9 +263,9 @@ def _truncated() -> dict[str, Any]:
     return copy.deepcopy(next(example for example in schema["examples"] if "truncated" in example))
 
 
-def test_the_envelope_is_at_0_6_0_provisional() -> None:
+def test_the_envelope_is_at_0_7_0_provisional() -> None:
     schema = json.loads((files("benchhand_contracts") / "schemas/envelope/envelope.schema.json").read_text())
-    assert (schema["x-version"], schema["x-status"]) == ("0.6.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.7.0", "provisional")
 
 
 def test_the_truncated_example_validates_with_its_counts_and_handle() -> None:

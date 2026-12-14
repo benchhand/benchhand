@@ -12,12 +12,12 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_contracts.models.record.product_schema import (
@@ -126,14 +126,7 @@ def test_the_published_schema_refuses_a_main_line_with_a_trailing_newline() -> N
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_refuses_a_main_line_with_a_trailing_newline() -> None:
     instances = [_with_storage(main_line="main"), _with_storage(main_line="main\n")]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(PRODUCT_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False]
+    assert ajv_verdicts(PRODUCT_VALIDATOR, instances) == [True, False]
 
 
 SHA_A = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"

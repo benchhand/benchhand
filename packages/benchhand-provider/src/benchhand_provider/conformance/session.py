@@ -33,6 +33,8 @@ from . import messages, watch
 
 STDERR_KEEP = 64 * 1024
 STDERR_SHOW = 4 * 1024
+STDERR_READER = "conformance-stderr"
+"""The name of each session's standard error reader thread."""
 BASE_ENV = ("PATH", "LANG", "LC_ALL", "HOME", "SYSTEMROOT")
 SENTINEL_METHOD = "x-conformance/sentinel"
 WRITE_SECONDS_PER_MIB = 1.0
@@ -171,7 +173,8 @@ class Session:
         self.exit_status: int | None = None
         self._fractions: dict[int, float] = {}
         threading.Thread(target=self._read_stdout, daemon=True).start()
-        threading.Thread(target=self._drain_stderr, daemon=True).start()
+        self._stderr_reader = threading.Thread(target=self._drain_stderr, name=STDERR_READER, daemon=True)
+        self._stderr_reader.start()
 
     @property
     def watch_roots(self) -> tuple[Path, Path]:
@@ -578,7 +581,10 @@ class Session:
             self.process.wait(timeout=self.timers.exit)
 
     def close(self) -> None:
+        """Kill the provider, let the standard error reader reach the end of the pipe, then close the pipes.
+        The reader owns the pipe until then: closing it under the reader would lose the last of the log."""
         self.kill()
+        self._stderr_reader.join(timeout=self.timers.exit)
         for pipe in (self.process.stdin, self.process.stdout, self.process.stderr):
             with contextlib.suppress(OSError):
                 if pipe is not None:

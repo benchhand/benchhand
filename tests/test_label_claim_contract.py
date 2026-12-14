@@ -12,12 +12,12 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.label_claim_schema import (
     LabelClaim,
@@ -105,11 +105,4 @@ def test_the_description_names_the_claim_file_and_keeps_the_two_digests_apart() 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_claim(), _without("manifest_sha256"), {**_claim(), "build_digest": "g" * 64}]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(LABEL_CLAIM_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False, False]
+    assert ajv_verdicts(LABEL_CLAIM_VALIDATOR, instances) == [True, False, False]

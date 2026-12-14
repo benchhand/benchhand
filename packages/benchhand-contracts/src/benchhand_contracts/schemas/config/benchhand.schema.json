@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.15.0",
+  "x-version": "0.16.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -37,7 +37,7 @@
       "$ref": "../tool/audit.schema.json#/$defs/AuditSettings"
     },
     "envelope": {
-      "description": "The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19)",
+      "description": "The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)",
       "$ref": "../envelope/envelope.schema.json#/$defs/EnvelopeSettings"
     }
   },
