@@ -20922,8 +20922,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 368,
         "ref": "FR-009",
-        "text_sha256": "00e32012443d4d9289c20a29ca208107b36036e48cec45d07a32b8ab3d153dd7",
-        "text": "**FR-009**: A human gate's decision MUST carry the request's approval: channel `chat` or `app`, `by` and `quote`, unless the flow engine's resolved approval requirement for the step says none is needed. That requirement is spec 001's: the profile's `asks_user`, the gate's mode, and any project-policy override, such as a policy that sets an agent-owned step back to `ask` (spec 001 FR-011, FR-032 and FR-074). When none is needed, the engine records `channel: auto`, takes no approval, and cites the profile or the mode. The writer MUST consume that resolved requirement from spec 001's engine, never compute it from the profile alone and never take it from the request. A test MUST show that a default hybrid step with `asks_user: false`, such as the `detail` gate's, is written with `channel: auto` and no approval, and that a commitment step without an approval is refused. A test MUST show that a project policy setting the `detail` step to `ask` refuses a request without an approval. A human gate without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source: REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011, FR-032 and FR-074, review rounds 2 and 3.",
+        "text_sha256": "69e2e48fc87a84731847d4092d5730f41eb155a9a3d73092b07be17194ddbb87",
+        "text": "**FR-009**: A human gate's decision MUST carry the request's approval: channel `chat` or `app`, `by` and `quote`, unless the flow engine's resolved approval requirement for the step says none is needed. That requirement is spec 001's: the profile's `asks_user`, the gate's mode, and any project-policy override, such as a policy that sets an agent-owned step back to `ask` (spec 001 FR-011, FR-032 and FR-074). When none is needed, the engine records `channel: auto`, takes no approval, and cites the profile or the mode. The writer MUST consume that resolved requirement from spec 001's engine, never compute it from the profile alone and never take it from the request. A test MUST show that a default hybrid step with `asks_user: false`, such as the `detail` gate's, is written with `channel: auto` and no approval, and that a commitment step without an approval is refused. A test MUST show that a project policy setting the `detail` step to `ask` refuses a request without an approval. A human gate without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source: REQ-2, REQ-3, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, spec 001 FR-011, FR-032 and FR-074, review rounds 2 and 3.",
         "spec": "012"
       },
       "report_only": false
@@ -20935,8 +20935,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 379,
         "ref": "FR-010",
-        "text_sha256": "313808a4b3c005d0c77214cf92ef8acc385f2f2569ea7aa4586521d6922c2f39",
-        "text": "**FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review finding, carry no approval. Source: REQ-2, REQ-3, `docs/contract/flow.md:56`, `:67`, owner 2026-12-03 (Q2).",
+        "text_sha256": "4a71fe5dae7278374cf93edd9a8bc6536883dd003972bbe92ab6340b2cf89e01",
+        "text": "**FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review finding, carry no approval. Source: REQ-2, REQ-3, `docs/contract/flow.md#gate-decisions`, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, owner 2026-12-03 (Q2).",
         "spec": "012"
       },
       "report_only": false
@@ -21091,8 +21091,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 433,
         "ref": "FR-022",
-        "text_sha256": "5a375bbdc32f3b258bc746ebffb5440b768a44bccb0a7411d1afea8d1b25f5aa",
-        "text": "**FR-022**: On success the engine MUST write one provisional decision with `channel: auto` that cites the evidence it relied on. Source: REQ-7, `docs/contract/flow.md:65`.",
+        "text_sha256": "a385576dd6a26c1368ff1084f00c996e048d210d620f59ce0a2e9230a492b869",
+        "text": "**FR-022**: On success the engine MUST write one provisional decision with `channel: auto` that cites the evidence it relied on. Source: REQ-7, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`.",
         "spec": "012"
       },
       "report_only": false
@@ -21117,8 +21117,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 442,
         "ref": "FR-024",
-        "text_sha256": "138fe4302cc9944617004fc5890f13f52110211ad1c2a1a1fb749ee2222a50ff",
-        "text": "**FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md:66`, `:70`, owner 2026-12-03 (Q3).",
+        "text_sha256": "febd5ccee0fea926ee10d4757f143944f71d365ac86b64a2146f0252e3995f86",
+        "text": "**FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3).",
         "spec": "012"
       },
       "report_only": false
@@ -21169,8 +21169,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 461,
         "ref": "FR-028",
-        "text_sha256": "59e19209f0b97896a134fa8742c90317bf350ed495c54ef5667ed877faed1d50",
-        "text": "**FR-028**: The engine MUST compute each approved item's `ApprovedItemState` from the record as read from disk: `approved` while its fingerprint matches the one recorded at approval, `changed_since_approval` otherwise, and `removed` when the item is no longer in the record (FR-056). A restored fingerprint returns an approval item to `approved`; that holds for approval scopes only, and spec 001's commitments keep their own sticky invalidation (FR-055). The fingerprint recorded at approval is the one in the item's baseline (FR-066), and an item that can't be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md:82`, review round 1. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): `approved` while the fingerprint matches holds only when the selector adds nothing; an item the selector picks is `changed_since_approval`.",
+        "text_sha256": "66c5344f7c30afc91c5fed4f02f0b1f20074f75c61d471e362eb14844a0cefc7",
+        "text": "**FR-028**: The engine MUST compute each approved item's `ApprovedItemState` from the record as read from disk: `approved` while its fingerprint matches the one recorded at approval, `changed_since_approval` otherwise, and `removed` when the item is no longer in the record (FR-056). A restored fingerprint returns an approval item to `approved`; that holds for approval scopes only, and spec 001's commitments keep their own sticky invalidation (FR-055). The fingerprint recorded at approval is the one in the item's baseline (FR-066), and an item that can't be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md#approval-scope`, review round 1. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): `approved` while the fingerprint matches holds only when the selector adds nothing; an item the selector picks is `changed_since_approval`.",
         "spec": "012"
       },
       "report_only": false
@@ -21325,8 +21325,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 522,
         "ref": "FR-040",
-        "text_sha256": "25d448fd5bca097de3cbf384bfc23f6d669f710289f3c9bc104455bdb95973c1",
-        "text": "**FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its \"migrated decisions\" section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md:88`). Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): \"only those\" covers the migrated decisions section, not the whole card.",
+        "text_sha256": "73903c04d3243ddc2988c0a2a6d22f9c5a5544925099a7d9f317aaa04f83bdc4",
+        "text": "**FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its \"migrated decisions\" section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`). Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): \"only those\" covers the migrated decisions section, not the whole card.",
         "spec": "012"
       },
       "report_only": false
@@ -21351,8 +21351,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 530,
         "ref": "FR-042",
-        "text_sha256": "71c2ac5618c5087699787cec2112806e08d8744ec6608dac1d369519e97571c4",
-        "text": "**FR-042**: A freeze MUST be refused while any migrated decision is unconfirmed, and the refusal MUST name each one. The unconfirmed-items service (FR-037) MUST list them too. Source: REQ-18, owner 2026-11-28 (`docs/contract/flow.md:89`).",
+        "text_sha256": "c6305dd41fe1b7a739f8d3657cebd7f8b82b5c9fc5f1cadee8ec6c267e175c98",
+        "text": "**FR-042**: A freeze MUST be refused while any migrated decision is unconfirmed, and the refusal MUST name each one. The unconfirmed-items service (FR-037) MUST list them too. Source: REQ-18, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).",
         "spec": "012"
       },
       "report_only": false
