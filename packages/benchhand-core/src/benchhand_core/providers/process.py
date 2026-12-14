@@ -130,6 +130,11 @@ class StderrRing:
         with self._lock:
             return bytes(self._buffer)
 
+    @property
+    def tail_bytes(self) -> int:
+        """The configured size of the failure tail."""
+        return self._tail_bytes
+
     def tail(self) -> bytes:
         """The failure tail: the last `tail_bytes` bytes."""
         with self._lock:

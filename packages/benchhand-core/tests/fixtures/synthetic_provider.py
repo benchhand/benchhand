@@ -10,6 +10,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `reply`: top-level keys that replace those of the default `initialize` reply;
 - `reply_extra`: keys added to the reply, to its `provider` object and to its envelope;
 - `error`: an error object that answers `initialize` instead of a result;
+- `raw_reply`: a string sent as the body of the answer to `initialize`, as it is, so a test can send what the
+  parser refuses (a duplicate key);
 - `fault`: `stray` (one byte on standard output before any frame), `huge-header` (a header line of 2000 bytes),
   `big-frame` (a header that declares a body of 1 MiB + 1 in answer to `initialize`), `no-kind` (a message that is no request, notification or response), `batch` (a top-level array), `hang` (never answers
   `initialize`), `exit` (writes `boom` to standard error and exits on `initialize`), `stray-on-hook` (one byte before the answer
@@ -35,6 +37,9 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `helper`: a file, and `slow_helper`: seconds. With both, a helper whose standard streams are /dev/null is started;
   it takes `slow_helper` seconds to clean up on TERM and then ends. Its pid is written to `helper` once its TERM
   handler is in place, and the provider reads nothing before that;
+- `stderr_text`: written to standard error when a hook request arrives, before its `before_result`; with the fault
+  `exit-on-hook` it replaces `boom`. A held request's `input` may carry `cancel_message`, the message of the
+  `request-cancelled` error that `on_cancel: "cancelled"` answers with;
 - `die`: a file; once it exists the provider writes `stderr_bytes` bytes (default 4) of `x` to standard error and
   exits with status 5;
 - `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
@@ -183,18 +188,41 @@ def on_initialize(message: dict[str, Any]) -> None:
     if "error" in CONFIG:
         send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["error"]})
         return
+    if "raw_reply" in CONFIG:
+        OUT.write(framing.encode_frame(CONFIG["raw_reply"].encode("utf-8")))
+        OUT.flush()
+        return
     envelope = {"jsonrpc": "2.0", "id": message["id"], "result": reply_result()}
     envelope.update(CONFIG.get("envelope_extra", {}))
     send(envelope)
 
 
+def write_before_answer(message: dict[str, Any], given: dict[str, Any]) -> None:
+    """The standard error text and the notifications that come before a hook request's answer."""
+    if "stderr_text" in CONFIG:
+        sys.stderr.write(CONFIG["stderr_text"])
+        sys.stderr.flush()
+    for before in given.get("before_result", []):
+        params = before.get("params", {})
+        if params.get("id") == "@id":
+            before = {**before, "params": {**params, "id": message["id"]}}
+        send(before)
+
+
 def on_hook(message: dict[str, Any]) -> None:
+    given = message["params"].get("input", {})
+    if given.get("truncate"):
+        OUT.write(b'Content-Length: 100\r\n\r\n{"jsonrpc": ')
+        OUT.flush()
+        os._exit(6)
+    write_before_answer(message, given)
     if FAULT == "stray-on-hook":
         OUT.write(b"x")
         OUT.flush()
     if FAULT == "exit-on-hook":
-        sys.stderr.write("boom\n")
-        sys.stderr.flush()
+        if "stderr_text" not in CONFIG:
+            sys.stderr.write("boom\n")
+            sys.stderr.flush()
         sys.exit(4)
     if FAULT == "hook-error":
         error = {
@@ -207,16 +235,6 @@ def on_hook(message: dict[str, Any]) -> None:
     if "hook_error" in CONFIG:
         send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["hook_error"]})
         return
-    given = message["params"].get("input", {})
-    if given.get("truncate"):
-        OUT.write(b'Content-Length: 100\r\n\r\n{"jsonrpc": ')
-        OUT.flush()
-        os._exit(6)
-    for before in given.get("before_result", []):
-        params = before.get("params", {})
-        if params.get("id") == "@id":
-            before = {**before, "params": {**params, "id": message["id"]}}
-        send(before)
     if "hold" in given:
         HELD[message["id"]] = message
         threading.Thread(target=answer_when_released, args=(message,), daemon=True).start()
@@ -253,7 +271,8 @@ def on_cancel(message: dict[str, Any]) -> None:
         return
     given = held["params"]["input"]
     if given.get("on_cancel") == "cancelled" and HELD.pop(held["id"], None) is not None:
-        error = {"code": -32005, "message": "stopped", "data": {"code": "request-cancelled"}}
+        text = given.get("cancel_message", "stopped")
+        error = {"code": -32005, "message": text, "data": {"code": "request-cancelled"}}
         send({"jsonrpc": "2.0", "id": held["id"], "error": error})
     elif given.get("on_cancel") == "result":
         threading.Timer(given.get("cancel_delay", 0), answer_now, args=(held,)).start()

@@ -68,8 +68,9 @@ The timer thread only fires; the cancel's write and the kill each run on a threa
 neither the write lock nor the reader, so a blocked write or a slow progress callback can't hold it off (security
 review S6).
 
-Deferred: the byte caps of T013's sinks beyond what the schema already bounds (`$/log` text at 4000 characters,
-`$/progress` messages at 500).
+Provider-supplied text is cut at the byte limit of its sink before it gets there and is otherwise shown as
+written (`sinks.py`; FR-073): `$/log` text, `$/progress` messages and a provider's error message here, and the
+stderr tail of a failure, which the host log holds as a record with its byte count.
 """
 
 from __future__ import annotations
@@ -98,7 +99,7 @@ from benchhand_provider.errors import ProtocolError
 
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import deadlines as timers
-from benchhand_core.providers import negotiation, wire
+from benchhand_core.providers import negotiation, sinks, wire
 from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.deadlines import EXIT_SECONDS, Deadlines, Timer
 from benchhand_core.providers.delivery import Delivery
@@ -121,6 +122,8 @@ READER_JOIN_SECONDS = 2.0  # for the reader to see its pipe close
 STDERR_SETTLE_SECONDS = 0.5  # for the stderr reader to deliver what the provider wrote before it ended
 EXIT_OBSERVE_SECONDS = 1.0  # for a provider whose output ended inside a frame to be seen to end
 SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-022, the registry's entry
+DROPPED_NAME_BYTES = 80  # the longest unknown method name kept, and logged
+DROPPED_NAMES = 64  # how many unknown method names are kept
 WRITABLE_POLL_SECONDS = 0.05  # how often a request whose first bytes don't fit the pipe checks it again
 REQUEST_QUEUE_LENGTH = ENTRIES["providers.request_queue_length"].default  # FR-075, the registry's entry
 LOG_LEVELS = {
@@ -290,6 +293,7 @@ class Connection:
         self._limit = framing.PRE_INITIALIZE_LIMIT
         self._negotiated: negotiation.Negotiated | None = None
         self._dropped: set[str] = set()
+        self._dropped_full = False
         self._handlers: dict[str, Callable[[Any, bytes], None]] = {
             "request": self._on_request,
             "notification": self._on_notification,
@@ -666,8 +670,25 @@ class Connection:
             "of its cancel",
         )
         _, settles = self._end_owing(displaced, kill=True, settle=True)
-        outcome.stderr_tail = self._process.stderr.tail()
+        outcome.stderr_tail = self._stderr_tail()
         _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
+
+    def _stderr_tail(self) -> bytes:
+        """The ring's tail as displayed: valid UTF-8 within the configured `providers.stderr_tail_bytes`."""
+        ring = self._process.stderr
+        return sinks.stderr_tail(ring.tail(), ring.tail_bytes)
+
+    def _log_stderr_tail(self, tail: bytes) -> None:
+        """The stderr tail of a failure in the host log, as a record of the text and its byte count (FR-073)."""
+        if tail:
+            text = tail.decode("utf-8", "replace")
+            log.warning(
+                "provider %s: the end of its standard error (%d bytes): %s",
+                self._manifest.name,
+                len(tail),
+                text,
+                extra={"provider_stderr_bytes": len(tail)},
+            )
 
     def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
         """A waiter leaves the queue, or the handoffs with its slot given on: its caller cancelled it (`done` is
@@ -950,7 +971,10 @@ class Connection:
         except (framing.FramingError, framing.ParseError) as exc:
             if isinstance(exc, framing.StreamEnded):
                 self._await_exit()
-            self._stop(host_failure(PROVIDER_PROTOCOL_VIOLATION, f"framing error on standard output: {exc}"))
+            shown = sinks.cap(str(exc), sinks.EXCERPT_BYTES)
+            self._stop(
+                host_failure(PROVIDER_PROTOCOL_VIOLATION, f"framing error on standard output: {shown}")
+            )
         except (OSError, ValueError):
             self._ended("the provider's output failed")  # closed under us, or the process ended
         except Exception:
@@ -1019,15 +1043,17 @@ class Connection:
             if fraction is not None:
                 pending.fraction = fraction
             callback = pending.progress
+        if "message" in params:  # the sink's byte limit, before the caller sees it (FR-073)
+            params = {**params, "message": sinks.cap(params["message"], sinks.PROGRESS_MESSAGE_BYTES)}
         if callback is not None and not self._progress.put(callback, params):
             log.warning("progress of request %s is dropped: its callback is behind", params["id"])
 
     def _on_log(self, params: dict[str, Any]) -> None:
         """`$/log` goes to the host log as a structured record of the text and its byte count, and to the MCP
-        sink only when the client set a logging level the message reaches (FR-012). The schema bounds the text
-        (FR-073); the host neither scans nor changes it."""
-        level, text = params["level"], params["message"]
-        size = len(text.encode("utf-8", "surrogatepass"))
+        sink only when the client set a logging level the message reaches (FR-012). The text is cut at
+        `sinks.LOG_BYTES` for both (FR-073); the host neither scans nor changes it otherwise."""
+        level, text = params["level"], sinks.cap(params["message"], sinks.LOG_BYTES)
+        size = sinks.byte_count(text)
         log.log(
             LOG_LEVELS[level],
             "provider %s: %s",
@@ -1052,9 +1078,21 @@ class Connection:
             log.exception("the %s raised", what)
 
     def _drop_once(self, method: str) -> None:
-        if method not in self._dropped:
-            self._dropped.add(method)
-            log.warning("a notification of an unknown method from the provider is dropped: %r", method[:80])
+        """Log a notification of an unknown method once per method. The names kept are cut at
+        `DROPPED_NAME_BYTES` and at most `DROPPED_NAMES` of them are held: once the set is full, that is logged
+        once and nothing more is remembered."""
+        name = sinks.cap(method, DROPPED_NAME_BYTES)
+        if name in self._dropped:
+            return
+        if len(self._dropped) >= DROPPED_NAMES:
+            if not self._dropped_full:
+                self._dropped_full = True
+                log.warning(
+                    "%d unknown notification methods are dropped: no more are remembered", DROPPED_NAMES
+                )
+            return
+        self._dropped.add(name)
+        log.warning("a notification of an unknown method from the provider is dropped: %r", name)
 
     def _on_response(self, value: Any, body: bytes) -> None:
         self._settle(value, body, "SuccessResponse", self._result_of)
@@ -1165,7 +1203,8 @@ class Connection:
             self._process.kill()
         if settle:
             self._process.stderr.wait_closed(STDERR_SETTLE_SECONDS)
-        failure.stderr_tail = self._process.stderr.tail()
+        failure.stderr_tail = self._stderr_tail()
+        self._log_stderr_tail(failure.stderr_tail)
         with self._lock:
             pending, self._pending = self._pending, {}
             waiting = self._drain_waiters()
@@ -1247,6 +1286,6 @@ def provider_error_failure(error: dict[str, Any]) -> ProviderFailure:
     data = error["data"]
     return provider_failure(
         data["code"],
-        error["message"],
-        detail={key: data[key] for key in ("supported", "fix", "detail") if key in data} or None,
+        sinks.cap(error["message"], sinks.ERROR_MESSAGE_BYTES),
+        detail=sinks.error_extras(data),
     )
