@@ -248,6 +248,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_stale": {
         "'approval.view_stale'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
+    "flow/freeze_check.py:_finding": {
+        "'approval.unconfirmed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
     "flow/decision_request.py:_complete": {
         "'approval.scope_incomplete'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },

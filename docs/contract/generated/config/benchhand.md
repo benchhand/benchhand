@@ -17,7 +17,7 @@ Type: object
 | `flow` | [`FlowSettings`](#flowsettings) | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026) |
 | `jobs` | [`JobSettings`](../jobs/job.md#jobsettings) | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | [`AssemblySettings`](#assemblysettings) | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |
-| `record` | [`RecordSettings`](#recordsettings) | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) |
+| `record` | [`RecordSettings`](#recordsettings) | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026) |
 | `chain` | [`ChainSettings`](#chainsettings) | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | [`AuditSettings`](../tool/audit.md#auditsettings) | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
 | `envelope` | [`EnvelopeSettings`](../envelope/envelope.md#envelopesettings) | no | The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) |
@@ -97,6 +97,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `quote_max_chars` | integer | no | The most characters of a quote a finding shows (spec 007, FR-040) `minimum: 1` |
+| `yaml_max_bytes` | integer | no | The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14) `minimum: 1024` |
 
 No other properties are allowed.
 

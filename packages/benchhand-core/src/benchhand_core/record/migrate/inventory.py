@@ -14,6 +14,7 @@ the scan reports either.
 from __future__ import annotations
 
 import os
+import shutil
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -21,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.ignore import is_junk
+from benchhand_core.record.store import read_bounded
 
 # Version snapshots, check bundles and releases are sealed: their bytes are what a digest or a seal states,
 # so no rule rewrites them, even when they hold v2 forms.
@@ -136,7 +138,9 @@ def scan(root: Path, folder: str = documents.LEGACY) -> tuple[Inventory, list[Fi
 def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
     """Copy every file of `inventory` outside sealed history to `target`, a fresh project root, each from
     hw/ to its place under design/ (`copied`). A symbolic link (whose target is inside the project) becomes a
-    link to its resolved target."""
+    link to its resolved target. A record YAML file is read bounded (`read_bounded`), so one past
+    `record.yaml_max_bytes` gives RecordTooLargeError unread; any other file, which may be a large binary the
+    record cites, is streamed."""
     (target / documents.DESIGN).mkdir(parents=True)
     for relative in [*inventory.readable(), *sorted(inventory.links - set(inventory.files))]:
         if is_sealed(relative):
@@ -145,8 +149,10 @@ def copy_for_validation(root: Path, inventory: Inventory, target: Path) -> None:
         copy.parent.mkdir(parents=True, exist_ok=True)
         if relative in inventory.links:
             copy.symlink_to(source.resolve())
+        elif relative.endswith(".yaml"):
+            copy.write_bytes(read_bounded(source, relative))
         else:
-            copy.write_bytes(source.read_bytes())
+            shutil.copyfile(source, copy)
 
 
 def copy_complete(inventory: Inventory, target: Path) -> Finding | None:

@@ -639,6 +639,26 @@ def test_a_record_document_broken_after_the_preview_refuses_the_migration(legacy
     assert files_under(legacy) == before
 
 
+def test_a_product_past_the_record_yaml_limit_is_refused_at_apply_s_read(legacy: Path, hybrid: Flow) -> None:
+    """The apply's session reads product.yaml bounded by `record.yaml_max_bytes` (bead bhn-kbhak), so a product
+    padded past it after the preview is refused at that read, before it is judged or parsed."""
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    product = legacy / PRODUCT
+    text = product.read_bytes()
+    product.write_bytes(text + b"#" + b"x" * (1_048_576 - len(text) - 1) + b"\n")
+    assert product.stat().st_size == 1_048_577
+    before = files_under(legacy)
+
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+
+    assert outcome.write is None and outcome.preview.status is PreviewStatus.refused
+    assert [(f.code, f.path, f.subject) for f in outcome.findings] == [
+        ("record.too_large", PRODUCT, "record.yaml_max_bytes")
+    ]
+    assert files_under(legacy) == before
+
+
 @dataclasses.dataclass
 class Replacing(Facts):
     """Facts whose read of the failed versions replaces the project folder with another copy."""

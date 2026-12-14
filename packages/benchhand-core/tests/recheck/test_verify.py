@@ -624,6 +624,34 @@ def test_a_baseline_product_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(root, READ_LIMIT).message
 
 
+_YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def _past_the_yaml_limit(text: str) -> str:
+    """`text` padded by a comment to one byte past `record.yaml_max_bytes`, under every recheck bound."""
+    return text + "#" + "x" * (_YAML_LIMIT - len(text.encode()) - 1) + "\n"
+
+
+def test_a_judged_product_past_the_record_yaml_limit_gives_read_limit_and_no_verdict(project: Path) -> None:
+    """The product blob is bounded by `record.yaml_max_bytes`, as the record store's read is (bead bhn-kbhak)."""
+    _stamped(project)
+    product = _product(project)
+    product.write_text(_past_the_yaml_limit(product.read_text()))
+    git(project, "add", documents.PRODUCT.path)
+    assert int(git(project, "cat-file", "-s", f":{documents.PRODUCT.path}")) == _YAML_LIMIT + 1
+
+    assert "record.yaml_max_bytes" in _no_verdict(project, READ_LIMIT).message
+
+
+def test_a_baseline_product_past_the_record_yaml_limit_gives_read_limit_and_no_verdict(
+    tmp_path: Path, template_design: Path
+) -> None:
+    root = _project_over(tmp_path, template_design, _past_the_yaml_limit)
+    assert int(git(root, "cat-file", "-s", f"HEAD:{documents.PRODUCT.path}")) == _YAML_LIMIT + 1
+
+    assert "record.yaml_max_bytes" in _no_verdict(root, READ_LIMIT).message
+
+
 def test_a_baseline_commit_with_no_product_record_has_no_baseline(
     tmp_path: Path, template_design: Path
 ) -> None:
@@ -1170,6 +1198,7 @@ class _RunInputs:
 
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
@@ -1178,10 +1207,15 @@ class _RunInputs:
         return None
 
 
-def _call(root: Path | None, arguments: dict[str, Any] | None = None) -> Envelope:
-    """``recheck.verify`` through the shipped registry, wiring and chain."""
+def _call(
+    root: Path | None, arguments: dict[str, Any] | None = None, *, yaml_max_bytes: int | None = None
+) -> Envelope:
+    """``recheck.verify`` through the shipped registry, wiring and chain, with the run's resolved
+    ``record.yaml_max_bytes`` when given."""
     _registry, chain = build_chain(
-        _RunInputs(root), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=()
+        _RunInputs(root, yaml_max_bytes=yaml_max_bytes),
+        defined_flags=defined_flags(FLAGS_FILE),
+        enabled_flags=(),
     )
     context = CallContext(
         project_root=root,
@@ -1258,6 +1292,32 @@ def test_a_read_limit_is_an_error_with_no_verdict(project: Path, monkeypatch: py
     assert shown.status is EnvelopeStatus.error
     assert [finding.code for finding in shown.findings] == [READ_LIMIT]
     assert shown.payload is None and shown.verdict is None
+
+
+def test_the_tool_reads_the_product_under_a_raised_record_yaml_limit(project: Path) -> None:
+    """The run's resolved ``record.yaml_max_bytes`` is in force around the body, not the default (bhn-kbhak)."""
+    _stamped(project)
+    product = _product(project)
+    product.write_text(_past_the_yaml_limit(product.read_text()))
+    git(project, "add", documents.PRODUCT.path)
+
+    by_default, raised = _call(project), _call(project, yaml_max_bytes=2 * _YAML_LIMIT)
+
+    assert [finding.code for finding in by_default.findings] == [READ_LIMIT]
+    assert (raised.status, raised.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert [finding.code for finding in raised.findings] == [STAMP_STALE]
+
+
+def test_the_tool_refuses_the_product_under_a_lowered_record_yaml_limit(project: Path) -> None:
+    _stamped(project)
+    size = len(_product(project).read_bytes())
+
+    by_default, lowered = _call(project), _call(project, yaml_max_bytes=size - 1)
+
+    assert (by_default.status, by_default.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert lowered.status is EnvelopeStatus.error and lowered.verdict is None
+    [finding] = lowered.findings
+    assert finding.code == READ_LIMIT and "record.yaml_max_bytes" in finding.message
 
 
 def test_a_committed_verify_of_an_unborn_head_is_refused_and_points_at_the_staged_check(

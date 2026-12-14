@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Annotated
 from pydantic import ConfigDict, Field, StringConstraints
+from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
@@ -23,6 +23,25 @@ class BundleKind(Enum):
     captures = "captures"
     concept = "concept"
     docsets = "docsets"
+
+
+class CarriedBundle(ContractModel):
+    """
+    One check bundle a version carries, by the kind and subject of its sealed path .benchhand/sealed/<kind>/<V>/<S>
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: BundleKind
+    """
+    The check's bundle kind. A version is never a carried check, so the kind is never versions
+    """
+    subject: Annotated[str, Field(min_length=1, pattern="^[^/\\\\\\u0000]+$")]
+    """
+    The check's subject, the <S> folder of its sealed path, such as LMP-0001
+    """
 
 
 class VersionPart(ContractModel):
@@ -95,6 +114,10 @@ class BundleManifest(ContractModel):
     parts: dict[str, VersionPart] | None = None
     """
     A version's parts, by PN
+    """
+    carried: list[CarriedBundle] | None = None
+    """
+    A version manifest's list of the check bundles the seal carried into the version, each by kind and subject, sealed as .benchhand/sealed/<kind>/<V>/<S>/. It is the durable list that `version.verify` checks against, so a check folder removed from a completed version is reported. The seal writes it when it assembles the version, and the version digest covers it. Absent on a prototype manifest and on any manifest of another kind than versions; empty when the seal carried none. That it is sorted by kind, then subject, names each pair once, and only a versions manifest carries it, is a tool rule, not a schema rule
     """
     expected_when_run: bool | None = None
     """

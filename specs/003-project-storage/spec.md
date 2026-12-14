@@ -813,6 +813,14 @@ seal the same label, merge them, and validate.
   History: Spec 001 owns `.benchhand/flow/` and settles any flow state of the previous release (001 FR-061).
 - **FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a
   sealed text path ignored despite the managed exceptions. (Source: PR #200; ADR-0026.)
+- **FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each
+  by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list
+  when it assembles the version, so the version digest covers it and a completed seal keeps it after its
+  intent is removed (FR-060). Verification MUST check each listed bundle where it should stand, and MUST report
+  one whose folder is gone, or is a file, as `version.file_missing` on its `manifest.json`, never as a pass. A
+  manifest without `carried`, such as a prototype manifest or one sealed before this requirement, lists none;
+  verification still verifies the check folders that stand. (Source: owner decision, 2026-12-14, bhn-grlr9;
+  `record/bundle-manifest` 2.1.0.)
 
 ### Key Entities
 
