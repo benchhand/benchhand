@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from benchhand_contracts import ContractViolation, validate, violations
@@ -27,7 +27,7 @@ from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import drift, generate, publish
+from contracts_gen.generate import drift, generate, generate_from_schemas, publish
 from contracts_gen.python_models import write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -43,6 +43,7 @@ from contracts_gen.sources import (
     markdown_prose,
 )
 from contracts_gen.typescript import write_typescript
+from pydantic import RootModel
 
 NODE_READY = (
     shutil.which("node") is not None
@@ -153,6 +154,134 @@ def test_load_contracts_discovers_every_schema_file(schemas_dir: Path) -> None:
         "provider/manifest.schema.json",
         f"{SYNTHETIC_DIR}/widget.schema.json",
     } <= set(rel_paths)
+
+
+def _write_files(schemas_dir: Path, bodies: dict[str, dict[str, Any]]) -> None:
+    """One ``generator-test/<name>.schema.json`` per entry; the body adds to an empty object schema."""
+    for name, body in bodies.items():
+        schema = {
+            **NEW_SCHEMA,
+            "$id": NEW_ID.replace("widget", name),
+            "properties": {},
+            "required": [],
+            **body,
+        }
+        (schemas_dir / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema))
+
+
+def _write_pair(schemas_dir: Path, *, second_ref: str) -> None:
+    """``generator-test/first`` refers to ``second``'s ``Other``; ``second`` refers to ``second_ref``."""
+    _write_files(
+        schemas_dir,
+        {
+            "first": {
+                "$defs": {"Mine": {"$ref": "second.schema.json#/$defs/Other"}, "Plain": {"type": "string"}}
+            },
+            "second": {"$defs": {"Other": {"$ref": second_ref}, "Plain": {"type": "string"}}},
+        },
+    )
+
+
+def _file(name: str) -> str:
+    return f"{SYNTHETIC_DIR}/{name}.schema.json"
+
+
+def test_load_contracts_refuses_a_cross_file_ref_cycle_and_names_both_schemas(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
+    first, second = _file("first"), _file("second")
+    with pytest.raises(ContractSourceError) as exc:
+        load_contracts(schemas_dir)
+    assert str(exc.value) == (
+        f"{first} and {second} refer to each other in a $ref cycle "
+        f"({first}#/$defs/Mine -> {second}#/$defs/Other -> {first}#/$defs/Mine)"
+    )
+
+
+def test_a_three_file_ref_cycle_is_printed_as_its_path(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"$defs": {"A": {"$ref": "b.schema.json#/$defs/B"}}},
+            "b": {"$defs": {"B": {"$ref": "c.schema.json#/$defs/C"}}},
+            "c": {"$defs": {"C": {"$ref": "a.schema.json#/$defs/A"}}},
+        },
+    )
+    a, b, c = _file("a"), _file("b"), _file("c")
+    with pytest.raises(ContractSourceError) as exc:
+        load_contracts(schemas_dir)
+    assert str(exc.value) == (
+        f"{a}, {b} and {c} refer to each other in a $ref cycle "
+        f"({a}#/$defs/A -> {b}#/$defs/B -> {c}#/$defs/C -> {a}#/$defs/A)"
+    )
+
+
+def test_a_cross_file_ref_cycle_through_a_property_pointer_is_refused(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"properties": {"x": {"$ref": "b.schema.json#/properties/y"}}},
+            "b": {"properties": {"y": {"$ref": "a.schema.json#/properties/x"}}},
+        },
+    )
+    with pytest.raises(ContractSourceError, match="refer to each other in a .ref cycle"):
+        load_contracts(schemas_dir)
+
+
+def test_refs_to_terminal_leaves_in_each_other_are_not_a_cycle(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {
+                "properties": {"leaf": {"type": "string"}, "use": {"$ref": "b.schema.json#/properties/leaf"}}
+            },
+            "b": {
+                "properties": {"leaf": {"type": "string"}, "use": {"$ref": "a.schema.json#/properties/leaf"}}
+            },
+        },
+    )
+    assert {_file("a"), _file("b")} <= {c.rel_path for c in load_contracts(schemas_dir)}
+
+
+def test_a_ref_string_inside_instance_data_is_not_an_edge(schemas_dir: Path) -> None:
+    back = {"$ref": "a.schema.json#/$defs/A"}
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"$defs": {"A": {"$ref": "b.schema.json#/$defs/B"}}},
+            "b": {
+                "$defs": {
+                    "B": {
+                        "type": "object",
+                        "examples": [back],
+                        "default": back,
+                        "const": back,
+                        "enum": [back],
+                    }
+                }
+            },
+        },
+    )
+    assert {_file("a"), _file("b")} <= {c.rel_path for c in load_contracts(schemas_dir)}
+
+
+def test_a_cross_file_ref_cycle_fails_before_datamodel_codegen_runs(
+    schemas_dir: Path, tmp_path: Path
+) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
+    out_root = tmp_path / "out"
+    with pytest.raises(ContractSourceError, match="refer to each other in a .ref cycle"):
+        generate_from_schemas(schemas_dir, out_root)
+    assert not out_root.exists()
+
+
+def test_files_that_refer_to_each_other_without_a_definition_cycle_load(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Plain")
+    assert f"{SYNTHETIC_DIR}/second.schema.json" in [c.rel_path for c in load_contracts(schemas_dir)]
+
+
+def test_a_definition_that_refers_to_itself_within_one_file_loads(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="#/$defs/Other")
+    assert f"{SYNTHETIC_DIR}/second.schema.json" in [c.rel_path for c in load_contracts(schemas_dir)]
 
 
 def test_load_contracts_refuses_an_absolute_ref(schemas_dir: Path) -> None:
@@ -287,6 +416,71 @@ def test_python_models_cover_a_new_schema_without_generator_changes(
         ) == {"part": "LMP-0003", "notes": notes}
         with pytest.raises(ValueError, match="Extra inputs"):
             widget.model_validate({"part": "LMP-0003", "colour": "red"})
+    finally:
+        for name in [name for name in sys.modules if name.startswith("generated_models")]:
+            del sys.modules[name]
+
+
+def _synthetic_schema(name: str, body: dict[str, Any]) -> dict[str, Any]:
+    base = f"https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/{name}.schema.json"
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": base,
+        "x-version": "1.0.0",
+        **body,
+    }
+
+
+# A contract whose own root is a oneOf, so datamodel-codegen gives it a root model, and a $defs scalar beside it.
+STAMP_SCHEMA = _synthetic_schema(
+    "stamp",
+    {
+        "title": "synthetic stamp",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"tool": {"type": "string"}, "digest": {"$ref": "#/$defs/Digest"}},
+        "oneOf": [{"required": ["tool"]}, {"required": ["digest"]}],
+        "$defs": {"Digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+    },
+)
+# A contract that references the stamp's file root and its $defs scalar.
+HOLDER_SCHEMA = _synthetic_schema(
+    "holder",
+    {
+        "title": "synthetic holder",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "stamp": {"$ref": "stamp.schema.json"},
+            "digest": {"$ref": "stamp.schema.json#/$defs/Digest"},
+        },
+    },
+)
+
+
+def test_python_models_keep_a_contract_root_that_another_contract_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schemas = tmp_path / "schemas"
+    (schemas / SYNTHETIC_DIR).mkdir(parents=True)
+    for name, schema in (("stamp", STAMP_SCHEMA), ("holder", HOLDER_SCHEMA)):
+        (schemas / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema, indent=2))
+    out = tmp_path / "out" / "generated_models"
+    write_python(load_contracts(schemas), schemas, out)
+    monkeypatch.syspath_prepend(str(out.parent))
+    try:
+        stamp = importlib.import_module(f"generated_models.{SYNTHETIC_PACKAGE}.stamp_schema")
+        holder = importlib.import_module(
+            f"generated_models.{SYNTHETIC_PACKAGE}.holder_schema"
+        ).SyntheticHolder
+        branches = (stamp.SyntheticStamp1, stamp.SyntheticStamp2)
+        # The referenced file root stays written in its own module, as it is when nothing references it.
+        assert issubclass(stamp.SyntheticStamp, RootModel)
+        assert get_args(stamp.SyntheticStamp.model_fields["root"].annotation) == branches
+        # The holder still inlines it, and the $defs scalar still collapses to a plain str, with no RootModel.
+        assert get_args(holder.model_fields["stamp"].annotation) == (*branches, type(None))
+        assert holder.model_fields["digest"].annotation == str | None
+        assert not hasattr(stamp, "Digest")
     finally:
         for name in [name for name in sys.modules if name.startswith("generated_models")]:
             del sys.modules[name]
