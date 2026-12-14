@@ -8,7 +8,6 @@ capabilities:
   - result-envelope
 questions:
   - envelope-phase
-  - bounded-results
 rules:
   - RULE-05
   - RULE-08
@@ -236,7 +235,6 @@ The prototype's `emit.py` output modes (`--json`, `CAD_OUTPUT`, a terminal again
 | Question | Blocking | Blocks that wait |
 |---|---|---|
 | [`envelope-phase`](../architecture/capabilities.md#envelope-phase) | no | FE-3 builds the envelope in Phase 2 and leaves the tools to Phase 3 |
-| [`bounded-results`](../architecture/capabilities.md#bounded-results) | yes | no Phase 2 block: REQ-22 orders findings and needs no bounded envelope |
 
 ## Blocks
 

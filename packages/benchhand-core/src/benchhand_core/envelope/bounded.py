@@ -39,9 +39,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from operator import attrgetter
-from typing import Any, Final
+from typing import Any
 
-import rfc8785
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 from benchhand_contracts.models.envelope.envelope_schema import (
@@ -54,14 +53,12 @@ from benchhand_contracts.models.envelope.envelope_schema import (
 from pydantic_core import to_json, to_jsonable_python
 
 from benchhand_core.envelope.builder import refresh_guidance
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.envelope.marks import Path, marked_lists
 from benchhand_core.envelope.store import ResultStore, RetrieveHandle, serialise_whole
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.middleware.step import CallContext, Surface
 from benchhand_core.record.finding import Finding, Severity
-
-RESULT_BOUND_BYTES: Final = 20_000
-"""The bound on a result on the MCP surface (research R9): registry entry ``envelope.result_bound_bytes``, minimum
-16,384, ceiling 320,000. STUB(bhn-5gsb): read it from spec 009's registry; spec 009's swap (bhn-ektj) moves it."""
 
 RETRIEVE_TOOL = "result.retrieve"
 """The call that returns the next part of a cut result (FR-039)."""
@@ -84,8 +81,8 @@ _process_store: ResultStore | None = None
 
 
 def process_store() -> ResultStore:
-    """The one store of this server process, made on first use with the contract's default limits.
-    STUB(bhn-5gsb): the effective ``envelope.store_*`` limits come from spec 009's registry."""
+    """The one store of this server process, made on first use with the contract's default limits. A caller that holds the effective ``envelope.store_*`` limits from spec 009's
+    registry passes its own store to ``bound`` instead."""
     global _process_store  # noqa: PLW0603 - one store per server process (research R12)
     with _lock:
         if _process_store is None:
@@ -164,7 +161,7 @@ def _json_size(value: Any) -> int:
 
 def _canonical_size(value: Any) -> int:
     try:
-        return len(rfc8785.dumps(value))
+        return len(canonical_json(value))
     except (ValueError, TypeError):  # outside I-JSON: the compact size is all there is
         return _json_size(value)
 
