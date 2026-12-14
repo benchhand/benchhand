@@ -402,6 +402,23 @@ def test_stamp_unshowable() -> None:
     assert [item for part in parts for item in part.findings if not item.synthetic] == list(kept.findings)
 
 
+def test_stamp_standin_is_an_error() -> None:
+    """FR-049: the ``/stamp`` stand-in is an error, though the saved result itself is fine."""
+    plain = build(
+        ResultParts(
+            status=OK, check=[FAIL], findings=[finding(0, Severity.warning)], payload=gate_view(blockers=1)
+        )
+    )
+    kept = plain.model_copy(update={"provenance": big_stamp(fallback_whole())})
+    store, handle, _ = cut(kept, 1_000)
+
+    standins = standins_of(fetch(store, handle, budget=PART_BUDGET))
+
+    assert [(item.code, item.subject, item.severity) for item in standins] == [
+        (PART_UNSHOWABLE, "/stamp", Severity.error)
+    ]
+
+
 # --- the original's outcome, the bound and the cursor --------------------------------------------------------
 
 
