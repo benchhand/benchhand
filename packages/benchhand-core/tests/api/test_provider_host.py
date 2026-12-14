@@ -1797,7 +1797,7 @@ def test_outcome_a_hook_no_provider_declares_is_a_host_reported_unknown_and_noth
     )
     assert outcome.failure is not None
     assert outcome.failure.code == "provider.hook_missing"
-    assert each.methods() == ["initialize", "initialized"]
+    assert each.wait_for_methods(2) == ["initialize", "initialized"]  # and no kernel/export after them
 
 
 def test_outcome_a_hook_with_no_provider_at_all_is_unknown_with_hook_missing(tmp_path: Path) -> None:
