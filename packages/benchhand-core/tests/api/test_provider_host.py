@@ -2948,10 +2948,13 @@ def fake(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Fake]]:
             pids.known.append(int(each.child.read_text()))
 
 
-def assert_the_host_serves_another_provider(tmp_path: Path) -> None:
-    """SC-002: after the fault, a second provider starts and answers a call through the same host."""
+def assert_the_host_serves_another_provider(tmp_path: Path, *, deadlines: Deadlines | None = None) -> None:
+    """SC-002: after the fault, a second provider starts and answers a call through the same host, on the host's
+    scheduler when the fault ran on one."""
     (tmp_path / "second-project").mkdir()
-    second = start_provider(manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project")
+    second = start_provider(
+        manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project", deadlines=deadlines
+    )
     assert isinstance(second, Connection), second
     try:
         result = second.call(build_request()).result(timeout=KILLED_SECONDS)
@@ -3038,7 +3041,7 @@ REACTIONS = {
         failed_start,
         "provider-timeout",
         "infra.provider.timeout",
-        "the provider didn't answer initialize in time",
+        "the provider didn't complete initialize in time",
         timer=1.0,
         options=lambda: {"initialize_seconds": 1.0},
     ),
@@ -3084,9 +3087,10 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
 ) -> None:
     reaction = REACTIONS[name]
     clock = Clock() if reaction.clocked else None
+    options = reaction.options()
     if clock is not None:
-        monkeypatch.setattr(Deadlines, "_shared", clock.deadlines)  # the host's scheduler, for both providers
-    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
+        options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
+    each = fake(reaction.fault, at=reaction.at, child=True, **options)
     each.clock = clock
     failure, elapsed = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
@@ -3099,7 +3103,7 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
         assert failure.stderr_tail == reaction.stderr
-    assert_the_host_serves_another_provider(tmp_path)
+    assert_the_host_serves_another_provider(tmp_path, deadlines=None if clock is None else clock.deadlines)
 
 
 def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(
