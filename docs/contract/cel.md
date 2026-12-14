@@ -66,6 +66,10 @@ The host refuses a missing, stale or tampered bundle of benchhand's lists or a p
 
 Spec 001's load report and spec 009's `rules.compile` payload carry it.
 
+## Loading and evaluating a list
+
+`benchhand_core.cel.rule_lists.load_rule_lists` loads lists through `load_bundle` and returns one `RuleLoadReport`, a refused load too: the lists loaded, each `RuleListCompile`, the findings of the refusal, every file read (once, through the caller's step-interface opener when it gives one; the packaged manifest, descriptor set and declaration included) and every bundle written, each by its spec 011 root (`package`, `provider` or the project) and relative path, and the providers whose lists were applied. The adapter neither stamps nor audits. `evaluate_rule_list` gives a `RuleListResult`: the value, the explanation's text on the same activation (bounded to 1 KiB, control characters escaped, the one place an activation value may show) and the list's own unknown finding at the list's path: `cel.eval.unknown` with no value for a failed evaluation, `cel.dispatch.unknown` with the value `"unknown"` for a dispatch with no handler, whose message is the explanation's text when there is one. The output and the explanation run on one activation, typed once by `CelHost.prepare`. A list that isn't there refuses the load with `cel.path.outside_root`, and the report keeps what was read before it. Spec 001's merge decides what falls through.
+
 ## CEL settings
 
 `Cel.Settings.CelSettings` (version `0.3.0`) holds the optional `celcheck_path`, the absolute path of a development build of the compile tool. No `benchhand.toml` composes it, so a project's file can't set it. The bounds of the pipeline are fixed constants in `benchhand_core.cel.limits` (spec 002, FR-048 and FR-049), and `benchhand.toml` holds no `cel` table. Version `0.3.0` removed `CelLimits`; the migration note is in [versioning](versioning.md).
