@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 
 ASSEMBLY_ID = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
@@ -168,14 +169,7 @@ def test_an_unknown_torque_path_type_is_refused(path_type: str) -> None:
 def test_the_ajv_assembly_validator_agrees_on_the_torque_path_types() -> None:
     instances = [_joint_with_torque_path({"type": path_type}) for path_type in ("weld", "braze", "solder")]
     instances.append(_joint_with_torque_path({"type": "welded"}))
-    script = (
-        f"const {{ validate }} = await import({json.dumps(ASSEMBLY_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True] * 3 + [False]
+    assert ajv_verdicts(ASSEMBLY_VALIDATOR, instances) == [True] * 3 + [False]
 
 
 def _published_examples(contract: str) -> list[dict[str, Any]]:
@@ -217,14 +211,7 @@ def test_the_ajv_assembly_validator_agrees_on_the_new_fields() -> None:
         _assembly(parent="Base sub"),
         _assembly(final_assembly=False),
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(ASSEMBLY_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, True, False, False, False, False]
+    assert ajv_verdicts(ASSEMBLY_VALIDATOR, instances) == [True, True, False, False, False, False]
 
 
 @pytest.mark.skipif(not (UI_SHARED / "node_modules/.bin/tsc").exists(), reason="needs `pnpm install` in ui/")
@@ -453,11 +440,4 @@ def test_the_ajv_assembly_validator_agrees_on_the_step_kinds() -> None:
         _steps(_step("place", retained_by=["s2", "s2"])),
         _steps(_step("place", instructions=[" "])),
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(ASSEMBLY_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True] * 4 + [False] * 6
+    assert ajv_verdicts(ASSEMBLY_VALIDATOR, instances) == [True] * 4 + [False] * 6

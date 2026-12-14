@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_core.record import documents
 from benchhand_core.record.store import read_document
@@ -185,11 +185,15 @@ def test_the_ajv_validator_agrees() -> None:
         _findings({key: value for key, value in OPEN.items() if key != "finding"}),
         _findings(_on_bundle(ACCEPTED, ".benchhand/staged/checks/v3/assembly-access")),
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(FINDINGS_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, True, True, True, False, False, False, False, False, False]
+    assert ajv_verdicts(FINDINGS_VALIDATOR, instances) == [
+        True,
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    ]
