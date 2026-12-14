@@ -140,10 +140,15 @@ class RuleListSource:
     kind: RuleListKind
     file: str
     root: Path
+    provider: str | None = None
+    """The registered name of the policy provider that owns a provider's list, which a load report names once the
+    list is applied (FR-050). None for any other origin."""
 
     def __post_init__(self) -> None:
         if not self.file.endswith(LIST_SUFFIX):
             raise ValueError(f"a rule list's file name ends in {LIST_SUFFIX}")
+        if self.provider is not None and self.origin is not Origin.provider:
+            raise ValueError("only a provider's list names a provider")
 
     @property
     def scope(self) -> str:

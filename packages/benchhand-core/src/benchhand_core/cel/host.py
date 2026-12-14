@@ -21,7 +21,7 @@ of the scope nor a map gives ``cel.presence.dynamic_receiver``; each gives no pr
 ``eval`` runs a ``Program`` of ``program`` on an activation that ``activation.typed_activation`` has validated
 against the scope's packaged declaration (``profile.read_scope_declaration``; FR-027, FR-051). A failed evaluation,
 an exhausted iteration budget and an output of another type than the slot's each give ``cel.eval.unknown`` with a
-fixed message and no output (FR-028).
+fixed message and no output (FR-028). An explanation's program (FR-029) runs the same way and must give a ``string``.
 
 ``identity`` names what a loaded scope's environment is: the engine, the version its verified manifest pins the
 engine at, and the profile digest (FR-022).
@@ -30,12 +30,15 @@ engine at, and the profile digest (FR-022).
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import InitVar, dataclass, field
 from enum import Enum
 from importlib.resources import files
 from importlib.resources.abc import Traversable
+from io import BufferedIOBase
+from pathlib import Path
 from types import MappingProxyType
+from typing import IO, cast
 
 from benchhand_contracts.models.cel.bundle_schema import BundleChecker
 from benchhand_contracts.models.cel.profile_schema import Checker, CheckerEngine, PrimitiveType
@@ -71,12 +74,16 @@ from benchhand_core.cel.profile import (
     MAX_ARTIFACT_BYTES,
     PROFILE_SUFFIX,
     EnvironmentProfile,
+    FileOpener,
     ScopeProfile,
     ScopeRefused,
     read_scope_declaration,
     read_scope_profile,
 )
 from benchhand_core.record.finding import Finding
+
+PathOpener = Callable[[Path], BufferedIOBase]
+"""Opens a file for reading, as spec 011's ``ToolReport.open_input`` does (FR-046)."""
 
 PACKAGED_PROFILES: Traversable = files("benchhand_contracts").joinpath("cel")
 """The folder of the generated profiles and declarations in the installed ``benchhand-contracts`` distribution."""
@@ -208,6 +215,11 @@ class LoadedScope:
     def manifest(self) -> EnvironmentProfile:
         return self._manifest.model_copy(deep=True)
 
+    @property
+    def files(self) -> tuple[str, ...]:
+        """The packaged files this environment was built from, by name: the manifest and its descriptor set."""
+        return (f"{self.name}{PROFILE_SUFFIX}", self._manifest.descriptor_set.file)
+
 
 HOST_ENGINE = CheckerEngine.cel_expr_python
 """The engine ``CelHost`` runs every expression on, and the only one (FR-022)."""
@@ -262,7 +274,8 @@ class PayloadRefused(ProgramRefused):
 PROGRAM_ELSEWHERE = "the program was checked against another scope or profile, so it can't run in this one"
 NO_SLOT = "the host types no single slot by this scope, so no program of it can run here"
 SLOT_MISMATCH = "the scope's declaration gives another slot than the host types the scope by"
-EXPLANATION_UNBOUND_MESSAGE = "explanation evaluation isn't bound yet"
+EXPLANATION_TYPE = "string"
+"""The type of an explanation's program, whatever its list's slot (FR-029)."""
 
 
 @dataclass(frozen=True)
@@ -277,6 +290,7 @@ class Evaluation:
 
 ITERATION_BUDGET_MESSAGE = "the evaluation ran past the engine's iteration budget"
 OUTPUT_TYPE_MESSAGE = "the output isn't the slot's type"
+EXPLANATION_TYPE_MESSAGE = "the explanation isn't a string"
 EVAL_FAILED_MESSAGE = "the evaluation failed"
 _ITERATION_BUDGET_PREFIX = "INTERNAL: Iteration budget exceeded"
 _ERROR_MESSAGES: tuple[tuple[str, str], ...] = (
@@ -310,16 +324,48 @@ class CelHost:
         self._loaded: dict[str, LoadedScope] = {}
         self._verified: dict[str, ScopeDeclaration] = {}
 
-    def load(self, scope: str) -> LoadedScope:
+    def load(
+        self,
+        scope: str,
+        *,
+        opener: PathOpener | None = None,
+        reads: list[str] | None = None,
+    ) -> LoadedScope:
         """The environment of ``scope``, built once. Raises ``ScopeRefused`` before any environment is built
         when the profile fails a check of ``read_scope_profile``, and when a variable's type isn't in the
-        descriptor set."""
-        loaded = self._loaded.get(scope)
-        if loaded is None:
-            profile = read_scope_profile(self._profiles, scope, max_artifact_bytes=self._max_artifact_bytes)
-            loaded = _environment(scope, profile)
-            self._loaded[scope] = loaded
+        descriptor set.
+
+        With an ``opener`` (spec 011's ``ToolReport.open_input``, FR-046) the manifest and descriptor set are read
+        again through it, each once, and the environment built from those bytes replaces the one held, so the
+        bytes a tool call stamps are the bytes it evaluates. Whatever the ``opener`` raises passes through.
+        ``reads`` gets the name of each packaged file read, or the files of the environment already held."""
+        held = self._loaded.get(scope) if opener is None else None
+        if held is not None:
+            if reads is not None:
+                reads.extend(held.files)
+            return held
+        profile = read_scope_profile(
+            self._profiles,
+            scope,
+            max_artifact_bytes=self._max_artifact_bytes,
+            open_file=self._file_opener(opener, reads),
+        )
+        loaded = _environment(scope, profile)
+        self._loaded[scope] = loaded
         return loaded
+
+    def _file_opener(self, opener: PathOpener | None, reads: list[str] | None) -> FileOpener:
+        def open_file(name: str) -> IO[bytes]:
+            stream = (
+                self._profiles.joinpath(name).open("rb")
+                if opener is None
+                else cast("IO[bytes]", opener(Path(str(self._profiles)) / name))
+            )
+            if reads is not None:
+                reads.append(name)
+            return stream
+
+        return open_file
 
     def identity(self, scope: str) -> ScopeIdentity:
         """The identity of ``scope``'s environment, read from its verified manifest only: the host's engine and
@@ -380,10 +426,11 @@ class CelHost:
         FR-051); ``ProgramRefused`` when ``program`` was made against another profile digest than the loaded
         scope's, or for a slot this host doesn't type its scope by; and ``ScopeRefused`` as ``load`` does, and when
         the packaged declaration fails ``read_scope_declaration``. The slot is the program's, and the declaration
-        must give the same one. An explanation's program gives
-        ``cel.eval.unknown`` until ``bhn-jyf5`` binds explanation evaluation (FR-029). A program whose checked
-        output type isn't its slot's, an evaluation that fails or raises, an exhausted iteration budget
-        included, and an output that isn't the slot's type each give ``cel.eval.unknown`` and no output."""
+        must give the same one. An explanation's program runs as the output's
+        does and gives its text: its checked type and its result must be ``string`` whatever the slot (FR-029). A
+        program whose checked output type isn't its slot's (an explanation's: ``string``), an evaluation that fails
+        or raises, an exhausted iteration budget included, and an output that isn't that type each give
+        ``cel.eval.unknown`` and no output."""
         if not isinstance(program, Program):
             raise TypeError("eval takes a Program from CelHost.program")
         loaded = self.load(program.scope)
@@ -490,11 +537,11 @@ def _variable_messages(loaded: LoadedScope) -> dict[str, Descriptor]:
 
 
 def _evaluated(program: Program, data: dict[str, object]) -> Evaluation:
-    if program._role is not ProgramRole.output:
-        return _unknown(program.scope, EXPLANATION_UNBOUND_MESSAGE)
-    output_type = SLOT_OUTPUT_TYPES[program.slot]
+    explanation = program._role is ProgramRole.explanation
+    output_type = EXPLANATION_TYPE if explanation else SLOT_OUTPUT_TYPES[program.slot]
+    type_message = EXPLANATION_TYPE_MESSAGE if explanation else OUTPUT_TYPE_MESSAGE
     if program.output_type != output_type:
-        return _unknown(program.scope, OUTPUT_TYPE_MESSAGE)
+        return _unknown(program.scope, type_message)
     try:
         result = program.expression.eval(data=data)
         failed = result.type().name() == "ERROR"
@@ -506,7 +553,7 @@ def _evaluated(program: Program, data: dict[str, object]) -> Evaluation:
         return _unknown(program.scope, _error_message(error_text))
     output = _slot_value(value, output_type)
     if output is None:
-        return _unknown(program.scope, OUTPUT_TYPE_MESSAGE)
+        return _unknown(program.scope, type_message)
     return Evaluation(output, None)
 
 

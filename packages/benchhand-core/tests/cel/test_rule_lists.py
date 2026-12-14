@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The host's judgement of a rule list's bundle by origin (spec 002, FR-024, FR-025, FR-039, FR-045, FR-046,
-FR-048; SC-003, SC-009; research R12). Every bundle here is ``tests/fixtures/cel/stale/valid.celbundle.json``, which
+FR-048; SC-003, SC-009; research R12), its compile, and the evaluation and load report of ``rule_lists``. Every bundle here is ``tests/fixtures/cel/stale/valid.celbundle.json``, which
 the compile tool wrote for ``dispatch.celpolicy`` beside it, with one field changed, so no compile tool runs: the
 ``Compiler`` of a project's list is a recording double that copies the valid bundle into place."""
 
@@ -20,6 +20,7 @@ import sys
 import tempfile
 import textwrap
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -36,8 +37,20 @@ from benchhand_core.cel.bundle import (
     RuleListSource,
     load_bundle,
 )
+from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
+from benchhand_core.cel.rule_lists import (
+    RuleListResult,
+    RuleLoadReport,
+    authored_text,
+    evaluate_rule_list,
+    load_rule_list,
+    load_rule_lists,
+)
 from benchhand_core.codes import CODES
+from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.middleware.step import CallContext, Surface, ToolReport
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -47,6 +60,7 @@ LIST = "dispatch.celpolicy"
 BUNDLE = "dispatch.celbundle.json"
 COMPILE = "benchhand rules compile"
 DISPATCH = {ScopeSlot.dispatch: SCOPE}
+PROVIDER = "acme-policy"
 PAYLOADS = 2  # the valid bundle holds an output and an explanation
 
 Edit = Callable[[dict[str, Any]], None]
@@ -123,7 +137,8 @@ class Setup:
     def __init__(self, origin: Origin, root: Path) -> None:
         self.origin = origin
         self.root = root
-        self.source = RuleListSource(origin, RuleListKind.dispatch, LIST, root)
+        provider = PROVIDER if origin is Origin.provider else None
+        self.source = RuleListSource(origin, RuleListKind.dispatch, LIST, root, provider)
         folder = self.source.list_root
         folder.mkdir(parents=True)
         shutil.copy(FIXTURES / LIST, folder / LIST)
@@ -1331,3 +1346,460 @@ def test_a_diagnostic_whose_code_is_not_a_string_is_not_relayed(code: object) ->
     from benchhand_core.cel.compile import _tool_finding
 
     assert _tool_finding(json.dumps({"code": code, "line": 1}).encode()) is None
+
+
+# --- evaluating a loaded list, and the load report (bhn-jyf5; FR-025, FR-029, FR-030, FR-040, FR-046, FR-049, FR-050)
+
+SECRET = "SECRET-7f3a91"
+PACKAGED = "benchhand_contracts/cel"
+MANIFEST_FILE = "rule_list.dispatch.profile.json"
+DESCRIPTOR_FILE = "rule_list.dispatch.binpb"
+PROFILE_FILES = [
+    ("package", f"{PACKAGED}/{MANIFEST_FILE}"),
+    ("package", f"{PACKAGED}/{DESCRIPTOR_FILE}"),
+]
+PROJECT_LIST = "design/rules/dispatch.celpolicy"
+PROJECT_BUNDLE_PATH = ".benchhand/rules/dispatch.celbundle.json"
+
+
+def dispatch_activation(
+    family: str = "process", level: str = "process_planned", basis: str = "b"
+) -> dict[str, Any]:
+    obligation = {
+        "id": "process@product",
+        "family": family,
+        "subject": {"PN": "LMP-0002"},
+        "level": level,
+        "stage": "parts",
+        "basis": basis,
+    }
+    return {"obligation": obligation, "operation": {"kind": "fdm"}}
+
+
+def named(report: RuleLoadReport) -> list[tuple[str | None, str]]:
+    return [(item.root, item.path) for item in report.read]
+
+
+def loaded_list(host: CelHost, setup: Setup) -> Any:
+    setup.publish()
+    report = load_rule_list(host, setup.source)
+    assert report.findings == ()
+    return report.lists[0]
+
+
+class Evaluations:
+    """``CelHost.eval``, recording each activation it is given."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.activations: list[Any] = []
+        original = CelHost.eval
+
+        def spy(host: CelHost, program: Any, activation: Any) -> Any:
+            self.activations.append(activation)
+            return original(host, program, activation)
+
+        monkeypatch.setattr(CelHost, "eval", spy)
+
+
+class TestEvaluate:
+    def test_explanation_same_activation(
+        self, tmp_path: Path, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        loaded = loaded_list(host, setup_for(tmp_path, Origin.provider))
+        evaluations = Evaluations(monkeypatch)
+        activation = dispatch_activation("geometry", "cad_valid")
+
+        result = evaluate_rule_list(host, loaded, activation)
+
+        assert result == RuleListResult(
+            "geometry-check", "the obligation is a geometry check, level cad_valid", None
+        )
+        assert len(evaluations.activations) == 2
+        assert evaluations.activations[0] is evaluations.activations[1] is activation
+
+    def test_process_explanation_is_the_matched_choices(self, tmp_path: Path, host: CelHost) -> None:
+        loaded = loaded_list(host, setup_for(tmp_path, Origin.benchhand))
+
+        result = evaluate_rule_list(host, loaded, dispatch_activation("process"))
+
+        assert result == RuleListResult("process-check", "the obligation is a process check", None)
+
+    def test_dispatch_unknown(self, tmp_path: Path, host: CelHost) -> None:
+        loaded = loaded_list(host, setup_for(tmp_path, Origin.provider))
+
+        result = evaluate_rule_list(host, loaded, dispatch_activation("interface.fit"))
+        decided = evaluate_rule_list(host, loaded, dispatch_activation("process"))
+
+        assert (result.value, result.explanation) == ("unknown", "no handler for family interface.fit")
+        assert result.unknown is not None
+        assert (result.unknown.code, result.unknown.subject) == ("cel.dispatch.unknown", SCOPE)
+        assert (
+            result.unknown.message == 'the dispatch list gave "unknown": no handler for family interface.fit'
+        )
+        assert decided.unknown is None  # each list keeps its own finding: this result never saw the other's
+
+    @pytest.mark.parametrize(
+        ("choice", "message"),
+        [
+            (
+                "condition: size(obligation.id) / (size(obligation.id) - size(obligation.id)) == 1\n      output: '\"p\"'\n      explanation: '\"e\"'",
+                "the evaluation divided by zero",
+            ),
+            (
+                "condition: obligation.family == \"process\"\n      output: '\"p\"'\n      explanation: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'",
+                "the evaluation divided by zero",
+            ),
+        ],
+        ids=["output", "explanation"],
+    )
+    def test_eval_error(
+        self, tmp_path: Path, host: CelHost, selected: Path, choice: str, message: str
+    ) -> None:
+        project = Project(tmp_path / "project")
+        text = f"name: dispatch\nrule:\n  match:\n    - {choice}\n    - output: '\"unknown\"'\n      explanation: '\"none\"'\n"
+        project.list_path.write_text(text, encoding="utf-8")
+        report = load_rule_list(host, project.source, compiler=CountingCompiler())
+        assert report.findings == ()
+
+        result = evaluate_rule_list(host, report.lists[0], dispatch_activation("process"))
+
+        assert (result.value, result.explanation) == (None, None)
+        assert result.unknown is not None
+        assert (result.unknown.code, result.unknown.message) == ("cel.eval.unknown", message)
+        # a failed evaluation is not the dispatch's no-match: it has no value and its own code
+        assert result.unknown.code != "cel.dispatch.unknown"
+
+    def test_no_recheck(
+        self,
+        tmp_path: Path,
+        host: CelHost,
+        monkeypatch: pytest.MonkeyPatch,
+        program_spy: list[str],
+    ) -> None:
+        launches: list[object] = []
+        monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: launches.append(args))
+        monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: launches.append(args))
+        checks: list[object] = []
+        monkeypatch.setattr(CelHost, "check", lambda *args, **kwargs: checks.append(args))
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish()
+
+        report = load_rule_list(host, setup.source, compiler=Recorder())
+        deserialized = len(program_spy)
+        results = [
+            evaluate_rule_list(host, report.lists[0], dispatch_activation(f)) for f in ("process", "geometry")
+        ]
+
+        assert [result.value for result in results] == ["process-check", "geometry-check"]
+        assert (launches, checks) == ([], [])
+        assert (deserialized, len(program_spy)) == (
+            PAYLOADS,
+            PAYLOADS,
+        )  # evaluating deserializes nothing again
+        assert report.compiles == ()
+
+    def test_explanation_bounds(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
+        project = Project(tmp_path / "project")
+        explanation = "'\"a\\nb\\u001b[2Jc\" + obligation.basis'"
+        text = f"name: dispatch\nrule:\n  match:\n    - output: '\"p\"'\n      explanation: {explanation}\n"
+        project.list_path.write_text(text, encoding="utf-8")
+        loaded = load_rule_list(host, project.source, compiler=CountingCompiler()).lists[0]
+
+        result = evaluate_rule_list(host, loaded, dispatch_activation(basis="x" * 5000))
+
+        assert result.explanation == "a\\nb\\x1b[2Jc" + "x" * (1024 - len("a\\nb\\x1b[2Jc"))
+        assert result.explanation is not None
+        assert len(result.explanation.encode()) == 1024
+
+    def test_authored_text_escapes_and_cuts_whole_characters(self) -> None:
+        assert authored_text("a\tb\r\n\x00\x7f\x85\u2028") == "a\\tb\\r\\n\\x00\\x7f\\x85\\u2028"
+        assert authored_text("é" * 2000) == "é" * 512
+        assert authored_text("x" * 1023 + "é") == "x" * 1023  # the two-byte character doesn't fit whole
+        assert authored_text("x" * 1022 + "\n") == "x" * 1022 + "\\n"
+        assert authored_text("x" * 1023 + "\n") == "x" * 1023  # nor does a two-character escape
+
+
+READS_BASIS = """name: dispatch
+rule:
+  match:
+    - condition: obligation.family == "process"
+      output: '"p"'
+      explanation: '"basis " + obligation.basis'
+    - output: '"unknown"'
+      explanation: '"no handler, basis " + obligation.basis'
+"""
+
+
+def call_report(root: Path, *, provider: Path | None = None, package: bool = True) -> ToolReport:
+    """The step interface's report of a call: the project at ``root``, and the installed packages' folder as the
+    ``package`` root, which holds ``benchhand_contracts/cel/``."""
+    packages = Path(str(PACKAGED_PROFILES)).parents[1] if package else None
+    context = CallContext(
+        project_root=root,
+        session_id="s",
+        call_id="c",
+        benchhand_version="0",
+        surface=Surface.cli,
+        package_root=packages,
+        provider_root=provider,
+    )
+    return ToolReport(context)
+
+
+class RecordingOpener:
+    """An opener over a ``ToolReport``'s ``open_input``, recording each path it opens, with an optional action
+    run just before a given file is opened."""
+
+    def __init__(self, report: ToolReport) -> None:
+        self._report = report
+        self.opened: list[Path] = []
+        self.before: dict[str, Callable[[], None]] = {}
+
+    def __call__(self, path: Path) -> Any:
+        action = self.before.get(path.name)
+        if action is not None:
+            action()
+        self.opened.append(path)
+        return self._report.open_input(path)
+
+
+class NoOpen:
+    """A packaged folder that no file may be opened from, except through the opener: it names the folder."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+
+    def __str__(self) -> str:
+        return str(self._folder)
+
+    def joinpath(self, *names: str) -> Any:
+        raise AssertionError(f"{names} was opened without the caller's opener")
+
+
+class TestReport:
+    @pytest.mark.parametrize("origin", list(Origin))
+    def test_report_roots(self, tmp_path: Path, host: CelHost, origin: Origin) -> None:
+        setup = setup_for(tmp_path, origin)
+        setup.publish()
+        list_name = (
+            (None, PROJECT_LIST)
+            if origin is Origin.project
+            else ("package" if origin is Origin.benchhand else "provider", LIST)
+        )
+        bundle_name = (None, PROJECT_BUNDLE_PATH) if origin is Origin.project else (list_name[0], BUNDLE)
+
+        report = load_rule_list(host, setup.source)
+
+        assert (report.findings, report.compiles, report.written) == ((), (), ())
+        assert named(report) == [*PROFILE_FILES, list_name, bundle_name]
+        assert report.providers == ((PROVIDER,) if origin is Origin.provider else ())
+        assert [loaded.source for loaded in report.lists] == [setup.source]
+
+    def test_report_names_the_compile_and_the_bundle_it_wrote(self, tmp_path: Path, host: CelHost) -> None:
+        setup = setup_for(tmp_path, Origin.project)
+        compiler = Recorder()
+
+        report = load_rule_list(host, setup.source, compiler=compiler)
+
+        assert [call[2] for call in compiler.calls] == [CompileReason.missing]
+        # the missing bundle was not read, and the one the compile wrote is an output, not an input
+        assert named(report) == [*PROFILE_FILES, (None, PROJECT_LIST)]
+        assert [(item.root, item.path) for item in report.written] == [(None, PROJECT_BUNDLE_PATH)]
+        assert [(c.file, c.reason, c.bundle) for c in report.compiles] == [
+            (LIST, CompileReason.missing, PROJECT_BUNDLE_PATH)
+        ]
+
+    def test_report_of_a_refused_load_names_what_was_read(self, tmp_path: Path, host: CelHost) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish_edited(_set(("profile_sha256",), "a" * 64))
+
+        report = load_rule_list(host, setup.source)
+
+        assert [(f.code, f.host_path) for f in report.findings] == [
+            ("cel.bundle.stale", f"provider:{BUNDLE}")
+        ]
+        assert report.refused
+        assert named(report) == [*PROFILE_FILES, ("provider", LIST), ("provider", BUNDLE)]
+        assert (report.lists, report.providers, report.written) == ((), (), ())
+
+    def test_report_of_a_missing_bundle_names_no_bundle(self, tmp_path: Path, host: CelHost) -> None:
+        setup = setup_for(tmp_path, Origin.benchhand)
+
+        report = load_rule_list(host, setup.source)
+
+        assert [f.code for f in report.findings] == ["cel.bundle.missing"]
+        assert named(report) == [*PROFILE_FILES, ("package", LIST)]
+
+    def test_report_of_a_compile_whose_bundle_is_still_invalid(self, tmp_path: Path, host: CelHost) -> None:
+        setup = setup_for(tmp_path, Origin.project)
+
+        report = load_rule_list(host, setup.source, compiler=Recorder(writes=False))
+
+        assert [f.code for f in report.findings] == ["cel.bundle.stale"]
+        assert len(report.compiles) == 1
+        assert [(item.root, item.path) for item in report.written] == [(None, PROJECT_BUNDLE_PATH)]
+        assert named(report) == [*PROFILE_FILES, (None, PROJECT_LIST)]
+
+    def test_report_of_a_refused_scope_names_the_profile_files_read(
+        self, tmp_path: Path, profiles: Path
+    ) -> None:
+        descriptor = profiles / DESCRIPTOR_FILE
+        descriptor.write_bytes(descriptor.read_bytes() + b"\x00")
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish()
+
+        report = load_rule_list(CelHost(DISPATCH), setup.source)
+
+        assert [f.code for f in report.findings] == ["cel.descriptor_set.mismatch"]
+        assert named(report) == PROFILE_FILES  # both were read; the list wasn't reached
+        assert report.lists == ()
+
+    def test_report_stops_at_the_first_refusal(self, tmp_path: Path, host: CelHost) -> None:
+        good = setup_for(tmp_path / "a", Origin.benchhand)
+        good.publish()
+        bad = setup_for(tmp_path / "b", Origin.provider)
+        bad.publish_edited(_set(("rule_list", "source_sha256"), "b" * 64))
+        never = setup_for(tmp_path / "c", Origin.benchhand)
+        never.publish()
+
+        report = load_rule_lists(host, [good.source, bad.source, never.source])
+
+        assert [loaded.source for loaded in report.lists] == [good.source]
+        assert [f.code for f in report.findings] == ["cel.bundle.stale"]
+        assert named(report) == [
+            *PROFILE_FILES,  # once for the scope, though two lists share it
+            ("package", LIST),
+            ("package", BUNDLE),
+            ("provider", LIST),
+            ("provider", BUNDLE),
+        ]
+        assert report.providers == ()  # the provider's list was refused, not applied
+
+    def test_a_providers_list_must_name_its_provider(self, tmp_path: Path, host: CelHost) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        nameless = RuleListSource(Origin.provider, RuleListKind.dispatch, LIST, setup.root)
+
+        with pytest.raises(ValueError, match="names its provider"):
+            load_rule_list(host, nameless)
+        with pytest.raises(ValueError, match="only a provider's list"):
+            RuleListSource(Origin.project, RuleListKind.dispatch, LIST, setup.root, "acme")
+
+    @pytest.mark.parametrize("origin", [Origin.provider, Origin.project])
+    def test_reads_through_opener(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin
+    ) -> None:
+        setup = setup_for(tmp_path, origin)
+        setup.publish()
+        if origin is Origin.project:
+            tool = call_report(setup.root)
+        else:
+            (tmp_path / "project").mkdir()
+            tool = call_report(tmp_path / "project", provider=setup.root)
+        opener = RecordingOpener(tool)
+        list_file = setup.source.list_root / LIST
+        original = list_file.read_bytes()
+
+        def edit_list() -> None:
+            list_file.write_text("# edited after its read\n", encoding="utf-8")
+
+        opener.before[BUNDLE] = edit_list
+        host = CelHost(DISPATCH)
+        monkeypatch.setattr(host, "_profiles", NoOpen(Path(str(PACKAGED_PROFILES))))
+        monkeypatch.setattr("benchhand_core.cel.bundle.read_regular", _unexpected_read)
+
+        report = load_rule_list(host, setup.source, opener=opener)
+        monkeypatch.setattr(
+            host, "_profiles", Path(str(PACKAGED_PROFILES))
+        )  # the declaration is read at eval
+
+        assert report.findings == ()
+        # each reported input was opened through the opener exactly once, and nothing else was opened
+        assert len(opener.opened) == len(report.read) == 4
+        assert set(Counter(opener.opened).values()) == {1}
+        stamped = {(item.root, item.path): item.sha256 for item in tool.inputs}
+        assert set(stamped) == {
+            (None if root is None else NamedRoot(root), path) for root, path in named(report)
+        }
+        # the list changed on disk after its read, and the stamp is the digest of the bytes evaluated
+        assert list_file.read_bytes() != original
+        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, LIST)
+        assert stamped[list_key] == hashlib.sha256(original).hexdigest()
+        result = evaluate_rule_list(host, report.lists[0], dispatch_activation("process"))
+        assert result.value == "process-check"
+
+    def test_report_of_a_profile_outside_the_roots_of_the_call(self, tmp_path: Path, host: CelHost) -> None:
+        setup = setup_for(tmp_path, Origin.provider)
+        setup.publish()
+        tool = call_report(tmp_path, provider=setup.root, package=False)
+
+        report = load_rule_list(host, setup.source, opener=RecordingOpener(tool))
+
+        assert [(f.code, f.subject) for f in report.findings] == [("cel.path.outside_root", SCOPE)]
+        assert (report.read, report.lists) == ((), ())
+
+    def test_load_leaves_record(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
+        project = Project(tmp_path / "project")
+        before = project.snapshot()
+        tool = call_report(project.root)
+
+        report = load_rule_list(
+            host, project.source, opener=RecordingOpener(tool), compiler=CountingCompiler()
+        )
+
+        assert report.findings == ()
+        assert project.snapshot(without_rules=True) == before  # design/, sealed, released and the flow state
+        assert set(project.snapshot()) - set(before) == {PROJECT_BUNDLE_PATH}
+        assert [(item.root, item.path) for item in report.written] == [(None, PROJECT_BUNDLE_PATH)]
+
+    def test_finding_secrets(
+        self, tmp_path: Path, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / "mac.key").write_text(f"key {SECRET}-KEY", encoding="utf-8")
+        monkeypatch.setenv("BENCHHAND_STATE_DIR", str(state))
+        findings: list[Finding] = []
+        # a comment of the list's source, and the tool's error stream, through a compile that succeeds ...
+        project = Project(tmp_path / "project")
+        project.list_path.write_text(READS_BASIS + f"# {SECRET}-COMMENT\n", encoding="utf-8")
+        noisy = fake_tool(tmp_path / "tool", f"sys.stderr.write({SECRET + '-STDERR'!r})", real=celcheck)
+        select(monkeypatch, noisy)
+        report = load_rule_list(host, project.source, compiler=CountingCompiler())
+        findings += report.findings
+        # ... and through one that fails and a bundle that is refused
+        failing = Project(tmp_path / "failing")
+        failing.list_path.write_text(f"# {SECRET}-COMMENT\nname: dispatch\nrule: 1\n", encoding="utf-8")
+        select(
+            monkeypatch,
+            fake_tool(tmp_path / "tool2", f"sys.stderr.write({SECRET + '-STDERR'!r})\nsys.exit(1)"),
+        )
+        findings += load_rule_list(host, failing.source, compiler=CountingCompiler()).findings
+        stale = setup_for(tmp_path / "stale", Origin.provider)
+        stale.publish_edited(_set(("profile_sha256",), "a" * 64))
+        findings += load_rule_list(host, stale.source).findings
+        # an activation field that no explanation reads, and one that an explanation reads on purpose
+        provider = loaded_list(host, setup_for(tmp_path / "quiet", Origin.provider))
+        quiet = evaluate_rule_list(
+            host, provider, dispatch_activation("interface.fit", basis=f"{SECRET}-BASIS")
+        )
+        read = evaluate_rule_list(
+            host, report.lists[0], dispatch_activation("interface.fit", basis=f"{SECRET}-BASIS")
+        )
+        assert quiet.unknown is not None
+        assert read.unknown is not None
+        findings += [quiet.unknown]
+
+        assert [f.code for f in findings] == [
+            "cel.compile.failed",
+            "cel.bundle.stale",
+            "cel.dispatch.unknown",
+        ]
+        assert not [f for f in findings if SECRET in f.model_dump_json()]
+        # the value an explanation reads on purpose shows only in that explanation's text, which the finding quotes
+        assert read.explanation == f"no handler, basis {SECRET}-BASIS"
+        assert read.unknown.message == f'the dispatch list gave "unknown": {read.explanation}'
+        assert quiet.explanation == "no handler for family interface.fit"
+
+
+def _unexpected_read(*args: object, **kwargs: object) -> bytes:
+    raise AssertionError("a file was read without the caller's opener")
