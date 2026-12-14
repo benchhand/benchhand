@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts.models.flow.flow_schema import GateViewEvidenceBlocker
+from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind, GateViewEvidenceBlocker
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import (
     Approval,
@@ -95,7 +95,7 @@ def _decide(root: Path, flow: Flow, **update: Any) -> GateDecision:
 
 
 def _removal(ident: str) -> list[RemovedItem]:
-    return [RemovedItem(kind="interface", id=ident)]
+    return [RemovedItem(kind=ApprovedItemKind.interface, id=ident)]
 
 
 # --- a changed item ----------------------------------------------------------------------------------------------
@@ -416,7 +416,9 @@ def test_a_changed_evidence_digest_is_listed_as_a_blocker_whether_or_not_an_item
 ) -> None:
     _ready(lamp_arm)
     assert _approve_intent(lamp_arm, intent_flow).decision_id == "DR-011"
-    stored = next(d.front for d in _record(lamp_arm).decisions.values() if d.id == "DR-011").evidence_sha256
+    front = _record(lamp_arm).decisions["DR-011"].front
+    assert isinstance(front, GateDecision)
+    stored = front.evidence_sha256
     assert stored is not None
     assert current_unconfirmed_items(lamp_arm, _record(lamp_arm), legacy_record=True).empty
     note = lamp_arm / "design/manufacturing/sources/note.md"
