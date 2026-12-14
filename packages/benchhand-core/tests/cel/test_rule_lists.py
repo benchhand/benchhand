@@ -1108,15 +1108,15 @@ class TestSchemaAcceptsWhatTheCompilerRefuses:
         assert refused.compiled is None
 
     @pytest.mark.parametrize(
-        ("condition", "line", "column"),
+        ("condition", "place"),
         [
-            pytest.param("obligation.id.size()", 4, 7, id="int"),
-            pytest.param("[obligation.family]", 4, 7, id="list"),
-            pytest.param("obligation.missing", 4, 29, id="missing-field"),
+            pytest.param("obligation.id.size()", (4, 7), id="int"),
+            pytest.param("[obligation.family]", (4, 7), id="list"),
+            pytest.param("obligation.missing", (4, 29), id="missing-field"),
         ],
     )
     def test_a_condition_that_cannot_give_a_bool(
-        self, project: Project, host: CelHost, selected: Path, condition: str, line: int, column: int
+        self, project: Project, host: CelHost, selected: Path, condition: str, place: tuple[int, int]
     ) -> None:
         document, text = _two_choices(condition, '"e"')
         assert violations(RULES_ID, document) == []
@@ -1126,7 +1126,7 @@ class TestSchemaAcceptsWhatTheCompilerRefuses:
 
         assert [(f.code, f.path, f.line, f.column) for f in refused.findings] == [
             ("cel.compile.failed", PROJECT_LIST, None, None),
-            ("cel.check.failed", PROJECT_LIST, line, column),
+            ("cel.check.failed", PROJECT_LIST, *place),
         ]
         assert refused.compiled is None
 
