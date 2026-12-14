@@ -52,11 +52,10 @@ LIMITS: tuple[LimitEntry, ...] = (
 """Spec 010's thirteen entries, research R9's table. The registry loads them; this module registers nothing.
 The host code reads each one's default through ``ENTRIES`` (``STUB(bhn-ut5o)``: its resolved value later)."""
 
-# STUB(bhn-348m): the provider runtime's deadlines (`deadlines.py`) will read a hook's deadline here: a
-# `providers.timeouts` override, `<provider>:<method>` then `<method>`, before the class deadlines above. Nothing
-# reads the overrides yet. When the runtime does, an override the loader refused refuses the call with the
-# loader's settings finding, naming the file and the parent key only, before any deadline is picked; it never
-# falls back to the class deadline (spec 009, FR-073, owner ruling REFUSE of 2026-12-05).
+# The runtime's deadlines (`providers/deadlines.py`) read a hook's deadline from the `providers.timeouts` overrides,
+# `<provider>:<method>` then `<method>`, before the class deadlines above. An override the loader refused, one over its
+# class ceiling or for no hook kind refuses the call with the loader's settings finding, naming the file and the
+# parent key only, before any deadline is picked; it never falls back to the class deadline (spec 009, FR-073).
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""
