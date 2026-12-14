@@ -946,27 +946,41 @@ def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_onc
     assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]  # nothing was sent for the ninth
 
 
-def test_requests_queued_requests_reach_the_wire_in_the_order_they_queued_though_the_first_is_held_back(
-    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch, wire_log: WireLog
+def test_requests_queued_requests_reach_the_wire_in_the_order_they_queued_though_the_sender_starts_late(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Two slots free at once, so two queued requests hold one each. The first is held before it takes the write
-    # lock until the second's frame is on its way, or for 1 s: a send of the second that doesn't wait for the
-    # first's always reaches the wire first.
+    # Two slots free at once, so two queued requests hold one each. Every send thread is held at its start until
+    # both handoffs are staged, so no timing decides the result: exactly one sender must have been scheduled for
+    # the two, and once it runs, it writes the first before the second.
     each = session(release.config(**limits(2)))
     each.connection.start()
-    second_writing = threading.Event()
-    wire_log.on_frame = when_frame_has(b'"/project/out/3"', second_writing)
-    take_write_lock = connection_module.Connection._take_write_lock
+    senders: list[threading.Thread] = []
+    go = threading.Event()
+    thread_start = threading.Thread.start
 
-    def first_held_back(self: Connection, waiter: Any) -> None:
-        if waiter is not None and waiter.out_dir == "/project/out/2":
-            second_writing.wait(1.0)
-        take_write_lock(self, waiter)
+    def gated_start(self: threading.Thread) -> None:
+        if self.name == "provider-send":
+            senders.append(self)
+            run = self.run
+            self.run = lambda: (go.wait(WAIT_SECONDS), run())[1]  # type: ignore[method-assign]
+        thread_start(self)
 
-    monkeypatch.setattr(connection_module.Connection, "_take_write_lock", first_held_back)
-    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
-    futures += [each.connection.call(request_in(n)) for n in (2, 3)]
-    release.release("h0", "h1")
+    monkeypatch.setattr(threading.Thread, "start", gated_start)
+    try:
+        futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+        futures += [each.connection.call(request_in(n)) for n in (2, 3)]
+        assert not senders  # both waited for a slot: nothing was handed off yet
+        release.release("h0", "h1")
+        for future in futures[:2]:
+            future.result(timeout=WAIT_SECONDS)
+        admission = each.connection._admission
+        assert admission is not None
+        assert wait_until(lambda: admission.waiting == 0)  # both waiters hold a slot, so both are handed off
+        assert wait_until(lambda: len(senders) >= 1)
+        assert not wait_until(lambda: len(senders) > 1, timeout=0.3), "more than one sender was scheduled"
+        assert hook_ids(each) == [2, 3]  # nothing of the two queued was sent while the sender waits
+    finally:
+        go.set()
     for future in futures:
         future.result(timeout=WAIT_SECONDS)
     assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(4)]
