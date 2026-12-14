@@ -306,7 +306,8 @@ def test_verify_changes_nothing(layout: ProjectLayout, store: FilesystemObjectSt
     (folder / "build/metrics.json").write_bytes(b"{}")
     before = record_files(layout)
 
-    call(layout.root)
+    shown = call(layout.root)
 
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     assert record_files(layout) == before
     assert layout.object_file(hashlib.sha256(STEP).hexdigest()).read_bytes() == STEP
