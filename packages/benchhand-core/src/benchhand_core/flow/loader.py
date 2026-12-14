@@ -740,6 +740,9 @@ class _Expressions:
         if not issues and result.output_type not in (None, "bool"):
             message = f"this {slot.value} expression doesn't give bool"
             issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
+        if not issues and result.program is None:
+            message = f"the checker gave no checked program for this {slot.value} expression"
+            issues.append(document.expression_issue(EXPRESSION, found, 0, message))
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
