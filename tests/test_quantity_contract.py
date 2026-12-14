@@ -753,7 +753,8 @@ def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators() -> None:
     document = json.loads(json.dumps(fixture["cases"][0]["valid"][1]))
     document["profiles"][0]["calibrations"][0]["scope"]["thickness"] = {"value": 2, "units": "N"}
     module = UI_SHARED / "contracts/record/manufacturing-capabilities.validate.js"
-    assert ajv_verdicts(module, [document]) == [True]
+    (verdict,) = ajv_verdicts(module, [document])
+    assert verdict is True
 
 
 def test_x_dimension_leaves_the_generated_typescript_types_shared() -> None:
