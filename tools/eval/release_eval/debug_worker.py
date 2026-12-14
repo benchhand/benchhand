@@ -22,7 +22,8 @@ Each request is one JSON object per line, and each reply one JSON line:
 A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "ordering": <ordering>, "stage":
 <bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
 ``before`` the call; ``during`` it, just before the call's first ``write_atomic``, after its reads, or at its return
-when it writes nothing; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
+when it writes nothing; ``recheck``, just before a write session's re-check of the files it read, the last point
+at which a changed file is refused; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
 ``stage`` the save is also staged in Git, so it changes what a tool that reads the index sees. The reply then holds
 ``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote. A
 random save that the timer lands after the call returned is ``"timer after return"``: it interleaved with nothing.
@@ -118,6 +119,24 @@ def _watched_writes(
             setattr(module, _WRITE_ATOMIC_NAME, _WRITE_ATOMIC)
 
 
+@contextmanager
+def _before_recheck(before_recheck: Callable[[], None]) -> Iterator[None]:
+    """The write boundary's re-check of the files its session read runs ``before_recheck`` first."""
+    from benchhand_core.flow.boundary import WriteSession  # noqa: PLC0415 - imported where it is patched
+
+    original = WriteSession._refuse_changed
+
+    def watched(session: WriteSession) -> None:
+        before_recheck()
+        original(session)
+
+    WriteSession._refuse_changed = watched  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        WriteSession._refuse_changed = original  # type: ignore[method-assign]
+
+
 AFTER_RETURN = "timer after return"
 GIT_SECONDS = 30.0
 
@@ -156,11 +175,12 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
     if ordering == "random":
         timer.start()
     hook = (lambda: editor_save("write")) if ordering == "during" else (lambda: None)
-    with _watched_writes(project, landed["written"], hook):
+    recheck = (lambda: editor_save("recheck")) if ordering == "recheck" else (lambda: None)
+    with _watched_writes(project, landed["written"], hook), _before_recheck(recheck):
         envelope = call()
     with lock:
         returned.set()
-    if ordering == "during":
+    if ordering in ("during", "recheck"):
         editor_save("return")
     if ordering == "random":
         timer.join()

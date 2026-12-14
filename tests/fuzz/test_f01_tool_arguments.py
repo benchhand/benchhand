@@ -110,6 +110,7 @@ OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 BUILT_SEED_RESULTS = {
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
+    "record.write_decision": ("ok", []),
 }
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp
 and no staged decision. The third built tool, ``flow.migrate``, is behind the release flag ``flow-migration``."""

@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance test-go cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance test-go cel-conformance cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -87,6 +87,16 @@ test-go: (_need "go")
 cel-extensions: (_need "go")
     cd {{celcheck}} && GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .
     uv run pytest packages/benchhand-core/tests/cel/test_extensions.py
+
+# The supported-profile conformance run (spec 002, FR-035; SC-001, SC-005, SC-006): the shared case sets of
+# tests/fixtures/cel/ (accept, reject, profile, presence, explanations, policy-refusals, stale) on both engines, the
+# compile tool through its Go tests and the host through test_conformance.py. Each set gives one verdict per case and
+# is compared with the case file's, so the run exits non-zero when a case is missing from one engine's run or gives
+# another verdict there, and when a shipped scope has no case of each SC-001 reject kind. The host also evaluates
+# every payload the tool compiles to the value its case gives. The generated test scopes need uv and buf.
+cel-conformance: (_need "go")
+    cd {{celcheck}} && GOTOOLCHAIN=local go test -count=1 -run '^TestConformance' .
+    uv run pytest packages/benchhand-core/tests/cel/test_conformance.py
 
 # Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
 # ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks

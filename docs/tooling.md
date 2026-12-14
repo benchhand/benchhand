@@ -37,6 +37,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | ruff lint and format | `lint` | A `.py` file or `pyproject.toml` | | Yes | `hooks` job |
 | Go lint of `tools/celcheck/`: gofmt, go vet, gocyclo at 10 (golangci-lint) | `lint-go` (in `lint`) | A `.py` file or `pyproject.toml` (the `lint` hook) | | Yes | `hooks` job |
 | Go tests and build of the CEL compile tool | `test-go`, `cel-tool` | | | `test-go` | `go` job |
+| The supported-profile case sets on both CEL engines: accept, reject (SC-001 in every scope), profile, presence, explanations and stale bundles (FR-035) | `cel-conformance` | | | Yes | the `go` job and the tests, which run its two halves (`test-go`, `test`) |
 | Extension proofs on both CEL engines (FR-042) | `cel-extensions` | | | Yes | the `go` job and the tests, which run its two halves (`test-go`, `test`) |
 | Both checkers of record on every standalone expression of the flow (FR-036) | `cel-crosscheck` | | | Yes | `go` job |
 | The CEL specification's simple tests on cel-go and cel-expr-python, against the baselines in `tests/fixtures/cel/spec-simple/` | `cel-spec` | | | Yes | `check` job |

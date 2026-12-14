@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The profile cases of the supported profile (spec 002, FR-023, FR-035, FR-038). Each case is a copy of flow.gate's
+# manifest and descriptor set with the edit named here, loaded by the compile tool (`check --scope`) and by the host
+# (`CelHost.load`). Both give the codes of the refusal, before any environment is built, or "loads".
+#
+# manifest replaces top-level members of the manifest, whole. descriptor_set: flip_last_byte changes the last byte
+# of the descriptor set's file, so that its bytes differ from the manifest's digest of it.
+scope: flow.gate
+cases:
+  - {name: shipped-profile-loads, refused: []}
+  - {name: altered-descriptor-set-bytes, descriptor_set: flip_last_byte, refused: [cel.descriptor_set.mismatch]}
+  - {name: unknown-math-version, manifest: {extensions: [{name: math, version: 3}]}, refused: [cel.extension.unsupported]}
+  - {name: unknown-sets-version, manifest: {extensions: [{name: sets, version: 1}]}, refused: [cel.extension.unsupported]}
+  - {name: unknown-extension, manifest: {extensions: [{name: bindings, version: 0}]}, refused: [cel.extension.unsupported]}
+  - name: cross-type-numeric-comparisons-on
+    manifest:
+      options: {cross_type_numeric_comparisons: true, homogeneous_aggregate_literals: false}
+    refused: [cel.option.unsupported]
+  - {name: manifest-version-2, manifest: {manifest_version: 2}, refused: [cel.profile.invalid]}
+  - {name: manifest-of-another-scope, manifest: {name: flow.other}, refused: [cel.profile.invalid]}
