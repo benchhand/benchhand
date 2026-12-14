@@ -217,6 +217,33 @@ def test_connection_initialize_that_is_never_answered_ends_in_a_timeout_and_kill
     assert_group_killed(each)
 
 
+def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    stuck = tmp_path / "stuck"
+    each = session({"fault": "fill-input", "stuck": str(stuck), "with_child": True}, initialize_seconds=1.0)
+    raised: list[ProviderFailure] = []
+
+    def start() -> None:
+        try:
+            each.connection.start()
+        except ProviderFailure as failure:
+            raised.append(failure)
+
+    started = time.monotonic()
+    starter = threading.Thread(target=start, daemon=True)
+    starter.start()
+    starter.join(KILLED_SECONDS)
+    if starter.is_alive():
+        each.process.kill()  # free the `initialized` write, which nothing else ends
+        starter.join(KILLED_SECONDS)
+        pytest.fail("start() blocked on its `initialized` write past the initialize timer")
+    assert stuck.exists()  # the reply came: it was the write that blocked
+    assert [failure.code for failure in raised] == ["infra.provider.timeout"]
+    assert time.monotonic() - started < KILLED_SECONDS
+    assert_group_killed(each)
+
+
 def assert_ended_with(each: Session, schema_path: str | None = None) -> ProviderFailure:
     """The connection ended with a protocol violation: the group is gone and a later call gets the failure."""
     assert_group_killed(each)

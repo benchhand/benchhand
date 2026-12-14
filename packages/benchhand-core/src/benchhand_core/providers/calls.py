@@ -190,15 +190,19 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     initialize_seconds: float | None = None,
     mcp_log: McpLogSink | None = None,
     deadlines: Deadlines | None = None,
+    on_spawn: Callable[[ProviderProcess], None] | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
     Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`). `deadlines` is
-    the host's scheduler, which the host closes; without it the connection has one of its own."""
+    the host's scheduler, which the host closes; without it the connection has one of its own. `on_spawn` is told
+    the process as soon as it runs, before the handshake, so a host that closes meanwhile can kill its group."""
     try:
         process = ProviderProcess(command, project_root=project_root)
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
+    if on_spawn is not None:
+        on_spawn(process)
     connection = Connection(
         process,
         manifest,

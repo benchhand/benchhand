@@ -17,9 +17,11 @@ provider, makes its calls through it and releases it. The provider process start
   with nothing sent. A call on a released lease is UNKNOWN.
 - One process at a time: a process that is being stopped, after its work ended or after its crash, is reaped before
   the next lease starts a replacement. A lease waits meanwhile, and while another lease starts the process.
-- `close()` waits for a start that is under way and closes what it started, then waits for every stop, and then
-  closes the host's deadline scheduler, which the provider's connections share. When it returns no provider process
-  that it started is left, and no timer thread of its.
+- `close()` cancels a start that is under way: it kills the group of the process the start spawned, which ends its
+  handshake at once, and the start closes what it started. It then waits for every stop, and closes the host's
+  deadline scheduler, which the provider's connections share. Each wait is bounded. When it returns no provider
+  process that it started is left, and no timer thread of its. A `close()` that a callback runs on the thread that
+  stops a process, while that process is closing, doesn't wait for the stop it is part of.
 - Restart rule: an exit of a resident provider's process that the host neither asked for nor caused is a crash
   (`Connection.ending`). The requests pending on a crashed process failed with `provider-exited` already; the next
   lease starts it again. The second crash marks it unavailable for the session: every call of a later lease is
@@ -39,11 +41,14 @@ that reached no running provider, because it failed to start or is unavailable, 
 
 from __future__ import annotations
 
+import subprocess
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from benchhand_contracts.provider_manifest import ProviderManifest
 
@@ -57,12 +62,21 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
+from benchhand_core.providers.process import ProviderProcess
 
-CLOSE_JOIN_SECONDS = 30.0  # for the shutdowns that run in the background when the host closes
+CLOSE_JOIN_SECONDS = (
+    30.0  # for a cancelled start and the shutdowns that run in the background when the host closes
+)
 
-Starter = Callable[[Deadlines], Connection | ProviderFailure]
-"""Starts the provider's process and negotiates, with the host's deadline scheduler: the ready connection, or the
-start failure as a value (`start_provider` is one, with the command and the project root bound)."""
+
+class Starter(Protocol):
+    """Starts the provider's process and negotiates, with the host's deadline scheduler: the ready connection, or
+    the start failure as a value. It tells `on_spawn` the process as soon as it runs, before the handshake
+    (`start_provider` is one, with the manifest, the command and the project root bound)."""
+
+    def __call__(
+        self, *, deadlines: Deadlines, on_spawn: Callable[[ProviderProcess], None]
+    ) -> Connection | ProviderFailure: ...
 
 
 @dataclass(frozen=True)
@@ -200,6 +214,8 @@ class ManagedProvider:
         self._changed = threading.Condition(self._lock)  # a start or a stop ended
         self._process: _Process | None = None
         self._starting = False  # a lease is starting the process, outside the lock
+        self._spawned: ProviderProcess | None = None  # the process of the start under way, once it runs
+        self._reaper = threading.local()  # `stopping` is set on the thread that closes a process
         self._stopping: set[_Process] = (
             set()
         )  # processes being closed in the background, until they are reaped
@@ -273,7 +289,7 @@ class ManagedProvider:
         """Start the process, as the one lease whose turn it is, and hold it. A start the host's close overtook
         is closed before the turn ends, so the close that waits for the turn finds nothing left running."""
         try:
-            started = self._start(self._deadlines)
+            started = self._start(deadlines=self._deadlines, on_spawn=self._on_spawn)
         except BaseException:
             self._turn_ends()
             raise
@@ -283,7 +299,7 @@ class ManagedProvider:
         with self._lock:
             if not self._closed:
                 self._process = _Process(started, leases=1)
-                self._starting = False
+                self._starting, self._spawned = False, None
                 self._changed.notify_all()
                 return ProviderLease(self, self._process, None, _started=True)
         try:
@@ -294,8 +310,16 @@ class ManagedProvider:
 
     def _turn_ends(self) -> None:
         with self._lock:
-            self._starting = False
+            self._starting, self._spawned = False, None
             self._changed.notify_all()
+
+    def _on_spawn(self, process: ProviderProcess) -> None:
+        """The start under way spawned `process`. When the host closed meanwhile, its group is killed now."""
+        with self._lock:
+            self._spawned = process
+            cancelled = self._closed
+        if cancelled:
+            _kill(process)
 
     # ---- what a lease and its calls tell back
 
@@ -341,6 +365,7 @@ class ManagedProvider:
         threading.Thread(target=self._reap, args=(process,), name="provider-stop", daemon=True).start()
 
     def _reap(self, process: _Process) -> None:
+        self._reaper.stopping = True  # a callback that closes the host from here mustn't wait for this stop
         try:
             process.connection.close()
         finally:
@@ -349,17 +374,32 @@ class ManagedProvider:
                 self._changed.notify_all()
 
     def close(self) -> None:
-        """The host closes: the provider is shut down whether resident or not. Waits for a start under way, which
-        closes what it started, then for every process being stopped (up to `CLOSE_JOIN_SECONDS`), and then
-        closes the host's deadline scheduler. Idempotent."""
+        """The host closes: the provider is shut down whether resident or not. A start under way is cancelled: the
+        group of the process it spawned is killed, and the start closes what it started. Waits for that start and
+        for every process being stopped, `CLOSE_JOIN_SECONDS` in all, and then closes the host's deadline
+        scheduler. A close that a callback runs on a thread that stops a process doesn't wait. Idempotent."""
         with self._lock:
             self._closed = True
-            self._changed.wait_for(lambda: not self._starting)  # the start's own timers bound it
+            doomed = self._spawned
+        if doomed is not None:
+            _kill(doomed)
+        waits = not getattr(self._reaper, "stopping", False)
+        due = time.monotonic() + CLOSE_JOIN_SECONDS
+        with self._lock:
+            if waits:
+                self._changed.wait_for(lambda: not self._starting, CLOSE_JOIN_SECONDS)
             if self._process is not None:
                 self._stop(self._process)
-            self._changed.wait_for(lambda: not self._stopping, CLOSE_JOIN_SECONDS)
+            if waits:
+                self._changed.wait_for(lambda: not self._stopping, max(0.0, due - time.monotonic()))
         if self._owns_deadlines:
             self._deadlines.close()
+
+
+def _kill(process: ProviderProcess) -> None:
+    """Kill the group of a process whose start is cancelled; one that outlives its kill is the supervisor's."""
+    with suppress(subprocess.TimeoutExpired, OSError):
+        process.kill()
 
 
 def _closed_failure(name: str) -> ProviderFailure:

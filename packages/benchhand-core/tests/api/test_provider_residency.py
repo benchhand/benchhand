@@ -40,6 +40,7 @@ from job_support import Pids, running, wait_until
 
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
 WAIT_SECONDS = 15.0
+CLOSE_BOUND_SECONDS = 5.0  # for a close that cancels a stuck start: far below the initialize timer
 CODE_DIGEST = "ab" * 32
 
 
@@ -85,7 +86,9 @@ class Starter:
     def starts(self) -> int:
         return len(self.processes)
 
-    def __call__(self, deadlines: Deadlines) -> Connection | ProviderFailure:
+    def __call__(
+        self, deadlines: Deadlines, on_spawn: Callable[[ProviderProcess], None] | None = None
+    ) -> Connection | ProviderFailure:
         self.overlaps.append(sum(alive(process) for process in self.processes))
         number = self.starts + 1
         config = {
@@ -99,6 +102,8 @@ class Starter:
             [sys.executable, str(SYNTHETIC), json.dumps(config)], project_root=self.tmp_path
         )
         self.processes.append(process)
+        if on_spawn is not None:
+            on_spawn(process)
         connection = Connection(process, self.declared, project_root=self.tmp_path, deadlines=deadlines)
         try:
             connection.start()
@@ -474,6 +479,22 @@ def test_residency_unavailable_reads_true_as_soon_as_the_second_crash_happened(
     assert starter.starts == 2
 
 
+def test_residency_a_resident_provider_that_exits_inside_a_frame_twice_is_unavailable(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    for number in (1, 2):
+        lease = managed.lease()
+        outcome = lease.call(*build(number, truncate=True)).result(WAIT_SECONDS)
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.protocol_violation"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) == 6  # its own exit, not the host's kill
+        lease.release()
+    assert managed.unavailable  # two exits of its own: the kill that cleaned up after each isn't the host's
+    assert serve(managed.lease(), 3).failure.code == "provider.unavailable"  # type: ignore[union-attr]
+    assert starter.starts == 2
+
+
 # ---- the lease races
 
 
@@ -594,6 +615,51 @@ def test_residency_close_waits_for_an_idle_shutdown_under_way_and_leaves_no_prov
     releaser.join(WAIT_SECONDS)
     closer.join(WAIT_SECONDS)
     assert running_at_close == [False]
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+
+
+def test_residency_close_kills_a_start_stuck_in_its_handshake_and_returns_within_its_bound(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    stuck = tmp_path / "stuck"
+    starter, managed = starter_for(resident=True, fault="fill-input", stuck=str(stuck))
+    taker = in_thread(managed.lease)
+    assert wait_until(stuck.exists, WAIT_SECONDS)  # the provider stopped reading: `initialized` can't go out
+    child = starter.child(1)
+    closer = in_thread(managed.close)
+    closer.join(CLOSE_BOUND_SECONDS)
+    if closer.is_alive():
+        starter.processes[0].kill()  # free the start, which a close that waits for it would wait on for ever
+        closer.join(WAIT_SECONDS)
+        pytest.fail(f"close() didn't return within {CLOSE_BOUND_SECONDS} s of a start stuck in its handshake")
+    assert not alive(starter.processes[0])
+    assert wait_until(lambda: not running(child), CLOSE_BOUND_SECONDS), "the stuck start's group lived"
+    taker.join(WAIT_SECONDS)
+    assert not taker.is_alive()
+
+
+def test_residency_a_close_that_a_queued_calls_callback_runs_doesnt_hold_off_the_stop_it_is_part_of(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 3.0)
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    starter, managed = starter_for(resident=True, reply=one_slot)
+    lease = managed.lease()
+    held = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    queued = lease.call(*build(2))  # waits for the one slot
+
+    def close_from_the_callback() -> None:  # on the thread that closes the provider's connection
+        starter.release("held")
+        managed.close()
+
+    queued.add_done_callback(close_from_the_callback)
+    running_at_close: list[bool] = []
+    closer = in_thread(lambda: (managed.close(), running_at_close.append(alive(starter.processes[0]))))
+    closer.join(WAIT_SECONDS)
+    assert running_at_close == [False]  # the close a callback ran didn't stall the shutdown until the limit
+    assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert held.result(WAIT_SECONDS).coverage == "pass"
     assert starter.methods(1)[-2:] == ["shutdown", "exit"]
 
 
