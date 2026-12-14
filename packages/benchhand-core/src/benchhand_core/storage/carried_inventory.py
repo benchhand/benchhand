@@ -25,7 +25,7 @@ import os
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_contracts.models.record.seal_intent_schema import BenchhandSealIntentSealJsonProvisional
+from benchhand_contracts.models.record.seal_intent_schema import SealIntent
 from pydantic import ValidationError
 
 from benchhand_core.storage.inside import read_regular
@@ -54,7 +54,7 @@ def _unreadable(path: str, why: str) -> Finding:
         return Finding.model_validate(fields)
 
 
-def _paths(intent: BenchhandSealIntentSealJsonProvisional) -> list[str] | None:
+def _paths(intent: SealIntent) -> list[str] | None:
     """The sealed folders `intent` lists, None when an entry names no check bundle (a version, or `.` and `..`)."""
     paths: list[str] = []
     for item in intent.carried:
@@ -75,7 +75,7 @@ def _read(layout: ProjectLayout, job: str) -> tuple[str, list[str]] | Finding | 
     except OSError:
         return _unreadable(path, "can't be read as a regular file")
     try:
-        intent = BenchhandSealIntentSealJsonProvisional.model_validate_json(raw)
+        intent = SealIntent.model_validate_json(raw)
     except ValidationError:
         return _unreadable(path, "doesn't read as a seal intent")
     if (paths := _paths(intent)) is None:
