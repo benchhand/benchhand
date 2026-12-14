@@ -49,9 +49,9 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleKind,
+    BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
@@ -362,7 +362,7 @@ def _exists(staged: StagedBundle) -> BundleRefusedError:
         code,
         staged.path,
         f"Something already stands at {staged.path}, so the bundle wasn't published.",
-        "Leave it as it is. A leftover empty folder is removed by hand, see the bundles module.",
+        "Leave it is. A leftover empty folder is removed by hand, see the bundles module.",
     )
 
 

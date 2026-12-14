@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common.finding_schema import Finding as GeneratedFinding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from pydantic_core import to_json
 
@@ -41,7 +41,7 @@ class MetaPart:
 
     fields: dict[str, Any] = field(default_factory=dict)
     """The ``RetrievedPart`` fields of this part, by name, as plain JSON."""
-    standins: list[BenchhandFinding] = field(default_factory=list)
+    standins: list[GeneratedFinding] = field(default_factory=list)
     """A stand-in for each item or stamp the part can't hold."""
     used: int = 0
     """The bytes the fields and stand-ins take, counting each field's name and a comma."""

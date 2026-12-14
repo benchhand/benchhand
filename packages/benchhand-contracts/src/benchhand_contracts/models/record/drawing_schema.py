@@ -11,7 +11,7 @@ from . import common_schema
 from typing_extensions import TypeAliasType
 
 
-class DrawingIntentDefinitionsSharedByTheProductPartAndInterfaceRecords(RootModel[Any]):
+class Drawing(RootModel[Any]):
     root: Annotated[
         Any,
         Field(

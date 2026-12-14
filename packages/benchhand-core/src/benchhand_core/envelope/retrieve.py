@@ -24,7 +24,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding, FindingArgument
+from benchhand_contracts.models.common.finding_schema import Finding as GeneratedFinding
+from benchhand_contracts.models.common.finding_schema import FindingArgument
 from benchhand_contracts.models.envelope.envelope_schema import (
     EnvelopeNextAction,
     EnvelopeStatus,
@@ -87,7 +88,7 @@ class _Plan:
 
     fields: dict[str, Any] = field(default_factory=dict)
     """The saved metadata the part carries, with ``metadata_continues`` when more of it follows."""
-    findings: list[BenchhandFinding] = field(default_factory=list)
+    findings: list[GeneratedFinding] = field(default_factory=list)
     payload: Any = None
     lossy: bool = False
     after: Cursor | None = None

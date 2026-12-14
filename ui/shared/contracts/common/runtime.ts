@@ -4,7 +4,7 @@
 /**
  * Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too
  */
-export interface BenchhandRuntimeShapesProvisional {
+export interface Runtime {
   [k: string]: unknown;
 }
 /**

@@ -9,7 +9,7 @@ from benchhand_contracts.base import ContractModel
 from ..provider import manifest_schema
 
 
-class BenchhandRuntimeShapesProvisional(RootModel[Any]):
+class Runtime(RootModel[Any]):
     root: Annotated[Any, Field(examples=["freecad"], title="benchhand runtime shapes, provisional")]
     """
     Provisional: the runtime shapes every benchhand contract shares. tool/provenance's ProvenanceProvider.runtime refers to RuntimeReport, and spec 010's initialize result will too

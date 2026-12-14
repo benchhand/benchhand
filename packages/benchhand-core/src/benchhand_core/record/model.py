@@ -29,28 +29,24 @@ from benchhand_contracts.models.record import (
     trial_schema,
 )
 
-Product = product_schema.BenchhandProductRecordDesignProductYaml
-Requirements = requirements_schema.BenchhandRequirementsRecordDesignRequirementsYaml
-Interfaces = interfaces_schema.BenchhandInterfacesRecordDesignInterfacesYaml
-Assembly = assembly_schema.BenchhandAssemblyRecordDesignAssemblyYaml
-BomRow = bom_row_schema.BenchhandEbomRowDesignBomCsv
+Product = product_schema.Product
+Requirements = requirements_schema.Requirements
+Interfaces = interfaces_schema.Interfaces
+Assembly = assembly_schema.Assembly
+BomRow = bom_row_schema.BomRow
 VerificationRow = benchhand_contracts.VerificationRow  # the generated row model, checked against its schema
-Part = part_schema.BenchhandPartRecordDesignPartsPnPartYaml
-Policy = policy_schema.BenchhandGatePolicyDesignPolicyYaml
-Trials = trial_schema.BenchhandTrialRecordDesignTrialsYamlProvisional
-DecisionFrontMatter = decision_schema.BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd
+Part = part_schema.Part
+Policy = policy_schema.Policy
+Trials = trial_schema.Trials
+DecisionFrontMatter = decision_schema.DecisionFrontMatter
 DecisionFront = decision_schema.GateDecision | decision_schema.DesignDecision
-Guideline = manufacturing_guideline_schema.BenchhandManufacturingGuidelineSetDesignManufacturingGuidelinesYaml
+Guideline = manufacturing_guideline_schema.ManufacturingGuideline
 MANUFACTURING_MODELS: dict[str, type[ContractModel]] = {
-    "capabilities": (
-        manufacturing_capabilities_schema.BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml
-    ),
-    "materials": manufacturing_materials_schema.BenchhandMaterialProfilesDesignManufacturingMaterialsYaml,
-    "selection": (
-        manufacturing_selection_schema.BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml
-    ),
-    "findings": manufacturing_findings_schema.BenchhandFindingDispositionsDesignManufacturingFindingsYaml,
-    "evidence": manufacturing_evidence_schema.BenchhandEvidenceLedgerDesignManufacturingEvidenceYaml,
+    "capabilities": (manufacturing_capabilities_schema.ManufacturingCapabilities),
+    "materials": manufacturing_materials_schema.ManufacturingMaterials,
+    "selection": (manufacturing_selection_schema.ManufacturingSelection),
+    "findings": manufacturing_findings_schema.ManufacturingFindings,
+    "evidence": manufacturing_evidence_schema.ManufacturingEvidence,
 }
 MANUFACTURING_DOCUMENTS = tuple(MANUFACTURING_MODELS)
 

@@ -48,7 +48,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
 from benchhand_contracts.models.record.staged_build_schema import (
-    BenchhandStagedBuildManifestBuildJsonProvisional as StagedBuildManifest,
+    StagedBuildManifest,
 )
 
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256

@@ -52,7 +52,7 @@ import sys
 from importlib.resources import files
 
 import benchhand_contracts
-from benchhand_contracts.models.cel.profile_schema import BenchhandCelEnvironmentProfileManifestProvisional
+from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
 from benchhand_core.cel.profile import profile_digest
 
 assert not benchhand_contracts.__file__.startswith(sys.argv[1]), benchhand_contracts.__file__
@@ -61,7 +61,7 @@ manifests = sorted(entry for entry in cel.iterdir() if entry.name.endswith(".pro
 assert manifests, "the wheel ships no profile manifest"
 for entry in manifests:
     manifest = json.loads(entry.read_text(encoding="utf-8"))
-    profile = BenchhandCelEnvironmentProfileManifestProvisional.model_validate(manifest)
+    profile = EnvironmentProfile.model_validate(manifest)
     descriptor_set = (cel / profile.descriptor_set.file).read_bytes()
     assert hashlib.sha256(descriptor_set).hexdigest() == profile.descriptor_set.sha256, entry.name
     assert (cel / f"{profile.name}.env.yaml").is_file(), entry.name

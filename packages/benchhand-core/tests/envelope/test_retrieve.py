@@ -21,7 +21,8 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import Envelope, violations
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding, Severity
+from benchhand_contracts.models.common.finding_schema import Finding as GeneratedFinding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.envelope.retrieve_schema import RetrievedPart
 from benchhand_contracts.models.provider.protocol_schema import Artifact
@@ -320,7 +321,7 @@ def big_stamp(whole: Envelope) -> dict[str, Any]:
 # --- stand-ins name the item (FR-049) -----------------------------------------------------------------------
 
 
-def standins_of(parts: list[Envelope]) -> list[BenchhandFinding]:
+def standins_of(parts: list[Envelope]) -> list[GeneratedFinding]:
     return [item for part in parts for item in part.findings if item.synthetic]
 
 

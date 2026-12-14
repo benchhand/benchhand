@@ -38,11 +38,11 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleKind,
+    BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.label_claim_schema import (
-    BenchhandLabelClaimVSha12ClaimJsonProvisional as LabelClaim,
+    LabelClaim,
 )
 
 from benchhand_core.middleware.digest import canonical_json
