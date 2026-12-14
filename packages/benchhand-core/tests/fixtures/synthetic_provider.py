@@ -166,8 +166,8 @@ def on_initialize(message: dict[str, Any]) -> None:
     send(envelope)
 
 
-def on_hook(message: dict[str, Any]) -> None:
-    given = message["params"].get("input", {})
+def write_before_answer(message: dict[str, Any], given: dict[str, Any]) -> None:
+    """The standard error text and the notifications that come before a hook request's answer."""
     if "stderr_text" in CONFIG:
         sys.stderr.write(CONFIG["stderr_text"])
         sys.stderr.flush()
@@ -176,6 +176,11 @@ def on_hook(message: dict[str, Any]) -> None:
         if params.get("id") == "@id":
             before = {**before, "params": {**params, "id": message["id"]}}
         send(before)
+
+
+def on_hook(message: dict[str, Any]) -> None:
+    given = message["params"].get("input", {})
+    write_before_answer(message, given)
     if FAULT == "stray-on-hook":
         OUT.write(b"x")
         OUT.flush()
