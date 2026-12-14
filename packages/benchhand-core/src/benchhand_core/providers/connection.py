@@ -122,6 +122,8 @@ LOG_LEVELS = {
 # The levels of MCP logging, lowest first. The four of `$/log` are among them.
 MCP_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 HOST_VERSION = "0"  # STUB(bhn-mol-psm3.1): the host's version string, for `initialize`'s host.version
+CRASHED = "crashed"  # `Connection.ending`: the provider's process ended on its own
+ENDED_BY_HOST = "ended-by-host"  # `Connection.ending`: the host closed it or killed its group
 
 
 @dataclass(frozen=True)
@@ -244,7 +246,8 @@ class Connection:
         self._manifest = manifest
         self._project_root = project_root
         self._initialize_seconds = initialize_seconds
-        self._deadlines = deadlines or Deadlines.shared()
+        self._owns_deadlines = deadlines is None  # one of its own, closed at the end of close()
+        self._deadlines = deadlines or Deadlines()
         self._live: dict[Future[Any], _Waiter] = {}  # the hook requests that have a deadline running
         self._lock = threading.Lock()
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
@@ -262,6 +265,7 @@ class Connection:
         self._client_log_level: str | None = None
         self._pending: dict[int, _Pending] = {}
         self._terminal: ProviderFailure | None = None
+        self._host_killed = False  # the host killed the group: a deadline, a cancel or a protocol violation
         self._closing = False
         self._ready = False
         self._limit = framing.PRE_INITIALIZE_LIMIT
@@ -283,20 +287,29 @@ class Connection:
         return self._negotiated
 
     @property
-    def crashed(self) -> bool:
-        """Whether the provider's process ended without `close()` asking for it: it exited, was killed for a
-        protocol violation, or was killed because a request passed its deadline or was cancelled and didn't stop
-        (FR-027, FR-028). A child of the provider that ends doesn't count. Once close has begun, never."""
+    def ending(self) -> str | None:
+        """How the provider's process ended: None while it is up, `ENDED_BY_HOST` when the host ended it and
+        `CRASHED` when it ended on its own (FR-027, FR-028). The host ends it with `close()`, and with a group kill
+        it starts itself: for a request that passed its deadline or was cancelled and didn't stop, or for a
+        protocol violation. Only an exit the host neither asked for nor caused is a crash. A child of the provider
+        that ends doesn't count."""
         with self._lock:
-            if self._closing:
-                return False
-            if self._terminal is not None:
-                return True
+            known = self._known_ending()
+        if known is not None:
+            return known
         try:
             self._process.wait(0)
         except subprocess.TimeoutExpired:
-            return False
-        return True
+            return None
+        with self._lock:  # a kill the host started sets its flag before the signal, so it is seen here
+            return self._known_ending() or CRASHED
+
+    def _known_ending(self) -> str | None:
+        """The ending the connection's state tells already, without asking the process. The caller holds the
+        lock."""
+        if self._closing or self._host_killed:
+            return ENDED_BY_HOST
+        return CRASHED if self._terminal is not None else None
 
     # ---- the handshake and the calls
 
@@ -419,6 +432,8 @@ class Connection:
                     self._close_now(closed, owed)
                 finally:
                     self._closed = True
+                    if self._owns_deadlines:
+                        self._deadlines.close()
         finally:
             for settle in owed:
                 settle()
@@ -988,6 +1003,7 @@ class Connection:
             existing = self._terminal
             if existing is None:
                 self._terminal = failure
+                self._host_killed = kill and not self._closing
                 self._slot_freed.notify_all()
         if existing is not None:
             return existing, []

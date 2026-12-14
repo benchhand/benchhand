@@ -31,6 +31,7 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
+from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.diagnostics import (
     HOOK_MISSING,
     INTERNAL_ERROR,
@@ -181,23 +182,30 @@ def _send(connection: Connection, request: HookRequest, progress: ProgressCallba
     return PendingCall(future)
 
 
-def start_provider(
+def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, each keyword-only
     manifest: ProviderManifest,
     command: list[str],
     *,
     project_root: Path,
     initialize_seconds: float | None = None,
     mcp_log: McpLogSink | None = None,
+    deadlines: Deadlines | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
-    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`)."""
+    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`). `deadlines` is
+    the host's scheduler, which the host closes; without it the connection has one of its own."""
     try:
         process = ProviderProcess(command, project_root=project_root)
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
     connection = Connection(
-        process, manifest, project_root=project_root, initialize_seconds=initialize_seconds, mcp_log=mcp_log
+        process,
+        manifest,
+        project_root=project_root,
+        initialize_seconds=initialize_seconds,
+        mcp_log=mcp_log,
+        deadlines=deadlines,
     )
     try:
         connection.start()

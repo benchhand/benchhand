@@ -12,12 +12,22 @@ provider, makes its calls through it and releases it. The provider process start
   held and no request is in flight. The next lease starts it again (A-6). It is closed on a thread of its own, never
   on the reader's, because the handshake needs the reader.
 - A resident provider stays up until `ManagedProvider.close()`, the host's end.
-- Restart rule: an exit of a resident provider's process that the host didn't ask for is a crash, and so is the kill
-  for a deadline or a cancel that the provider didn't honour (`Connection.crashed`). The requests pending on a crashed
-  process failed with `provider-exited` already; the next lease starts it again. The second crash marks it
-  unavailable for the session: every call of a later lease is UNKNOWN with `provider.unavailable`, and starts
-  nothing. A child that the provider started doesn't count: it is inside the provider's group, the group kill of a
-  close or a timeout reaches it, and only the provider's own process ends the connection (FR-028).
+- A call reserves its request under the lease's lock, where `release()` marks the lease released: a release that
+  races a call either sees the request and leaves the provider up for it, or comes first, and the call is refused
+  with nothing sent. A call on a released lease is UNKNOWN.
+- One process at a time: a process that is being stopped, after its work ended or after its crash, is reaped before
+  the next lease starts a replacement. A lease waits meanwhile, and while another lease starts the process.
+- `close()` waits for a start that is under way and closes what it started, then waits for every stop, and then
+  closes the host's deadline scheduler, which the provider's connections share. When it returns no provider process
+  that it started is left, and no timer thread of its.
+- Restart rule: an exit of a resident provider's process that the host neither asked for nor caused is a crash
+  (`Connection.ending`). The requests pending on a crashed process failed with `provider-exited` already; the next
+  lease starts it again. The second crash marks it unavailable for the session: every call of a later lease is
+  UNKNOWN with `provider.unavailable`, and starts nothing. The group kill the host starts itself, for a request
+  that passed its deadline or was cancelled and didn't stop, or for a protocol violation, isn't a crash: the process
+  is replaced at the next lease, and nothing is counted. A child that the provider started doesn't count: it is
+  inside the provider's group, the group kill of a close or a timeout reaches it, and only the provider's own
+  process ends the connection (FR-028).
 - A start that fails (a spawn failure, a refused `initialize`) isn't a crash: the lease's calls are UNKNOWN with that
   failure, and the next lease tries again. Smallest fail-closed reading of FR-027, which counts crashes only.
 
@@ -38,7 +48,8 @@ from typing import Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, outcome_of
-from benchhand_core.providers.connection import Connection, HookRequest, ProgressCallback
+from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
+from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
     PROVIDER_UNAVAILABLE,
@@ -49,9 +60,9 @@ from benchhand_core.providers.diagnostics import (
 
 CLOSE_JOIN_SECONDS = 30.0  # for the shutdowns that run in the background when the host closes
 
-Starter = Callable[[], Connection | ProviderFailure]
-"""Starts the provider's process and negotiates: the ready connection, or the start failure as a value
-(`start_provider` is one, with the command and the project root bound)."""
+Starter = Callable[[Deadlines], Connection | ProviderFailure]
+"""Starts the provider's process and negotiates, with the host's deadline scheduler: the ready connection, or the
+start failure as a value (`start_provider` is one, with the command and the project root bound)."""
 
 
 @dataclass(frozen=True)
@@ -105,30 +116,47 @@ class ProviderLease:
         self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
     ) -> LeasedCall:
         """Send the hook `method` (`<kind>/<id>`) with `params`. The call is complete already, UNKNOWN with its
-        failure, when the lease holds none, the hook isn't declared or the request is refused before it is sent;
-        its `cancel()` also stops a request the provider has, and kills the group when it doesn't stop."""
+        failure, when the lease was released or holds none, the hook isn't declared or the request is refused
+        before it is sent; its `cancel()` also stops a request the provider has, and kills the group when it
+        doesn't stop."""
         kind, _, hook_id = method.partition("/")
         request = HookRequest(kind, hook_id, params)
+        with self._lock:
+            refused = self._refusal(kind, hook_id)
+            if refused is not None:
+                return refused
+            owner, process = self._owner, self._process
+            assert owner is not None and process is not None
+            started, self._started = self._started, False
+            owner.request_begins(process)  # under the lease's lock: a release after this sees the request
+        return self._send(owner, process, request, progress, started=started)
+
+    def _refusal(self, kind: str, hook_id: str) -> LeasedCall | None:
+        """The finished call of a request that isn't sent, or None when it may be. The caller holds the lock."""
+        if self._released:
+            return LeasedCall((), outcome=failed(_released_failure()))
         if self._process is None or self._owner is None:
             assert self._failure is not None
             return LeasedCall((), outcome=failed(self._failure))
-        connection = self._process.connection
         try:
-            declared = (kind, hook_id) in connection.negotiated.hooks
+            declared = (kind, hook_id) in self._process.connection.negotiated.hooks
         except RuntimeError:
             declared = False
-        if not declared:
-            return LeasedCall((), outcome=missing_hook(kind, hook_id))
-        return self._send(connection, request, progress)
+        return None if declared else LeasedCall((), outcome=missing_hook(kind, hook_id))
 
+    @staticmethod
     def _send(
-        self, connection: Connection, request: HookRequest, progress: ProgressCallback | None
+        owner: ManagedProvider,
+        process: _Process,
+        request: HookRequest,
+        progress: ProgressCallback | None,
+        *,
+        started: bool,
     ) -> LeasedCall:
-        owner, process = self._owner, self._process
-        assert owner is not None and process is not None
-        use = owner.use_of(connection, started=self._take_started())
+        """Send a request whose in-flight slot is reserved; the slot is given back once the call is over."""
+        connection = process.connection
+        use = owner.use_of(connection, started=started)
         out_dir = request.params.get("outDir")
-        owner.request_begins(process)
         try:
             future = connection.call(
                 request, progress=progress, on_result=lambda result: outcome_of(result, out_dir)
@@ -139,12 +167,6 @@ class ProviderLease:
         call = LeasedCall((use,), future=future, canceller=connection.cancel)
         call.add_done_callback(lambda: owner.request_ends(process))
         return call
-
-    def _take_started(self) -> bool:
-        """Whether this call is the first of a lease that started the process: only that one reports it."""
-        with self._lock:
-            started, self._started = self._started, False
-            return started
 
     def release(self) -> None:
         with self._lock:
@@ -162,19 +184,28 @@ class ProviderLease:
 
 
 class ManagedProvider:
-    """One registered provider in one session: its process, its leases and its crashes."""
+    """One registered provider in one session: its process, its leases, its crashes and its deadline scheduler.
 
-    def __init__(self, manifest: ProviderManifest, start: Starter) -> None:
+    `deadlines` is the scheduler the provider's connections share, passed to the starter. Without one the host makes
+    its own, and `close()` closes it once the connections are closed."""
+
+    def __init__(
+        self, manifest: ProviderManifest, start: Starter, *, deadlines: Deadlines | None = None
+    ) -> None:
         self._manifest = manifest
         self._start = start
+        self._owns_deadlines = deadlines is None
+        self._deadlines = deadlines or Deadlines()
         self._lock = threading.Lock()
-        self._start_lock = threading.Lock()  # one start at a time; held across the handshake
+        self._changed = threading.Condition(self._lock)  # a start or a stop ended
         self._process: _Process | None = None
+        self._starting = False  # a lease is starting the process, outside the lock
+        self._stopping: set[_Process] = (
+            set()
+        )  # processes being closed in the background, until they are reaped
         self._crashes = 0
         self._unavailable = False
         self._closed = False
-        self._closers_lock = threading.Lock()
-        self._closers: list[threading.Thread] = []
 
     @property
     def name(self) -> str:
@@ -182,34 +213,43 @@ class ManagedProvider:
 
     @property
     def unavailable(self) -> bool:
+        """Whether the provider crashed twice in the session, counting a crash of the held process at once."""
         with self._lock:
+            self._count_ended()
             return self._unavailable
 
     # ---- leases
 
     def lease(self) -> ProviderLease:
         """A lease on the provider, starting its process when none is up. Never raises: a lease that can't have the
-        provider, because it is unavailable, failed to start or the host is closed, gives UNKNOWN calls."""
-        with self._start_lock:
-            with self._lock:
-                refused = self._refusal()
-                if refused is not None:
-                    return ProviderLease(None, None, refused)
-                held = self._process
-                if held is not None:
-                    held.leases += 1
-                    return ProviderLease(self, held, None)
-            started = self._start()
-            return self._adopt(started)
+        provider, because it is unavailable, failed to start or the host is closed, gives UNKNOWN calls. Waits
+        while another lease starts the process, and while the last one is being stopped."""
+        with self._lock:
+            ready = self._lease_or_turn()
+        return ready if ready is not None else self._start_and_adopt()
+
+    def _lease_or_turn(self) -> ProviderLease | None:
+        """A lease on the process that is up, or a refusal; None when the caller is to start the process, which is
+        then marked as starting. The caller holds the lock."""
+        while True:
+            refused = self._refusal()
+            if refused is not None:
+                return ProviderLease(None, None, refused)
+            held = self._process
+            if held is not None:
+                held.leases += 1
+                return ProviderLease(self, held, None)
+            if not self._starting and not self._stopping:
+                self._starting = True
+                return None
+            self._changed.wait()
 
     def _refusal(self) -> ProviderFailure | None:
-        """Why no lease can have the provider, after the crash of the process it held is counted. The caller holds
+        """Why no lease can have the provider, after the end of the process it held is counted. The caller holds
         the lock."""
         if self._closed:
-            return host_failure(PROVIDER_EXITED, f"the host closed the provider {self.name}")
-        held = self._process
-        if held is not None and held.connection.crashed:
-            self._retire(held)
+            return _closed_failure(self.name)
+        self._count_ended()
         if self._unavailable:
             return provider_failure(
                 PROVIDER_UNAVAILABLE,
@@ -217,26 +257,45 @@ class ManagedProvider:
             )
         return None
 
-    def _retire(self, held: _Process) -> None:
-        """The held process ended on its own: count the crash of a resident provider, drop the process and reap it."""
-        held.current = False
-        self._process = None
-        if self._manifest.resident:
+    def _count_ended(self) -> None:
+        """A held process that ended is dropped and reaped, and counted when it was a crash of a resident
+        provider. The caller holds the lock."""
+        held = self._process
+        ending = held.connection.ending if held is not None else None
+        if held is None or ending is None:
+            return
+        self._stop(held)
+        if ending == CRASHED and self._manifest.resident:
             self._crashes += 1
             self._unavailable = self._crashes >= 2  # noqa: PLR2004 - FR-027: the second crash
-        self._close_in_background(held.connection)
 
-    def _adopt(self, started: Connection | ProviderFailure) -> ProviderLease:
+    def _start_and_adopt(self) -> ProviderLease:
+        """Start the process, as the one lease whose turn it is, and hold it. A start the host's close overtook
+        is closed before the turn ends, so the close that waits for the turn finds nothing left running."""
+        try:
+            started = self._start(self._deadlines)
+        except BaseException:
+            self._turn_ends()
+            raise
         if isinstance(started, ProviderFailure):
+            self._turn_ends()
             return ProviderLease(None, None, started)
         with self._lock:
             if not self._closed:
                 self._process = _Process(started, leases=1)
+                self._starting = False
+                self._changed.notify_all()
                 return ProviderLease(self, self._process, None, _started=True)
-        started.close()
-        return ProviderLease(
-            None, None, host_failure(PROVIDER_EXITED, f"the host closed the provider {self.name}")
-        )
+        try:
+            started.close()
+        finally:
+            self._turn_ends()
+        return ProviderLease(None, None, _closed_failure(self.name))
+
+    def _turn_ends(self) -> None:
+        with self._lock:
+            self._starting = False
+            self._changed.notify_all()
 
     # ---- what a lease and its calls tell back
 
@@ -255,46 +314,59 @@ class ManagedProvider:
     def request_ends(self, process: _Process) -> None:
         with self._lock:
             process.in_flight -= 1
-        self._shut_down_if_idle(process)
+            self._shut_down_if_idle(process)
 
     def lease_ends(self, process: _Process) -> None:
         with self._lock:
             process.leases -= 1
-        self._shut_down_if_idle(process)
+            self._shut_down_if_idle(process)
 
     def _shut_down_if_idle(self, process: _Process) -> None:
         """A provider that isn't resident goes once no lease is held and no request is in flight (FR-026). A
-        resident one stays up: a crash of it is counted at the next lease."""
+        resident one stays up: a crash of it is counted at the next lease. The caller holds the lock."""
         if self._manifest.resident:
             return
-        with self._lock:
-            if not (process.current and process.leases == 0 and process.in_flight == 0):
-                return
-            process.current = False
-            if self._process is process:
-                self._process = None
-        self._close_in_background(process.connection)
+        if process.current and process.leases == 0 and process.in_flight == 0:
+            self._stop(process)
 
-    # ---- closing
+    # ---- stopping and closing
 
-    def _close_in_background(self, connection: Connection) -> None:
-        closer = threading.Thread(target=connection.close, name="provider-idle-close", daemon=True)
-        with self._closers_lock:
-            self._closers = [each for each in self._closers if each.is_alive()]
-            self._closers.append(closer)
-        closer.start()
+    def _stop(self, process: _Process) -> None:
+        """Take `process` out of service and close it on a thread of its own. It counts as stopping, which holds
+        off the next start and the host's close, until it is reaped. The caller holds the lock."""
+        process.current = False
+        if self._process is process:
+            self._process = None
+        self._stopping.add(process)
+        threading.Thread(target=self._reap, args=(process,), name="provider-stop", daemon=True).start()
+
+    def _reap(self, process: _Process) -> None:
+        try:
+            process.connection.close()
+        finally:
+            with self._lock:
+                self._stopping.discard(process)
+                self._changed.notify_all()
 
     def close(self) -> None:
-        """The host closes: the provider is shut down whether resident or not, and every shutdown that runs in the
-        background is waited for. Idempotent."""
+        """The host closes: the provider is shut down whether resident or not. Waits for a start under way, which
+        closes what it started, then for every process being stopped (up to `CLOSE_JOIN_SECONDS`), and then
+        closes the host's deadline scheduler. Idempotent."""
         with self._lock:
             self._closed = True
-            held, self._process = self._process, None
-            if held is not None:
-                held.current = False
-        if held is not None:
-            held.connection.close()
-        with self._closers_lock:
-            closers = list(self._closers)
-        for closer in closers:
-            closer.join(CLOSE_JOIN_SECONDS)
+            self._changed.wait_for(lambda: not self._starting)  # the start's own timers bound it
+            if self._process is not None:
+                self._stop(self._process)
+            self._changed.wait_for(lambda: not self._stopping, CLOSE_JOIN_SECONDS)
+        if self._owns_deadlines:
+            self._deadlines.close()
+
+
+def _closed_failure(name: str) -> ProviderFailure:
+    return host_failure(PROVIDER_EXITED, f"the host closed the provider {name}")
+
+
+def _released_failure() -> ProviderFailure:
+    return host_failure(
+        PROVIDER_EXITED, "the provider lease was released: take a new lease for the next call"
+    )

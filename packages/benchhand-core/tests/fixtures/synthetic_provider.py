@@ -36,6 +36,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   exits with status 5;
 - `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
   blocks once the pipe is full;
+- `hold_shutdown`: a name; `shutdown` is answered only once the file of that name is in the `release` folder, and
+  nothing else is read meanwhile, so the provider is still up while the host waits for the reply;
 - `fault` `ignore-shutdown`: `shutdown` is never answered and `exit` is ignored. The `shutdown`, `exit` and
   stdin-close behaviour is otherwise the protocol's: `shutdown` answers `null`, `exit` exits with status 0.
 
@@ -280,6 +282,14 @@ def on_other(message: dict[str, Any]) -> None:
         on_hook(message)
 
 
+def on_shutdown(message: dict[str, Any]) -> None:
+    if "hold_shutdown" in CONFIG:
+        while not (Path(CONFIG["release"]) / CONFIG["hold_shutdown"]).exists():
+            time.sleep(0.01)
+    if FAULT != "ignore-shutdown":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+
+
 def main() -> None:
     before_reading()
     stdin = sys.stdin.buffer
@@ -296,8 +306,7 @@ def main() -> None:
         elif method == "initialized":
             on_initialized()
         elif method == "shutdown":
-            if FAULT != "ignore-shutdown":
-                send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+            on_shutdown(message)
         elif method == "exit":
             if FAULT != "ignore-shutdown":
                 return
