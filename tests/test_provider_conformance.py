@@ -162,16 +162,21 @@ def test_a_built_in_that_fails_the_kit_fails_the_recipe(tmp_path: Path) -> None:
     assert status == 1, "\n".join(lines)
 
 
-def test_a_built_in_without_kit_inputs_is_refused_before_it_starts_and_exits_2(tmp_path: Path) -> None:
-    """The whole kit, no case filter: without inputs the provider isn't run at all, so no case can fail and
-    outrank the missing inputs."""
-    bare = _built_in(tmp_path, "bare", name="bare", script="raw_provider.py", inputs=False)
-    name, status, text = run_provider(bare / "benchhand-provider.toml", FAST, None)
+@pytest.mark.parametrize("script", ["raw_provider.py", "faulty_provider.py"])
+def test_a_built_in_without_kit_inputs_is_refused_before_it_starts_and_exits_2(
+    tmp_path: Path, script: str
+) -> None:
+    """The whole kit, no case filter: without inputs the provider isn't run at all, so a case it would fail
+    can't outrank the missing inputs with exit 1."""
+    bare = _built_in(tmp_path, "bare", name="bare", script=script, inputs=False)
+    if script == "faulty_provider.py":
+        shutil.copy(FIXTURES / "faulty-provider.toml", bare / "benchhand-provider.toml")
+    manifest = bare / "benchhand-provider.toml"
+    name, status, text = run_provider(manifest, FAST, None)
     assert (name, status) == ("bare", 2), text
     assert (
         text
-        == f"conformance incomplete: no conformance-inputs.json beside {bare / 'benchhand-provider.toml'}, "
-        "so the provider isn't started"
+        == f"conformance incomplete: no conformance-inputs.json beside {manifest}, so the provider isn't started"
     )
 
 
