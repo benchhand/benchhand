@@ -22,18 +22,21 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import benchhand_core.providers as providers
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.deadlines as deadlines_module
+import benchhand_core.providers.process as process_module
 import pytest
 from benchhand_contracts import Finding, validate
 from benchhand_contracts.provider_manifest import ProviderManifest
+from benchhand_core.jobs import identity as identity_module
 from benchhand_core.providers import (
     Connection,
     DeadlinePolicy,
@@ -2642,3 +2645,59 @@ def test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified(
         assert [(a.name, a.data) for a in outcome.artifacts] == [("a.bin", b"data")]
     with pytest.raises(subprocess.TimeoutExpired):
         each.process.wait(0.1)  # a provider that answered within the grace is not killed
+
+
+# ---- FR-069: native Windows starts no provider (R18)
+
+
+@pytest.fixture
+def native_windows(monkeypatch: pytest.MonkeyPatch) -> list[Sequence[str]]:
+    """The platform patched to native Windows, and the supervisor spawn replaced by one that records its command
+    and fails the test. The list holds the commands it was asked to start."""
+    spawned: list[Sequence[str]] = []
+
+    def spawn(command: Sequence[str], **_: Any) -> None:
+        spawned.append(command)
+        raise AssertionError("a provider was started on native Windows")
+
+    monkeypatch.setattr(identity_module, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(identity_module.sys, "platform", "win32")
+    monkeypatch.setattr(process_module, "SupervisedProcess", spawn)
+    return spawned
+
+
+def test_windows_start_provider_starts_no_process(
+    native_windows: list[Sequence[str]], tmp_path: Path
+) -> None:
+    result = start_provider(manifest(), [sys.executable, str(SYNTHETIC), "{}"], project_root=tmp_path)
+    assert isinstance(result, ProviderFailure)
+    assert result.code == "infra.provider.platform_unsupported"
+    assert native_windows == []
+
+
+def test_windows_hook_call_starts_no_process(native_windows: list[Sequence[str]], tmp_path: Path) -> None:
+    call_hook([], out_request(tmp_path / "out")).result()
+    assert native_windows == []
+
+
+def test_windows_hook_call_is_unknown_with_platform_unsupported(
+    native_windows: list[Sequence[str]], tmp_path: Path
+) -> None:
+    outcome = call_hook([], out_request(tmp_path / "out")).result()
+    assert outcome.coverage == "unknown"
+    assert outcome.result is None
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.platform_unsupported"
+    assert outcome.failure.infrastructure
+    assert (
+        outcome.reason
+        == "providers don't run natively on this platform: process groups are POSIX only; win32 has none"
+    )
+
+
+def test_windows_finding_fix_names_the_container(native_windows: list[Sequence[str]], tmp_path: Path) -> None:
+    outcome = call_hook([], out_request(tmp_path / "out")).result()
+    assert outcome.failure is not None
+    finding = failure_finding(outcome.failure, None, "kernel", "build")
+    assert finding.code == "infra.provider.platform_unsupported"
+    assert finding.action == "benchhand mcp --container"
