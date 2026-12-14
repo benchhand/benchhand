@@ -1785,7 +1785,8 @@ def test_artifact_a_file_the_provider_rewrites_after_replying_is_handed_over_as_
     assert digest(artifact.data) == digest(b"original") == artifact.sha256  # the copy the host verified
     assert artifact.data == b"original"
     assert artifact.name == "a.bin"
-    assert_no_path_in(outcome, str(tmp_path))  # the caller never gets the provider's path, anywhere
+    # the caller never gets the artifact's path, anywhere (the provider's own output may echo outDir)
+    assert_no_path_in(outcome, str(tmp_path / "out" / "a.bin"))
     assert outcome.result is not None
     assert "artifacts" not in outcome.result  # the verified copies are `outcome.artifacts`, nothing else
     assert outcome.result["coverage"] == {"status": "pass"}

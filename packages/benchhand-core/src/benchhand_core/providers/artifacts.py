@@ -138,7 +138,9 @@ def _unlisted(out_dir: str, listed: set[str]) -> list[str]:
     found: list[str] = []
 
     def unreadable(exc: OSError) -> None:
-        raise _invalid(f"outDir can't be listed completely, so it may hold files the result doesn't list: {exc}")
+        raise _invalid(
+            f"outDir can't be listed completely, so it may hold files the result doesn't list: {exc}"
+        )
 
     for folder, folders, files in os.walk(out_dir, followlinks=False, onerror=unreadable):
         names = files + [name for name in folders if os.path.islink(os.path.join(folder, name))]

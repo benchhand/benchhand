@@ -89,7 +89,9 @@ def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
     except ProviderFailure as failure:
         return failed(failure)
     coverage = result["coverage"]
-    public = {key: value for key, value in result.items() if key != "artifacts"}  # the provider's paths stay out
+    public = {
+        key: value for key, value in result.items() if key != "artifacts"
+    }  # the provider's paths stay out
     return HookOutcome(coverage["status"], coverage.get("reason"), public, artifacts)
 
 
