@@ -207,9 +207,13 @@ export interface AuditSettings {
   rotate_bytes?: number;
 }
 /**
- * The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19)
+ * The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)
  */
 export interface EnvelopeSettings {
+  /**
+   * The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound
+   */
+  result_bound_bytes?: number;
   /**
    * The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
    */
