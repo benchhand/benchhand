@@ -61,6 +61,12 @@ INVALID_PREFIX = "invalid:"
 _NO_BODY = b"Content-Length: 2\r\n\r\n{}"
 
 
+def _with_first_member_twice(message: Message) -> bytes:
+    """The body of ``message`` with its first member repeated at the end: a duplicate key, which no message holds."""
+    body = framing.dumps(message)
+    return body[:-1] + b"," + body[1 : body.index(b",")] + b"}"
+
+
 def _frame_faults() -> dict[str, bytes]:
     """Each malformed frame, as the bytes that replace a reply (protocol section 1)."""
     nested = b'{"a":' * (framing.MAX_DEPTH + 1) + b"1" + b"}" * (framing.MAX_DEPTH + 1)
@@ -69,7 +75,7 @@ def _frame_faults() -> dict[str, bytes]:
         "duplicate-content-length": b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
         "oversized-body": b"Content-Length: %d\r\n\r\n" % (framing.DEFAULT_MAX_MESSAGE_BYTES + 1),
         "deep-nesting": framing.encode_frame(nested),
-        "duplicate-keys": framing.encode_frame(b'{"jsonrpc":"2.0","jsonrpc":"2.0"}'),
+        "duplicate-keys": framing.encode_frame(_with_first_member_twice(messages.notification("$/log"))),
         "long-header-line": b"X-Pad: " + b"a" * framing.MAX_HEADER_LINE + b"\r\n\r\n",
         "too-many-headers": b"X-Pad: 1\r\n" * framing.MAX_HEADER_LINES + _NO_BODY,
         "batch": framing.encode_frame(b"[]"),
@@ -273,7 +279,7 @@ def faults() -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="fake_provider", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="fake_provider", description=(__doc__ or "").split("\n")[0])
     parser.add_argument("fault", help="one of: " + ", ".join(faults()) + ", or invalid:<definition>:<index>")
     parser.add_argument("--at", choices=("initialize", "hook"), default="initialize")
     parser.add_argument("--spawn-child", type=Path, metavar="PIDFILE")
