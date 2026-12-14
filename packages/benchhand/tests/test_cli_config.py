@@ -24,12 +24,18 @@ from benchhand.cli import main
 from benchhand.cli.app import app as real_app
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge, LimitOption
 from benchhand_contracts import Envelope
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.limits import REGISTRY
+from benchhand_core.envelope import ResultParts, build
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.record.finding import Finding
+from benchhand_core.tools import wiring
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
+from pydantic_core import to_json
 from typer.testing import CliRunner
 
 MakeEdge = Callable[..., Edge]
@@ -42,6 +48,7 @@ SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
 LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
 BYTES = "chain.max_arguments_bytes"
 DEPTH = "chain.max_arguments_depth"
+RESULT_BOUND = "envelope.result_bound_bytes"
 READ_TOOL = "selection.assess"
 """A shipped read tool, offered on every surface, whose input contract refuses a field it doesn't declare."""
 
@@ -373,6 +380,42 @@ def test_a_limit_is_the_argument_cap_of_an_mcp_run_and_a_project_files_higher_va
         _codes(_call(from_limit, Surface.mcp, 400))[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
     )  # for its life
     assert from_limit.limits.values[BYTES].source.value == "cli"
+
+
+def _between_the_bounds(state: object) -> Envelope:
+    """An error result of findings over the least result bound less the chain's reserve and under the default
+    bound less it: sent whole under the default, cut under the least bound."""
+    found = [
+        Finding.model_validate(
+            {
+                "code": "check.interference",
+                "severity": "error",
+                "subject": f"LMP-{n:04d}",
+                "message": "m" * 120,
+            }
+        )
+        for n in range(75)
+    ]
+    return build(ResultParts(status=EnvelopeStatus.error, findings=found))
+
+
+def test_a_limit_lowering_the_result_bound_is_the_bound_the_mcp_cut_holds(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    """Spec 008 FR-037: the chain cuts a result to the run's ``envelope.result_bound_bytes``, not the default."""
+    bodies = {**wiring.BODIES, READ_TOOL: lambda inputs: _between_the_bounds}
+    lower = make_edge(["version", LIMIT_OPTION, f"{RESULT_BOUND}=16384"], bodies=bodies)
+    default = make_edge(["version"], bodies=bodies)
+    whole = len(to_json(_between_the_bounds(None).to_wire()))
+    assert 16_384 - CHAIN_RESERVE_BYTES < whole < 20_000 - CHAIN_RESERVE_BYTES
+
+    cut = lower.chain.call(READ_TOOL, b"{}", replace(lower.context(), surface=Surface.mcp))
+    sent_whole = default.chain.call(READ_TOOL, b"{}", replace(default.context(), surface=Surface.mcp))
+
+    assert cut.truncated is not None
+    assert len(to_json(cut.to_wire())) <= 16_384
+    assert sent_whole.truncated is None
+    assert lower.limits.values[RESULT_BOUND].value == 16_384
 
 
 def test_no_tool_input_schema_has_a_limit_field() -> None:
