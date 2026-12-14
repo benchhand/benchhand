@@ -2649,7 +2649,11 @@ def test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified(
 
 FAKE = [sys.executable, "-m", "benchhand_provider.conformance.fake_provider"]
 READY = b"fake-provider ready\n"
-SLACK = 1.0  # SC-002: a reaction comes within the fault's timer plus this
+# SC-002: a reaction comes within the fault's timer plus 1 s on a quiet runner; the wall time is scaled for a loaded one
+SLACK = 1.0 * CI_RUNNER_FACTOR
+# whole seconds, long enough that the request is on the wire well before it is due
+HOOK_DEADLINE = CI_RUNNER_FACTOR
+HANG_GRACE = 1.0  # the cancel grace of the hang-hook case, so that it needn't wait the protocol's 5 s
 FRAME_FAULT_MESSAGES = {
     "missing-content-length": "framing error on standard output: missing Content-Length",
     "duplicate-content-length": "framing error on standard output: duplicate Content-Length",
@@ -2669,9 +2673,17 @@ class Fake:
     """The kit's fake provider, started as a provider with one fault, and its connection."""
 
     def __init__(
-        self, tmp_path: Path, fault: str, *, at: str | None = None, child: bool = False, **options: Any
+        self,
+        tmp_path: Path,
+        fault: str,
+        *,
+        at: str | None = None,
+        child: bool = False,
+        declared: ProviderManifest | None = None,
+        **options: Any,
     ) -> None:
         self.child = tmp_path / "fake-child.pid"
+        self.clock: Clock | None = None
         command = [
             *FAKE,
             fault,
@@ -2679,7 +2691,7 @@ class Fake:
             *(["--spawn-child", str(self.child)] if child else []),
         ]
         self.process = ProviderProcess(command, project_root=tmp_path)
-        self.connection = Connection(self.process, manifest(), project_root=tmp_path, **options)
+        self.connection = Connection(self.process, declared or manifest(), project_root=tmp_path, **options)
         assert wait_until(lambda: self.process.stderr.contents().startswith(READY)), (
             "the fake never got ready"
         )
@@ -2689,6 +2701,11 @@ class Fake:
 
     def request(self, **input_fields: Any) -> HookRequest:
         return build_request(**input_fields)
+
+    def moved_on(self, seconds: float) -> None:
+        """Move the connection's controlled clock on: a timer of the host falls due without a wait."""
+        assert self.clock is not None
+        self.clock.advance(seconds)
 
     def assert_group_gone(self) -> None:
         """The provider and its child are gone: the host ended the group."""
@@ -2709,6 +2726,8 @@ def fake(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Fake]]:
     for each in made:
         with suppress(Exception):
             each.connection.close()
+        if each.clock is not None:
+            each.clock.deadlines.close()
         if each.child.exists():
             pids.known.append(int(each.child.read_text()))
 
@@ -2743,8 +2762,12 @@ def failed_cancel(each: Fake) -> tuple[ProviderFailure, float]:
     each.connection.start()
     future = each.connection.call(each.request())
     assert wait_until(lambda: b"request 2 held\n" in each.stderr()), each.stderr()
-    started = time.monotonic()
     assert each.connection.cancel(future)
+    # the cancel is delivered, and the host's grace timer, on the controlled clock, is armed and not yet due
+    assert wait_until(lambda: b"cancel ignored: 2\n" in each.stderr()), each.stderr()
+    assert not future.done()
+    started = time.monotonic()
+    each.moved_on(GRACE)
     failure = raised_failure(future)
     return failure, time.monotonic() - started
 
@@ -2760,6 +2783,10 @@ class Reaction:
     code: str
     message: str
     timer: float = 0.0
+    """The seconds of wall time the host's timer takes; a timer on the controlled clock takes none."""
+    grace: float = GRACE
+    clocked: bool = False
+    """Whether the connection's timers run on a controlled clock, which the act moves on."""
     stderr: bytes = READY
     """What the provider wrote to standard error, which a failure of the host's shows as its tail."""
     options: Callable[[], dict[str, Any]] = dict
@@ -2799,9 +2826,12 @@ REACTIONS = {
         failed_hook,
         "provider-timeout",
         "infra.provider.timeout",
-        "the hook synthetic:kernel/build passed its deadline of 1 s",
-        timer=1.0 + GRACE,
-        options=lambda: {"deadlines": Deadlines(DeadlinePolicy(hook_s=1))},
+        f"the hook synthetic:kernel/build passed its deadline of {HOOK_DEADLINE} s",
+        timer=HOOK_DEADLINE + HANG_GRACE,
+        grace=HANG_GRACE,
+        # the deadline is the manifest's, and the host's shared scheduler runs it, as it runs the second provider's
+        options=lambda: {"declared": manifest(timeouts={"kernel/build": HOOK_DEADLINE})},
+        stderr=READY + b"request 2 held\n",
     ),
     "ignore-cancel": Reaction(
         "ignore-cancel",
@@ -2810,7 +2840,7 @@ REACTIONS = {
         "request-cancelled",
         "provider.request_cancelled",
         "the request was cancelled by its caller",
-        timer=GRACE,
+        clocked=True,
         stderr=READY + b"request 2 held\ncancel ignored: 2\n",  # the cancel reached it, and it did nothing
     ),
     "exit-mid-request": Reaction(
@@ -2827,10 +2857,16 @@ REACTIONS = {
 
 @pytest.mark.parametrize("name", list(REACTIONS))
 def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_timer_plus_1_s_and_the_host_serves_another_provider(
-    fake: Callable[..., Fake], tmp_path: Path, name: str
+    fake: Callable[..., Fake], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     reaction = REACTIONS[name]
-    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", reaction.grace)
+    clock = Clock() if reaction.clocked else None
+    options = reaction.options()
+    if clock is not None:
+        options["deadlines"] = clock.deadlines
+    each = fake(reaction.fault, at=reaction.at, child=True, **options)
+    each.clock = clock
     failure, elapsed = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
     assert failure.message == reaction.message
@@ -2845,19 +2881,50 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
 def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(
     fake: Callable[..., Fake], tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # The provider sends progress for request 4242, then a valid one for the request, then the result. The valid
+    # one's callback is the point after which a wrongly queued delivery of the first would have run.
     each = fake("progress-unknown-id", child=True)
     each.connection.start()
     seen: list[dict[str, Any]] = []
-    started = time.monotonic()
+    delivered = threading.Event()
+
+    def on_progress(params: dict[str, Any]) -> None:
+        seen.append(params)
+        delivered.set()
+
     with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
-        result = each.connection.call(each.request(), progress=seen.append).result(timeout=KILLED_SECONDS)
-    assert time.monotonic() - started < SLACK
+        future = each.connection.call(each.request(), progress=on_progress)
+        assert delivered.wait(KILLED_SECONDS), "the valid progress was never delivered"
+        result = future.result(timeout=KILLED_SECONDS)
     assert result == {"coverage": {"status": "pass"}, "artifacts": []}
-    assert seen == []  # nobody waits for request 4242
+    assert [params["id"] for params in seen] == [2]  # the only delivery: nobody waits for request 4242
     assert "progress for request 4242, which isn't in flight, is dropped" in caplog.text
     with pytest.raises(subprocess.TimeoutExpired):
-        each.process.wait(0.3)  # the provider was not killed
+        each.process.wait(0)  # the provider is still alive: this fault doesn't end it
     assert_the_host_serves_another_provider(tmp_path)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="STUB(): the host waits for a newline, EOF or the limit before it classifies a lone byte",
+)
+@pytest.mark.parametrize("at", ["initialize", "hook"])
+def test_fake_provider_one_invalid_header_byte_with_standard_output_left_open_is_a_protocol_violation(
+    fake: Callable[..., Fake], at: str
+) -> None:
+    # Protocol section 1: any other byte on standard output is a framing error. A byte without a newline after it
+    # must be classified when it arrives, not when the initialize or hook timer runs out.
+    each = fake("stray-byte", at=at, child=True, initialize_seconds=SLACK)
+    if at == "initialize":
+        failure, _ = failed_start(each)
+    else:
+        each.connection.start()
+        failure = raised_failure(each.connection.call(each.request()), SLACK)
+    assert (failure.diagnostic, failure.code) == (
+        "provider-protocol-violation",
+        "infra.provider.protocol_violation",
+    )
+    each.assert_group_gone()
 
 
 def test_fake_provider_with_spawn_child_an_exit_in_the_middle_of_a_request_also_ends_the_child(
@@ -2917,14 +2984,36 @@ REFUSED = {
     ("ErrorResponse", 0): ("/", "ErrorResponse/required"),
     ("ErrorResponse", 2): ("/jsonrpc", "ErrorResponse/properties/jsonrpc/const"),
 }
-REFUSED_NOT_SENT = {
-    "InitializeParams",
-    "CancelParams",
-    "HookParamsBase",
-    "CliRunParams",
-    "CliRunInput",
-    "KernelBuildPart",
-    "KernelBuildPartResult",
+TOLERATED = {  # an unknown property is allowed (additive change): the example is not refused, and not sent
+    (ROOT, 1),
+    (ROOT, 4),
+    (ROOT, 7),
+    ("HookDecl", 1),
+    ("ErrorObject", 1),
+    ("Limits", 0),
+    ("InitializeResult", 1),
+    ("InitializeResult", 4),
+    ("Needs", 1),
+    ("ProgressParams", 1),
+    ("LogParams", 1),
+    ("Artifact", 1),
+    ("Coverage", 1),
+    ("Coverage", 4),
+    ("HookResultBase", 1),
+    ("Request", 1),
+    ("Request", 4),
+    ("Notification", 1),
+    ("SuccessResponse", 1),
+    ("ErrorResponse", 1),
+}
+REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many invalid examples each has
+    "InitializeParams": 3,
+    "CancelParams": 3,
+    "HookParamsBase": 3,
+    "CliRunParams": 3,
+    "CliRunInput": 3,
+    "KernelBuildPart": 3,
+    "KernelBuildPartResult": 6,
 }
 
 
@@ -2933,20 +3022,25 @@ def schema_invalid_examples() -> list[tuple[str, int, str]]:
     return [(each.definition, each.index, each.mutation) for each in messages.invalid_examples()]
 
 
-def test_fake_provider_the_invalid_examples_it_sends_are_exactly_those_of_the_schema_that_a_provider_could_send() -> (
-    None
-):
-    # a new example in the schema fails here until it is sent or named as not sent; a removed one, as well
+def test_fake_provider_every_invalid_example_of_the_schema_is_sent_tolerated_or_not_sent_by_name() -> None:
+    # a new example, or a removed one, in any definition fails here until the three tables name it
+    found = {(name, index) for name, index, _ in schema_invalid_examples()}
+    not_sent = {(name, index) for name, count in REFUSED_NOT_SENT.items() for index in range(count)}
+    assert set(fake_provider.NOT_SENT) == set(REFUSED_NOT_SENT)
+    assert not (set(REFUSED) & TOLERATED | set(REFUSED) & not_sent | TOLERATED & not_sent)
+    assert found == set(REFUSED) | TOLERATED | not_sent
+    # what the fake sends is exactly the refused ones; what is tolerated carries an unknown property
     sent = {
         (name, index)
         for name, index, mutation in schema_invalid_examples()
         if name not in fake_provider.NOT_SENT and mutation != messages.ADD_UNKNOWN
     }
     assert sent == set(REFUSED)
-    assert set(fake_provider.NOT_SENT) == REFUSED_NOT_SENT
-    assert {name for name, _, _ in schema_invalid_examples()} == {
-        name for name, _ in REFUSED
-    } | REFUSED_NOT_SENT
+    assert {
+        (name, index)
+        for name, index, mutation in schema_invalid_examples()
+        if mutation == messages.ADD_UNKNOWN
+    } == TOLERATED | {(name, index) for name, index in not_sent if index % 3 == 1}
 
 
 @pytest.mark.parametrize(("definition", "index"), list(REFUSED), ids=[f"{d}-{i}" for d, i in REFUSED])

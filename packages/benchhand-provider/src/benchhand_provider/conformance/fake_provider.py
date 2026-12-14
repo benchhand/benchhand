@@ -15,19 +15,26 @@ fault strikes. ``FAULT`` is one of:
 - a malformed frame, sent in place of the reply to ``initialize`` or, with ``--at hook``, of the reply to the first
   hook request: ``missing-content-length``, ``duplicate-content-length``, ``oversized-body``, ``deep-nesting``,
   ``duplicate-keys``, ``long-header-line``, ``too-many-headers`` and ``batch``. ``stray-stdout`` writes a line
-  outside a frame in the same place. The fake hangs after it, so only the host's reaction ends it;
+  outside a frame in the same place, and ``stray-byte`` writes one invalid header byte, with no newline after it,
+  and leaves standard output open. The fake hangs after each, so only the host's reaction ends it;
 - ``hang-initialize``: never answers ``initialize``;
-- ``hang-hook``: reads nothing more once a hook request has come, so a cancel isn't seen either;
+- ``hang-hook``: writes ``request <id> held`` to standard error on a hook request, then reads nothing more, so a
+  cancel isn't seen either;
 - ``ignore-cancel``: writes ``request <id> held`` to standard error on a hook request, then ``cancel ignored: <id>``
   on a ``$/cancelRequest``, and never answers the request;
 - ``exit-mid-request``: writes ``boom`` to standard error and exits with status 3 on a hook request;
-- ``progress-unknown-id``: sends ``$/progress`` for an id nobody asked about, then answers the request;
+- ``progress-unknown-id``: sends ``$/progress`` for an id nobody asked about, then a valid ``$/progress`` for the
+  request, then answers the request;
 - ``invalid:<definition>:<index>``: sends the invalid example ``<index>`` of ``$defs/<definition>`` of the schema,
   in the place of a message that would carry it (``INVALID_AT_INITIALIZE`` and ``INVALID_AT_HOOK``). A definition
   the host never receives is in ``NOT_SENT`` with the reason.
 
 ``--spawn-child PIDFILE`` starts a child that sleeps, in the provider's process group, and writes its pid to
 ``PIDFILE`` before the provider reads anything: the process a group kill, or the provider's own end, must reach.
+
+``none`` is a negative fixture for the provider half of the kit, not a known-good control: it accepts ``shutdown``
+before ``initialize`` and answers an unknown request as a hook, which the provider-half cases refuse. The
+passing control for that half is a conforming reference provider.
 
 The provider writes ``fake-provider ready`` to standard error once it is set up, before it reads a frame, so a
 test can start its clock from that line and not from the interpreter's start.
@@ -80,6 +87,7 @@ def _frame_faults() -> dict[str, bytes]:
         "too-many-headers": b"X-Pad: 1\r\n" * framing.MAX_HEADER_LINES + _NO_BODY,
         "batch": framing.encode_frame(b"[]"),
         "stray-stdout": b"stray output\n",
+        "stray-byte": b"{",
     }
 
 
@@ -238,15 +246,16 @@ class FakeProvider:
         request_id = message["id"]
         if self._faulty_frame is not None and self._at == "hook":
             self._commit_frame()
+        if self._fault in ("hang-hook", "ignore-cancel"):
+            note(f"request {request_id} held")
         if self._fault == "hang-hook":
             hang()
-        if self._fault == "ignore-cancel":
-            note(f"request {request_id} held")
         if self._fault == "exit-mid-request":
             note("boom")
             raise SystemExit(EXIT_STATUS)
         if self._fault == "progress-unknown-id":
             self._send(_progress(UNKNOWN_ID))
+            self._send(_progress(request_id))
         if self._invalid is not None and self._invalid.definition in INVALID_AT_HOOK:
             for each in INVALID_AT_HOOK[self._invalid.definition](request_id, self._invalid.instance):
                 self._send(each)
