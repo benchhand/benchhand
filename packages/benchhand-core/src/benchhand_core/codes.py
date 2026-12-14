@@ -464,6 +464,7 @@ _OWN: Mapping[str, str] = {
     "infra.provider.manifest_invalid": "a provider's manifest breaks the manifest schema, so the provider stays out of use",
     "infra.provider.outside_root": "a provider's manifest lies outside the root it may be read from, so it isn't read or started",
     "infra.provider.output_invalid": "a provider's output, such as an artifact it lists, fails the host's checks",
+    "infra.provider.platform_unsupported": "providers don't run natively on this platform, so none is started; the fix is the container",
     "infra.provider.protocol_version_unsupported": "the provider and the host have no protocol version in common",
     "infra.provider.protocol_violation": "a message of the provider breaks the protocol or its schema",
     "infra.provider.required_feature_missing": "the provider requires a protocol feature the host lacks",
