@@ -72,6 +72,7 @@ prototype manifest under `hw/` still validates.
 | `inputs` | sha256 of each other input a check read, by project-relative path | new; checks and analyses only | FR-055, FR-056 |
 | `binaries` | which keys of `files` are generated object-store binaries | new; each must be a key of `files` (a tool rule); never a key under `record/` | FR-011, FR-015, FR-032 |
 | `version_manifest_sha256` | the binding of a version-bound bundle to its version | unchanged; the version digest | FR-056, FR-059 |
+| `carried[]` | a version's check bundles, each `kind` (never `versions`) and `subject`, sealed as `sealed/<kind>/<V>/<S>/` | new (bhn-grlr9); optional; written on a version manifest only, sorted by `kind`, then `subject`, empty when none was carried; `version.verify` checks each listed bundle stands | FR-072, FR-060 |
 | `parts` | a version's parts by PN | unchanged | FR-015 |
 | `parts.<PN>.source_sha256` | sha256 of the model source | unchanged | |
 | `parts.<PN>.rev` | the part's `rev` at the seal | new; `Common.revision` | `version.parts` |

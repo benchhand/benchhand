@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "summary": {
-    "total": 2524,
+    "total": 2525,
     "by_kind": {
       "acceptance-scenario": 512,
       "design-plan": 32,
       "edge-case": 257,
-      "fr": 1051,
+      "fr": 1052,
       "register": 247,
       "sc": 185,
       "skill": 116,
@@ -31,7 +31,7 @@
         "stories": 8,
         "scenarios": 33,
         "edge_cases": 26,
-        "frs": 71,
+        "frs": 72,
         "scs": 14
       },
       "004": {
@@ -5771,11 +5771,24 @@
       "report_only": false
     },
     {
+      "id": "S003-FR-072",
+      "source": {
+        "kind": "fr",
+        "file": "specs/003-project-storage/spec.md",
+        "line": 816,
+        "ref": "FR-072",
+        "text_sha256": "dcf36cbba89fb66db037bbcfb0f6fe339b9a1c6a0933d09c88c721a0d383e8ab",
+        "text": "**FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list when it assembles the version, so the version digest covers it and a completed seal keeps it after its intent is removed (FR-060). Verification MUST check each listed bundle where it should stand, and MUST report one whose folder is gone, or is a file, as `version.file_missing` on its `manifest.json`, never as a pass. A manifest without `carried`, such as a prototype manifest or one sealed before this requirement, lists none; verification still verifies the check folders that stand. (Source: owner decision, 2026-12-14, bhn-grlr9; `record/bundle-manifest` 2.1.0.)",
+        "spec": "003"
+      },
+      "report_only": false
+    },
+    {
       "id": "S003-SC-001",
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 864,
+        "line": 872,
         "ref": "SC-001",
         "text_sha256": "5339069d2b2c292535f41af212357536381e56cd601f27d94f7dad87db3800e5",
         "text": "**SC-001**: On the lamp-arm fixture after 3 builds, 3 check runs and 1 seal, `design/` gains 0 files, and a listing of `design/` is the same size as before the runs.",
@@ -5788,7 +5801,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 866,
+        "line": 874,
         "ref": "SC-002",
         "text_sha256": "379eb2b0f46474714199ec737b20d7c99f68d51b88d7f99c2efd74f6ba0d7820",
         "text": "**SC-002**: On a fresh clone with the default storage choice, 100% of sealed versions verify their text, and 100% of absent binaries are reported as not assessed, with 0 reported as pass.",
@@ -5801,7 +5814,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 868,
+        "line": 876,
         "ref": "SC-003",
         "text_sha256": "26d14715d4c5652961049508780285aaa7712de1c78ba7d3702181a1d25532dd",
         "text": "**SC-003**: Across setup and 10 seals, the user's top-level `.gitignore` changes by 0 bytes. With the default storage choice, git offers 0 files under `.benchhand/` other than the sealed text, the files of each version's record snapshot and the two managed files, and a fresh clone verifies 100% of record snapshot files, a supplier STEP included.",
@@ -5814,7 +5827,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 872,
+        "line": 880,
         "ref": "SC-004",
         "text_sha256": "fda9404f9a20232178d5a5c4b9d3335225ff37162ad216ecb40a6578378ccfa5",
         "text": "**SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written into a sealed folder afterwards stales 0 versions.",
@@ -5827,7 +5840,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 874,
+        "line": 882,
         "ref": "SC-005",
         "text_sha256": "feeb0d04f89a162cbdbe0136b040de4647377cde82d51dc8cf4941b7f86a733a",
         "text": "**SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.",
@@ -5840,7 +5853,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 875,
+        "line": 883,
         "ref": "SC-006",
         "text_sha256": "ab29e099a032f37b49c8c0a484ad8986f2734c351dd2cbcf6411a92f027d152b",
         "text": "**SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or logs are lost, and the next call of an operation that doesn't need the job journal succeeds.",
@@ -5853,7 +5866,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 877,
+        "line": 885,
         "ref": "SC-007",
         "text_sha256": "87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca",
         "text": "**SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.",
@@ -5866,7 +5879,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 881,
+        "line": 889,
         "ref": "SC-008",
         "text_sha256": "83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1",
         "text": "**SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt.",
@@ -5879,7 +5892,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 885,
+        "line": 893,
         "ref": "SC-009",
         "text_sha256": "937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99",
         "text": "**SC-009**: After a merge that brings two different seals of one label, validation reports the collision every time, and 0 versions are overwritten.",
@@ -5892,7 +5905,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 887,
+        "line": 895,
         "ref": "SC-010",
         "text_sha256": "a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc",
         "text": "**SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest names.",
@@ -5905,7 +5918,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 889,
+        "line": 897,
         "ref": "SC-011",
         "text_sha256": "8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00",
         "text": "**SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte, 0 checks are rerun, and 0 checks of another build are carried.",
@@ -5918,7 +5931,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 891,
+        "line": 899,
         "ref": "SC-012",
         "text_sha256": "3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d",
         "text": "**SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061 remain, and every staged build after it remains.",
@@ -5931,7 +5944,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 893,
+        "line": 901,
         "ref": "SC-013",
         "text_sha256": "0fce9ba6b7dcdfe599bda3c46b60a1dcdd441e911e6c2088067adeb541284eef",
         "text": "**SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the next seal completes it in 100% of 20 runs, with the state database present and with it deleted.",
@@ -5944,7 +5957,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 895,
+        "line": 903,
         "ref": "SC-014",
         "text_sha256": "64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78",
         "text": "**SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version.",

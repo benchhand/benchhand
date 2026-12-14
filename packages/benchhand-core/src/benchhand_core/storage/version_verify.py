@@ -16,6 +16,9 @@ tuple means every file of every bundle of those versions was hashed and matched.
 - each check bundle carried under it, `.benchhand/sealed/<kind>/<V>/<subject>` for every kind but `versions`,
   through `verify_bundle`; with `legacy_record` also each `hw/checks/<V>/<subject>`, read only through the
   `hw/` tree, so a bundle that resolves outside `hw/` is `storage.path_refused` and never verified;
+- each check the version's own manifest lists as carried (`carried`, FR-060), whether or not a folder stands there:
+  a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, so a check folder removed
+  from a completed version is reported, and the report outlives the seal intent that cleanup removes;
 - each carried check a seal intent lists for the label (`carried_inventory`, FR-060), whether or not a folder
   stands there: a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, and an intent
   that can't be read is a `version.file_changed` finding, so a carried check never drops out of the verification;
@@ -38,6 +41,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.record.ignore import is_junk
+from benchhand_core.storage.bundles import read_manifest
 from benchhand_core.storage.carried_inventory import carried_bundles
 from benchhand_core.storage.labels import check_label_collisions, taken_labels
 from benchhand_core.storage.layout import ProjectLayout
@@ -113,11 +117,20 @@ def _legacy_check_bundles(layout: ProjectLayout, label: str) -> tuple[list[str],
     return found, refused
 
 
+def _manifest_carried(layout: ProjectLayout, label: str) -> list[str]:
+    """The folders of the check bundles the sealed version `label` lists as carried in its manifest, none when it
+    lists none or its manifest can't be read (`verify_bundle` reports that on the version itself)."""
+    manifest = read_manifest(layout.sealed_version(label))
+    if manifest is None or manifest.carried is None:
+        return []
+    return [f".benchhand/sealed/{item.kind.value}/{label}/{item.subject}" for item in manifest.carried]
+
+
 def _label_bundles(layout: ProjectLayout, label: str, carried: list[str]) -> tuple[list[str], list[Finding]]:
-    """Every bundle to verify for `label`: its version, the check bundles that stand, those a seal intent lists
-    and, with `legacy_record`, the prototype's; with the findings of the legacy discovery."""
+    """Every bundle to verify for `label`: its version, the check bundles that stand, those its manifest or a seal
+    intent lists and, with `legacy_record`, the prototype's; with the findings of the legacy discovery."""
     legacy, refused = _legacy_check_bundles(layout, label)
-    sealed = sorted({*_check_bundles(layout, label), *carried})
+    sealed = sorted({*_check_bundles(layout, label), *_manifest_carried(layout, label), *carried})
     return [_version_path(layout, label), *sealed, *legacy], refused
 
 

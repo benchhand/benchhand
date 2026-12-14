@@ -271,6 +271,56 @@ def test_a_seal_intent_of_another_label_asks_nothing_of_this_one(
     assert found(layout, version="v1") == []
 
 
+def seal_version_listing(
+    layout: ProjectLayout, store: FilesystemObjectStore, carried: list[dict[str, str]]
+) -> None:
+    staged = assemble_bundle(
+        layout,
+        store,
+        path=V1,
+        kind=BundleKind.versions,
+        files={"record/product.yaml": b"id: lamp\n"},
+        fields={"version": "v1", "build_digest": BUILD_DIGEST, "carried": carried},
+    )
+    publish_bundle(layout, staged)
+
+
+def test_a_check_the_version_manifest_lists_is_reported_when_its_folder_is_gone_with_no_seal_intent(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(
+        layout, store, [{"kind": "checks", "subject": "lamp"}, {"kind": "analysis", "subject": "lamp"}]
+    )
+    seal_check(layout, store)
+
+    assert not list(layout.staging.glob("*/seal.json"))
+    assert found(layout, version="v1") == [
+        ("version.file_missing", "error", ".benchhand/sealed/analysis/v1/lamp/manifest.json")
+    ]
+
+
+def test_a_check_folder_replaced_by_a_file_is_reported_from_the_version_manifest(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}])
+    folder = layout.sealed(BundleKind.checks) / "v1/lamp"
+    folder.parent.mkdir(parents=True)
+    folder.write_bytes(b"not a bundle")
+
+    assert found(layout) == [("version.file_missing", "error", f"{CHECK}/manifest.json")]
+
+
+def test_a_version_manifest_that_lists_none_asks_nothing_and_a_check_added_later_still_verifies(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [])
+    assert found(layout) == []
+
+    check = seal_check(layout, store)
+    (check / "result.json").write_bytes(b"{}")
+    assert found(layout) == [("version.file_changed", "error", f"{CHECK}/result.json")]
+
+
 def seal_legacy_check(root: Path, label: str = "v1", subject: str = "lamp") -> Path:
     folder = root / "hw/checks" / label / subject
     folder.mkdir(parents=True)
