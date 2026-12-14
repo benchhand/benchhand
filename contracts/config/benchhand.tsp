@@ -35,11 +35,8 @@ model BenchhandConfig {
   /** The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) */
   assembly?: AssemblySettings;
 
-  /** The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) */
+  /** The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026) */
   record?: RecordSettings;
-
-  /** The records table, the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak) */
-  records?: RecordsSettings;
 
   /** The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) */
   chain?: ChainSettings;
@@ -82,11 +79,8 @@ model RecordSettings {
   /** The most characters of a quote a finding shows (spec 007, FR-040) */
   @minValue(1)
   quote_max_chars?: integer = 120;
-}
 
-/** The records table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; owner decision 2026-12-14) */
-model RecordsSettings {
-  /** The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026) */
+  /** The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14) */
   @minValue(1024)
   yaml_max_bytes?: integer = 1048576;
 }

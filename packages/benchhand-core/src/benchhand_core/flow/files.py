@@ -10,8 +10,9 @@ file, up to the fixed text cap (`read_regular`). A path that resolves outside it
 byte of it is read. A link that resolves inside the root is followed (ADR-0026). A finding names the path and says
 no more: no value of the file and no operating-system text.
 
-Each read takes the record store's fixed byte bound, `MAX_DOCUMENT_BYTES`, so a record file past it gives
-`record.too_large`; a caller may pass a byte bound of its own as well.
+Each read takes the record store's byte bound of its path, `store.byte_limit`: `record.yaml_max_bytes` for a YAML
+file, else the fixed `MAX_DOCUMENT_BYTES`, so a record file past it gives `record.too_large`; a caller may pass a
+byte bound of its own as well.
 
 A root is a folder's path, or a `ProjectAnchor`: the project folder opened once, whose device and inode a caller
 compares to tell that the path still names the same folder.
@@ -108,7 +109,7 @@ def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> byt
     `max_bytes`, the read is bounded by the larger of the two: a file past the caller's bound gives
     FileOverBoundError, whether or not it is also past the record store's, and only a file past the record store's
     bound alone gives RecordTooLargeError."""
-    record = store.MAX_DOCUMENT_BYTES
+    record = store.byte_limit(path)
     try:
         data = read_regular(inside(root_path(root), path), max(max_bytes or 0, record.value))
     except PathOutsideRootError:

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The record limits a run resolved (``assembly.max_depth``, ``record.quote_max_chars``, ``records.yaml_max_bytes``), in force for the
+"""The record limits a run resolved (``assembly.max_depth``, ``record.quote_max_chars``, ``record.yaml_max_bytes``), in force for the
 validation inside ``in_force``. With none set, each rule reads its registry default."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from contextvars import ContextVar
 
 _DEPTH: ContextVar[int | None] = ContextVar("record_max_depth", default=None)
 _QUOTE: ContextVar[int | None] = ContextVar("record_quote_max_chars", default=None)
-_YAML_BYTES: ContextVar[int | None] = ContextVar("records_yaml_max_bytes", default=None)
+_YAML_BYTES: ContextVar[int | None] = ContextVar("record_yaml_max_bytes", default=None)
 
 
 def max_depth(default: int) -> int:

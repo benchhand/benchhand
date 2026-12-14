@@ -57,7 +57,7 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | providers.stderr_tail_bytes | 010 | 4,096 | 1 | 65,536 | bytes |
 | providers.warm_pool_size | 010 | 4 | 1 | 64 | entries |
 | record.quote_max_chars | 007 | 120 | 1 | 1,920 | chars |
-| records.yaml_max_bytes | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
+| record.yaml_max_bytes | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
 
 ## Fixed constants
 

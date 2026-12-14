@@ -92,7 +92,7 @@ from benchhand_core.record.migrate.sealed import (
 )
 from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
-from benchhand_core.record.store import MAX_DOCUMENT_BYTES, check_version, decoded_text, document_from_text
+from benchhand_core.record.store import byte_limit, check_version, decoded_text, document_from_text
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -340,19 +340,20 @@ def collect_packets(
 @dataclass(frozen=True)
 class _Snapshot:
     """A version's record snapshot, the project folder `path` under hw/, read through the legacy tree as the
-    store reads a record document: past `MAX_DOCUMENT_BYTES` RecordTooLargeError, an absent one
+    store reads a record document: past its byte bound (`byte_limit`) RecordTooLargeError, an absent one
     RecordMissingError, a refused path or one that does not read RecordReadError."""
 
     tree: FileReader
     path: str
 
     def text(self, rel: str) -> str:
+        limit = byte_limit(rel)
         try:
-            data = self.tree.read(f"{self.path}/{rel}", MAX_DOCUMENT_BYTES.value)
+            data = self.tree.read(f"{self.path}/{rel}", limit.value)
         except FileNotFoundError:
             raise RecordMissingError(rel) from None
         except FileOverCapError:
-            raise RecordTooLargeError(rel, MAX_DOCUMENT_BYTES) from None
+            raise RecordTooLargeError(rel, limit) from None
         except LegacyPathRefusedError as error:
             raise RecordReadError(rel, error.finding.message, code=PATH_REFUSED) from None
         except OSError:

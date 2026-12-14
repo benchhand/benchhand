@@ -39,7 +39,7 @@ def _refusal(root: Path, text: str | bytes) -> RecordTooLargeError:
 
 
 def test_a_file_past_the_byte_cap_is_refused_unread(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The cap of a file that isn't YAML (a YAML file has the tighter `records.yaml_max_bytes`, which
+    """The cap of a file that isn't YAML (a YAML file has the tighter `record.yaml_max_bytes`, which
     test_record_yaml_limit.py covers)."""
     parsed: list[str] = []
     monkeypatch.setattr(store, "parse_csv", lambda text, schema: parsed.append(text))
@@ -138,7 +138,7 @@ def test_a_save_past_the_byte_cap_is_refused_and_keeps_the_existing_bytes(lamp_a
     with pytest.raises(RecordTooLargeError) as refused:
         store.save_document(lamp_arm, PRODUCT, product)
 
-    assert refused.value.limit.name == "records.yaml_max_bytes"  # a YAML file's own, tighter bound
+    assert refused.value.limit.name == "record.yaml_max_bytes"  # a YAML file's own, tighter bound
     assert (lamp_arm / PRODUCT.path).read_bytes() == before
 
 

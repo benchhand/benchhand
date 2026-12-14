@@ -69,6 +69,7 @@ from record_support import convert
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
 TODAY = datetime.date(2026, 12, 4)
+YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
 COMMITMENT_GATES = ("brief", "layout_freeze", "design_freeze", "release")
 LEGACY_GATES = (
     "intent",
@@ -257,6 +258,23 @@ def test_a_policy_file_over_the_fixed_text_read_cap_gives_one_limit_finding(
     assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
     assert f"{MAX_TEXT_BYTES} bytes" in finding.message
     assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+def test_a_policy_file_past_the_record_yaml_limit_and_under_the_text_cap_gives_record_too_large(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """A policy file is a record YAML file, so `record.yaml_max_bytes` bounds its read (bead bhn-kbhak)."""
+    head = "policy_version: 1\n"
+    _write_policy(lamp_arm, head + "#" + "x" * (YAML_LIMIT - len(head) - 1) + "\n")
+    assert (lamp_arm / POLICY).stat().st_size == YAML_LIMIT + 1
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path, finding.subject) == (
+        "record.too_large",
+        POLICY,
+        "record.yaml_max_bytes",
+    )
 
 
 def test_a_policy_file_deeper_than_the_fixed_yaml_depth_gives_one_limit_finding(

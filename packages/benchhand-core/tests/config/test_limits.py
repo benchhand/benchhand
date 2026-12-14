@@ -358,7 +358,7 @@ MOVED_LIMITS = {
     "assembly.max_depth": (32, 1, 256, LimitUnit.levels),
     # spec 007, research R16
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
-    "records.yaml_max_bytes": (1_048_576, 1024, 4_194_304, LimitUnit.bytes),
+    "record.yaml_max_bytes": (1_048_576, 1024, 4_194_304, LimitUnit.bytes),
     # spec 008, research R19
     "envelope.result_bound_bytes": (20_000, 16_384, 320_000, LimitUnit.bytes),
     "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),

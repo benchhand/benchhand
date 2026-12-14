@@ -7,5 +7,4 @@ export declare const validate: ValidateFunction;
 export declare const validateFlowSettings: ValidateFunction;
 export declare const validateAssemblySettings: ValidateFunction;
 export declare const validateRecordSettings: ValidateFunction;
-export declare const validateRecordsSettings: ValidateFunction;
 export declare const validateChainSettings: ValidateFunction;

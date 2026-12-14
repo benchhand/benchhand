@@ -8,7 +8,8 @@ FR-033, FR-063, FR-074; research R3, R11).
 `PolicyService.load` writes nothing (see `_policy_snapshot`): it samples the record transaction state before and
 after it reads, and reads once more when it changed (spec 005, FR-081). It takes no lock. It reads design/policy.yaml as it stands through the contained read, up to the fixed text-read cap. The
 bytes pass `file_bound` before they are parsed, and a file over the cap or the fixed YAML depth gives its one
-`flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
+`flow.load.limit_exceeded` finding (FR-063); a file under the cap but past the record YAML bound,
+`record.yaml_max_bytes`, gives `record.too_large` unparsed. A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
 The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
 than `ask` without its decision (FR-026) and `auto` on a commitment gate (FR-027). The service refuses a policy
@@ -510,7 +511,8 @@ def _read_refusal(failure: Exception) -> tuple[Finding, ...]:
 
 def _policy_bytes(at: ProjectAnchor, path: str) -> bytes | None:
     """The confined read of design/policy.yaml up to the fixed text-read cap, `MAX_TEXT_BYTES` (FR-063): a file
-    over it gives `FileOverBoundError`. A refused or failed read raises one of `_READ_FAILURES`."""
+    over it gives `FileOverBoundError`, and one under it but past the record YAML bound, `record.yaml_max_bytes`,
+    `RecordTooLargeError` (`read_confined`). A refused or failed read raises one of `_READ_FAILURES`."""
     return read_confined(at, path, max_bytes=MAX_TEXT_BYTES)
 
 

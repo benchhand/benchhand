@@ -624,6 +624,34 @@ def test_a_baseline_product_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(root, READ_LIMIT).message
 
 
+_YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def _past_the_yaml_limit(text: str) -> str:
+    """`text` padded by a comment to one byte past `record.yaml_max_bytes`, under every recheck bound."""
+    return text + "#" + "x" * (_YAML_LIMIT - len(text.encode()) - 1) + "\n"
+
+
+def test_a_judged_product_past_the_record_yaml_limit_gives_read_limit_and_no_verdict(project: Path) -> None:
+    """The product blob is bounded by `record.yaml_max_bytes`, as the record store's read is (bead bhn-kbhak)."""
+    _stamped(project)
+    product = _product(project)
+    product.write_text(_past_the_yaml_limit(product.read_text()))
+    git(project, "add", documents.PRODUCT.path)
+    assert int(git(project, "cat-file", "-s", f":{documents.PRODUCT.path}")) == _YAML_LIMIT + 1
+
+    assert "record.yaml_max_bytes" in _no_verdict(project, READ_LIMIT).message
+
+
+def test_a_baseline_product_past_the_record_yaml_limit_gives_read_limit_and_no_verdict(
+    tmp_path: Path, template_design: Path
+) -> None:
+    root = _project_over(tmp_path, template_design, _past_the_yaml_limit)
+    assert int(git(root, "cat-file", "-s", f"HEAD:{documents.PRODUCT.path}")) == _YAML_LIMIT + 1
+
+    assert "record.yaml_max_bytes" in _no_verdict(root, READ_LIMIT).message
+
+
 def test_a_baseline_commit_with_no_product_record_has_no_baseline(
     tmp_path: Path, template_design: Path
 ) -> None:

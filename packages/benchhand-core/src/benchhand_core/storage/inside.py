@@ -59,11 +59,15 @@ def inside(root: Path, relative: str | Path) -> Path:
 def read_regular(path: Path, cap: int) -> bytes:
     """The bytes of the regular file `path`, at most `cap` of them. Anything that isn't a regular file gives
     `NotRegularFileError` without blocking, a larger file `FileOverCapError`, and an absent one
-    `FileNotFoundError`."""
+    `FileNotFoundError`. A file whose size is already past `cap` is refused unread; one that grows while it is
+    read stops at `cap + 1` bytes."""
     fd = os.open(path, _READ)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise NotRegularFileError(f"{path.name}: not a regular file")
+        if info.st_size > cap:
+            raise FileOverCapError(path, cap)
         chunks: list[bytes] = []
         size = 0
         while size <= cap:
