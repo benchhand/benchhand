@@ -415,7 +415,8 @@ def _tool_finding(line: bytes) -> _ToolFinding | None:
         document = json.loads(line)
     except ValueError:
         return None
-    if not isinstance(document, dict) or document.get("code") not in COMPILE_CODES:
+    code = document.get("code") if isinstance(document, dict) else None
+    if not isinstance(code, str) or code not in COMPILE_CODES:
         return None
     where = {name: document[name] for name in ("line", "column") if type(document.get(name)) is int}
     return _ToolFinding(document["code"], where)

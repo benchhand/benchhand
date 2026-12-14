@@ -1323,3 +1323,11 @@ class TestCompileSameOperation:
         assert (
             loaded.bundle.checker == identity
         )  # the bundle the host compiled is of the checker the host names
+
+
+@pytest.mark.parametrize("code", [[], {}, 1, None], ids=["array", "object", "number", "null"])
+def test_a_diagnostic_whose_code_is_not_a_string_is_not_relayed(code: object) -> None:
+    """#487 delta1: a non-string code is dropped, never hashed into the allowlist lookup."""
+    from benchhand_core.cel.compile import _tool_finding
+
+    assert _tool_finding(json.dumps({"code": code, "line": 1}).encode()) is None
