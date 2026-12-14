@@ -246,6 +246,24 @@ class ResultStore:
             if entry is not None and _owns(entry, context) and entry.result.data is not None:
                 self._entries[handle] = replace(entry, cursor=cursor)
 
+    def replace_whole(self, context: CallContext, handle: RetrieveHandle, whole: Envelope) -> None:
+        """Keep ``whole`` in place of the saved result ``handle`` names, under the same handles: outbound validation
+        withheld parts of the result after it was saved, and those never stay in the store (spec 011 FR-037). A
+        ``whole`` the store can't keep leaves a marker, so its handles are refused as not saved. A handle the call
+        doesn't own, or one of no saved result, is left as it is."""
+        data = self._kept(whole, None)
+        with self._lock:
+            entry = self._entries.get(handle)
+            if entry is None or not _owns(entry, context) or entry.result.data is None:
+                return
+            session = self._sessions[entry.session]
+            result = entry.result
+            size = MARKER_BYTES if data is None else len(data)
+            session.size += size - result.size
+            result.data, result.size = data, size
+            if data is None:
+                session.markers.update(key for key, held in session.results.items() if held is result)
+
     def issue_part(
         self, context: CallContext, handle: RetrieveHandle, part: int, cursor: Cursor | None = None
     ) -> RetrieveHandle | None:

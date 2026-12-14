@@ -9,8 +9,10 @@ the saved result for that project and session. The project and the session come 
 called with, never from the arguments. The body validates, audits, stamps and finalises nothing: spec 011's chain
 does that for every tool, and its call to ``bound()`` cuts the part like any other result.
 
-STUB(bhn-ozek): the part is sized to the whole result bound. When the chain's call to ``bound()`` passes its
-budget, the bound less the chain's reserve, this body must size the part to that budget."""
+The body reads the store the chain's cut saves into (``ChainSlots.store``), the process's store when the chain holds
+none, and sizes the part so that, once the chain stamps it, it fits the cut's budget, the run's result bound less
+the chain's reserve (``CallState.reply``). So the cut never cuts a retrieved part again, and each handle a part
+carries names the next part of the original tool's result."""
 
 from __future__ import annotations
 
@@ -31,6 +33,9 @@ def result_retrieve_body() -> ToolBody:
         request = call.input
         if not isinstance(request, RetrieveRequest):
             raise TypeError("result.retrieve runs only on its validated arguments")
-        return retrieve(call.context, request.handle)
+        reply = call.reply
+        if reply is None:  # outside a chain: the process's store and the whole bound
+            return retrieve(call.context, request.handle)
+        return retrieve(call.context, request.handle, store=reply.store, budget=reply.room())
 
     return body

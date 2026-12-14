@@ -202,14 +202,20 @@ def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
     actions = list(parts.next_actions)
     if parts.status is not EnvelopeStatus.pending or parts.job is None:
         return actions
-    arguments = JobStatusInput(job_id=parts.job.job_id).model_dump(mode="json")
+    follow_up = job_follow_up(parts.job)
+    arguments = dict(follow_up.arguments or {})
     kept = [action for action in actions if not (_polls(action, arguments) and action.needs_user)]
     if any(_polls(action, arguments) for action in kept):
         return kept
-    follow_up = EnvelopeNextAction(
+    return [follow_up, *kept]
+
+
+def job_follow_up(job: JobHandle) -> EnvelopeNextAction:
+    """The call that follows ``job``: ``jobs.status`` with its id, which never waits on the user (FR-006)."""
+    arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json")
+    return EnvelopeNextAction(
         tool=JOB_FOLLOW_UP_TOOL, arguments=arguments, reason=_JOB_FOLLOW_UP_REASON, needs_user=False
     )
-    return [follow_up, *kept]
 
 
 def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:
