@@ -250,6 +250,73 @@ def test_a_check_bundle_linked_to_another_intact_one_fails(
     assert [(f.code, f.subject) for f in shown.findings] == [("version.symlink", linked)]
 
 
+def stamped(shown: Envelope) -> dict[str, str]:
+    """The stamp's inputs, by project-relative path, with their digests."""
+    inputs = shown.model_dump(mode="json", exclude_none=True)["provenance"]["inputs"]
+    return {item["path"]: item["sha256"] for item in inputs}
+
+
+def test_the_stamp_names_a_malformed_check_manifest_by_the_bytes_read(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    check = seal_check(layout, store)
+    garbage = b"{ not a manifest"
+    (check / "manifest.json").write_bytes(garbage)
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert [(f.code, f.path) for f in shown.findings] == [("version.file_changed", f"{CHECK}/manifest.json")]
+    assert stamped(shown)[f"{CHECK}/manifest.json"] == hashlib.sha256(garbage).hexdigest()
+
+
+def test_the_stamp_names_an_invalid_product_record_by_the_bytes_read(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    broken = b"storage: [unclosed\n"
+    (layout.design / "product.yaml").write_bytes(broken)
+
+    shown = call(layout.root)
+
+    assert shown.status is EnvelopeStatus.error
+    assert stamped(shown) == {"design/product.yaml": hashlib.sha256(broken).hexdigest()}
+
+
+def test_a_product_record_that_is_a_link_inside_the_project_is_stamped_as_its_target(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    record = layout.design / "product.yaml"
+    (layout.design / "product.real.yaml").write_bytes(record.read_bytes())
+    record.unlink()
+    record.symlink_to("product.real.yaml")
+
+    shown = call(layout.root)
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert shown.findings == []
+    assert stamped(shown)["design/product.real.yaml"] == hashlib.sha256(record.read_bytes()).hexdigest()
+    assert "design/product.yaml" not in stamped(shown)
+
+
+def test_a_check_folder_that_is_a_link_to_itself_is_one_symlink_finding_and_the_rest_is_verified(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    loop = layout.root / CHECK.rsplit("/", 1)[0] / "loop"
+    loop.parent.mkdir(parents=True)
+    loop.symlink_to("loop", target_is_directory=True)
+    where = f"{CHECK.rsplit('/', 1)[0]}/loop"
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "pass"}, {"path": where, "verdict": "fail"}]
+    assert [(f.code, f.subject) for f in shown.findings] == [("version.symlink", where)]
+
+
 # --- the core service behind the chain ----------------------------------------------------------------------
 
 

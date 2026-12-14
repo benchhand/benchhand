@@ -40,7 +40,7 @@ from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, To
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
-from benchhand_core.record.store import document_from_text, read_text
+from benchhand_core.record.store import decoded_text, document_from_text, read_bytes
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.verify import BYTES_ABSENT
 from benchhand_core.storage.version_verify import BundleVerification, latest_label, verify_version_bundles
@@ -67,12 +67,23 @@ def _verdict(bundle: BundleVerification) -> BundleVerdict:
 
 
 def _storage_choice(call: CallState, layout: ProjectLayout) -> SealedBinaries | None:
-    """The storage choice of ``design/product.yaml``, whose bytes are reported as read; a product record that can't
-    be read raises ``RecordError``. A strict UTF-8 decode keeps every byte, so the text encodes back to them."""
-    text = read_text(layout.root, documents.PRODUCT.path)
-    product: Product = document_from_text(documents.PRODUCT, text)
-    _report_reads(call, {documents.PRODUCT.path: hashlib.sha256(text.encode("utf-8")).hexdigest()})
+    """The storage choice of ``design/product.yaml``. Its bytes are reported as read, before they are decoded and
+    parsed, so a record that doesn't parse is stamped too; one that is a link is stamped as its target, which is
+    where the bytes came from. A product record that can't be read raises ``RecordError``."""
+    path = documents.PRODUCT.path
+    data = read_bytes(layout.root, path)
+    _report_reads(call, {_target(layout, path): hashlib.sha256(data).hexdigest()})
+    product: Product = document_from_text(documents.PRODUCT, decoded_text(path, data))
     return product.storage.sealed_binaries if product.storage else None
+
+
+def _target(layout: ProjectLayout, path: str) -> str:
+    """The project-relative path `path` resolves to, or `path` itself when it resolves outside the project, which
+    the report then refuses."""
+    try:
+        return (layout.root / path).resolve().relative_to(layout.root.resolve()).as_posix()
+    except (OSError, RuntimeError, ValueError):
+        return path
 
 
 def _report_reads(call: CallState, reads: Mapping[str, str]) -> None:

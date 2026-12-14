@@ -35,6 +35,7 @@ A file or folder that can't be read or listed raises `OSError`; nothing is skipp
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -49,7 +50,7 @@ from benchhand_contracts.models.record.product_schema import SealedBinaries
 from pydantic import ValidationError
 
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.storage.bundles import MANIFEST, bundles_naming, read_manifest
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP, bundles_naming, parse_manifest
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -114,8 +115,6 @@ class _Verification:
     def run(self) -> Verified:
         manifest = self._manifest()
         if manifest is not None:
-            with contextlib.suppress(OSError):
-                self._hashed[f"{self._bundle}/{MANIFEST}"] = sha256_regular(self._folder / MANIFEST)
             binaries = {key for key in manifest.binaries or () if not key.startswith(_RECORD)}
             for key, sha256 in sorted(manifest.files.items()):
                 self._listed(key, sha256, binary=key in binaries)
@@ -167,7 +166,7 @@ class _Verification:
                 "Restore the bundle from a copy or a Git checkout.",
             )
             return None
-        manifest = read_manifest(self._folder)
+        manifest = parse_manifest(self._read_manifest())
         if manifest is None:
             self._add(
                 FILE_CHANGED,
@@ -185,6 +184,21 @@ class _Verification:
                 "Put the bundle back where it was sealed, or seal it again.",
             )
         return manifest
+
+    def _read_manifest(self) -> bytes:
+        """The bytes of `manifest.json`, hashed as read before they are parsed, so a manifest that doesn't parse is
+        stamped too; b"" where it can't be read. One over the cap is streamed for its digest and read as absent."""
+        path = self._folder / MANIFEST
+        try:
+            data = read_regular(path, MANIFEST_CAP)
+        except FileOverCapError:
+            with contextlib.suppress(OSError):
+                self._hashed[f"{self._bundle}/{MANIFEST}"] = sha256_regular(path)
+            return b""
+        except OSError:
+            return b""
+        self._hashed[f"{self._bundle}/{MANIFEST}"] = hashlib.sha256(data).hexdigest()
+        return data
 
     def _where(self) -> str:
         """The project-relative path of the folder being verified."""
@@ -283,6 +297,8 @@ def verify_bundle_hashing(
     layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
 ) -> Verified:
     """`verify_bundle`, with each file it hashed (FR-051)."""
+    if _linked_component(layout.root, bundle):  # before any resolution, which a link loop would fail
+        return _through_a_link(bundle)
     try:
         folder = inside(layout.root, bundle)
     except PathOutsideRootError:
@@ -293,13 +309,23 @@ def verify_bundle_hashing(
             "Name a bundle below the project folder.",
         )
     if folder != Path(os.path.normpath(layout.root.resolve() / bundle)):
-        return _refused(
-            SYMLINK,
-            bundle,
-            f"{escaped(bundle)} is reached through a link, which is never followed, so it wasn't verified.",
-            "Replace the link with the bundle itself, restored from a copy or a Git checkout.",
-        )
+        return _through_a_link(bundle)
     return _Verification(layout, bundle, folder, sealed_binaries).run()
+
+
+def _through_a_link(bundle: str) -> Verified:
+    return _refused(
+        SYMLINK,
+        bundle,
+        f"{escaped(bundle)} is reached through a link, which is never followed, so it wasn't verified.",
+        "Replace the link with the bundle itself, restored from a copy or a Git checkout.",
+    )
+
+
+def _linked_component(root: Path, bundle: str) -> bool:
+    """Whether the bundle path or a folder on it, below `root`, is a link."""
+    parts = bundle.split("/")
+    return any((root / "/".join(parts[:depth])).is_symlink() for depth in range(1, len(parts) + 1))
 
 
 def _refused(code: str, bundle: str, message: str, action: str) -> Verified:
