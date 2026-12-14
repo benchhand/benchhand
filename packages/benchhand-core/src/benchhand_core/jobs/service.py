@@ -1148,13 +1148,11 @@ class JobService:
         raises on work that still runs raises, and the job stays tracked for the next reap. On work that is over it
         can't hold the job back: the job is failed with an error that names the terminate failure. A job whose
         cancel the service accepted, `cancelled` here or at an earlier call, ends `cancelled` either way, with
-        that error when the terminate raised. The work is
-        dropped before the finaliser runs, so a job is finalised once. The journal is pruned after the final
-        write (FR-055)."""
+        that error when the terminate raised. The work is dropped before the finaliser runs, so a job is finalised
+        once. The journal is pruned after the final write (FR-055)."""
         assert job.work is not None
-        job.cancelled = (
-            job.cancelled or cancelled
-        )  # before the terminate, which may raise and leave it tracked
+        # Kept before the terminate, which may raise and leave the job tracked for a later reap.
+        job.cancelled = job.cancelled or cancelled
         exited = job.work.exited()
         try:
             code = job.work.terminate(self.grace_seconds)
