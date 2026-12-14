@@ -14,6 +14,11 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,8 +27,10 @@ import pytest
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost
+from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import (
     BundleRefused,
+    CompileRefused,
     Origin,
     RuleListSource,
     load_bundle,
@@ -673,3 +680,570 @@ def _payload_not_base64() -> dict[str, Any]:
     document = _valid()
     document["output"]["payload"] = "this is not base64!"
     return document
+
+
+# --- the host's compile of a project's list (bhn-9143; FR-040, FR-041, FR-045 to FR-049) ------------------------
+
+PROJECT_BUNDLE = ".benchhand/rules/dispatch.celbundle.json"
+MANIFEST = (
+    REPO_ROOT / "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.dispatch.profile.json"
+)
+VARIABLE = celcompile.ENVIRONMENT_VARIABLE
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool, built once from tools/celcheck/ into a folder of the session (research R18). A missing
+    ``go`` skips locally; in CI it fails, so the cases can't drop out unseen."""
+    if shutil.which("go") is None:
+        if os.environ.get("CI"):
+            pytest.fail(
+                "go not installed: the compile cases need the compile tool, and CI installs go (mise.toml)"
+            )
+        pytest.skip("go not installed: run `mise install` to build the compile tool")
+    out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
+    environment = {**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"}
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
+        cwd=REPO_ROOT / "tools" / "celcheck",
+        env=environment,
+        check=True,
+    )
+    return out
+
+
+def _checker_of_record() -> dict[str, str]:
+    records = json.loads(MANIFEST.read_text(encoding="utf-8"))["checkers_of_record"]
+    return next(record for record in records if record["engine"] == "benchhand-celcheck")
+
+
+def fake_tool(folder: Path, body: str = "", *, real: Path | None = None) -> Path:
+    """A stand-in compile tool: a script that answers ``version`` as the checker of record and, for ``compile``,
+    runs ``body`` (Python); with ``real`` it then runs the real tool with the same arguments."""
+    script = folder / "benchhand-celcheck"
+    folder.mkdir(parents=True, exist_ok=True)
+    handoff = (
+        f"os.execv({str(real)!r}, [{str(real)!r}, *sys.argv[1:]])" if real is not None else "sys.exit(0)"
+    )
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys, time\n"
+        f"if sys.argv[1] == 'version':\n    print(json.dumps({_checker_of_record()!r}))\n    sys.exit(0)\n"
+        f"{textwrap.dedent(body)}\n{handoff}\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+class Project:
+    """A synthetic project folder with one project list, a few files that no compile may touch and, as the
+    tests need, a bundle."""
+
+    def __init__(self, root: Path, file: str = LIST) -> None:
+        self.root = root
+        self.source = RuleListSource(Origin.project, RuleListKind.dispatch, file, root)
+        (root / "design" / "rules" / file).parent.mkdir(parents=True)
+        shutil.copy(FIXTURES / LIST, root / "design" / "rules" / file)
+        for name in (
+            "design/product.yaml",
+            "out/sealed/lamp.bin",
+            "out/released/lamp.bin",
+            ".benchhand/flow.json",
+        ):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(f"untouched {name}".encode())
+
+    @property
+    def list_path(self) -> Path:
+        return self.root / "design" / "rules" / self.source.file
+
+    @property
+    def bundle(self) -> Path:
+        return self.source.bundle_root / self.source.bundle_file
+
+    def publish(self, edit: Edit | None = None) -> None:
+        document = _valid()
+        if edit is not None:
+            edit(document)
+        _write(self.bundle, document)
+
+    def snapshot(self, *, without_rules: bool = False) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(self.root)): path.read_bytes()
+            for path in sorted(self.root.rglob("*"))
+            if path.is_file() and not (without_rules and ".benchhand/rules" in str(path))
+        }
+
+
+class CountingCompiler:
+    """The production ``compile_rule_list``, counting its calls."""
+
+    def __init__(self) -> None:
+        self.calls: list[CompileReason] = []
+
+    def __call__(self, source: RuleListSource, text: bytes, reason: CompileReason) -> RuleListCompile:
+        self.calls.append(reason)
+        return celcompile.compile_rule_list(source, text, reason)
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    return Project(tmp_path / "project")
+
+
+@pytest.fixture
+def selected(celcheck: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The real tool, selected as a development build."""
+    monkeypatch.setenv(VARIABLE, str(celcheck))
+    return celcheck
+
+
+def select(monkeypatch: pytest.MonkeyPatch, tool: Path) -> None:
+    monkeypatch.setenv(VARIABLE, str(tool))
+
+
+def refused_load(host: CelHost, project: Project, compiler: CountingCompiler | None = None) -> BundleRefused:
+    with pytest.raises(BundleRefused) as raised:
+        load_bundle(host, project.source, compiler=compiler or CountingCompiler())
+    return raised.value
+
+
+class TestCompile:
+    @pytest.mark.parametrize("name", [*RESULTS, "missing"])
+    def test_project_compile_reasons(
+        self, project: Project, host: CelHost, selected: Path, name: str
+    ) -> None:
+        if name != "missing":
+            project.publish(RESULTS[name][0])
+        expected = CompileReason.missing if name == "missing" else RESULTS[name][1]
+        compiler = CountingCompiler()
+
+        loaded = load_bundle(host, project.source, compiler=compiler)
+
+        assert compiler.calls == [expected]
+        assert loaded.compiled == RuleListCompile.model_validate(
+            {
+                "file": LIST,
+                "reason": expected.value,
+                "bundle": PROJECT_BUNDLE,
+                "sha256": hashlib.sha256(project.bundle.read_bytes()).hexdigest(),
+            }
+        )
+        assert loaded.explanation is not None
+
+    def test_a_valid_project_bundle_is_not_compiled(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        project.publish()
+        compiler = CountingCompiler()
+
+        loaded = load_bundle(host, project.source, compiler=compiler)
+
+        assert (compiler.calls, loaded.compiled) == ([], None)
+
+    def test_project_bundle_destination(self, tmp_path: Path, host: CelHost, selected: Path) -> None:
+        project = Project(tmp_path / "project", "sub/dispatch.celpolicy")
+        before = project.snapshot()
+
+        loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+
+        assert loaded.compiled is not None
+        assert loaded.compiled.bundle == ".benchhand/rules/sub/dispatch.celbundle.json"
+        assert (project.root / ".benchhand/rules/sub/dispatch.celbundle.json").is_file()
+        after = project.snapshot(without_rules=True)
+        assert after == before  # design/, sealed and released output and the flow state, byte for byte
+        written = set(project.snapshot()) - set(before)
+        assert written == {".benchhand/rules/sub/dispatch.celbundle.json"}
+
+    def test_compile_same_bytes(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = project.list_path.read_bytes()
+        edit = f"open({str(project.list_path)!r}, 'ab').write(b'# edited during the compile\\n')"
+        select(monkeypatch, fake_tool(tmp_path / "tool", edit, real=celcheck))
+
+        load_bundle(host, project.source, compiler=CountingCompiler())
+
+        assert project.list_path.read_bytes() != original
+        published = json.loads(project.bundle.read_text(encoding="utf-8"))
+        assert published["rule_list"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+
+    def test_a_bundle_of_another_source_is_refused(
+        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bundle = json.dumps(_valid() | {"rule_list": _valid()["rule_list"] | {"source_sha256": "e" * 64}})
+        publish = f"open({str(project.bundle)!r}, 'w').write({bundle!r})"
+        select(monkeypatch, fake_tool(tmp_path / "tool", publish))
+
+        found = only(refused_load(host, project))
+
+        assert (found.code, found.path) == ("cel.compile.failed", "design/rules/dispatch.celpolicy")
+
+    @pytest.mark.parametrize("old", [True, False])
+    def test_compile_atomic_publish(
+        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch, old: bool
+    ) -> None:
+        if old:
+            project.publish(_set(("profile_sha256",), "a" * 64))
+        before = project.bundle.read_bytes() if old else None
+        partial = project.bundle.with_name(".dispatch.celbundle.json.partial.tmp")
+        stall = f"os.makedirs({str(partial.parent)!r}, exist_ok=True)\nopen({str(partial)!r}, 'w').write('{{\"profile')\ntime.sleep(60)"
+        select(monkeypatch, fake_tool(tmp_path / "tool", stall))
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 0.5)
+
+        found = only(refused_load(host, project))
+
+        assert found.code == "cel.compile.timeout"
+        assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
+
+    def test_compile_destination_outside_root(
+        self, tmp_path: Path, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (project.root / ".benchhand" / "rules").symlink_to(elsewhere)
+        before = project.snapshot()
+
+        found = only(refused_load(host, project))
+
+        assert found.code == "cel.path.outside_root"
+        assert (list(elsewhere.iterdir()), project.snapshot()) == ([], before)
+
+
+class TestCompileFailures:
+    @pytest.mark.parametrize(
+        ("failure", "code"),
+        [
+            ("list", "cel.compile.failed"),
+            ("no_findings", "cel.compile.failed"),
+            ("missing", "infra.celcheck.missing"),
+            ("another_version", "infra.celcheck.version"),
+            ("not_json", "infra.celcheck.version"),
+            ("silent", "infra.celcheck.version"),
+        ],
+    )
+    def test_compile_failures(  # noqa: PLR0913
+        self,
+        project: Project,
+        host: CelHost,
+        celcheck: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        program_spy: list[str],
+        failure: str,
+        code: str,
+    ) -> None:
+        project.publish(_set(("profile_sha256",), "a" * 64))  # an older bundle that must not be evaluated
+        before = project.bundle.read_bytes()
+        tools = project.root.parent / "tool"
+        announced = {
+            "another_version": '{"engine": "benchhand-celcheck", "version": "9.9.9", "cel_go": "v0.33.4"}',
+            "not_json": "not json",
+            "silent": "",
+        }
+        if failure == "list":
+            select(monkeypatch, celcheck)
+            project.list_path.write_text("name: dispatch\nrule: [\n", encoding="utf-8")
+        elif failure == "no_findings":
+            select(monkeypatch, fake_tool(tools, "sys.exit(2)"))
+        elif failure == "missing":
+            monkeypatch.delenv(VARIABLE, raising=False)
+        else:
+            tool = tools / "benchhand-celcheck"
+            tool.parent.mkdir()
+            tool.write_text(f"#!/bin/sh\necho '{announced[failure]}'\n", encoding="utf-8")
+            tool.chmod(0o755)
+            select(monkeypatch, tool)
+
+        refused = refused_load(host, project)
+
+        assert [f.code for f in refused.findings][0] == code
+        assert all(f.path == "design/rules/dispatch.celpolicy" for f in refused.findings)
+        assert refused.compiled is None
+        assert program_spy == []  # the older bundle is never evaluated
+        assert project.bundle.read_bytes() == before
+
+    def test_a_missing_tool_names_the_variable(
+        self, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(VARIABLE, raising=False)
+
+        found = only(refused_load(host, project))
+
+        assert VARIABLE in found.message
+        assert found.action is not None
+        assert VARIABLE in found.action
+
+    def test_a_list_that_doesnt_compile_is_located(
+        self, project: Project, host: CelHost, selected: Path
+    ) -> None:
+        project.list_path.write_text("name: dispatch\nrule: [\n", encoding="utf-8")
+
+        found = only(refused_load(host, project))
+
+        assert (found.code, found.path, found.line) == (
+            "cel.compile.failed",
+            "design/rules/dispatch.celpolicy",
+            2,
+        )
+
+
+def _write_dist(site: Path, tool: Path) -> None:
+    """An installed ``benchhand-celcheck`` distribution in ``site``, whose RECORD lists ``tool``."""
+    info = site / "benchhand_celcheck-0.1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: benchhand-celcheck\nVersion: 0.1.0\n", encoding="utf-8"
+    )
+    (info / "RECORD").write_text(f"bin/{tool.name},,\n", encoding="utf-8")
+
+
+class TestCompileToolOrigin:
+    def test_tool_origin(
+        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch, celcheck: Path
+    ) -> None:
+        site = tmp_path / "site"
+        log = tmp_path / "log"
+        installed = fake_tool(
+            site / "bin", f"open({str(log)!r}, 'a').write('installed compile\\n')", real=celcheck
+        )
+        _write_dist(site, installed)
+        monkeypatch.syspath_prepend(str(site))
+        other = fake_tool(tmp_path / "other", f"open({str(log)!r}, 'a').write('selected compile\\n')")
+        select(monkeypatch, other)
+
+        assert celcompile.find_celcheck(project.root) == installed
+        load_bundle(host, project.source, compiler=CountingCompiler())
+
+        assert log.read_text(encoding="utf-8") == "installed compile\n"
+
+    def test_tool_origin_variable(self, project: Project, selected: Path) -> None:
+        assert celcompile.find_celcheck(project.root) == selected
+
+    @pytest.mark.parametrize(
+        "why", ["relative", "directory", "absent", "inside_the_project", "link_into_the_project"]
+    )
+    def test_tool_origin_refused_selection(
+        self, tmp_path: Path, project: Project, celcheck: Path, why: str
+    ) -> None:
+        inside_tool = project.root / "tools" / "benchhand-celcheck"
+        inside_tool.parent.mkdir(parents=True)
+        shutil.copy(celcheck, inside_tool)
+        link = tmp_path / "link"
+        link.symlink_to(inside_tool)
+        value = {
+            "relative": "benchhand-celcheck",
+            "directory": str(tmp_path),
+            "absent": str(tmp_path / "absent"),
+            "inside_the_project": str(inside_tool),
+            "link_into_the_project": str(link),
+        }[why]
+
+        with pytest.raises(CompileRefused) as raised:
+            celcompile.find_celcheck(project.root, {VARIABLE: value})
+
+        (found,) = raised.value.findings
+        assert found.code == "infra.celcheck.missing"
+        assert VARIABLE in found.message
+
+    def test_tool_origin_no_selection(
+        self, project: Project, celcheck: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        checkout = celcompile.__file__ and Path(celcompile.__file__).parents[5] / "build" / "celcheck"
+        planted = [
+            project.root / "benchhand-celcheck",
+            project.root / "celcheck",
+            tmp_path / "bin" / "benchhand-celcheck",
+        ]
+        built = checkout / "benchhand-celcheck"
+        made = not built.exists()
+        if made:
+            checkout.mkdir(parents=True, exist_ok=True)
+            shutil.copy(celcheck, built)
+        try:
+            for path in planted:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(celcheck, path)
+            (project.root / "benchhand.toml").write_text(
+                f'[cel]\ncelcheck_path = "{celcheck}"\n', encoding="utf-8"
+            )
+            monkeypatch.chdir(project.root)
+            monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "bin"), os.environ["PATH"]]))
+            monkeypatch.delenv(VARIABLE, raising=False)
+
+            with pytest.raises(CompileRefused) as raised:
+                celcompile.find_celcheck(project.root)
+        finally:
+            if made:
+                shutil.rmtree(checkout)
+        (found,) = raised.value.findings
+        assert found.code == "infra.celcheck.missing"
+        assert VARIABLE in found.message
+        assert found.action is not None
+        assert VARIABLE in found.action
+
+
+class TestCompileLaunch:
+    def test_tool_launch(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        log = tmp_path / "launch.json"
+        record = (
+            f"open({str(log)!r}, 'a').write(json.dumps({{'argv': sys.argv, 'cwd': os.getcwd(),"
+            " 'env': dict(os.environ), 'stdin': os.pread(0, 1 << 20, 0).decode()}) + '\\n')"
+        )
+        tool = fake_tool(tmp_path / "tool dir; $(touch pwned)", record, real=celcheck)
+        select(monkeypatch, tool)
+        monkeypatch.setenv("SECRET_TOKEN", "synthetic-secret")
+        monkeypatch.setenv("PATH", "/usr/bin")
+
+        load_bundle(host, project.source, compiler=CountingCompiler())
+
+        launch = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+        rules = str(project.root / ".benchhand" / "rules")
+        assert launch["argv"] == [
+            str(tool), "compile", "--scope", str(MANIFEST), "--kind", "dispatch",
+            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json", "-",
+        ]  # fmt: skip
+        assert launch["stdin"] == (FIXTURES / LIST).read_text(encoding="utf-8")
+        assert Path(launch["cwd"]).name.startswith("benchhand-celcheck-")
+        assert Path(launch["cwd"]).parent == Path(tempfile.gettempdir())
+        assert not Path(launch["cwd"]).exists()
+        # The Python interpreter of the stand-in tool adds LC_CTYPE to its own environment (PEP 538).
+        assert sorted(set(launch["env"]) - {"LC_CTYPE"}) == ["HOME", "TMPDIR"]
+        assert not (tmp_path / "pwned").exists()
+        assert not Path("pwned").exists()
+
+
+class TestCompileBounds:
+    @pytest.mark.parametrize(
+        ("kind", "code", "bound"),
+        [
+            ("timeout", "cel.compile.timeout", "COMPILE_TIMEOUT_SECONDS"),
+            ("output", "cel.limit.exceeded", "MAX_OUTPUT_BYTES"),
+        ],
+    )
+    def test_tool_bounds(  # noqa: PLR0913
+        self,
+        project: Project,
+        host: CelHost,
+        celcheck: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        program_spy: list[str],
+        kind: str,
+        code: str,
+        bound: str,
+    ) -> None:
+        pidfile = project.root.parent / "grandchild"
+        flood = "sys.stdout.write('x' * (1_048_576 + 1)); sys.stdout.flush()\n" if kind == "output" else ""
+        stall = (
+            "import subprocess\n"
+            f"open({str(pidfile)!r}, 'w').write(str(subprocess.Popen(['sleep', '60']).pid))\n"
+            f"{flood}time.sleep(60)"
+        )
+        select(monkeypatch, fake_tool(project.root.parent / "tool", stall))
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5 if kind == "output" else 0.5)
+        started = time.monotonic()
+
+        found = only(refused_load(host, project))
+
+        assert time.monotonic() - started < 10
+        assert (found.code, bound in found.message) == (code, True)
+        assert not project.bundle.exists()  # no bundle, so the next load compiles it again
+        assert program_spy == []
+        grandchild = int(pidfile.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and _alive(grandchild):
+            time.sleep(0.05)
+        assert not _alive(grandchild)  # the child's process group is killed with it
+        select(monkeypatch, celcheck)
+        compiler = CountingCompiler()
+        load_bundle(host, project.source, compiler=compiler)
+        assert compiler.calls == [CompileReason.missing]
+
+    def test_output_at_the_bound_is_accepted(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        select(monkeypatch, fake_tool(tmp_path / "tool", "sys.stdout.write('x' * 1_048_576)", real=celcheck))
+        # Nothing but the compile's own refusal findings read standard output, so the bytes don't matter at exit 0.
+
+        load_bundle(host, project.source, compiler=CountingCompiler())
+
+        assert project.bundle.is_file()
+
+    def test_an_error_stream_past_its_bound_is_cut_and_the_compile_goes_on(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        noisy = "sys.stderr.write('e' * (65_536 * 4)); sys.stderr.flush()"
+        select(monkeypatch, fake_tool(tmp_path / "tool", noisy, real=celcheck))
+
+        loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+
+        assert loaded.compiled is not None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class TestCompileDiagnostics:
+    def test_compile_diagnostics(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        secrets = ("SECRET-IN-SOURCE", "SECRET-IN-STDERR", "SECRET-IN-ENVIRONMENT")
+        monkeypatch.setenv("SECRET_TOKEN", secrets[2])
+        project.list_path.write_text(f"name: {secrets[0]}\nrule: [\n", encoding="utf-8")
+        noisy = fake_tool(tmp_path / "noisy", f"sys.stderr.write({secrets[1]!r})\nsys.exit(2)")
+        findings = []
+        for tool in (celcheck, noisy):
+            select(monkeypatch, tool)
+            findings += refused_load(host, project).findings
+
+        assert len(findings) >= 2
+        assert not [
+            secret
+            for secret in secrets
+            if secret in json.dumps([f.model_dump(mode="json") for f in findings])
+        ]
+
+    def test_a_tools_finding_is_relayed_by_code_and_place_only(
+        self, tmp_path: Path, project: Project, host: CelHost, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        given = {
+            "code": "cel.check.failed",
+            "severity": "error",
+            "line": 4,
+            "column": 9,
+            "message": "SECRET-IN-SOURCE",
+        }
+        refuse = f"print(json.dumps({given!r}))\nsys.exit(1)"
+        select(monkeypatch, fake_tool(tmp_path / "tool", refuse))
+
+        refused = refused_load(host, project)
+
+        assert [(f.code, f.path, f.line, f.column) for f in refused.findings] == [
+            ("cel.compile.failed", "design/rules/dispatch.celpolicy", None, None),
+            ("cel.check.failed", "design/rules/dispatch.celpolicy", 4, 9),
+        ]
+        assert "SECRET-IN-SOURCE" not in json.dumps([f.model_dump(mode="json") for f in refused.findings])
+
+
+class TestCompileSameOperation:
+    def test_same_operation(
+        self, tmp_path: Path, project: Project, host: CelHost, celcheck: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        select(monkeypatch, celcheck)
+        ran = subprocess.run([str(celcheck), "version"], capture_output=True, check=True)  # noqa: S603
+        reported = json.loads(ran.stdout)
+        identity = host.identity(SCOPE).checker
+
+        assert celcompile.find_celcheck(project.root) == celcheck
+        assert reported == {"engine": identity.engine, "version": identity.version, "cel_go": identity.cel_go}
+        loaded = load_bundle(host, project.source, compiler=CountingCompiler())
+        assert (
+            loaded.bundle.checker == identity
+        )  # the bundle the host compiled is of the checker the host names
