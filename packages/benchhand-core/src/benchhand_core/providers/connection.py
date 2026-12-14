@@ -21,7 +21,11 @@ provider didn't declare before anything is sent (FR-005, FR-008).
 A hook request holds one of the provider's `maxInFlight` slots (at most 16) from the moment it is sent until its
 answer. A request that finds none waits in a queue of `providers.request_queue_length`; one that would wait past
 it fails at once with `provider-busy`, and a waiter whose caller cancels its future leaves the queue at once, with
-nothing sent (FR-010, FR-075; `admission.py`). Ids are assigned under the write lock, when a request is encoded
+nothing sent (FR-010, FR-075; `admission.py`). A freed slot goes to the next waiter, which joins the handoffs: one
+sender thread at a time sends them in the order they queued, so the reader never blocks on a write. The sender
+completes no future: before a handoff that failed is settled, its slot goes on and another thread takes over
+the handoffs. A handoff whose deadline passes or whose caller cancels retires at once, without waiting for the
+ones before it. Ids are assigned under the write lock, when a request is encoded
 and written, so they reach the wire in increasing order and a waiter that is cancelled or refused uses none. A
 request's params are copied when it is called, so a caller that changes them later changes nothing that is sent.
 `$/progress` goes to the callback of the request's caller, on a delivery thread of its own with a bounded queue
@@ -75,6 +79,7 @@ import select
 import subprocess
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -169,6 +174,7 @@ class _Pending:
     fraction: float | None = None
     request_id: int | None = None  # set once it is registered, as its first bytes go out
     waiter: _Waiter | None = None  # the hook request that this entry sends
+    deferred: list[Callable[[], None]] | None = None  # a sender's: where its failure goes, to run later
 
 
 def message_kind(value: Any) -> str | None:
@@ -250,9 +256,9 @@ class Connection:
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
         self._write_lock = threading.Lock()  # held from a request's id to the end of its write
         self._close_lock = threading.Lock()  # one close at a time: a second waits for the first
-        self._turn_over = threading.Condition(self._lock)  # a queued send finished its turn
-        self._handoffs = 0  # the slots handed to queued requests so far: the next one's turn to send
-        self._turn = 0  # the turn that sends now: queued requests reach the wire in the order they queued
+        self._handoffs: deque[_Waiter] = deque()  # given a slot and not yet sent, in the order they queued
+        self._sending = False  # a sender thread drains the handoffs
+        self._in_hand: _Waiter | None = None  # the handoff the sender is sending, until it is registered
         self._next_id = 1
         self._closed = False
         self._admission: Admission[_Waiter] | None = None
@@ -391,12 +397,16 @@ class Connection:
         for the first. A provider that is up gets protocol section 2: `shutdown` with a reply timer once a
         `maxInFlight` slot is free, then `exit`, and its group is killed when it is still there 2 s later
         (FR-022). From the first call on no hook request is admitted or sent, and the requests that wait for a
-        slot fail at once, with nothing sent. The timers run whether or not a write to the provider blocks.
+        slot, or hold one and weren't sent, fail at once, with nothing sent. The timers run whether or not a write
+        to the provider blocks.
 
         No future is completed under the close lock, so a callback of one may call `close()` again: from the
         waiters that fail at once it runs the handshake itself, and later it returns at once."""
         closed = _closed_failure()
-        _fail_unsent(self._begin_close(), closed)
+        unsent, held = self._begin_close(closed)
+        if held is not None:
+            _fail(held.future, closed)
+        _fail_unsent(unsent, closed)
         owed: list[Callable[[], None]] = []
         try:
             with self._close_lock:
@@ -423,12 +433,15 @@ class Connection:
         if self._reader.is_alive() and threading.current_thread() is not self._reader:
             self._reader.join(READER_JOIN_SECONDS)
 
-    def _begin_close(self) -> list[_Waiter]:
+    def _begin_close(self, closed: ProviderFailure) -> tuple[list[_Waiter], _Waiter | None]:
         """The close transition, in one step under the lock that also gates the first bytes of every request: no
-        hook is admitted or sent from here. The waiters that leave the queue, for the caller to fail."""
+        hook is admitted or sent from here. The waiters that leave the queue and the handoffs that weren't sent,
+        then the one the sender holds unsent, for the caller to fail."""
         with self._lock:
             self._closing = True
-            return self._drain_waiters()
+            waiting = self._drain_waiters()
+            handed, held = self._take_handoffs(closed)
+            return handed + waiting, held
 
     def _shutdown(self) -> None:
         """`shutdown` once a slot is free, its reply awaited for what is left of the timer, then `exit`, then the
@@ -546,12 +559,12 @@ class Connection:
             if waiter.future.done() or waiter.stop is not None:
                 return
             waiter.stop = outcome
-            queued = self._admission is not None and self._admission.withdraw(waiter)
-            if queued:
-                self._out_dirs.discard(waiter.out_dir)
+            unsent, launch = self._unqueue(waiter)
             entry = waiter.pending
             sent = entry is not None and self._pending.get(entry.request_id or 0) is entry
-        if queued:
+        if launch:
+            self._launch_sender()
+        if unsent:
             _fail_unsent([waiter], outcome)
         elif sent:
             assert entry is not None and entry.request_id is not None
@@ -593,46 +606,107 @@ class Connection:
         _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
 
     def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
-        """A waiter leaves the queue: its caller cancelled it (`done` is its cancelled future), or it was judged
-        unfit. Nothing was sent for it."""
+        """A waiter leaves the queue, or the handoffs with its slot given on: its caller cancelled it (`done` is
+        its cancelled future), or it was judged unfit. Nothing was sent for it."""
         if done is not None and not done.cancelled():
             return
         with self._lock:
-            assert self._admission is not None
-            if self._admission.withdraw(waiter):
-                self._out_dirs.discard(waiter.out_dir)
+            _, launch = self._unqueue(waiter)
+        if launch:
+            self._launch_sender()
+
+    def _unqueue(self, waiter: _Waiter) -> tuple[bool, bool]:
+        """Take `waiter` out of the queue, or out of the handoffs with its slot given on, so that it retires at
+        once without waiting for the requests before it. Whether it was there, and whether a sender must start for
+        the waiter that took its slot. The caller holds the lock."""
+        if self._admission is not None and self._admission.withdraw(waiter):
+            self._out_dirs.discard(waiter.out_dir)
+            return True, False
+        if waiter in self._handoffs:
+            self._handoffs.remove(waiter)
+            return True, self._free_slot(waiter.out_dir)
+        return False, False
 
     def _release(self, out_dir: str | None) -> None:
         """A request that held a slot is over: give its `outDir` back and hand the slot to the next waiter, or
         tell a close that waits for one."""
         with self._lock:
-            self._out_dirs.discard(out_dir)
-            successor = None
-            turn = self._handoffs
-            if self._admission is not None and self._terminal is None:
-                successor = self._admission.leave()
-                self._slot_freed.notify_all()
-            if successor is not None:
-                self._handoffs += 1
-        if successor is not None:
-            threading.Thread(
-                target=self._send_queued, args=(successor, turn), name="provider-send", daemon=True
-            ).start()
+            launch = self._free_slot(out_dir)
+        if launch:
+            self._launch_sender()
 
-    def _send_queued(self, waiter: _Waiter, turn: int) -> None:
-        """Send a waiter that was given a slot, on a thread of its own: the reader mustn't block on a write while
-        the provider blocks on writing to it. The threads take their turns, so that the requests reach the wire
-        in the order they queued, whichever thread the scheduler runs first. A failure has completed the future
-        already, through the path that owns it."""
-        with self._turn_over:
-            self._turn_over.wait_for(lambda: self._turn == turn)
-        try:
+    def _free_slot(self, out_dir: str | None) -> bool:
+        """Give `out_dir` and its slot back. The next waiter takes the slot and joins the handoffs, which one
+        sender thread sends in the order they queued: the reader, which frees most slots, mustn't block on a write
+        while the provider blocks on writing to it. Whether a sender must start, which the caller does once it
+        holds no lock. The caller holds the lock."""
+        self._out_dirs.discard(out_dir)
+        if self._admission is None or self._terminal is not None:
+            return False
+        successor = self._admission.leave()
+        self._slot_freed.notify_all()
+        if successor is None:
+            return False
+        self._handoffs.append(successor)
+        if self._sending:
+            return False
+        self._sending = True
+        return True
+
+    def _launch_sender(self) -> None:
+        """Start a sender for the handoffs; the caller has set `_sending`. When no thread can start, each handoff
+        gives its slot on and fails with `internal-error`, and a sender starts for the waiters that took the
+        slots, until one starts or none is left. The failures come last, once the queue has moved on."""
+        stranded: list[_Waiter] = []
+        while not _started(self._run_sender):
+            with self._lock:
+                self._sending = False
+                batch = list(self._handoffs)
+                self._handoffs.clear()
+                launch = [self._free_slot(waiter.out_dir) for waiter in batch]
+            stranded += batch
+            if not any(launch):
+                break
+        _fail_unsent(
+            stranded, host_failure(INTERNAL_ERROR, "the host couldn't start a thread to send the request")
+        )
+
+    def _run_sender(self) -> None:
+        """The sender: the handoffs, one at a time in the order they queued, each written whole before the next
+        takes the write lock. It completes no future while it is the sender: a handoff that fails is settled only
+        once its slot went on and another thread took over the handoffs, so a callback that waits for a later
+        request can't hold that request back."""
+        while (waiter := self._next_handoff()) is not None:
+            owed: list[Callable[[], None]] = []
             with suppress(ProviderFailure):
-                self._send_admitted(waiter)
-        finally:
-            with self._turn_over:
-                self._turn += 1
-                self._turn_over.notify_all()
+                self._send_request(waiter, owed)
+            if owed:
+                self._pass_sending_on()
+                _in_turn(owed)()
+                return
+
+    def _next_handoff(self) -> _Waiter | None:
+        """The next handoff to send, its future set running; None, with the sender done, when none is left or the
+        connection ended. A handoff cancelled in the instant before gives its slot on."""
+        with self._lock:
+            self._in_hand = None
+            while self._handoffs and self._terminal is None:
+                waiter = self._handoffs.popleft()
+                if waiter.future.set_running_or_notify_cancel():
+                    self._in_hand = waiter
+                    return waiter
+                self._free_slot(waiter.out_dir)  # this thread is the sender, so none starts
+            self._sending = False
+            return None
+
+    def _pass_sending_on(self) -> None:
+        """This thread stops being the sender, before it completes a future: a new one takes the handoffs."""
+        with self._lock:
+            self._in_hand = None
+            self._sending = bool(self._handoffs) and self._terminal is None
+            launch = self._sending
+        if launch:
+            self._launch_sender()
 
     def _send_admitted(self, waiter: _Waiter) -> None:
         """Send a request that holds a slot. A waiter cancelled in the instant before gives its slot on; a
@@ -649,13 +723,33 @@ class Connection:
             self._out_dirs.discard(waiter.out_dir)
         return waiting
 
+    def _take_handoffs(self, failure: ProviderFailure) -> tuple[list[_Waiter], _Waiter | None]:
+        """For a connection that ends: every handoff that wasn't sent, out of the handoffs with its slot and
+        `outDir` given back, and the one the sender holds unsent, stopped with `failure`. That one gives its slot
+        back as the sender gives it up. The caller holds the lock and drained the queue first, so the slots stay
+        free, for `shutdown`."""
+        handed = list(self._handoffs)
+        self._handoffs.clear()
+        for waiter in handed:
+            self._out_dirs.discard(waiter.out_dir)
+            if self._admission is not None:
+                self._admission.leave()
+        self._slot_freed.notify_all()
+        held = self._in_hand
+        if held is None or held.pending is not None:
+            return handed, None  # none, or registered: it is on the wire, and pending
+        held.stop = held.stop or failure
+        return handed, held
+
     # ---- sending
 
     def _request_message(self, request_id: int, waiter: _Waiter) -> dict[str, Any]:
         method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
         return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": waiter.request.params}
 
-    def _send_request(self, waiter: _Waiter) -> None:
+    def _send_request(self, waiter: _Waiter, deferred: list[Callable[[], None]] | None = None) -> None:
+        """Send a hook request that holds a slot. With `deferred`, a failure that this send owns goes there, for
+        the caller to run, and isn't completed here."""
         method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
         entry = _Pending(
             method,
@@ -665,6 +759,7 @@ class Connection:
             out_dir=waiter.out_dir,
             progress=waiter.progress,
             waiter=waiter,
+            deferred=deferred,
         )
         self._transmit(lambda request_id: self._request_message(request_id, waiter), entry)
 
@@ -733,14 +828,16 @@ class Connection:
     def _give_up(self, entry: _Pending, failure: ProviderFailure) -> None:
         """A request that didn't go out whole. A hook gives its slot and `outDir` back first, so a close that
         waits for a slot gets it, then the future fails, unless the connection's end took the request out of
-        the table first and owns it."""
+        the table first and owns it. A sender's failure is deferred to it, through `entry.deferred`."""
         owned = True
         if entry.request_id is not None:
             with self._lock:
                 owned = self._pending.pop(entry.request_id, None) is not None
         if entry.hook:
             self._release(entry.out_dir)
-        if owned:
+        if owned and entry.deferred is not None:
+            entry.deferred.append(functools.partial(_fail, entry.future, failure))
+        elif owned:
             _fail(entry.future, failure)
 
     def _notify(self, method: str) -> None:
@@ -997,8 +1094,10 @@ class Connection:
         with self._lock:
             pending, self._pending = self._pending, {}
             waiting = self._drain_waiters()
+            handed, held = self._take_handoffs(failure)
 
-        settles = [functools.partial(_fail_unsent, [waiter], failure) for waiter in waiting]
+        settles = [functools.partial(_fail, held.future, failure)] if held is not None else []
+        settles += [functools.partial(_fail_unsent, [waiter], failure) for waiter in handed + waiting]
         settles += [functools.partial(_fail, item.future, failure) for item in pending.values()]
         return failure, settles
 
@@ -1021,6 +1120,16 @@ def _in_turn(settles: list[Callable[[], None]]) -> Callable[[], None]:
             settle()
 
     return run
+
+
+def _started(target: Callable[[], None]) -> bool:
+    """Whether a sender thread running `target` started."""
+    try:
+        threading.Thread(target=target, name="provider-send", daemon=True).start()
+    except RuntimeError:
+        log.exception("the host couldn't start a thread to send the queued requests")
+        return False
+    return True
 
 
 def _each_on_its_own_thread(settles: list[Callable[[], None]]) -> None:

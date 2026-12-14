@@ -946,30 +946,171 @@ def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_onc
     assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]  # nothing was sent for the ninth
 
 
-def test_requests_the_queued_requests_reach_the_wire_in_the_order_they_queued_though_their_send_threads_run_in_reverse(
-    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+def test_requests_queued_requests_reach_the_wire_in_the_order_they_queued_though_the_first_is_held_back(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch, wire_log: WireLog
 ) -> None:
-    # Each freed slot sends its successor on a thread of its own. The scheduler may run those in any order, so the
-    # test makes the earliest-queued request's thread the latest to start: 0.4 s for out/4, 0.1 s for out/7.
-    original = connection_module.Connection._send_queued
-
-    def late_for_the_early(self: Any, waiter: Any, *rest: Any) -> None:
-        number = int(waiter.out_dir.rsplit("/", 1)[1])
-        time.sleep((8 - number) * 0.1)
-        original(self, waiter, *rest)
-
-    monkeypatch.setattr(connection_module.Connection, "_send_queued", late_for_the_early)
-    each = session(release.config())  # four slots
+    # Two slots free at once, so two queued requests hold one each. The first is held before it takes the write
+    # lock until the second's frame is on its way, or for 1 s: a send of the second that doesn't wait for the
+    # first's always reaches the wire first.
+    each = session(release.config(**limits(2)))
     each.connection.start()
-    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(8)]
-    assert wait_until(lambda: len(hook_ids(each)) == 4)
-    release.release("h0", "h1", "h2", "h3")
-    assert wait_until(lambda: len(hook_ids(each)) == 8)
-    release.release("h4", "h5", "h6", "h7")
+    second_writing = threading.Event()
+    wire_log.on_frame = when_frame_has(b'"/project/out/3"', second_writing)
+    take_write_lock = connection_module.Connection._take_write_lock
+
+    def first_held_back(self: Connection, waiter: Any) -> None:
+        if waiter is not None and waiter.out_dir == "/project/out/2":
+            second_writing.wait(1.0)
+        take_write_lock(self, waiter)
+
+    monkeypatch.setattr(connection_module.Connection, "_take_write_lock", first_held_back)
+    futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+    futures += [each.connection.call(request_in(n)) for n in (2, 3)]
+    release.release("h0", "h1")
     for future in futures:
         future.result(timeout=WAIT_SECONDS)
-    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(8)]
-    assert hook_ids(each) == list(range(2, 10))
+    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in range(4)]
+    assert hook_ids(each) == [2, 3, 4, 5]
+
+
+class BlockedWriter:
+    """A hook request whose frame holds the write lock, on a thread of its own, until `unblock()`."""
+
+    def __init__(self, each: Session, wire_log: WireLog, number: int) -> None:
+        self.writing, self.go = threading.Event(), threading.Event()
+        marker = f'"/project/out/{number}"'.encode()
+
+        def hold(frame: bytes) -> None:
+            if marker in frame and not self.writing.is_set():
+                self.writing.set()
+                self.go.wait(WAIT_SECONDS)
+
+        wire_log.on_frame = hold
+        self.futures: list[Future[Any]] = []
+        self.failures: list[ProviderFailure] = []
+
+        def call() -> None:
+            try:
+                self.futures.append(each.connection.call(request_in(number)))
+            except ProviderFailure as failure:
+                self.failures.append(failure)
+
+        self.thread = threading.Thread(target=call, daemon=True)
+        self.thread.start()
+        assert self.writing.wait(WAIT_SECONDS)
+
+    def unblock(self) -> None:
+        self.go.set()
+        self.thread.join(WAIT_SECONDS)
+        assert not self.thread.is_alive()
+
+
+def test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it(
+    session: Callable[..., Session], release: Release, wire_log: WireLog
+) -> None:
+    # The first queued request takes a slot and times out waiting for the write lock; its callback waits for the
+    # second, which takes the slot it freed. The second is sent while the callback still waits.
+    config, declared = two_hooks(release, 2, build=60, export=2)
+    each = session(config, declared)
+    each.connection.start()
+    held = each.connection.call(request_in(0, hold="h0"))
+    writer = BlockedWriter(each, wire_log, 1)
+    started = time.monotonic()
+    expiring = each.connection.call(export_in(2, "never"))
+    later = each.connection.call(request_in(3))
+    waited: list[Any] = []
+    expiring.add_done_callback(lambda _: waited.append(later.result(timeout=WAIT_SECONDS)))
+    release.release("h0")
+    assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert time.monotonic() - started < 1.8  # the expiring request holds the freed slot before its deadline
+    failure = raised_failure(expiring, 5.0)
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    writer.unblock()
+    assert wait_until(lambda: len(waited) == 1, 5.0), "the callback held back the request it waits for"
+    assert waited[0]["coverage"] == {"status": "pass"}
+    assert writer.futures[0].result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1", "/project/out/3"]
+
+
+def test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once(
+    session: Callable[..., Session], release: Release, wire_log: WireLog
+) -> None:
+    # Two queued requests take a slot each. The first waits for the write lock, which a frame holds; the
+    # second's deadline passes behind it. It fails then, and its slot goes to the next waiter.
+    config, declared = two_hooks(release, 3, build=60, export=2)
+    each = session(config, declared)
+    each.connection.start()
+    held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+    writer = BlockedWriter(each, wire_log, 2)
+    started = time.monotonic()
+    head = each.connection.call(request_in(3))
+    expiring = each.connection.call(export_in(4, "never"))
+    after = each.connection.call(request_in(5))
+    release.release("h0", "h1")
+    for future in held:
+        future.result(timeout=WAIT_SECONDS)
+    assert time.monotonic() - started < 1.8  # both queued requests hold a slot before the deadline
+    failure = raised_failure(expiring, 5.0)
+    assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert time.monotonic() - started < 3.5
+    assert not head.done()  # it still waits for the write lock, and the expiring request didn't wait for it
+    writer.unblock()
+    assert head.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert after.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}  # it took the freed slot
+    assert hook_out_dirs(each) == [f"/project/out/{n}" for n in (0, 1, 2, 3, 5)]
+    assert cancels(each) == []
+
+
+def test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch, wire_log: WireLog
+) -> None:
+    short_close_timers(monkeypatch, 0.5, 0.5)
+    each = session(release.config(**limits(3)))
+    each.connection.start()
+    held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
+    writer = BlockedWriter(each, wire_log, 2)
+    unsent = [each.connection.call(request_in(n)) for n in (3, 4, 5)]  # two take a slot, the third waits
+    release.release("h0", "h1")
+    for future in held:
+        future.result(timeout=WAIT_SECONDS)
+    closing = threading.Thread(target=each.connection.close, daemon=True)
+    closing.start()
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    for future in unsent:
+        assert future.exception(timeout=0).code == "infra.provider.exited"  # type: ignore[union-attr]
+    writer.unblock()
+    assert [failure.code for failure in writer.failures] == ["infra.provider.exited"]
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1"]
+
+
+def test_requests_a_queued_request_whose_send_thread_cant_start_fails_and_the_next_one_is_sent(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+    refusing = [True]
+
+    class RefusingThread(threading.Thread):
+        def start(self) -> None:
+            if refusing[0] and self.name == "provider-send":
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    monkeypatch.setattr(threading, "Thread", RefusingThread)
+    first = each.connection.call(request_in(0, hold="h0"))
+    stranded = [each.connection.call(request_in(n)) for n in (1, 2)]
+    release.release("h0")
+    assert first.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    for future in stranded:
+        assert raised_failure(future, WAIT_SECONDS).diagnostic == "internal-error"
+    refusing[0] = False
+    again = each.connection.call(request_in(3, hold="h3"))
+    queued = each.connection.call(request_in(4))  # waits for the one slot, which nothing holds back
+    release.release("h3")
+    assert again.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert queued.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert hook_out_dirs(each) == ["/project/out/0", "/project/out/3", "/project/out/4"]
 
 
 def test_requests_a_waiting_request_whose_caller_cancels_leaves_the_queue_and_the_next_waiter_takes_the_free_slot(
