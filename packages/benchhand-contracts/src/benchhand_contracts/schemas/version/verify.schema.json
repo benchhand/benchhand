@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json",
+  "title": "version.verify arguments, provisional",
+  "description": "Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The sealed version to verify; absent verifies the latest sealed version alone, which keeps the sync call bounded (spec 011, FR-011)",
+      "$ref": "../record/common.schema.json#/$defs/version"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "version": "v4"
+    }
+  ],
+  "$defs": {
+    "VersionVerifyPayload": {
+      "description": "What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundles",
+        "findings"
+      ],
+      "properties": {
+        "bundles": {
+          "description": "Each bundle verified, at least the version's own",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/verified_bundle"
+          }
+        },
+        "findings": {
+          "description": "Every finding, in spec 008's order; empty when every bundle passes",
+          "type": "array",
+          "items": {
+            "$ref": "../common/finding.schema.json"
+          }
+        }
+      },
+      "examples": [
+        {
+          "bundles": [
+            {
+              "path": ".benchhand/sealed/versions/v4",
+              "verdict": "pass"
+            },
+            {
+              "path": ".benchhand/sealed/checks/v4/LMP-0001",
+              "verdict": "pass"
+            }
+          ],
+          "findings": []
+        },
+        {
+          "bundles": [
+            {
+              "path": ".benchhand/sealed/versions/v4",
+              "verdict": "fail"
+            },
+            {
+              "path": ".benchhand/sealed/versions/v5",
+              "verdict": "not_assessed"
+            }
+          ],
+          "findings": [
+            {
+              "code": "version.file_changed",
+              "severity": "error",
+              "subject": ".benchhand/sealed/versions/v4",
+              "path": ".benchhand/sealed/versions/v4/build/metrics.json",
+              "message": "build/metrics.json changed after it was sealed.",
+              "action": "Restore the bundle from a copy or a Git checkout."
+            },
+            {
+              "code": "version.bytes_absent",
+              "severity": "info",
+              "subject": ".benchhand/sealed/versions/v5",
+              "path": ".benchhand/sealed/versions/v5/build/arm.step",
+              "message": "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
+              "action": "Fetch the binaries, or build the version again."
+            }
+          ]
+        }
+      ]
+    },
+    "verified_bundle": {
+      "description": "One bundle version.verify hashed against its manifest.json",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "verdict"
+      ],
+      "properties": {
+        "path": {
+          "description": "The bundle folder, project-relative: .benchhand/sealed/versions/<V> or a check bundle .benchhand/sealed/<kind>/<V>/<S>, or with the record-migration flag on a prototype bundle where it lies, hw/versions/<V> or hw/checks/<V>/<S>. <S> is one path segment with no NUL",
+          "type": "string",
+          "pattern": "^(\\.benchhand/sealed|hw)/(versions/v[1-9][0-9]*|[a-z]+/v[1-9][0-9]*/[^/\\\\\\u0000]+)$"
+        },
+        "verdict": {
+          "$ref": "#/$defs/bundle_verdict"
+        }
+      }
+    },
+    "bundle_verdict": {
+      "description": "A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link",
+      "enum": [
+        "pass",
+        "not_assessed",
+        "fail"
+      ]
+    }
+  }
+}

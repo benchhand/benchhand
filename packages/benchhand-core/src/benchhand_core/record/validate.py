@@ -75,7 +75,6 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
         return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed, _build_facts(read, placed))
     nested = nesting.check(read.assembly, placed)
-    steps += assembly_steps.direction_frame_findings(as_json(read.assembly), placed, nested)
     steps += assembly_steps.envelope_findings(as_json(read.assembly), placed)
     return placed, findings + nested + joints(read.assembly, placed) + steps
 

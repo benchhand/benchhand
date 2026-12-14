@@ -6,11 +6,14 @@
 FR-060). Each tool's owner adds its entry.
 
 ``ToolRegistry.load`` refuses a descriptor with no body (011 FR-070), so each shipped tool not yet built binds a
-stub that ends the call in an error with ``tool.not_built`` until its owner replaces it with the real body."""
+stub that ends the call in an error with ``tool.not_built`` until its owner replaces it with the real body.
+
+Each built body runs with the record limit the run resolved in force (``run_limits.in_force``), so a record read
+inside it applies ``[record] yaml_max_bytes``, not the registry default."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -21,11 +24,13 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Severity
+from benchhand_core.record.rules import run_limits
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
 from benchhand_core.tools.result_retrieve import result_retrieve_body
+from benchhand_core.tools.version_verify import version_verify_body
 
 TOOL_NOT_BUILT = "tool.not_built"
 """The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
@@ -61,17 +66,39 @@ def _placeholder(tool: str) -> BodyFactory:
     return factory
 
 
-def _flow_migrate(_inputs: RunInputs) -> ToolBody:
-    """Spec 001's ``flow.migrate`` body. It reads the project root from each call, not the run's inputs. It fails
-    closed with ``flow.migration.profile_unavailable`` until bhn-fl87 loads the hybrid profile, and the
-    flow-migration flag gates the tool."""
-    return flow_migrate_body()
+def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
+    """A factory of the body ``make`` builds, run with the record YAML bound the run resolved in force."""
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        body = make()
+        yaml_bytes = inputs.yaml_max_bytes
+
+        def bounded(call: CallState) -> Envelope:
+            with run_limits.in_force(yaml_bytes=yaml_bytes):
+                return body(call)
+
+        return bounded
+
+    return factory
 
 
-def _recheck_stamp(_inputs: RunInputs) -> ToolBody:
-    """Spec 013's ``recheck.stamp`` body. It reads the project root from each call. Its evidence assessment fails
-    closed until spec 007 reads a pinned blob source (``recheck.stamp.pinned_assessment``)."""
-    return recheck_stamp_body()
+# Each built body reads the project root from each call, not the run's inputs.
+_flow_migrate = built_factory(flow_migrate_body)
+"""Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
+loads the hybrid profile, and the flow-migration flag gates the tool."""
+
+_recheck_stamp = built_factory(recheck_stamp_body)
+"""Spec 013's ``recheck.stamp`` body. Its evidence assessment fails closed until spec 007 reads a pinned blob
+source (``recheck.stamp.pinned_assessment``)."""
+
+_recheck_verify = built_factory(recheck_verify_body)
+"""Spec 013's ``recheck.verify`` body."""
+
+_record_write_decision = built_factory(record_write_decision_body)
+"""Spec 012's ``record.write_decision`` body."""
+
+_rules_compile = built_factory(rules_compile_body)
+"""Spec 009's ``rules.compile`` body, over spec 002's compile operation."""
 
 
 def _recheck_verify(_inputs: RunInputs) -> ToolBody:
@@ -93,6 +120,11 @@ def _rules_compile(_inputs: RunInputs) -> ToolBody:
     """Spec 009's ``rules.compile`` body, over spec 002's compile operation. It reads the project root from each
     call."""
     return rules_compile_body()
+
+
+def _version_verify(_inputs: RunInputs) -> ToolBody:
+    """Spec 003's ``version.verify`` body. It reads the project root from each call."""
+    return version_verify_body()
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
@@ -122,6 +154,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)
+        "version.verify": _version_verify,
     }
 )
 """The body factory of each built tool, by tool name."""

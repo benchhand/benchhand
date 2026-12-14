@@ -25,7 +25,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts.provider_manifest import ProviderManifest
 
@@ -42,6 +42,9 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
 )
 from benchhand_core.providers.process import ProviderProcess
+
+if TYPE_CHECKING:
+    from benchhand_core.providers.discovery import DiscoveredProvider
 
 log = logging.getLogger("benchhand.providers")
 
@@ -163,17 +166,25 @@ def _send(connection: Connection, request: HookRequest, progress: ProgressCallba
     return PendingCall(future)
 
 
-def start_provider(
+def start_provider(  # noqa: PLR0913 - the manifest, command and the keyword-only start options
     manifest: ProviderManifest,
     command: list[str],
     *,
     project_root: Path,
     initialize_seconds: float | None = None,
     mcp_log: McpLogSink | None = None,
+    discovered: DiscoveredProvider | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
-    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`)."""
+    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`).
+    A provider found by discovery is passed as `discovered`: its launch check runs first, and a refusal is the
+    value returned with nothing built, hashed or spawned (FR-074)."""
+    if discovered is not None:
+        from benchhand_core.providers.discovery import check_launch  # noqa: PLC0415 - discovery imports this module
+
+        if (refusal := check_launch(discovered)) is not None:
+            return refusal
     try:
         process = ProviderProcess(command, project_root=project_root)
     except (OSError, TimeoutError, ValueError) as exc:

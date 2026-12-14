@@ -11,7 +11,8 @@ runnable tool of its family with its seed arguments on a fresh damaged copy, thr
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``) the ``record`` family (``record.write_decision``) and the ``result`` family (``result.retrieve``) run."""
+(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.write_decision``) the ``result`` family (``result.retrieve``)
+and the ``version`` family (``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -61,12 +62,17 @@ ARGUMENTS = {tool: json.dumps(seed_arguments(tool)) for tool in TOOLS}
 LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
 STRAY_FILE = "recheck.stray_file"
 NOT_STAGED = "recheck.decision_not_staged"
+NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
+"""``version.verify`` on the seeded project, which has no sealed version; it reads no part file and no stamp and
+takes no lock, so no damage reaches it."""
 
 
 def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     """The literal result of a recheck tool on an F6 example, from the damages it names. A content damage to the
     stamp is ``recheck.malformed`` for verify. A temporary file under ``design/`` is a stray file, which fails a
     verify and refuses a stamp. A stale lock is reclaimed, and no other damage reaches the tools."""
+    if tool == "version.verify":
+        return NOT_SEALED
     damages = [(DamageKind(item["kind"]), item.get("file", "")) for item in value["damages"]]
     lost = any(file == STAMP_FILE and kind in CONTENT_DAMAGES for kind, file in damages)
     stray = any(
@@ -293,11 +299,14 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_record_and_result_families_run_on_debug_today(f06_context: TreeContext) -> None:
+def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
+    f06_context: TreeContext,
+) -> None:
     assert f06_context.families.runnable == {
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.write_decision",),
         "result": ("result.retrieve",),
+        "version": ("version.verify",),
     }
 
 
