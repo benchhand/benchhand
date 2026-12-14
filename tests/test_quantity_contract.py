@@ -12,12 +12,12 @@ import json
 import posixpath
 import re
 import shutil
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_calls, ajv_verdicts
 from benchhand_contracts import violations
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -70,14 +70,6 @@ def test_record_common_aliases_validate_as_common_quantity(name: str, instance: 
     assert (violations(f"{RECORD_COMMON_ID}#/$defs/{name}", instance) == []) is valid
 
 
-AJV_RUNNER = """
-const [modulePath, casesJson] = process.argv.slice(1);
-const validators = await import(modulePath);
-const verdicts = JSON.parse(casesJson).map(([name, instance]) => validators["validate" + name](instance));
-console.log(JSON.stringify(verdicts));
-"""
-
-
 @pytest.mark.skipif(
     shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
     reason="needs node and `pnpm install` in ui/",
@@ -85,14 +77,8 @@ console.log(JSON.stringify(verdicts));
 def test_record_common_aliases_give_the_same_verdicts_in_ajv() -> None:
     """The generated record/common Ajv validators for the aliases agree with the Python validator."""
     module = UI_SHARED / "contracts/record/common.validate.js"
-    cases = [[name, instance] for name, instance, _ in ALIAS_CASES]
-    output = subprocess.run(
-        ["node", "--input-type=module", "-e", AJV_RUNNER, module.as_uri(), json.dumps(cases)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    assert json.loads(output) == [valid for _, _, valid in ALIAS_CASES]
+    calls = [(module, f"validate{name}", instance) for name, instance, _ in ALIAS_CASES]
+    assert ajv_calls(calls) == [valid for _, _, valid in ALIAS_CASES]
 
 
 @pytest.mark.parametrize(
@@ -757,7 +743,7 @@ def test_a_pinned_unit_spelling_under_an_unrelated_object_is_flagged() -> None:
     shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
     reason="needs node and `pnpm install` in ui/",
 )
-def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators(tmp_path: Path) -> None:
+def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators() -> None:
     """FR-086: the generated TypeScript validators accept `x-dimension` and don't apply it. A calibration's
     scope thickness in N, a force, is still valid to Ajv; the record service's validator owns the rule."""
     path = "record/manufacturing-capabilities.schema.json"
@@ -766,14 +752,8 @@ def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators(tmp_path: 
     fixture = json.loads((EXAMPLES / "record/manufacturing-capabilities.examples.json").read_text())
     document = json.loads(json.dumps(fixture["cases"][0]["valid"][1]))
     document["profiles"][0]["calibrations"][0]["scope"]["thickness"] = {"value": 2, "units": "N"}
-    runner = tmp_path / "run.mjs"
     module = UI_SHARED / "contracts/record/manufacturing-capabilities.validate.js"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(module.as_uri())});\n"
-        f"console.log(JSON.stringify(validate({json.dumps(document)})));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) is True
+    assert ajv_verdicts(module, [document]) == [True]
 
 
 def test_x_dimension_leaves_the_generated_typescript_types_shared() -> None:

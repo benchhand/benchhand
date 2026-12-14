@@ -9,13 +9,13 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Envelope, violations
 from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
 
@@ -141,13 +141,7 @@ def _pydantic_accepts(instances: list[dict[str, Any]]) -> list[bool]:
 def _ajv_accepts(instances: list[dict[str, Any]]) -> list[bool]:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
-    module = json.dumps(AJV_VALIDATOR.as_uri())
-    script = (
-        f"const {{ validate }} = await import({module});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    command = ["node", "--input-type=module", "-e", script]
-    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    return ajv_verdicts(AJV_VALIDATOR, instances)
 
 
 VALIDATORS: dict[str, Callable[[list[dict[str, Any]]], list[bool]]] = {

@@ -14,12 +14,12 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import benchhand_contracts
 import pytest
+from ajv_support import ajv_calls, ajv_verdicts
 from benchhand_contracts import ContractRefusal, ProviderManifest, violations
 from benchhand_contracts.models.provider.cli_schema import (
     BenchhandProviderCliArgumentsProvisional,
@@ -262,16 +262,12 @@ def test_the_settings_schema_refuses_a_selection_that_names_a_provider_twice() -
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_validator_agrees_with_the_schema() -> None:
     valid = [*_examples(), *ACCEPTED.values()]
     instances = [*valid, *(case.instance for case in REFUSED.values()), DUPLICATE_SELECT]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/settings.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * (len(REFUSED) + 1)
+    assert ajv_verdicts(VALIDATORS / "provider/settings.validate.js", instances) == [True] * len(valid) + [
+        False
+    ] * (len(REFUSED) + 1)
 
 
 # --- provider/protocol 1.2.0 ---------------------------------------------------------------------------------
@@ -417,21 +413,17 @@ def test_the_initialize_result_model_admits_a_null_code_digest() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_protocol_validators_agree_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_protocol_validators_agree_with_the_schema() -> None:
     cases = [
         *((schema_id, instance, True) for schema_id, instance in PROTOCOL_ACCEPTED.values()),
         *((case.schema_id, case.instance, False) for case in PROTOCOL_REFUSED.values()),
         (INITIALIZE_RESULT, NULL_CODE_DIGEST, False),
     ]
-    calls = [[schema_id.rsplit("/", 1)[-1], instance] for schema_id, instance, _ in cases]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const validators = await import({json.dumps((VALIDATORS / 'provider/protocol.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(calls)}.map(([name, instance]) =>"
-        f" validators[`validate${{name}}`](instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [expected for _, _, expected in cases]
+    module = VALIDATORS / "provider/protocol.validate.js"
+    calls = [
+        (module, f"validate{schema_id.rsplit('/', 1)[-1]}", instance) for schema_id, instance, _ in cases
+    ]
+    assert ajv_calls(calls) == [expected for _, _, expected in cases]
 
 
 # --- provider/manifest 1.2.0 ---------------------------------------------------------------------------------
@@ -627,16 +619,12 @@ def test_the_manifest_schema_and_wrapper_refuse(
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     accepted = [*_manifest_schema()["examples"], *MANIFEST_ACCEPTED.values()]
     instances = [*accepted, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/manifest.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(accepted) + [False] * len(MANIFEST_REFUSED)
+    assert ajv_verdicts(VALIDATORS / "provider/manifest.validate.js", instances) == [True] * len(accepted) + [
+        False
+    ] * len(MANIFEST_REFUSED)
 
 
 def _with_cli_name(name: str) -> dict[str, Any]:
@@ -680,24 +668,18 @@ def test_a_name_with_a_final_newline_is_refused_in_the_whole_manifest_as_in_its_
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_validators_refuse_a_name_with_a_final_newline(tmp_path: Path) -> None:
+def test_the_ajv_validators_refuse_a_name_with_a_final_newline() -> None:
     calls = [
-        *(["manifest", "validate", case.manifest] for case in NAME_PARITY.values()),
-        *([case.contract, f"validate{case.definition}", case.value] for case in NAME_PARITY.values()),
+        *(
+            (VALIDATORS / "provider/manifest.validate.js", "validate", case.manifest)
+            for case in NAME_PARITY.values()
+        ),
+        *(
+            (VALIDATORS / f"provider/{case.contract}.validate.js", f"validate{case.definition}", case.value)
+            for case in NAME_PARITY.values()
+        ),
     ]
-    modules = {
-        contract: (VALIDATORS / f"provider/{contract}.validate.js").as_uri()
-        for contract in ("manifest", "protocol")
-    }
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const modules = {json.dumps(modules)};\n"
-        "for (const [contract, uri] of Object.entries(modules)) modules[contract] = await import(uri);\n"
-        f"console.log(JSON.stringify({json.dumps(calls)}.map(([contract, name, instance]) =>"
-        " modules[contract][name](instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [False] * len(calls)
+    assert ajv_calls(calls) == [False] * len(calls)
 
 
 # --- provider/cli 0.1.0 --------------------------------------------------------------------------------------
@@ -785,7 +767,7 @@ def test_a_cli_input_without_args_runs_the_entry_with_no_words(input_: str) -> N
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_cli_validators_agree_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_cli_validators_agree_with_the_schema() -> None:
     accepted = {"provider": "solver-calculix", "command": "probe"}
     refused = [
         {**accepted, "outDir": "/work/lamp/out"},
@@ -793,14 +775,9 @@ def test_the_ajv_cli_validators_agree_with_the_schema(tmp_path: Path) -> None:
         {**accepted, "provider": "Solver-calculix"},
     ]
     names = ["validate", "validateProviderCliReadInput", "validateProviderCliAdminInput"]
-    calls = [[name, instance] for name in names for instance in [accepted, *refused]]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const cli = await import({json.dumps((VALIDATORS / 'provider/cli.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(calls)}.map(([name, instance]) => cli[name](instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True, False, False, False] * len(names)
+    module = VALIDATORS / "provider/cli.validate.js"
+    calls = [(module, name, instance) for name in names for instance in [accepted, *refused]]
+    assert ajv_calls(calls) == [True, False, False, False] * len(names)
 
 
 def test_provider_cli_is_offered_everywhere_and_cli_admin_on_the_cli_only() -> None:
