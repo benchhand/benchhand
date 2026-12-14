@@ -28,7 +28,8 @@ from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleList
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, CheckIssue, ScopeRefused, host
 from benchhand_core.cel.bundle import BundleRefused, Origin, RuleListSource, load_bundle
-from benchhand_core.cel.host import EXPLANATION_UNBOUND_MESSAGE, PACKAGED_PROFILES, Evaluation, ProgramRole
+from benchhand_core.cel.host import PACKAGED_PROFILES, Evaluation, ProgramRole
+from benchhand_core.cel.profile import ScopeProfile
 
 from .conftest import REPO_ROOT, generated_host
 
@@ -36,7 +37,6 @@ CASES = REPO_ROOT / "tests" / "fixtures" / "cel"
 GATE = "flow.gate"
 SC_001_KINDS = ("wrong_field", "wrong_operand", "undeclared_variable")
 OMITTED = "omitted_field"
-EXPLANATION_BLOCKER = "bhn-jyf5 binds explanation evaluation (FR-029)"
 
 type Verdicts = dict[str, str]
 
@@ -395,7 +395,7 @@ def test_the_host_evaluates_every_compiled_output_to_the_value_of_its_case(
 
 def _explanation_run(tool: Path, work: Path) -> tuple[dict[str, str], dict[str, Evaluation]]:
     """The expected text and the host's evaluation of each explanation of a list that compiles with one. A list that
-    lost its explanation, or a case without its text, fails here: that is no case of the unbound result."""
+    lost its explanation, or a case without its text, fails here."""
     texts, evaluations = {}, {}
     for case in _compiling(_cases("explanations")["cases"]):
         if not case["explanations"]:
@@ -415,27 +415,11 @@ def _explanation_run(tool: Path, work: Path) -> tuple[dict[str, str], dict[str, 
     return texts, evaluations
 
 
-def test_every_compiled_explanation_has_its_text_and_the_host_gives_the_unbound_unknown(
-    tool: Path, tmp_path: Path
-) -> None:
-    """The one known gap: until bhn-jyf5 binds explanation evaluation, ``CelHost.eval`` gives an explanation program
-    ``cel.eval.unknown`` and no value. Any other result fails here, and so does binding it: then drop the xfail
-    below and this test."""
-    texts, evaluations = _explanation_run(tool, tmp_path)
-    assert texts.keys() == evaluations.keys()
-    for name, result in evaluations.items():
-        assert result.value is None, name
-        assert result.unknown is not None, name
-        assert result.unknown.code == "cel.eval.unknown", name
-        assert EXPLANATION_UNBOUND_MESSAGE in result.unknown.message, name
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=EXPLANATION_BLOCKER)
 def test_the_host_evaluates_every_compiled_explanation_to_the_text_of_its_case(
     tool: Path, tmp_path: Path
 ) -> None:
-    """The text comparison, strict xfail for the unbound result only: a missing text or a list that compiled without
-    its explanation fails the run (``_explanation_run``), and so does a pass, which asks for the mark's removal."""
+    """The host evaluates each explanation of a list the tool compiled to the text of its case (FR-029). A missing
+    text or a list that compiled without its explanation fails the run (``_explanation_run``)."""
     texts, evaluations = _explanation_run(tool, tmp_path)
     assert_values(texts, evaluations)
 
@@ -476,10 +460,12 @@ def test_a_providers_tampered_bundles_are_refused_with_their_code_and_reason(tmp
 
 def _tool_compiler(
     tool: Path, calls: list[str]
-) -> Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]:
+) -> Callable[[RuleListSource, bytes, CompileReason, ScopeProfile], RuleListCompile]:
     """The real compiler, the built tool, with each call's reason noted in ``calls``."""
 
-    def compile_list(source: RuleListSource, _text: bytes, reason: CompileReason) -> RuleListCompile:
+    def compile_list(
+        source: RuleListSource, _text: bytes, reason: CompileReason, _profile: ScopeProfile
+    ) -> RuleListCompile:
         calls.append(reason.value)
         bundle = source.bundle_root / source.bundle_file
         _compile(

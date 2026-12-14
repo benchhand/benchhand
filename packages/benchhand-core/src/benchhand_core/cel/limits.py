@@ -32,4 +32,4 @@ it sends the stream to ``/dev/null`` unread, so the compile goes on however much
 can carry it (FR-049)."""
 MAX_AUTHORED_TEXT_BYTES = 1024
 """The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's
-message. Bound for the spec 002 compile pipeline (FR-049), not built yet."""
+message. ``rule_lists.authored_text`` cuts an explanation's result at it (FR-049)."""
