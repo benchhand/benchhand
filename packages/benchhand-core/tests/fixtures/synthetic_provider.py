@@ -53,7 +53,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 
 A hook request's `input` may carry `before_result`, messages sent before its answer in which the string `"@id"` in
 a `params.id` is replaced by the request's id, and `truncate`: the provider writes the header of its answer and part
-of the body, and exits with status 6 inside the frame.
+of the body, and exits with status 6 inside the frame; `invalid_then_exit`: the provider writes one complete frame
+whose body is not JSON, and exits with status 6 at once.
 """
 
 from __future__ import annotations
@@ -211,6 +212,10 @@ def write_before_answer(message: dict[str, Any], given: dict[str, Any]) -> None:
 
 def on_hook(message: dict[str, Any]) -> None:
     given = message["params"].get("input", {})
+    if given.get("invalid_then_exit"):
+        OUT.write(b"Content-Length: 3\r\n\r\n{x}")
+        OUT.flush()
+        os._exit(6)
     if given.get("truncate"):
         OUT.write(b'Content-Length: 100\r\n\r\n{"jsonrpc": ')
         OUT.flush()

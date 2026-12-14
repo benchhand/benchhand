@@ -472,3 +472,38 @@ def test_a_kill_during_the_start_read_never_lets_the_start_read_a_reused_descrip
         assert select.select([status_read], [], [], 0)[0] == [status_read], "the reused descriptor was read"
         for fd in {status_read, other_read, other_write}:
             os.close(fd)
+
+
+def test_a_kill_of_a_supervisor_that_stalls_after_the_command_started_ends_the_group_before_it_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The supervisor stops itself once the command runs, so it never acts on the kill. Its anchor would end the
+    group at its next poll, up to 0.25 s after the kill returned; the owner kills the group itself."""
+    from benchhand_core.jobs import process as process_module
+
+    wrapper, marker = tmp_path / "wrapper.py", tmp_path / "command.pid"
+    wrapper.write_text(
+        "import os, runpy, signal, sys\n"
+        f"scope = runpy.run_path({str(process_module.SUPERVISOR_SCRIPT)!r}, run_name='under_test')\n"
+        "globals_ = scope['supervise'].__globals__\n"
+        "report = globals_['_report']\n"
+        "def stalling(fd, line):\n"
+        "    report(fd, line)\n"
+        "    if line == 'started':\n"
+        "        os.kill(os.getpid(), signal.SIGSTOP)\n"
+        "globals_['_report'] = stalling\n"
+        "args = sys.argv[1:]\n"
+        "scope['supervise'](int(args[0]), float(args[1]), int(args[2]), scope['Start'](args[3], args[4:]))\n"
+    )
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
+    monkeypatch.setattr(process_module, "STOP_MARGIN_SECONDS", 0.3)
+    command = python(f"import os, time; open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(60)")
+    process = SupervisedProcess(command, cwd=tmp_path, env=os.environ, output=None)
+    assert wait_until(marker.exists, STARTUP_SECONDS)
+    pid = int(marker.read_text())
+    try:
+        process.kill()
+        assert not running(pid), "the command outlived the kill that returned"
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
