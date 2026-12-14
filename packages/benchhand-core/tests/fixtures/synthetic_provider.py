@@ -10,6 +10,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `reply`: top-level keys that replace those of the default `initialize` reply;
 - `reply_extra`: keys added to the reply, to its `provider` object and to its envelope;
 - `error`: an error object that answers `initialize` instead of a result;
+- `raw_reply`: a string sent as the body of the answer to `initialize`, as it is, so a test can send what the
+  parser refuses (a duplicate key);
 - `fault`: `stray` (one byte on standard output before any frame), `huge-header` (a header line of 2000 bytes),
   `big-frame` (a header that declares a body of 1 MiB + 1 in answer to `initialize`), `no-kind` (a message that is no request, notification or response), `batch` (a top-level array), `hang` (never answers
   `initialize`), `exit` (writes `boom` to standard error and exits on `initialize`), `stray-on-hook` (one byte before the answer
@@ -160,6 +162,10 @@ def on_initialize(message: dict[str, Any]) -> None:
         return
     if "error" in CONFIG:
         send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["error"]})
+        return
+    if "raw_reply" in CONFIG:
+        OUT.write(framing.encode_frame(CONFIG["raw_reply"].encode("utf-8")))
+        OUT.flush()
         return
     envelope = {"jsonrpc": "2.0", "id": message["id"], "result": reply_result()}
     envelope.update(CONFIG.get("envelope_extra", {}))

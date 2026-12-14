@@ -51,6 +51,7 @@ from benchhand_core.providers import (
     failure_finding,
     failure_findings,
     negotiation,
+    sinks,
     start_provider,
     wire,
 )
@@ -97,13 +98,16 @@ class Session:
     def __init__(
         self, tmp_path: Path, config: dict[str, Any], declared: ProviderManifest, **options: Any
     ) -> None:
+        stderr_sizes = options.pop("stderr_sizes", None)
         self.log = tmp_path / "received.log"
         self.child = tmp_path / "child.pid"
         config = {"log": str(self.log), **config}
         if config.pop("with_child", False):
             config["child"] = str(self.child)
         self.process = ProviderProcess(
-            [sys.executable, str(SYNTHETIC), json.dumps(config)], project_root=tmp_path
+            [sys.executable, str(SYNTHETIC), json.dumps(config)],
+            project_root=tmp_path,
+            stderr_sizes=stderr_sizes,
         )
         self.connection = Connection(self.process, declared, project_root=tmp_path, **options)
 
@@ -3461,3 +3465,172 @@ def test_sinks_a_cancel_the_provider_cannot_stop_shows_the_stderr_tail_as_writte
     )
     (record,) = stderr_records(caplog)
     assert record.provider_stderr_bytes == 4096  # type: ignore[attr-defined]
+
+
+# ---- FR-073, ADR-0026 cut 9: every text a provider supplies is cut before a diagnostic holds it, with literal byte counts
+
+ODD = "x" + MARKER  # 19 bytes: the multi-byte text after it puts a byte limit inside a character
+STDERR_ODD = "\u00e9" * 5000 + ODD  # 10019 bytes; the last 4096 start in the middle of an \u00e9
+STDERR_ODD_TAIL = (
+    "\u00e9" * 2038 + ODD
+)  # 4095 bytes, which is as much of the last 4096 as is whole characters
+
+
+def utf8_len(text: str | bytes) -> int:
+    return len(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+
+def test_caps_cap_cuts_on_a_character_boundary_from_either_end() -> None:
+    text = "x" + "\u00e9" * 10  # 21 bytes
+    assert (utf8_len(sinks.cap(text, 20)), utf8_len(sinks.cap(text, 21))) == (19, 21)
+    assert sinks.cap(text, 20) == "x" + "\u00e9" * 9
+    assert (sinks.cap(text, 20, keep_end=True), utf8_len(sinks.cap(text, 20, keep_end=True))) == (
+        "\u00e9" * 10,
+        20,
+    )
+    assert sinks.cap(text, 0) == ""
+
+
+def test_caps_stderr_tail_is_valid_utf8_within_the_limit_whatever_the_bytes() -> None:
+    invalid = sinks.stderr_tail(b"\xff" * 4096, 4096)  # each invalid byte decodes to a 3-byte U+FFFD
+    assert (utf8_len(invalid), invalid.decode("utf-8")[:2]) == (4095, "\ufffd\ufffd")
+    cut = sinks.stderr_tail("\u00e9".encode() * 100, 99)  # the last 99 bytes begin inside an \u00e9
+    assert (utf8_len(cut), cut.decode("utf-8")) == (98, "\u00e9" * 49)
+    assert sinks.stderr_tail(b"boom\n", 4096) == b"boom\n"
+
+
+def test_caps_an_exit_with_the_tail_limit_inside_a_character_shows_whole_characters_only(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each = session({"fault": "exit-on-hook", "stderr_text": STDERR_ODD})
+    each.connection.start()
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        failure = raised_failure(each.connection.call(request_in(0)))
+    assert utf8_len(failure.stderr_tail) == 4095
+    assert failure.stderr_tail.decode("utf-8") == STDERR_ODD_TAIL  # strict: valid, and no U+FFFD
+    message = failure_finding(failure, "synthetic").message
+    assert utf8_len(message.split(":\n", 1)[1]) == 4095
+    assert "\ufffd" not in message
+    (record,) = stderr_records(caplog)
+    assert record.provider_stderr_bytes == 4095  # type: ignore[attr-defined]
+    assert utf8_len(record.getMessage().split("): ", 1)[1]) == 4095
+
+
+def test_caps_the_configured_tail_limit_binds_the_displayed_tail(session: Callable[..., Session]) -> None:
+    each = session({"fault": "exit-on-hook", "stderr_text": STDERR_ODD}, stderr_sizes=(65536, 100))
+    each.connection.start()
+    failure = raised_failure(each.connection.call(request_in(0)))
+    assert utf8_len(failure.stderr_tail) == 99
+    assert failure.stderr_tail.decode("utf-8") == "\u00e9" * 40 + ODD
+
+
+def test_caps_an_initialize_error_message_is_cut_at_4_kib_inside_a_character(
+    session: Callable[..., Session],
+) -> None:
+    long = ODD + "\u00e9" * 3000  # 4096 falls between the two bytes of an \u00e9: 19 + 2 * 2038 = 4095
+    for code, number, lead in (
+        ("required-feature-missing", -32002, "the provider requires a feature the host lacks: "),
+        ("internal-error", -32603, "the provider answered initialize with internal-error: "),
+    ):
+        error = {"code": number, "message": long, "data": {"code": code}}
+        each = session({"error": error})
+        with pytest.raises(ProviderFailure) as raised:
+            each.connection.start()
+        assert utf8_len(raised.value.message) == utf8_len(lead) + 4095
+        assert raised.value.message == lead + "x" + MARKER + "\u00e9" * 2038
+
+
+def test_caps_a_hook_errors_fix_becomes_the_findings_action_cut_at_512_bytes(
+    session: Callable[..., Session],
+) -> None:
+    fix = ODD + "\u00e9" * 600  # 19 + 2 * 246 = 511 of the first 512 bytes
+    error = {"code": -32007, "message": "missing", "data": {"code": "external-missing", "fix": fix}}
+    each = session({"hook_error": error})
+    each.connection.start()
+    failure = raised_failure(each.connection.call(request_in(0)))
+    assert utf8_len(failure.fix or "") == 511
+    action = failure_finding(failure, "synthetic", "kernel", "build").action
+    assert action == ODD + "\u00e9" * 246
+    assert utf8_len(action or "") == 511
+
+
+def test_caps_a_hook_errors_big_detail_is_dropped_with_a_note_and_a_small_one_kept(
+    session: Callable[..., Session],
+) -> None:
+    big = {"log": "y" * 5000}
+    kept = {"log": "y" * 4000}  # serialises to 4012 bytes
+    for detail, expected in (
+        (big, "dropped: the detail was 5011 bytes, over 4096"),
+        (kept, kept),
+    ):
+        error = {"code": -32007, "message": "m", "data": {"code": "external-missing", "detail": detail}}
+        each = session({"hook_error": error})
+        each.connection.start()
+        failure = raised_failure(each.connection.call(request_in(0)))
+        assert failure.detail == {"detail": expected}
+
+
+def test_caps_an_initialize_error_data_is_bounded_like_a_hook_errors(session: Callable[..., Session]) -> None:
+    data = {"code": "required-feature-missing", "fix": "z" * 2000, "detail": ["w" * 5000]}
+    each = session({"error": {"code": -32002, "message": "m", "data": data}})
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    detail = raised.value.detail
+    assert detail is not None
+    assert (detail["code"], utf8_len(detail["fix"])) == ("required-feature-missing", 512)
+    assert detail["detail"] == "dropped: the detail was 5004 bytes, over 4096"
+
+
+def test_caps_a_coverage_reason_is_cut_at_4_kib_inside_a_character(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    reason = ODD + "\u00e9" * 3000
+    config = {"result": {"coverage": {"status": "unknown", "reason": reason}}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert outcome.failure is None
+    assert outcome.reason == ODD + "\u00e9" * 2038
+    assert utf8_len(outcome.reason or "") == 4095
+
+
+def test_caps_an_artifact_failure_quotes_the_provider_path_at_512_bytes_inside_a_character(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    path = "/elsewhere/" + "\u00e9" * 3000  # 11 bytes, then \u00e9: 512 falls after 11 + 2 * 250 = 511
+    outcome, _ = outcome_of_call(session, tmp_path, {"result": {"artifacts": [listing(path, b"data")]}})
+    message = assert_output_invalid(outcome).message
+    assert message == "the artifact /elsewhere/" + "\u00e9" * 250 + " is not beneath the request's outDir"
+    assert utf8_len(message) == len("the artifact  is not beneath the request's outDir") + 511
+
+
+def test_caps_a_duplicate_key_of_the_parser_is_quoted_at_512_bytes_inside_a_character(
+    session: Callable[..., Session],
+) -> None:
+    key = "\u00e9" * 600
+    each = session({"raw_reply": f'{{"{key}": 1, "{key}": 2}}', "with_child": True})
+    with pytest.raises(ProviderFailure) as raised:
+        each.connection.start()
+    lead = (
+        "framing error on standard output: duplicate key '"  # the excerpt holds 15 + 248 \u00e9 = 511 bytes
+    )
+    assert raised.value.message == lead + "\u00e9" * 248
+    assert utf8_len(raised.value.message) == utf8_len("framing error on standard output: ") + 511
+
+
+def test_caps_the_unknown_methods_remembered_are_bounded_in_size_and_number(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    notes = [
+        {"jsonrpc": "2.0", "method": f"x-vendor/{n:03d}" + "\u00e9" * 100, "params": {}} for n in range(70)
+    ]
+    each = session({"after_initialized": notes})
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        each.connection.start()
+        assert each.connection.call(build_request()).result(timeout=KILLED_SECONDS)["coverage"] == {
+            "status": "pass"
+        }
+    dropped = [r.getMessage() for r in caplog.records if "unknown method from the provider" in r.getMessage()]
+    assert len(dropped) == 64
+    assert max(utf8_len(message.split(": ", 1)[1]) for message in dropped) <= 80 + 2  # the quotes of `%r`
+    assert sum("no more are remembered" in r.getMessage() for r in caplog.records) == 1
+    names = each.connection._dropped  # noqa: SLF001 - the bound is the point
+    assert (len(names), max(utf8_len(name) for name in names)) == (64, 80)
