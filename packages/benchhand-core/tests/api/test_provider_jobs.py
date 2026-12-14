@@ -366,20 +366,25 @@ def test_a_cancel_whose_terminate_times_out_still_ends_the_job_cancelled_at_the_
     assert managed.leases == 0
 
 
-def test_a_cancel_whose_terminate_times_out_on_the_answers_write_ends_the_job_cancelled(
+def test_a_cancel_whose_terminate_times_out_on_the_answers_write_keeps_the_job_until_it_ends_cancelled(
     bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The provider honours the cancel, but the answer's write is held past the work's wait: the work is over,
-    its terminate raised, and the cancel the service accepted still decides the status."""
+    """The provider honours the cancel, but the answer's write is held past the work's wait: the work hasn't
+    exited, so the cancel raises and the job and its lease stay the work's. The cancel the service accepted still
+    decides the status, at the reap after the write."""
     monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 5.0)
     monkeypatch.setattr(jobs_module, "STOP_MARGIN_SECONDS", -4.0)  # the work waits 1 s, far past the reply
     starter, managed = bench.starter_for(resident=True)
     job_id, _ = bench.start(managed, hold="held", on_cancel="cancelled")
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
-    assert bench.service.cancel(job_id).status is JobStatus.cancelled
+    with pytest.raises(TimeoutError):
+        bench.service.cancel(job_id)
     assert held_write.entered.is_set()
+    assert bench.status(job_id) is JobStatus.running
+    assert managed.leases == 1
     held_write.go.set()
-    assert wait_until(lambda: managed.leases == 0, WAIT_SECONDS)
+    assert bench.ended(job_id) is JobStatus.cancelled
+    assert managed.leases == 0
 
 
 def test_a_cancel_after_the_answer_came_sends_nothing_and_the_job_keeps_its_answer(
@@ -391,12 +396,125 @@ def test_a_cancel_after_the_answer_came_sends_nothing_and_the_job_keeps_its_answ
     starter.release("held")
     assert held_write.entered.wait(WAIT_SECONDS)  # answered: the output is still being written
     [work] = recording.works
-    assert work.exited()
+    assert work.settled() and not work.exited()
     threading.Timer(GRACE / 2, held_write.go.set).start()
     handle = bench.service.cancel(job_id)
     assert (handle.status, handle.exit_code) == (JobStatus.succeeded, 0)
     assert "$/cancelRequest" not in starter.methods(1)
     assert managed.leases == 0
+
+
+@pytest.fixture
+def lease_ends(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Each end of a lease that held a provider's process, in order."""
+    ended: list[object] = []
+    original = ManagedProvider.lease_ends
+
+    def counted(managed: ManagedProvider, process: Any) -> None:
+        ended.append(process)
+        original(managed, process)
+
+    monkeypatch.setattr(ManagedProvider, "lease_ends", counted)
+    return ended
+
+
+def answered_while_its_write_is_held(
+    bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, Starter, ManagedProvider]:
+    """A job whose request has its answer, whose write of that answer is held, and whose work waits 0.5 s for
+    the write in a stop."""
+    monkeypatch.setattr(jobs_module, "STOP_MARGIN_SECONDS", WRITE_WAIT - GRACE)
+    starter, managed = bench.starter_for(resident=True)
+    job_id, recording = bench.start(managed, hold="held", on_cancel="cancelled")
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    starter.release("held")
+    assert held_write.entered.wait(WAIT_SECONDS)
+    [work] = recording.works
+    assert work.settled() and not work.exited()
+    return job_id, starter, managed
+
+
+WRITE_WAIT = 0.5  # how long a stop of the held-write jobs waits for the write
+
+
+def test_a_cancel_while_a_settled_answer_is_written_past_the_works_wait_never_fails_the_job(
+    bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch, lease_ends: list[object]
+) -> None:
+    """The work keeps the job and its lease until the write ends: the cancel can't wait that long, so it raises,
+    and the job, answered before the cancel, ends `succeeded` at the reap after the write."""
+    job_id, starter, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
+    with pytest.raises(TimeoutError):
+        bench.service.cancel(job_id)
+    assert bench.status(job_id) is JobStatus.running
+    assert managed.leases == 1
+    held_write.go.set()
+    assert bench.ended(job_id) is JobStatus.succeeded
+    assert bench.service.status(job_id).exit_code == 0
+    assert "$/cancelRequest" not in starter.methods(1)
+    assert (managed.leases, len(lease_ends)) == (0, 1)
+
+
+def test_closing_while_a_settled_answer_is_written_waits_for_the_write_and_keeps_the_jobs_success(
+    bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch, lease_ends: list[object]
+) -> None:
+    """The close waits for the write within its bound, then raises with the job still the work's and its lease
+    held. The close after the write ends records the job `succeeded`, and the lease is released once."""
+    job_id, starter, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
+    began = time.monotonic()
+    with pytest.raises(ExceptionGroup) as raised:
+        bench.service.close()
+    assert time.monotonic() - began >= WRITE_WAIT  # the close waited for the write
+    assert raised.group_contains(TimeoutError)
+    assert bench.status(job_id) is JobStatus.running  # the work's still: not failed
+    assert (managed.leases, lease_ends) == (1, [])
+    held_write.go.set()
+    assert wait_until(lambda: lease_ends != [], WAIT_SECONDS)
+    bench.service.close()
+    assert bench.status(job_id) is JobStatus.succeeded
+    assert bench.service.status(job_id).exit_code == 0
+    assert "$/cancelRequest" not in starter.methods(1)
+    assert (managed.leases, len(lease_ends)) == (0, 1)
+
+
+def test_a_cold_start_that_hangs_in_initialize_doesnt_hold_up_the_cancel_of_a_running_job(
+    bench: Bench,
+) -> None:
+    """SC-010: the second job's launch starts its provider outside the service's lock, so the first job's
+    cancel reaches its provider, and ends the job, within the cancel grace plus 1 s, while the second provider
+    hangs in `initialize` (its timer is 60 s)."""
+    starter, managed = bench.starter_for(resident=True)
+    job_id, _ = bench.start(managed, hold="held", on_cancel="cancelled")
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    cold_starter, cold = bench.starter_for(resident=True, fault="hang")
+    launches: list[BaseException] = []
+
+    def start_cold() -> None:
+        try:
+            bench.start(cold)
+        except BaseException as error:  # noqa: BLE001 - the close of the stuck start fails its launch
+            launches.append(error)
+
+    starting = threading.Thread(target=start_cold, daemon=True)
+    cancels: list[JobStatus] = []
+    cancelling = threading.Thread(
+        target=lambda: cancels.append(bench.service.cancel(job_id).status), daemon=True
+    )
+    try:
+        starting.start()
+        assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)
+        began = time.monotonic()
+        cancelling.start()
+        cancelling.join(GRACE + 1)
+        assert "$/cancelRequest" in starter.methods(1), "the cancel never reached the provider"
+        assert cancels == [JobStatus.cancelled]
+        assert time.monotonic() - began < GRACE + 1
+        assert starting.is_alive()  # the cold start still hangs
+    finally:
+        cold.close()  # kills the stuck start, whose launch then fails
+        starting.join(WAIT_SECONDS)
+        cancelling.join(WAIT_SECONDS)
+    assert len(launches) == 1
+    assert managed.leases == 0 and cold.leases == 0
 
 
 def test_the_kill_of_an_ignoring_resident_provider_fails_its_other_request_provider_exited(

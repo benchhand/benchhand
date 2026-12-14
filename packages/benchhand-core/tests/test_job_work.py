@@ -42,6 +42,9 @@ class SyntheticWork:
     def exited(self) -> bool:
         return self.status is not None
 
+    def settled(self) -> bool:
+        return self.exited()
+
     def terminate(self, grace_seconds: float) -> int:
         self.terminated_with.append(grace_seconds)
         if self.status is None:

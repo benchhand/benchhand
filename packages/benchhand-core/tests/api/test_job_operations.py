@@ -439,6 +439,9 @@ class StopFails:
     def exited(self) -> bool:
         return False
 
+    def settled(self) -> bool:
+        return self.exited()
+
     def terminate(self, grace_seconds: float) -> int:
         if self.fail:
             raise OSError("the job's process group can't be signalled")

@@ -47,7 +47,13 @@ class JobWork(Protocol):
         ...
 
     def exited(self) -> bool:
-        """Whether the work is over. Cheap, and safe to call again."""
+        """Whether the work is over, and the service may reap it. Cheap, and safe to call again."""
+        ...
+
+    def settled(self) -> bool:
+        """Whether the work's outcome is decided, so a stop can't change it: a cancel the service accepts from
+        then on leaves the job its own status. True once `exited()`, and it may be true before: a provider
+        request settles at its answer, which it then writes to the job's output. Cheap, and safe to call again."""
         ...
 
     def terminate(self, grace_seconds: float) -> int:
@@ -74,5 +80,6 @@ class WorkLaunch:
 
 
 WorkLauncher = Callable[[WorkLaunch], JobWork]
-"""Builds and starts a job's work. The service owns the work, and stops it on a later error, only once the launcher
-returns it. A launcher that raises must first undo what it started itself, as `SupervisedProcess` does."""
+"""Builds and starts a job's work. The service calls it without holding its lock, so a launch that takes long, a
+provider's cold start, holds up no other job's call. The service owns the work, and stops it on a later error, only
+once the launcher returns it. A launcher that raises must first undo what it started itself, as `SupervisedProcess` does."""

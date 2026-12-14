@@ -6,23 +6,25 @@
 
 A tool whose provider call can run past about 30 s starts a job whose work is one request on a connection the host
 keeps open. `provider_request_spec` builds the `WorkSpec` the tool starts through the chain (spec 011) with its own
-descriptor and key. The job's service calls its launcher once the row is committed and confirmed, and only then
-does the launcher take a lease on the provider and send the request; from then on the work owns that lease and
-releases it once, when the request ends. A start that never launches, a replay, a refused kind, a start whose
+descriptor and key. The job's service calls its launcher once the row is committed and confirmed, outside its own
+lock, and only then does the launcher take a lease on the provider, starting it when it isn't up, and send the
+request; a provider whose `initialize` hangs holds up no other job's cancel (SC-010). From then on the work owns
+that lease and releases it once, after the request ended and its answer was kept. A start that never launches, a replay, a refused kind, a start whose
 confirmation was dropped or a service that closed first, takes no lease, so nothing is left to give back.
 
 - `identity` is the provider supervisor's, shared by every job on one resident provider; `provider_id` is the
   provider's manifest name, which the job kind's registration approves.
-- `exited()` is true once the request has its answer or has failed. The answer is then written to the job's output
-  file, where the job's `ResultFinaliser` reads it, on a thread of the work's own, never on the connection's
-  reader, so a slow disk can't hold up the replies of the provider's other requests. `terminate` waits for that
-  write, and the lease is released after it.
+- `settled()` is true once the request has its answer or has failed. The answer is then written to the job's
+  output file, where the job's `ResultFinaliser` reads it, on a thread of the work's own, never on the
+  connection's reader, so a slow disk can't hold up the replies of the provider's other requests. The lease is
+  released after that write, and only then is `exited()` true: until then the job, and its lease, stay the work's,
+  so a service that can't wait longer for the write keeps the job tracked and reaps it once the write ends.
 - Each `$/progress` of the request goes to `JobService.report_progress`. A dropped call or a gone client doesn't
   touch the request: only the server's answer, a failure or `terminate` ends it.
 - `terminate` on a request that is still open is `$/cancelRequest`, the protocol's fixed cancel grace and then the
   group kill (FR-049). The job service's own grace doesn't change it. A kill that ends a resident provider fails
   its other requests with `provider-exited`. On a request that has its answer it sends nothing, and the job keeps
-  that answer: the service records `cancelled` only for work that hadn't exited when it accepted the cancel.
+  that answer: the service records `cancelled` only for work that hadn't settled when it accepted the cancel.
 
 The output file holds `{"coverage", "reason", "result"}` for a request that was answered, whatever its coverage, and
 `{"failure": {"diagnostic", "code", "message"}}` for one that failed. The exit status is 0 for the first and 1 for
@@ -78,7 +80,7 @@ class ProviderRequestWork:
         self._done = threading.Event()
         self._status = 1
         self.outcome: HookOutcome | None = None
-        """What the request came to, once `exited()`: the provider's verified artifacts too, which the output file
+        """What the request came to, once `settled()`: the provider's verified artifacts too, which the output file
         doesn't hold."""
 
     @property
@@ -118,16 +120,21 @@ class ProviderRequestWork:
             self._lease.release()
             self._done.set()
 
-    def exited(self) -> bool:
+    def settled(self) -> bool:
         """Whether the request has its answer or has failed; its output may still be being written."""
         return self._call is not None and self._call.done()
+
+    def exited(self) -> bool:
+        """Whether the work is over: the request settled, its answer was kept and its lease released."""
+        return self._done.is_set()
 
     def terminate(self, grace_seconds: float) -> int:
         """Cancel the request when it has no answer yet, and wait for its end and for its answer to be kept: the
         provider's reply during the cancel grace, or the group kill after it. A request that has its answer is
         sent nothing. `grace_seconds` is not used: the protocol fixes the cancel grace (FR-020). Returns 0 for a
         request that was answered and 1 for one that failed. Raises TimeoutError when the request is not over and
-        kept `STOP_MARGIN_SECONDS` after the grace, which the host's own bounds don't allow. Idempotent."""
+        kept `STOP_MARGIN_SECONDS` after the grace, which the host's own bounds don't allow: the work has not
+        exited then, so it keeps the job and the lease until the write ends. Idempotent."""
         assert self._call is not None
         if not self._call.done():
             self._call.cancel()
