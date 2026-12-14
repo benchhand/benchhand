@@ -250,7 +250,12 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 - **Why.** ADR-0015 and the survey: each prototype change is its own reviewed step, and the pin moves when the
   last step of the batch is approved.
 
-## R14. The direction-frame warning (FR-028, bead `bhn-ghx`)
+## R14. The direction-frame warning (FR-028, bead `bhn-ghx`): removed
+
+**Amended 2026-12-14 (owner decision, bead `bhn-65sel`, superseding `bhn-esgte`).** The check is gone: no
+`assembly.direction_frame` code, rule or test. A correct model-frame direction and an assembly-frame literal look the
+same to the record, so a heuristic on the axes can only guess. IR-220, the Phase 4 access check, replaces it. What
+follows is the decision as first made, kept for the record.
 
 - **Decision.** It's a warning with code `assembly.direction_frame`. It fires when all three of these hold:
   - the receiver's resolved placement (its own, composed with its subassemblies') has a rotation;

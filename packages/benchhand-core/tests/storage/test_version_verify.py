@@ -42,7 +42,10 @@ def store(layout: ProjectLayout) -> FilesystemObjectStore:
     return FilesystemObjectStore(layout, bundles_naming(layout))
 
 
-def seal_version(layout: ProjectLayout, store: FilesystemObjectStore, label: str = "v1") -> Path:
+def seal_version(
+    layout: ProjectLayout, store: FilesystemObjectStore, label: str = "v1", *, claim: bool = True
+) -> Path:
+    """The version `label` published, and with `claim` its label claim written, as a completed seal leaves it."""
     source = layout.root.parent / "step-source"
     source.write_bytes(STEP)
     staged = assemble_bundle(
@@ -54,7 +57,10 @@ def seal_version(layout: ProjectLayout, store: FilesystemObjectStore, label: str
         binaries={"build/arm.step": store.put(source)},
         fields={"version": label, "build_digest": BUILD_DIGEST},
     )
-    return publish_bundle(layout, staged)
+    folder = publish_bundle(layout, staged)
+    if claim:
+        write_label_claim(layout, label)
+    return folder
 
 
 def seal_check(layout: ProjectLayout, store: FilesystemObjectStore, label: str = "v1") -> Path:

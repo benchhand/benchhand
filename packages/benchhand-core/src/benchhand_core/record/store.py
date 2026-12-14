@@ -358,13 +358,18 @@ def _decoded(path: str, data: bytes) -> str:
 def read_text(root: Path, path: str, at: str | None = None) -> str:
     """The file's text with its line endings as written; past `MAX_DOCUMENT_BYTES`, RecordTooLargeError. With
     `at`, the file is read there and an error still names `path`."""
+    return _decoded(path, read_bytes(root, path, at))
+
+
+def read_bytes(root: Path, path: str, at: str | None = None) -> bytes:
+    """The file's bytes as `read_text` reads them, for a caller that reports them before it decodes or parses them;
+    the errors are `read_text`'s."""
     try:
-        data = _read_bytes(root, path, at)
+        return _read_bytes(root, path, at)
     except FileNotFoundError:
         raise RecordMissingError(path) from None
     except OSError as failure:
         raise RecordReadError(path, _read_failure(failure)) from None
-    return _decoded(path, data)
 
 
 def decoded_text(path: str, data: bytes) -> str:
