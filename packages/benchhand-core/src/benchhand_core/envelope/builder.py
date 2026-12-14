@@ -33,7 +33,8 @@ from benchhand_contracts.models.provider.protocol_schema import Artifact
 
 from benchhand_core.envelope.order import is_ordered, order_findings
 from benchhand_core.envelope.verdict import weakest
-from benchhand_core.envelope.warm import ProviderUse, warm_report
+from benchhand_core.envelope.warm import warm_report
+from benchhand_core.providers.residency import ProviderUse
 from benchhand_core.record.finding import Finding, Severity
 
 QUOTE_MAX_CHARS = 200
@@ -94,8 +95,8 @@ class ResultParts:
     next_actions: Sequence[EnvelopeNextAction] = ()
     job: JobHandle | None = None
     provider_uses: Sequence[ProviderUse] = ()
-    """STUB(bhn-j8x5): tools with no provider pass none; fill it from spec 010's host report once it says, per
-    provider, whether it started for the call."""
+    """The providers the call used, as spec 010's host reports them (``LeasedCall.uses``); a tool with no provider
+    passes none. A provider that ``started`` for the call makes the result cold."""
     reason: str | None = None
     check: Sequence[Verdict] | None = None
     left_out: LeftOut | None = None
