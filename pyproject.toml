@@ -153,6 +153,7 @@ ignore_names = [
   "get_metadata",       # an OpenFeature provider method (benchhand/flag_provider.py), called by the SDK
   "evaluation_context", # a parameter of the OpenFeature provider methods, which the file provider ignores
   "evolve",             # ContractValidator's method (benchhand_contracts/validation.py), called by jsonschema
+  "http_error_30[1378]", # urllib redirect handler methods (tools/pins/pins/download.py), called by name by urllib
   # The profile digest (benchhand_core/cel/profile.py); called by the profile generator once bhn-8un lands and by
   # the CEL host (spec 002 B3).
   "profile_canonical_json",
