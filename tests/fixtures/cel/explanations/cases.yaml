@@ -6,10 +6,73 @@
 # rule_list.<kind>. A list that compiles has explanations: true when its second checked expression, of type
 # string, is expected, and false when it has none. A refusal has the code and the 1-based line and column of each
 # finding, in the list file.
+#
+# The host evaluates every payload of a list that compiles (FR-035): each entry of `evaluations` gives an activation,
+# the value the list's output gives on it and, when the list has explanations, the text its explanation gives.
+obligation: &obligation
+  id: process@product
+  family: process
+  subject: {PN: LMP-0002}
+  level: process_planned
+  stage: parts
+  basis: the fdm route operation print
+checks: &checks
+  iteration: inner
+  stage: parts
+  stage_order: {entries: {parts: 5}}
+  gates: {entries: {}}
+  version: {git_commit: true, has_independent_joint: false}
+  stale: {items: []}
+  record:
+    use_case: {present: true}
+    requirements: []
+    interfaces: {present: true}
+    selection: {decision: {present: true}}
+    concept: {}
+    bom: {reconciled: true}
+    made_parts: []
+    frozen: {present: false}
+    flow: {profile: []}
+    profile: {findings: []}
 cases:
-  - {file: dispatch-all-explained, kind: dispatch, explanations: true}
-  - {file: checks-all-explained, kind: checks_by_iteration, explanations: true}
-  - {file: dispatch-none-explained, kind: dispatch, explanations: false}
+  - file: dispatch-all-explained
+    kind: dispatch
+    explanations: true
+    evaluations:
+      - activation: {obligation: *obligation, operation: {kind: fdm}}
+        value: process-check
+        explanation: the obligation is a process check
+      - activation: {obligation: {<<: *obligation, family: geometry, level: cad_valid}, operation: {kind: fdm}}
+        value: geometry-check
+        explanation: the obligation is a geometry check, level cad_valid
+      - activation: {obligation: {<<: *obligation, family: interface.fit}, operation: {kind: fdm}}
+        value: unknown
+        explanation: no handler for family interface.fit
+  - file: checks-all-explained
+    kind: checks_by_iteration
+    explanations: true
+    evaluations:
+      - activation: *checks
+        value: []
+        explanation: later iterations run nothing
+  - file: checks-inner-explained
+    kind: checks_by_iteration
+    explanations: true
+    evaluations:
+      - activation: *checks
+        value: [intake, scope]
+        explanation: the inner loop runs intake and scope
+      - activation: {<<: *checks, iteration: release}
+        value: []
+        explanation: iteration release runs nothing
+  - file: dispatch-none-explained
+    kind: dispatch
+    explanations: false
+    evaluations:
+      - activation: {obligation: *obligation, operation: {kind: fdm}}
+        value: process-check
+      - activation: {obligation: {<<: *obligation, family: geometry}, operation: {kind: fdm}}
+        value: unknown
   - file: dispatch-some-explained
     kind: dispatch
     code: cel.policy.explanation

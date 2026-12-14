@@ -441,6 +441,19 @@ def test_the_extension_proofs_run_both_engines_and_are_part_of_just_check() -> N
 
 
 @needs_just
+def test_the_conformance_run_has_both_engines_and_is_part_of_just_check() -> None:
+    dump = _just_dump()
+    assert "cel-conformance" in dump["assignments"]["checks"]["value"].split()
+    lines = [
+        "".join(part for part in line if isinstance(part, str))
+        for line in dump["recipes"]["cel-conformance"]["body"]
+    ]
+    assert len(lines) == 2
+    assert lines[0].endswith("&& GOTOOLCHAIN=local go test -count=1 -run '^TestConformance' .")
+    assert lines[1] == "uv run pytest packages/benchhand-core/tests/cel/test_conformance.py"
+
+
+@needs_just
 @needs_go
 def test_just_cel_tool_builds_the_compile_tool(tmp_path: Path) -> None:
     assert JUST is not None
