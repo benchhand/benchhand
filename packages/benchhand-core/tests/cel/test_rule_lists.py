@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from benchhand_contracts import violations
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, PreparedActivation
@@ -1054,6 +1055,82 @@ UNDECLARED = (
 RELAYED_MESSAGE = "the compile tool refused the list with cel.check.failed"
 
 
+RULES_ID = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
+
+
+def _two_choices(condition: str, explanation: str) -> tuple[dict[str, Any], str]:
+    """A dispatch list of a conditional choice and the final one, as the schema reads it and as its file."""
+    document = {
+        "name": "dispatch",
+        "rule": {
+            "match": [
+                {"condition": condition, "output": '"p"', "explanation": explanation},
+                {"output": '"u"', "explanation": '"not process"'},
+            ]
+        },
+    }
+    text = (
+        f"name: dispatch\nrule:\n  match:\n    - condition: '{condition}'\n      output: '\"p\"'\n"
+        f"      explanation: '{explanation}'\n    - output: '\"u\"'\n      explanation: '\"not process\"'\n"
+    )
+    return document, text
+
+
+FAMILY_IS_PROCESS = 'obligation.family == "process"'
+
+
+class TestSchemaAcceptsWhatTheCompilerRefuses:
+    """The rule-list schema types a condition and an explanation as CEL source, so it can't see what the source
+    gives. The compile tool does, and refuses the list (FR-017, FR-019). Each case asserts both halves."""
+
+    @pytest.mark.parametrize(
+        "explanation",
+        [
+            pytest.param("obligation.id.size()", id="int"),
+            pytest.param("[obligation.family]", id="list"),
+            pytest.param(FAMILY_IS_PROCESS, id="bool"),
+            pytest.param("obligation.missing", id="missing-field"),
+        ],
+    )
+    def test_an_explanation_that_cannot_give_a_string(
+        self, project: Project, host: CelHost, selected: Path, explanation: str
+    ) -> None:
+        document, text = _two_choices(FAMILY_IS_PROCESS, explanation)
+        assert violations(RULES_ID, document) == []
+        project.list_path.write_text(text, encoding="utf-8")
+
+        refused = refused_load(host, project)
+
+        assert [(f.code, f.path) for f in refused.findings] == [
+            ("cel.compile.failed", PROJECT_LIST),
+            ("cel.check.failed", PROJECT_LIST),
+        ]
+        assert refused.compiled is None
+
+    @pytest.mark.parametrize(
+        ("condition", "line", "column"),
+        [
+            pytest.param("obligation.id.size()", 4, 7, id="int"),
+            pytest.param("[obligation.family]", 4, 7, id="list"),
+            pytest.param("obligation.missing", 4, 29, id="missing-field"),
+        ],
+    )
+    def test_a_condition_that_cannot_give_a_bool(
+        self, project: Project, host: CelHost, selected: Path, condition: str, line: int, column: int
+    ) -> None:
+        document, text = _two_choices(condition, '"e"')
+        assert violations(RULES_ID, document) == []
+        project.list_path.write_text(text, encoding="utf-8")
+
+        refused = refused_load(host, project)
+
+        assert [(f.code, f.path, f.line, f.column) for f in refused.findings] == [
+            ("cel.compile.failed", PROJECT_LIST, None, None),
+            ("cel.check.failed", PROJECT_LIST, line, column),
+        ]
+        assert refused.compiled is None
+
+
 class TestListRefusalLocations:
     """The finding of a refused list names its file in ``path`` (a project's) or ``host_path`` (any other) and its
     place in ``line`` and ``column``, and its message names neither (FR-026, SC-009). The real tool refuses."""
@@ -1636,8 +1713,12 @@ class TestEvaluate:
                 "condition: obligation.family == \"process\"\n      output: '\"p\"'\n      explanation: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'",
                 "the evaluation divided by zero",
             ),
+            (
+                "condition: obligation.family == \"process\"\n      output: 'string(size(obligation.id) / (size(obligation.id) - size(obligation.id)))'\n      explanation: '\"e\"'",
+                "the evaluation divided by zero",
+            ),
         ],
-        ids=["output", "explanation"],
+        ids=["condition", "explanation", "selected_output"],
     )
     def test_eval_error(
         self, tmp_path: Path, host: CelHost, selected: Path, choice: str, message: str
@@ -1656,6 +1737,23 @@ class TestEvaluate:
         assert (result.unknown.path, result.unknown.host_path) == (PROJECT_LIST, None)  # FR-049
         # a failed evaluation is not the dispatch's no-match: it has no value and its own code
         assert result.unknown.code != "cel.dispatch.unknown"
+
+    def test_a_list_without_explanations_explains_nothing(
+        self, tmp_path: Path, host: CelHost, selected: Path
+    ) -> None:
+        project = Project(tmp_path / "project")
+        text = 'name: dispatch\nrule:\n  match:\n    - condition: obligation.family == "process"\n      output: \'"p"\'\n    - output: \'"u"\'\n'
+        project.list_path.write_text(text, encoding="utf-8")
+        report = load_rule_list(host, project.source, compiler=CountingCompiler())
+        assert report.findings == ()
+        loaded = report.lists[0]
+        assert loaded.explanation is None
+
+        chosen = evaluate_rule_list(host, loaded, dispatch_activation("process"))
+        fallen = evaluate_rule_list(host, loaded, dispatch_activation("geometry"))
+
+        assert chosen == RuleListResult("p", None, None)
+        assert (fallen.value, fallen.explanation) == ("u", None)
 
     def test_no_recheck(
         self,
