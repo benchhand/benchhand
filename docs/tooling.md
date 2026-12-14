@@ -57,6 +57,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `tests` job, in `test-shard` |
 | Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-shard` in CI | | | Yes | `tests` job |
 | Wheel tests | `test-wheel` | | | Yes | `wheels` job |
+| Conformance kit against every built-in provider and the reference provider | `provider-conformance` | | | Yes | `provider-conformance` job |
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
 | Prose on changed Markdown | none (`uvx slopvac`) | | | | `prose` job, pull requests only |
 | Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate, and every release tag (`release-candidate`) |

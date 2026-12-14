@@ -12,13 +12,13 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 
 PART_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/part.validate.js"
@@ -312,14 +312,7 @@ def test_the_ajv_part_validator_agrees_on_the_existing_and_purchased_class_rules
 
 
 def _ajv_verdicts(validator: Path, instances: list[dict[str, Any]]) -> list[bool]:
-    script = (
-        f"const {{ validate }} = await import({json.dumps(validator.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    return json.loads(run.stdout)
+    return ajv_verdicts(validator, instances)
 
 
 # bought_geometry: a bought part's dimension source and its STEP (spec 005 B4; FR-011, FR-014, FR-015, FR-082).
