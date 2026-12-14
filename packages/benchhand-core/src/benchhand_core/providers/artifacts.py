@@ -52,6 +52,8 @@ def relative_parts(out_dir: str, path: str) -> list[str]:
     """The parts of `path` beneath `out_dir`. Raises when the path is outside it, or holds an empty, `.` or `..`
     part, which no honest provider writes."""
     prefix = out_dir.rstrip("/") + "/"
+    if "\0" in path:
+        raise _invalid(f"the artifact {path} is not a plain path beneath the request's outDir")
     if not path.startswith(prefix) or len(path) == len(prefix):
         raise _invalid(f"the artifact {path} is not beneath the request's outDir")
     parts = path[len(prefix) :].split("/")
@@ -134,7 +136,11 @@ def _unlisted(out_dir: str, listed: set[str]) -> list[str]:
     """The files and links under `out_dir` that no listed artifact names, as paths beneath it. Links to folders
     count and are not followed."""
     found: list[str] = []
-    for folder, folders, files in os.walk(out_dir, followlinks=False):
+
+    def unreadable(exc: OSError) -> None:
+        raise _invalid(f"outDir can't be listed completely, so it may hold files the result doesn't list: {exc}")
+
+    for folder, folders, files in os.walk(out_dir, followlinks=False, onerror=unreadable):
         names = files + [name for name in folders if os.path.islink(os.path.join(folder, name))]
         base = os.path.relpath(folder, out_dir)
         found.extend(name if base == "." else f"{base}/{name}" for name in names)

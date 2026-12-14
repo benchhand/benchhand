@@ -57,7 +57,8 @@ PASS, FAIL, UNKNOWN = "pass", "fail", "unknown"
 @dataclass(frozen=True)
 class HookOutcome:
     """What a hook call came to. `coverage` is `pass`, `fail` or `unknown`, with a `reason` for an UNKNOWN. `result`
-    is the provider's validated result, and `artifacts` the host's verified copies of the files it lists. A call
+    is the provider's validated result without its `artifacts` entry, whose paths are the provider's own, and
+    `artifacts` the host's verified copies of the files it lists. A call
     that failed has the `failure`, no result and UNKNOWN coverage. A pass has neither a failure nor an unverified
     artifact."""
 
@@ -88,7 +89,8 @@ def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
     except ProviderFailure as failure:
         return failed(failure)
     coverage = result["coverage"]
-    return HookOutcome(coverage["status"], coverage.get("reason"), result, artifacts)
+    public = {key: value for key, value in result.items() if key != "artifacts"}  # the provider's paths stay out
+    return HookOutcome(coverage["status"], coverage.get("reason"), public, artifacts)
 
 
 class PendingCall:

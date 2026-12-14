@@ -10,6 +10,7 @@ each body it receives to a log that the tests read back.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import inspect
 import json
@@ -1643,6 +1644,35 @@ def test_artifact_a_path_with_a_symlinked_parent_folder_is_refused_with_output_i
     assert assert_output_invalid(outcome).message.startswith("the artifact path part 'sub' is a link")
 
 
+def test_artifact_a_nul_in_the_path_is_refused_with_output_invalid_and_the_call_resolves(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {"result": {"artifacts": [listing("@out/a\u0000b.bin", b"data")]}}
+    outcome, _ = outcome_of_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        f"the artifact {tmp_path}/out/a\x00b.bin is not a plain path beneath the request's outDir"
+    )
+
+
+def test_artifact_a_folder_the_host_cant_read_fails_the_call_instead_of_passing_it(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root reads any folder")
+    locked = tmp_path / "out" / "locked"
+    locked.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        config = {
+            "setup": [write("@out/a.bin", "data")],
+            "result": {"artifacts": [listing("@out/a.bin", b"data")]},
+        }
+        outcome, _ = outcome_of_call(session, tmp_path, config)
+    finally:
+        locked.chmod(0o700)
+    assert assert_output_invalid(outcome).message.startswith("outDir can't be listed completely")
+
+
 def test_artifact_a_fifo_is_refused_with_output_invalid_and_never_blocks_the_host(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
@@ -1715,6 +1745,24 @@ def test_artifact_a_wrong_sha256_is_refused_with_output_invalid(
     )
 
 
+def assert_no_path_in(value: Any, path: str) -> None:
+    """The text of `path` is in no field of `value`: not in its repr, nor in any string or bytes leaf of its
+    dataclass fields, dicts, lists and tuples."""
+    assert path not in repr(value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        for each in dataclasses.fields(value):
+            assert_no_path_in(getattr(value, each.name), path)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            assert_no_path_in(key, path)
+            assert_no_path_in(item, path)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            assert_no_path_in(item, path)
+    elif isinstance(value, str | bytes):
+        assert path.encode() not in (value if isinstance(value, bytes) else value.encode())
+
+
 def test_artifact_a_file_the_provider_rewrites_after_replying_is_handed_over_as_the_verified_copy(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
@@ -1737,7 +1785,10 @@ def test_artifact_a_file_the_provider_rewrites_after_replying_is_handed_over_as_
     assert digest(artifact.data) == digest(b"original") == artifact.sha256  # the copy the host verified
     assert artifact.data == b"original"
     assert artifact.name == "a.bin"
-    assert str(tmp_path) not in repr(artifact)  # the caller never gets the provider's path
+    assert_no_path_in(outcome, str(tmp_path))  # the caller never gets the provider's path, anywhere
+    assert outcome.result is not None
+    assert "artifacts" not in outcome.result  # the verified copies are `outcome.artifacts`, nothing else
+    assert outcome.result["coverage"] == {"status": "pass"}
 
 
 def test_outcome_an_unknown_result_is_unknown_with_its_reason_and_never_a_pass(
@@ -1947,7 +1998,7 @@ def test_failure_a_finding_carries_the_schema_path_and_the_stderr_tail_in_its_me
 def test_failure_a_hook_no_provider_declares_has_a_finding_with_the_hook_as_its_subject() -> None:
     failure = call_hook([], out_request(Path("/p/out"))).result().failure
     assert failure is not None
-    assert failure_finding(failure, None, "kernel", "build").subject == "kernel/build"
+    assert failure_finding(failure, None, "kernel", "build").subject == "host:kernel/build"
 
 
 def test_failure_the_start_and_transport_failures_come_first_among_the_findings(

@@ -5,9 +5,10 @@
 """A `ProviderFailure` as a spec 008 finding (R5; FR-065; lead decision 010-Q3).
 
 The finding's `code` is the failure's (`infra.provider.<name>` or `provider.<name>`), its `subject` is the
-provider, or the hook as `<provider>:<kind>/<id>`, and it names neither a `path` nor an `argument`: a provider
-failure is about a machine and a hook, not a file of the project or an argument of the call. The provider's
-`data.fix` is the finding's `action`.
+provider, or the hook as `<provider>:<kind>/<id>`. A failure the host reports itself, with no provider behind it,
+names the hook as `host:<kind>/<id>`. The finding names neither a `path` nor an `argument`: a provider failure is
+about a machine and a hook, not a file of the project or an argument of the call. The provider's `data.fix` is the
+finding's `action`.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from benchhand_contracts import Finding
 
 from benchhand_core.providers.diagnostics import ProviderFailure, qualified_hook
 
+HOST_SUBJECT = "host"  # the subject of a failure the host reports itself, with no provider behind it
 STDERR_LABEL = "the provider's standard error ended with"
 
 
@@ -27,7 +29,7 @@ def failure_subject(provider: str | None, kind: str | None = None, hook_id: str 
         if provider is None:
             raise ValueError("a finding about a provider failure needs a provider or a hook")
         return provider
-    return qualified_hook(provider, kind, hook_id) if provider else f"{kind}/{hook_id}"
+    return qualified_hook(provider or HOST_SUBJECT, kind, hook_id)
 
 
 def failure_finding(
