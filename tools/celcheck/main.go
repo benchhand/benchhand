@@ -107,13 +107,18 @@ func runScoped(command string, args []string, stdin io.Reader, stdout, stderr io
 	flags.StringVar(&opts.root, "root", "", "the folder every path must stay inside (default: the folder of the list or bundle)")
 	flags.StringVar(&opts.file, "file", "", "the list's path relative to its origin's root, as the bundle records it (default: the list's path relative to --root)")
 	flags.StringVar(&opts.out, "out", "", "compile: the bundle's path (default: beside the list); needs --root")
-	flags.StringVar(&opts.project, "project-path", "", "compile: the list's path in the project, as design/rules/<file>; a finding then names it by path, not host_path")
+	flags.StringVar(&opts.project, "project-path", "", "compile, for a list on standard input only: the list's path in the project, as design/rules/<file>; a finding then names it by path, not host_path")
 	flags.StringVar(&opts.bundle, "bundle", "", "verify: the bundle's path (default: beside the list)")
 	if err := flags.Parse(args); err != nil {
 		return exitInfrastructure
 	}
 	if opts.scope == "" || flags.NArg() != 1 {
 		return infrastructure(stderr, fmt.Errorf("usage: %s --scope <manifest> <argument>", command))
+	}
+	given := false
+	flags.Visit(func(f *flag.Flag) { given = given || f.Name == "project-path" })
+	if err := checkProjectPath(command, given, opts.project, flags.Arg(0)); err != nil {
+		return infrastructure(stderr, err)
 	}
 	verified, built, code := loadEnv(opts.scope, stdout, stderr)
 	if built == nil {

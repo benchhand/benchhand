@@ -139,13 +139,11 @@ func TestCheckRefusesAnUnguardedReadAtItsPosition(t *testing.T) {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	findings := findingLines(t, stdout)
-	want := "a read of an optional field that no has() guard protects"
+	want := "line 1, column 2: a read of an optional field that no has() guard protects"
 	if len(findings) != 1 || findings[0].Code != "cel.presence.unguarded" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
-	if deref(findings[0].Line) != 1 || deref(findings[0].Column) != 2 || deref(findings[0].HostPath) != "-" {
-		t.Fatalf("finding %+v; want line 1, column 2 in host_path -", findings[0])
-	}
+	assertExpressionFinding(t, findings[0])
 	if findings[0].Subject == nil || *findings[0].Subject != gateScope {
 		t.Fatalf("finding %+v names no scope", findings[0])
 	}

@@ -284,8 +284,8 @@ def read_scope_profile(
     descriptor_set = _read_bounded(root, descriptor_file, scope, max_artifact_bytes)
     if hashlib.sha256(descriptor_set).hexdigest() != manifest.descriptor_set.sha256:
         message = (
-            f"the descriptor set's SHA-256 differs from the one its manifest {packaged_file(manifest_file)} "
-            "records, so its types can't be trusted"
+            "the descriptor set's SHA-256 differs from the one its manifest records, "
+            "so its types can't be trusted"
         )
         raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, descriptor_file, message)])
     return ScopeProfile(manifest, descriptor_set, digest)

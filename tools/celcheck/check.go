@@ -19,9 +19,8 @@ import (
 // An accepted expression prints nothing and exits 0. A refused one prints a finding per issue and exits 1:
 // cel.check.failed for each issue of the checker, cel.check.output_type when the expression doesn't compute its
 // slot's type, or a cel.presence.* finding for each read the presence lint refuses (FR-031). The expression isn't a
-// file, so a finding names it as expressionPath in host_path, as a list on standard input is named, with its line
-// and column in the fields and the scope as its subject. The text is fixed: the checker's own message can quote
-// the expression's literals (FR-049).
+// file, so a finding has no path, host_path, line or column to name it by: its message gives the position, and the
+// scope is its subject. The text is fixed: the checker's own message can quote the expression's literals (FR-049).
 func checkExpression(verified *profile.Verified, built *cel.Env, scope string, want *cel.Type, expression string, stdout, stderr io.Writer) int {
 	checked, issues := built.Compile(expression)
 	if issues != nil && issues.Err() != nil {
@@ -58,15 +57,10 @@ func checkFailures(scope string, issues *cel.Issues) []contracts.Finding {
 	return findings
 }
 
-// expressionPath names a standalone expression in host_path, as a list on standard input is named.
-const expressionPath = stdinPath
-
-// expressionFinding is a finding at the 1-based line and column of the standalone expression.
+// expressionFinding is a finding at the 1-based line and column of the standalone expression. The expression has
+// no file, so the position is in the message: no path or host_path could name what it is a position in.
 func expressionFinding(code, scope string, line, column int, message string) contracts.Finding {
-	finding := checkFinding(code, scope, message)
-	path, line64, column64 := expressionPath, int64(line), int64(column)
-	finding.HostPath, finding.Line, finding.Column = &path, &line64, &column64
-	return finding
+	return checkFinding(code, scope, fmt.Sprintf("line %d, column %d: %s", line, column, message))
 }
 
 func checkFinding(code, scope, message string) contracts.Finding {

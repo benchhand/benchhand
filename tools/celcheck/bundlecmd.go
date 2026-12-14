@@ -76,6 +76,27 @@ func listFile(opts options, arg string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
+// checkProjectPath refuses a given --project-path that can't name a project's list: one on any command but compile, or for
+// a list that isn't on standard input (a list on the host's disk is a host file, never a project's), or a value that
+// isn't a project-relative path: empty, absolute, or with a . or .. segment. A --project-path that isn't given is always accepted.
+func checkProjectPath(command string, given bool, project, arg string) error {
+	if !given {
+		return nil
+	}
+	if command != "compile" || arg != stdinPath {
+		return errors.New("--project-path names the list of a compile that reads it on standard input (-), and no other")
+	}
+	if strings.HasPrefix(project, "/") || strings.Contains(project, "\\") {
+		return fmt.Errorf("--project-path %s isn't a project-relative path", project)
+	}
+	for _, segment := range strings.Split(project, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("--project-path %s isn't a project-relative path: no empty, . or .. segment", project)
+		}
+	}
+	return nil
+}
+
 // checkListPath refuses a list file whose own path doesn't end in .celpolicy, before anything opens it. Standard
 // input has no path to check; --file names it instead.
 func checkListPath(arg string) error {

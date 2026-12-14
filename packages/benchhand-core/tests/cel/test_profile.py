@@ -96,6 +96,9 @@ def test_altered_descriptor_set_bytes_are_refused_before_an_environment_is_built
 
     assert _codes(refused) == [DESCRIPTOR_SET_MISMATCH]
     assert refused.findings[0].host_path == f"benchhand_contracts/cel/{GATE}.binpb"
+    assert refused.findings[0].message == (
+        "the descriptor set's SHA-256 differs from the one its manifest records, so its types can't be trusted"
+    )
     assert "Reinstall benchhand" in (refused.findings[0].action or "")
     assert no_environment == []
 

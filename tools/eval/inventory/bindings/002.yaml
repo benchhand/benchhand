@@ -1082,10 +1082,12 @@
   kind: simple
   surface: cli
   expected:
-    requirement: 'A maintainer can act on each refusal from its
-      message alone: it names the file, the location where one applies,
-      and the command to run.'
-  bound_sha256: 1f0abc32f41787ef3fabeec78d4ae35a5e66c9ddaf9dbe9b193965e99b177cff
+    requirement: 'A maintainer can act on each refusal from its fields and its
+      message: the file is in `path` or `host_path` and the location in `line` and
+      `column`, where one applies, the message names the cause and not the place,
+      and `action` names the command to run. A standalone expression has no file,
+      so its message gives the position and its finding has no path, line or column.'
+  bound_sha256: 98ebc5833ba98c4c8f9e2c9d42698024eb99716e4f2bef9a47d7f286b865ee90
 
 - id: S002-SC-010
   kind: simple

@@ -15,12 +15,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from benchhand_core.record.finding import Finding, Severity
-
-if TYPE_CHECKING:
-    from benchhand_core.cel.host import CheckIssue
 
 NOT_CANONICAL = "cel.profile.not_canonical"
 PROFILE_INVALID = "cel.profile.invalid"
@@ -65,28 +61,6 @@ def eval_finding(code: str, scope: str, message: str) -> Finding:
     """A refusal of an evaluation's activation, or the unknown result of a failed evaluation, in scope
     ``scope``. ``message`` names variables, fields and types only, never a value (FR-049)."""
     return Finding(code=code, severity=Severity.error, subject=scope, message=message)
-
-
-def located_finding(
-    scope: str, issue: CheckIssue, *, path: str | None = None, host_path: str | None = None
-) -> Finding:
-    """The finding of ``issue`` in scope ``scope``, whose ``line`` and ``column`` are 1-based places in the file
-    that holds the expression: a project file by its ``path``, or a file in benchhand's package data or a
-    provider's package by its ``host_path``. Exactly one is given. The place is in the fields, never in the
-    message."""
-    if (path is None) == (host_path is None):
-        raise ValueError("a located finding names its file by path or by host_path, one of them")
-    return Finding.model_validate(
-        {
-            "code": issue.code,
-            "severity": Severity.error,
-            "subject": scope,
-            "message": issue.message,
-            "line": issue.line,
-            "column": issue.column,
-            **({"path": path} if path is not None else {"host_path": host_path}),
-        }
-    )
 
 
 # --- the checker's messages ---------------------------------------------------------------------------------

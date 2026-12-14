@@ -28,7 +28,6 @@ from benchhand_core.cel.findings import (
     LATER_ISSUE_MESSAGE,
     LIMIT_EXCEEDED,
     NESTING_MESSAGE,
-    located_finding,
 )
 from benchhand_core.cel.host import (
     PACKAGED_PROFILES,
@@ -300,51 +299,6 @@ def test_nesting_at_the_bound_checks_and_one_level_past_it_gets_the_bounds_code(
     assert _issue(host, ScopeSlot.gate_requirement, shape(MAX_EXPRESSION_DEPTH + 1)) == CheckIssue(
         LIMIT_EXCEEDED, 1, 1, NESTING_MESSAGE
     )
-
-
-SHIPPED_LIST = "benchhand_contracts/flow/flow.celpolicy"
-PROJECT_LIST = "design/rules/dispatch.celpolicy"
-
-
-def test_a_check_failure_in_a_shipped_list_gives_host_path_line_and_column(host: CelHost) -> None:
-    issue = _issue(host, ScopeSlot.gate_requirement, "gate.id == 1")
-
-    found = located_finding(GATE, issue, host_path=SHIPPED_LIST)
-
-    assert (found.code, found.host_path, found.path, found.line, found.column) == (
-        "cel.check.failed",
-        SHIPPED_LIST,
-        None,
-        1,
-        9,
-    )
-    assert found.message == "no overload of _==_ takes (string, int)"
-    assert found.subject == GATE
-
-
-def test_a_check_failure_in_a_project_list_gives_path_line_and_column(host: CelHost) -> None:
-    issue = _issue(host, ScopeSlot.gate_requirement, "approved")
-
-    found = located_finding(GATE, issue, path=PROJECT_LIST)
-
-    assert (found.code, found.path, found.host_path, found.line, found.column) == (
-        "cel.check.failed",
-        PROJECT_LIST,
-        None,
-        1,
-        1,
-    )
-    assert found.message == "the scope declares no variable or function approved"
-
-
-@pytest.mark.parametrize(
-    "where", [{}, {"path": PROJECT_LIST, "host_path": SHIPPED_LIST}], ids=["none", "both"]
-)
-def test_a_located_finding_names_its_file_one_way(where: dict[str, str]) -> None:
-    with pytest.raises(ValueError, match="by path or by host_path"):
-        located_finding(
-            GATE, CheckIssue(CHECK_FAILED, 1, 1, "the checker refuses the expression here"), **where
-        )
 
 
 # --- check writes nothing ------------------------------------------------------------------------------------
