@@ -9,13 +9,17 @@ hold `chain` start the job from the body of a synthetic `sync-or-job` tool throu
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import benchhand_core.providers.deadlines as deadlines_module
+import benchhand_core.providers.jobs as jobs_module
 import pytest
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -34,18 +38,31 @@ from benchhand_core.jobs import (
     WorkLaunch,
     start_job,
 )
+from benchhand_core.jobs.journal import StartUndetermined
 from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
+from benchhand_core.jobs.service import LAUNCH_FAILED
 from benchhand_core.middleware import BoundTool, CallContext, CallState, Chain, Surface
 from benchhand_core.middleware.registry import ToolSchemas
-from benchhand_core.providers import ManagedProvider, ProviderLease
+from benchhand_core.providers import ManagedProvider
 from benchhand_core.providers.jobs import ProviderRequestWork, provider_request_spec
+from benchhand_core.storage.atomic import write_atomic
 from job_support import EMPTY_RESULT, Pids, wait_until
 from middleware.conftest import NO_PAYLOAD_ID
 from pydantic import JsonValue
+from test_job_start_transaction import COMMIT, Faults, open_service
 
 from api.chain_jobs import JOB_START_INPUT_ID, completion_entry, output_schema
 from api.test_chain_acceptance import checked_stamp, descriptor
-from api.test_provider_residency import WAIT_SECONDS, Starter, in_flight, manifest, running, serve
+from api.test_provider_lifetime import group_members
+from api.test_provider_residency import (
+    WAIT_SECONDS,
+    Starter,
+    group_of_parent,
+    in_flight,
+    manifest,
+    running,
+    serve,
+)
 
 GRACE = 0.5  # the cancel grace of these tests, which the protocol fixes at 5 s
 KIND = "synthetic/sweep"
@@ -76,11 +93,12 @@ class Bench:
         return self.numbers[-1]
 
     def start(
-        self, lease: ProviderLease, *, key: str | None = None, **input_fields: Any
+        self, provider: ManagedProvider, *, key: str | None = None, **input_fields: Any
     ) -> tuple[str, Recording]:
-        """Start a job of one `kernel/build` request on `lease`; its job id and what launched its work."""
+        """Start a job of one `kernel/build` request to `provider`; its job id and what launched its work. The
+        test holds no lease: the launcher takes the job's own."""
         method, params = request(self.next_number(), **input_fields)
-        spec = provider_request_spec(KIND, self.service, lease, method, params)
+        spec = provider_request_spec(KIND, self.service, provider, method, params)
         recording = Recording(spec.launcher)  # type: ignore[arg-type]
         arguments: dict[str, JsonValue] = {} if key is None else {IDEMPOTENCY_KEY_FIELD: key}
         start = JobStart(JOB, arguments, replace(spec, launcher=recording), finaliser=EMPTY_RESULT)
@@ -120,16 +138,44 @@ def starter_for(tmp_path: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch) -> 
         made.append((starter, managed))
         return starter, managed
 
-    yield make
-    for _, managed in made:
-        managed.close()
-    for starter, _ in made:
-        for process in starter.processes:
-            process.close()
+    with ExitStack() as cleanup:  # every provider and process is closed, whichever close raises
+        yield make
+        for starter, managed in made:
+            for process in starter.processes:
+                cleanup.callback(process.close)
+            cleanup.callback(managed.close)  # run first: the stack unwinds in reverse
 
 
 def progress_of(bench: Bench, job_id: str) -> JobProgress:
     return bench.service.status(job_id).progress
+
+
+class HeldWrite:
+    """The first output a provider job writes waits for `go`; every later one is written at once."""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.go = threading.Event()
+        self.threads: list[str] = []
+        self._lock = threading.Lock()
+
+    def __call__(self, path: Path, data: bytes) -> None:
+        with self._lock:
+            first = not self.entered.is_set()
+            self.entered.set()
+            self.threads.append(threading.current_thread().name)
+        if first:
+            self.go.wait(WAIT_SECONDS)
+        write_atomic(path, data)
+
+
+@pytest.fixture
+def held_write(service: JobService, monkeypatch: pytest.MonkeyPatch) -> Iterator[HeldWrite]:
+    """Holds the first output write; it is let go before the service closes."""
+    held = HeldWrite()
+    monkeypatch.setattr(jobs_module, "write_atomic", held)
+    yield held
+    held.go.set()
 
 
 # ---- FR-048: progress
@@ -142,7 +188,7 @@ def test_a_provider_jobs_progress_reaches_the_job_service(bench: Bench) -> None:
         "method": "$/progress",
         "params": {"id": "@id", "fraction": 0.5, "message": "half"},
     }
-    job_id, _ = bench.start(managed.lease(), hold="held", before_result=[half])
+    job_id, _ = bench.start(managed, hold="held", before_result=[half])
     assert wait_until(lambda: progress_of(bench, job_id).fraction == 0.5, WAIT_SECONDS)
     assert progress_of(bench, job_id).message == "half"
     assert bench.status(job_id) is JobStatus.running
@@ -157,15 +203,16 @@ def test_the_works_provider_id_is_the_providers_manifest_name_and_the_registrati
     bench: Bench,
 ) -> None:
     _, managed = bench.starter_for(resident=True)
-    job_id, recording = bench.start(managed.lease())
+    job_id, recording = bench.start(managed)
     bench.ended(job_id)
     [work] = recording.works
     assert work.provider_id == "synthetic"
+    assert managed.leases == 0
 
     def kind(providers: frozenset[str]) -> JobKind[JobProgress]:
         def factory(arguments: JobProgress) -> Any:
             return provider_request_spec(
-                "test/provider", bench.service, managed.lease(), *request(bench.next_number())
+                "test/provider", bench.service, managed, *request(bench.next_number())
             )
 
         return JobKind(
@@ -186,6 +233,7 @@ def test_the_works_provider_id_is_the_providers_manifest_name_and_the_registrati
             finaliser=EMPTY_RESULT,
         )
     assert bench.service.list_jobs() == [bench.service.status(job_id)]
+    assert managed.leases == 0  # the refused kind's work took no lease
     approved = JobKinds()
     approved.register(kind(frozenset({"synthetic"})))
     start = approved.start_of(
@@ -195,20 +243,87 @@ def test_the_works_provider_id_is_the_providers_manifest_name_and_the_registrati
         finaliser=EMPTY_RESULT,
     )
     assert start.spec.provider_id == "synthetic"  # type: ignore[union-attr]
+    assert managed.leases == 0  # nor does an approved one before its launch
 
 
-def test_a_finished_request_reports_exit_status_0_and_a_failed_one_1(bench: Bench) -> None:
+def test_a_finished_request_reports_exit_status_0_and_a_failed_one_1_and_each_gives_its_lease_back(
+    bench: Bench,
+) -> None:
     _, managed = bench.starter_for(resident=True)
-    answered, answered_work = bench.start(managed.lease())
+    answered, answered_work = bench.start(managed)
     assert bench.ended(answered) is JobStatus.succeeded
     assert bench.service.status(answered).exit_code == 0
     assert answered_work.works[0].terminate(GRACE) == 0
+    assert managed.leases == 0
 
-    _, failing = bench.starter_for(resident=True, fault="hook-error")
-    failed, failed_work = bench.start(failing.lease())
+    failing_starter, failing = bench.starter_for(resident=False, fault="hook-error")
+    failed, failed_work = bench.start(failing)
     assert bench.ended(failed) is JobStatus.failed
     assert bench.service.status(failed).exit_code == 1
     assert failed_work.works[0].terminate(GRACE) == 1
+    assert failing.leases == 0
+    assert failing_starter.processes[0].wait(WAIT_SECONDS) == 0  # the failed request gave the last hold back
+
+
+def test_a_launch_that_fails_once_it_has_its_lease_gives_the_lease_back(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, managed = bench.starter_for(resident=True)
+
+    def broken(*_: Any) -> ProviderRequestWork:
+        raise OSError("the work could not be built")
+
+    monkeypatch.setattr(jobs_module, "ProviderRequestWork", broken)
+    with pytest.raises(OSError, match="could not be built"):
+        bench.start(managed)
+    [handle] = bench.service.list_jobs()
+    assert (handle.status, handle.error) == (JobStatus.failed, LAUNCH_FAILED)
+    assert managed.leases == 0
+
+
+# ---- FR-047, spec 004 FR-050: a start the service launches later, or never
+
+
+@pytest.fixture
+def faulty(project: Path, monkeypatch: pytest.MonkeyPatch, bench: Bench) -> Iterator[tuple[Bench, Faults]]:
+    """A bench on a service whose journal statements fail as its `Faults` say."""
+    faults = Faults()
+    with ExitStack() as services:
+        yield Bench(open_service(project, services, monkeypatch, faults), bench.starter_for), faults
+
+
+def test_a_start_the_service_launches_later_takes_its_lease_at_the_launch_and_gives_it_back_once(
+    faulty: tuple[Bench, Faults],
+) -> None:
+    jobs, faults = faulty
+    starter, managed = jobs.starter_for(resident=True)
+    faults.arm(COMMIT, "after")  # the row reached the file, then the COMMIT raised
+    with pytest.raises(StartUndetermined):
+        jobs.start(managed, key="sweep:late", hold="held")
+    assert (starter.starts, managed.leases) == (0, 0)  # nothing launched, so nothing leased
+    job_id, _ = jobs.start(managed, key="sweep:late", hold="held")  # the retry's reread confirms it
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    assert starter.methods(1).count("kernel/build") == 1
+    assert managed.leases == 1
+    starter.release("held")
+    assert jobs.ended(job_id) is JobStatus.succeeded
+    assert managed.leases == 0
+
+
+@pytest.mark.parametrize("end", ["dropped", "closed"])
+def test_a_start_whose_confirmation_is_dropped_or_whose_service_closes_first_takes_no_lease(
+    faulty: tuple[Bench, Faults], end: str
+) -> None:
+    jobs, faults = faulty
+    starter, managed = jobs.starter_for(resident=True)
+    faults.arm(COMMIT, "before" if end == "dropped" else "after")
+    with pytest.raises(StartUndetermined):
+        jobs.start(managed, key="sweep:never", hold="held")
+    if end == "dropped":
+        assert jobs.service.list_jobs() == []  # the reread finds no row, and drops the start
+    else:
+        jobs.service.close()  # the close launches no unconfirmed start
+    assert (starter.starts, managed.leases) == (0, 0)
 
 
 # ---- FR-049, SC-010: cancel
@@ -219,7 +334,7 @@ def test_cancelling_ends_the_job_cancelled_within_the_grace_plus_1_s(
     bench: Bench, on_cancel: str | None
 ) -> None:
     starter, managed = bench.starter_for(resident=True)
-    job_id, _ = bench.start(managed.lease(), hold="held", on_cancel=on_cancel)
+    job_id, _ = bench.start(managed, hold="held", on_cancel=on_cancel)
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
     began = time.monotonic()
     handle = bench.service.cancel(job_id)
@@ -227,6 +342,7 @@ def test_cancelling_ends_the_job_cancelled_within_the_grace_plus_1_s(
     assert handle.status is JobStatus.cancelled
     assert elapsed < GRACE + 1
     assert starter.methods(1).count("$/cancelRequest") == 1
+    assert managed.leases == 0
     if on_cancel is None:
         assert elapsed >= GRACE  # the provider ignored it: the group was killed at the end of the grace
         assert starter.processes[0].wait(WAIT_SECONDS) != 0
@@ -235,16 +351,64 @@ def test_cancelling_ends_the_job_cancelled_within_the_grace_plus_1_s(
         assert running(starter.processes[0].pid)
 
 
+def test_a_cancel_whose_terminate_times_out_still_ends_the_job_cancelled_at_the_next_reap(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work's wait is cut below the cancel grace, so its terminate raises before the group kill ends it."""
+    monkeypatch.setattr(jobs_module, "STOP_MARGIN_SECONDS", -GRACE / 2)
+    starter, managed = bench.starter_for(resident=True)
+    job_id, _ = bench.start(managed, hold="held")  # ignores the cancel
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    with pytest.raises(TimeoutError):
+        bench.service.cancel(job_id)
+    assert starter.processes[0].wait(WAIT_SECONDS) != 0  # the grace ran out: the group was killed
+    assert bench.ended(job_id) is JobStatus.cancelled
+    assert managed.leases == 0
+
+
+def test_a_cancel_whose_terminate_times_out_on_the_answers_write_ends_the_job_cancelled(
+    bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider honours the cancel, but the answer's write is held past the work's wait: the work is over,
+    its terminate raised, and the cancel the service accepted still decides the status."""
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 5.0)
+    monkeypatch.setattr(jobs_module, "STOP_MARGIN_SECONDS", -4.0)  # the work waits 1 s, far past the reply
+    starter, managed = bench.starter_for(resident=True)
+    job_id, _ = bench.start(managed, hold="held", on_cancel="cancelled")
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    assert bench.service.cancel(job_id).status is JobStatus.cancelled
+    assert held_write.entered.is_set()
+    held_write.go.set()
+    assert wait_until(lambda: managed.leases == 0, WAIT_SECONDS)
+
+
+def test_a_cancel_after_the_answer_came_sends_nothing_and_the_job_keeps_its_answer(
+    bench: Bench, held_write: HeldWrite
+) -> None:
+    starter, managed = bench.starter_for(resident=True)
+    job_id, recording = bench.start(managed, hold="held", on_cancel="cancelled")
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    starter.release("held")
+    assert held_write.entered.wait(WAIT_SECONDS)  # answered: the output is still being written
+    [work] = recording.works
+    assert work.exited()
+    threading.Timer(GRACE / 2, held_write.go.set).start()
+    handle = bench.service.cancel(job_id)
+    assert (handle.status, handle.exit_code) == (JobStatus.succeeded, 0)
+    assert "$/cancelRequest" not in starter.methods(1)
+    assert managed.leases == 0
+
+
 def test_the_kill_of_an_ignoring_resident_provider_fails_its_other_request_provider_exited(
     bench: Bench,
 ) -> None:
     starter, managed = bench.starter_for(resident=True)
-    lease = managed.lease()
-    job_id, _ = bench.start(lease, hold="held")
-    other = in_flight(lease, 99)
-    assert wait_until(lambda: starter.methods(1).count("kernel/build") == 2, WAIT_SECONDS)
-    assert bench.service.cancel(job_id).status is JobStatus.cancelled
-    failure = other.result(WAIT_SECONDS).failure
+    job_id, _ = bench.start(managed, hold="held")
+    with managed.lease() as lease:
+        other = in_flight(lease, 99)
+        assert wait_until(lambda: starter.methods(1).count("kernel/build") == 2, WAIT_SECONDS)
+        assert bench.service.cancel(job_id).status is JobStatus.cancelled
+        failure = other.result(WAIT_SECONDS).failure
     assert failure is not None
     assert failure.code == "infra.provider.exited"
 
@@ -254,41 +418,69 @@ def test_the_kill_of_an_ignoring_resident_provider_fails_its_other_request_provi
 
 def test_two_jobs_on_one_resident_provider_share_an_identity_and_finish_separately(bench: Bench) -> None:
     starter, managed = bench.starter_for(resident=True)
-    first, first_recording = bench.start(managed.lease(), hold="one")
-    second, second_recording = bench.start(managed.lease(), hold="two")
+    first, first_recording = bench.start(managed, hold="one")
+    second, second_recording = bench.start(managed, hold="two")
     assert wait_until(lambda: starter.methods(1).count("kernel/build") == 2, WAIT_SECONDS)
     [one], [two] = first_recording.works, second_recording.works
     assert one.identity == two.identity
     assert one.identity.pid == starter.processes[0].pid
+    assert managed.leases == 2
     starter.release("one")
     assert bench.ended(first) is JobStatus.succeeded
     assert bench.status(second) is JobStatus.running
     assert not two.exited()
+    assert managed.leases == 1
     starter.release("two")
     assert bench.ended(second) is JobStatus.succeeded
+    assert managed.leases == 0
 
 
-def test_dropping_the_starting_call_doesnt_end_the_request_and_its_end_releases_the_lease(
+def test_one_jobs_held_output_write_doesnt_hold_up_another_jobs_cancel_reply(
+    bench: Bench, held_write: HeldWrite
+) -> None:
+    """The answer of the first job is written off the connection's reader, so the reader still reads the
+    provider's reply to the second job's cancel within the grace, and the provider isn't killed."""
+    starter, managed = bench.starter_for(resident=True)
+    first, _ = bench.start(managed, hold="one")
+    second, _ = bench.start(managed, hold="two", on_cancel="cancelled")
+    assert wait_until(lambda: starter.methods(1).count("kernel/build") == 2, WAIT_SECONDS)
+    starter.release("one")
+    assert held_write.entered.wait(WAIT_SECONDS)
+    began = time.monotonic()
+    assert bench.service.cancel(second).status is JobStatus.cancelled
+    assert time.monotonic() - began < GRACE  # the reply was read: no kill at the end of the grace
+    assert running(starter.processes[0].pid)
+    assert "provider-reader" not in held_write.threads
+    held_write.go.set()
+    assert bench.ended(first) is JobStatus.succeeded
+    assert managed.leases == 0
+
+
+def test_the_job_holds_its_own_lease_so_a_dropped_call_doesnt_end_the_request_and_its_end_releases_it(
     bench: Bench,
 ) -> None:
+    """The starting call holds no lease of its own and is gone once it answered `pending`: the work's lease alone
+    keeps the provider, which isn't resident, up, and its release at the request's end shuts it down."""
     starter, managed = bench.starter_for(resident=False)
-    with managed.lease() as lease:  # the tool's lease, released as its call ends
-        job_id, _ = bench.start(lease, hold="held")
-        assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    job_id, _ = bench.start(managed, hold="held")
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    assert managed.leases == 1
     time.sleep(0.5)
     assert bench.status(job_id) is JobStatus.running
     assert "shutdown" not in starter.methods(1)
     starter.release("held")
     assert bench.ended(job_id) is JobStatus.succeeded
+    assert managed.leases == 0
     assert starter.processes[0].wait(WAIT_SECONDS) == 0  # the request's end gave the last hold back
     assert starter.methods(1)[-2:] == ["shutdown", "exit"]
 
 
 def test_a_second_request_to_the_resident_provider_is_served_while_the_job_runs(bench: Bench) -> None:
     starter, managed = bench.starter_for(resident=True)
-    job_id, _ = bench.start(managed.lease(), hold="held")
+    job_id, _ = bench.start(managed, hold="held")
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
-    assert serve(managed.lease(), 50).coverage == "pass"
+    with managed.lease() as lease:
+        assert serve(lease, 50).coverage == "pass"
     assert bench.status(job_id) is JobStatus.running
     assert starter.starts == 1
     starter.release("held")
@@ -332,14 +524,11 @@ def chain_bench(bench: Bench, project: Path) -> tuple[ChainBench, Starter, Manag
     holder: list[ChainBench] = []
 
     def body(call: CallState) -> Any:
-        lease = managed.lease()
-        method, params = request(bench.next_number(), hold="held")
-        spec = provider_request_spec(KIND, bench.service, lease, method, params)
+        method, params = request(bench.next_number(), hold="held", on_cancel="cancelled")
+        spec = provider_request_spec(KIND, bench.service, managed, method, params)
         start = JobStart(JOB, call.arguments or {}, spec, finaliser=call.job_finaliser())
         outcome = start_job(bench.service, start)
-        if not isinstance(outcome, Started):
-            lease.release()  # a replay launched nothing, so the lease stays the tool's to give back
-        if isinstance(outcome, Started | Replayed):
+        if isinstance(outcome, Started | Replayed):  # a replay launched nothing, so it took no lease
             holder[0].started.append(1 if isinstance(outcome, Started) else 0)
             return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
         raise AssertionError(outcome)
@@ -380,19 +569,23 @@ def test_a_retry_through_the_chain_with_the_same_key_returns_the_same_job_and_se
     chained, starter, managed = chain_bench
     first, _ = chained.call("sweep:2")
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    assert managed.leases == 1
     second, _ = chained.call("sweep:2")
+    assert managed.leases == 1  # the replay took none
     assert second.status is EnvelopeStatus.pending
     assert first.job is not None and second.job is not None
     assert second.job.job_id == first.job.job_id
     assert chained.started == [1, 0]  # started once, replayed once
     assert len(chained.service.list_jobs()) == 1
-    assert serve(managed.lease(), 60).coverage == "pass"  # the one resident connection serves both
+    with managed.lease() as lease:
+        assert serve(lease, 60).coverage == "pass"  # the one resident connection serves both
     assert starter.methods(1).count("kernel/build") == 2  # the job's request and this one, not a third
     assert starter.starts == 1
     starter.release("held")
     assert wait_until(
         lambda: chained.service.status(first.job.job_id).status is JobStatus.succeeded, WAIT_SECONDS
     )
+    assert managed.leases == 0
 
 
 def test_the_finaliser_of_the_chain_writes_one_completion_audit_entry_with_the_job_id(
@@ -411,16 +604,26 @@ def test_the_finaliser_of_the_chain_writes_one_completion_audit_entry_with_the_j
     assert completion_entry(chained.service, job_id) == entry  # still the one entry
 
 
-def test_closing_the_host_through_the_chain_ends_the_request_and_leaves_no_provider_process(
+def test_closing_the_host_through_the_chain_cancels_the_request_and_leaves_no_provider_process(
     chain_bench: tuple[ChainBench, Starter, ManagedProvider],
 ) -> None:
+    """The resident provider honours the cancel, so it outlives the service's close: only the provider's own
+    close, which runs whatever the service's close raised, ends its group and the child it started."""
     chained, starter, managed = chain_bench
     envelope, _ = chained.call("sweep:4")
     assert envelope.job is not None
     job_id = envelope.job.job_id
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
-    chained.service.close()
-    managed.close()
+    child = starter.child(1)
+    provider, group = group_of_parent(child)  # the child runs in the provider's group
+    assert running(provider) and running(child) and group != os.getpgrp()
+    try:
+        chained.service.close()
+    finally:
+        managed.close()
     assert chained.service.status(job_id).status is JobStatus.cancelled
-    assert starter.processes[0].wait(WAIT_SECONDS) is not None
-    assert not running(starter.processes[0].pid)
+    assert starter.methods(1).count("$/cancelRequest") == 1
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0  # shut down by the host, not killed by the cancel
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+    assert wait_until(lambda: group_members(group) == [], WAIT_SECONDS)
+    assert not running(provider) and not running(child)

@@ -201,14 +201,46 @@ def test_a_terminate_that_raises_on_ended_work_fails_that_job_and_spares_the_oth
     assert {row["status"] for row in rows(project).values()} == {"failed", "succeeded"}
 
 
-def test_live_work_whose_terminate_raises_stays_tracked_until_it_ends(jobs: JobService) -> None:
+def test_live_work_whose_terminate_raises_stays_tracked_until_it_ends_and_its_cancel_still_counts(
+    jobs: JobService,
+) -> None:
     work = TerminateFails()
     handle = jobs.start(start_of(work))
     with pytest.raises(RuntimeError, match="connection is gone"):
         jobs.cancel(handle.job_id)
     assert jobs.status(handle.job_id).status is JobStatus.running  # still tracked for the next reap
     work.finish(0)
-    assert jobs.status(handle.job_id).status is JobStatus.failed
+    ended = jobs.status(handle.job_id)
+    assert (
+        ended.status is JobStatus.cancelled
+    )  # the service accepted the cancel; the work's own end came after
+    assert "terminate raised RuntimeError" in (ended.error or "")
+
+
+class RaisesOnce(SyntheticWork):
+    """A work whose first `terminate` raises while it still runs, as a stop that timed out does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.raised = False
+
+    def terminate(self, grace_seconds: float) -> int:
+        if not self.raised:
+            self.raised = True
+            raise RuntimeError("the stop timed out")
+        return super().terminate(grace_seconds)
+
+
+def test_live_work_whose_terminate_raised_on_a_cancel_ends_cancelled_at_the_reap_that_reads_its_status(
+    jobs: JobService,
+) -> None:
+    work = RaisesOnce()
+    handle = jobs.start(start_of(work))
+    with pytest.raises(RuntimeError, match="timed out"):
+        jobs.cancel(handle.job_id)
+    work.finish(0)
+    ended = jobs.status(handle.job_id)
+    assert (ended.status, ended.exit_code) == (JobStatus.cancelled, 0)
 
 
 class StopsThenRaises(SyntheticWork):
@@ -220,12 +252,12 @@ class StopsThenRaises(SyntheticWork):
         raise RuntimeError("the status read failed")
 
 
-def test_work_that_a_failing_terminate_stopped_is_failed_once_at_close(project: Path) -> None:
+def test_work_that_a_failing_terminate_stopped_is_ended_once_at_close_as_cancelled(project: Path) -> None:
     work = StopsThenRaises()
     jobs = JobService(project, grace_seconds=GRACE)
     handle = jobs.start(start_of(work))
     jobs.close()
-    assert rows(project)[handle.job_id]["status"] == "failed"
+    assert rows(project)[handle.job_id]["status"] == "cancelled"  # the close stopped it
     assert work.terminated_with == [GRACE]
 
 

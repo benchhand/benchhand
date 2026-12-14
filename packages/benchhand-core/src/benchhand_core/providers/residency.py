@@ -126,9 +126,6 @@ class ProviderLease:
     _started: bool = False
     _released: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
-    provider_id: str = (
-        ""  # the provider's manifest name, which a job kind's registration approves (spec 004 FR-054)
-    )
 
     @property
     def identity(self) -> ProcessIdentity | None:
@@ -242,6 +239,12 @@ class ManagedProvider:
         return str(self._manifest.name)
 
     @property
+    def leases(self) -> int:
+        """How many leases hold the provider's process now; 0 while none is up."""
+        with self._lock:
+            return 0 if self._process is None else self._process.leases
+
+    @property
     def unavailable(self) -> bool:
         """Whether the provider crashed twice in the session, counting a crash of the held process at once."""
         with self._lock:
@@ -264,11 +267,11 @@ class ManagedProvider:
         while True:
             refused = self._refusal()
             if refused is not None:
-                return ProviderLease(None, None, refused, provider_id=self.name)
+                return ProviderLease(None, None, refused)
             held = self._process
             if held is not None:
                 held.leases += 1
-                return ProviderLease(self, held, None, provider_id=self.name)
+                return ProviderLease(self, held, None)
             if not self._starting and not self._stopping:
                 self._starting = True
                 return None
@@ -309,18 +312,18 @@ class ManagedProvider:
             raise
         if isinstance(started, ProviderFailure):
             self._turn_ends()
-            return ProviderLease(None, None, started, provider_id=self.name)
+            return ProviderLease(None, None, started)
         with self._lock:
             if not self._closed:
                 self._process = _Process(started, leases=1)
                 self._starting, self._spawned = False, None
                 self._changed.notify_all()
-                return ProviderLease(self, self._process, None, _started=True, provider_id=self.name)
+                return ProviderLease(self, self._process, None, _started=True)
         try:
             started.close()
         finally:
             self._turn_ends()
-        return ProviderLease(None, None, _closed_failure(self.name), provider_id=self.name)
+        return ProviderLease(None, None, _closed_failure(self.name))
 
     def _turn_ends(self) -> None:
         with self._lock:

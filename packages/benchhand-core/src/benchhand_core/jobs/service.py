@@ -212,7 +212,8 @@ class _Job:
     """One job of this session. `entry` is its state, which every answer comes from; it is journaled when
     `journaled`. `output` is the file its worker writes its result to. `work` is the job's work until reaped.
     `finaliser` turns it into its kept result when it is reaped (FR-057); the reap detaches it for that one call,
-    so a reaped job holds none."""
+    so a reaped job holds none. `cancelled` is set once the service accepted a cancel of the running work, before
+    its `terminate`, so a terminate that raises still leaves the job `cancelled` at the reap that ends it."""
 
     entry: JobJournalEntry
     output: Path
@@ -220,6 +221,7 @@ class _Job:
     finaliser: ResultFinaliser | None
     progress: JobProgress = field(default_factory=lambda: JobProgress(fraction=None, message=None))
     work: JobWork | None = None
+    cancelled: bool = False
 
 
 _StartCall = tuple[str, str]  # a start's tool and its full arguments digest (`_call_of`)
@@ -341,13 +343,14 @@ def _describe_exit(code: int) -> str:
     return f"the job was killed by signal {-code}" if code < 0 else f"the job exited with status {code}"
 
 
-def _status_unread(entry: JobJournalEntry, error: Exception) -> JobJournalEntry:
-    """`entry` failed: its work is over, but `terminate`, which gives the exit status, raised `error`. The error
-    names the exception's type only, never its text, which may carry an adapter's credentials (FR-053)."""
-    described = (
-        f"the job ended, but its exit status could not be read: terminate raised {type(error).__name__}"
-    )
-    return _revised(entry, status=JobStatus.failed, error=described[:ERROR_MAX_CHARS], finished_at=_now())
+def _status_unread(entry: JobJournalEntry, error: Exception, *, cancelled: bool) -> JobJournalEntry:
+    """`entry` final: its work is over, but `terminate`, which gives the exit status, raised `error`. It failed,
+    or, when the service accepted its cancel, it was cancelled. The error names the exception's type only, never
+    its text, which may carry an adapter's credentials (FR-053)."""
+    ended = "the job was cancelled" if cancelled else "the job ended"
+    described = f"{ended}, but its exit status could not be read: terminate raised {type(error).__name__}"
+    status = JobStatus.cancelled if cancelled else JobStatus.failed
+    return _revised(entry, status=status, error=described[:ERROR_MAX_CHARS], finished_at=_now())
 
 
 def _not_finalised(entry: JobJournalEntry, error: Exception) -> str:
@@ -1143,10 +1146,15 @@ class JobService:
         """Stop the job if it still runs, reap its work, finalise it and record the final status with its result. The
         outcome is the job's state from here on, whatever becomes of its journal write (FR-008). A `terminate` that
         raises on work that still runs raises, and the job stays tracked for the next reap. On work that is over it
-        can't hold the job back: the job is failed with an error that names the terminate failure. The work is
+        can't hold the job back: the job is failed with an error that names the terminate failure. A job whose
+        cancel the service accepted, `cancelled` here or at an earlier call, ends `cancelled` either way, with
+        that error when the terminate raised. The work is
         dropped before the finaliser runs, so a job is finalised once. The journal is pruned after the final
         write (FR-055)."""
         assert job.work is not None
+        job.cancelled = (
+            job.cancelled or cancelled
+        )  # before the terminate, which may raise and leave it tracked
         exited = job.work.exited()
         try:
             code = job.work.terminate(self.grace_seconds)
@@ -1154,11 +1162,12 @@ class JobService:
             if not (exited or job.work.exited()):  # the terminate may have stopped the work before it raised
                 raise
             job.work = None
-            self._record(job, self._finalised(job, _status_unread(job.entry, error)))
+            unread = _status_unread(job.entry, error, cancelled=job.cancelled)
+            self._record(job, self._finalised(job, unread))
             self._prune_after_final()
             return _handle_of(job)
         job.work = None
-        self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=cancelled)))
+        self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=job.cancelled)))
         self._prune_after_final()
         return _handle_of(job)
 

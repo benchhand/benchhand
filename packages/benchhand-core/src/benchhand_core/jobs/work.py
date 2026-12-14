@@ -55,7 +55,9 @@ class JobWork(Protocol):
         The service passes the grace its launcher got in `WorkLaunch`; a `SupervisedProcess` escalates after that
         one whatever is passed here. Returns its exit status. A POSIX process gives its own, a negative one for the
         signal that ended it; other work gives 0 for success and 1 for failure (FR-058). Idempotent: once the work
-        is over it only returns the status. If it raises on work that is over, the job fails without a status."""
+        is over it only returns the status. If it raises on work that is over, the job fails without a status, or
+        ends `cancelled` when the service accepted its cancel. If it raises on work that still runs, the job stays
+        tracked, and a cancel the service accepted still ends it `cancelled` at the reap that ends it."""
         ...
 
 
