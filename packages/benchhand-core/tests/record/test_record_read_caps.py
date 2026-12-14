@@ -138,7 +138,7 @@ def test_a_save_past_the_byte_cap_is_refused_and_keeps_the_existing_bytes(lamp_a
     with pytest.raises(RecordTooLargeError) as refused:
         store.save_document(lamp_arm, PRODUCT, product)
 
-    assert refused.value.limit.name == "record.text_bytes"
+    assert refused.value.limit.name == "records.yaml_max_bytes"  # a YAML file's own, tighter bound
     assert (lamp_arm / PRODUCT.path).read_bytes() == before
 
 

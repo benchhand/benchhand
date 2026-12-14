@@ -123,8 +123,12 @@ def test_a_project_file_raises_the_limit_and_a_larger_file_is_read(lamp_arm: Pat
     assert caught.value.limit.value == 1_048_576
 
 
-def test_a_project_file_lowers_the_limit_and_a_smaller_file_is_refused(lamp_arm: Path, tmp_path: Path) -> None:
-    assert (lamp_arm / PRODUCT.path).stat().st_size == 6108, "the lamp-arm product document, under the default"
+def test_a_project_file_lowers_the_limit_and_a_smaller_file_is_refused(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    assert (lamp_arm / PRODUCT.path).stat().st_size == 6108, (
+        "the lamp-arm product document, under the default"
+    )
     value = _resolved(tmp_path, "[records]\nyaml_max_bytes = 4096\n")
 
     with run_limits.in_force(yaml_bytes=value), pytest.raises(RecordTooLargeError) as caught:

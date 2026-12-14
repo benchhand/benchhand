@@ -372,7 +372,7 @@ def _linked(relative: str, what: str) -> Finding:
     )
 
 
-def migrate(
+def migrate(  # noqa: PLR0913  (each limit in force is an argument)
     root: Path,
     *,
     apply: bool = False,
