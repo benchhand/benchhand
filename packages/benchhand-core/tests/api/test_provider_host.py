@@ -3252,3 +3252,153 @@ def test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_sche
     )
     assert failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/{path}"
     assert (failure.pointer or "/") == pointer
+
+
+# ---- FR-004, FR-012, FR-023, FR-073: each sink holds provider-supplied text as written, cut at its byte limit
+
+MARKER = "SINK_MARKER_7F3A!!"  # 18 bytes. Text is never scanned or masked (ADR-0026), so it shows as written.
+CUT_LOG = MARKER + "\u00e9" * 2039  # 4096 bytes: the `$/log` limit
+CUT_PROGRESS = MARKER + "\u00e9" * 247  # 512 bytes: the `$/progress` message limit
+CUT_ERROR = MARKER + "\u00e9" * 2039  # 4096 bytes: the provider error message limit
+STDERR_TEXT = "\u00e9" * 5000 + MARKER  # 10018 bytes; its last 4096 are the failure tail
+STDERR_TAIL = "\u00e9" * 2039 + MARKER
+SINK_LOG = "\u00e9" * 3000  # 6000 bytes, within the schema's 4000 characters
+SINK_PROGRESS = "\u00e9" * 300  # 600 bytes, within the schema's 500 characters
+
+
+def long_notes() -> list[dict[str, Any]]:
+    """A `$/log` and a `$/progress` of the request, each longer than its sink's byte limit."""
+    return [
+        {"jsonrpc": "2.0", "method": "$/log", "params": {"level": "error", "message": MARKER + SINK_LOG}},
+        {
+            "jsonrpc": "2.0",
+            "method": "$/progress",
+            "params": {"id": "@id", "fraction": 0.5, "message": MARKER + SINK_PROGRESS},
+        },
+    ]
+
+
+@dataclasses.dataclass
+class Seen:
+    """What the caller of a call sees through its sinks."""
+
+    mcp: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    progress: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+
+
+def sink_session(session: Callable[..., Session], config: dict[str, Any]) -> tuple[Session, Seen]:
+    seen = Seen()
+    each = session(config, mcp_log=lambda level, text: seen.mcp.append((level, text)))
+    each.connection.set_client_log_level("debug")
+    each.connection.start()
+    return each, seen
+
+
+def assert_note_sinks(seen: Seen, caplog: pytest.LogCaptureFixture) -> None:
+    """The `$/log` and the `$/progress` of `long_notes()` reached each sink as written, cut at its limit."""
+    assert wait_until(lambda: len(seen.progress) == 1)
+    assert seen.mcp == [("error", CUT_LOG)]
+    assert seen.progress[0]["message"] == CUT_PROGRESS
+    records = [record for record in caplog.records if hasattr(record, "provider_log_bytes")]
+    assert [record.getMessage() for record in records] == [f"provider synthetic: {CUT_LOG}"]
+    assert records[0].provider_log_bytes == 4096  # type: ignore[attr-defined]
+
+
+def stderr_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if hasattr(record, "provider_stderr_bytes")]
+
+
+def test_sinks_a_success_holds_log_and_progress_text_as_written_cut_at_their_limits(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each, seen = sink_session(session, {"stderr_text": STDERR_TEXT})
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(0, before_result=long_notes()), progress=seen.progress.append
+        )
+        assert future.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+        assert_note_sinks(seen, caplog)
+    assert stderr_records(caplog) == []  # a success shows no stderr tail
+
+
+def test_sinks_a_provider_failure_holds_its_error_message_and_notes_as_written_cut_at_their_limits(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    error = {"code": -32007, "message": MARKER + "\u00e9" * 3000, "data": {"code": "external-missing"}}
+    each, seen = sink_session(session, {"hook_error": error})
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(0, before_result=long_notes()), progress=seen.progress.append
+        )
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert failure.message == CUT_ERROR
+    assert failure_finding(failure, "synthetic").message == CUT_ERROR
+
+
+def test_sinks_an_exit_shows_the_stderr_tail_as_written_at_4_kib_in_the_finding_and_the_host_log(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    each, seen = sink_session(session, {"fault": "exit-on-hook", "stderr_text": STDERR_TEXT})
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(0, before_result=long_notes()), progress=seen.progress.append
+        )
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert failure.stderr_tail.decode() == STDERR_TAIL
+    assert len(failure.stderr_tail) == 4096
+    assert failure_finding(failure, "synthetic").message == (
+        "the provider exited: the provider closed its output\n"
+        f"the provider's standard error ended with:\n{STDERR_TAIL}"
+    )
+    (record,) = stderr_records(caplog)
+    assert record.provider_stderr_bytes == 4096  # type: ignore[attr-defined]
+    assert record.getMessage() == (
+        f"provider synthetic: the end of its standard error (4096 bytes): {STDERR_TAIL}"
+    )
+
+
+def test_sinks_a_cancel_holds_the_error_message_and_notes_as_written_cut_at_their_limits(
+    session: Callable[..., Session], caplog: pytest.LogCaptureFixture, release: Release
+) -> None:
+    each, seen = sink_session(session, release.config())
+    request = request_in(
+        1,
+        hold="never",
+        on_cancel="cancelled",
+        cancel_message=MARKER + "\u00e9" * 3000,
+        before_result=long_notes(),
+    )
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(request, progress=seen.progress.append)
+        assert wait_until(lambda: "kernel/build" in each.methods())
+        assert each.connection.cancel(future)
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert (failure.code, failure.message) == ("provider.request_cancelled", CUT_ERROR)
+
+
+def test_sinks_a_cancel_the_provider_cannot_stop_shows_the_stderr_tail_as_written_at_4_kib(
+    session: Callable[..., Session],
+    caplog: pytest.LogCaptureFixture,
+    release: Release,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    each, seen = sink_session(session, release.config(stderr_text=STDERR_TEXT))
+    with caplog.at_level(logging.DEBUG, logger="benchhand.providers"):
+        future = each.connection.call(
+            request_in(1, hold="never", before_result=long_notes()), progress=seen.progress.append
+        )
+        assert wait_until(lambda: "kernel/build" in each.methods())
+        assert each.connection.cancel(future)
+        failure = raised_failure(future)
+        assert_note_sinks(seen, caplog)
+    assert failure.code == "provider.request_cancelled"
+    assert failure.stderr_tail.decode() == STDERR_TAIL
+    assert failure_finding(failure, "synthetic").message.endswith(
+        f"the provider's standard error ended with:\n{STDERR_TAIL}"
+    )
+    (record,) = stderr_records(caplog)
+    assert record.provider_stderr_bytes == 4096  # type: ignore[attr-defined]

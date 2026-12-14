@@ -64,8 +64,9 @@ The timer thread only fires; the cancel's write and the kill each run on a threa
 neither the write lock nor the reader, so a blocked write or a slow progress callback can't hold it off (security
 review S6).
 
-Deferred: the byte caps of T013's sinks beyond what the schema already bounds (`$/log` text at 4000 characters,
-`$/progress` messages at 500).
+Provider-supplied text is cut at the byte limit of its sink before it gets there and is otherwise shown as
+written (`sinks.py`; FR-073): `$/log` text, `$/progress` messages and a provider's error message here, and the
+stderr tail of a failure, which the host log holds as a record with its byte count.
 """
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ from benchhand_provider.errors import ProtocolError
 
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import deadlines as timers
-from benchhand_core.providers import negotiation, wire
+from benchhand_core.providers import negotiation, sinks, wire
 from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.deadlines import EXIT_SECONDS, Deadlines, Timer
 from benchhand_core.providers.delivery import Delivery
@@ -605,6 +606,18 @@ class Connection:
         outcome.stderr_tail = self._process.stderr.tail()
         _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
 
+    def _log_stderr_tail(self, tail: bytes) -> None:
+        """The stderr tail of a failure in the host log, as a record of the text and its byte count (FR-073)."""
+        if tail:
+            text = tail.decode("utf-8", "replace")
+            log.warning(
+                "provider %s: the end of its standard error (%d bytes): %s",
+                self._manifest.name,
+                len(tail),
+                text,
+                extra={"provider_stderr_bytes": len(tail)},
+            )
+
     def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
         """A waiter leaves the queue, or the handoffs with its slot given on: its caller cancelled it (`done` is
         its cancelled future), or it was judged unfit. Nothing was sent for it."""
@@ -947,15 +960,17 @@ class Connection:
             if fraction is not None:
                 pending.fraction = fraction
             callback = pending.progress
+        if "message" in params:  # the sink's byte limit, before the caller sees it (FR-073)
+            params = {**params, "message": sinks.cap(params["message"], sinks.PROGRESS_MESSAGE_BYTES)}
         if callback is not None and not self._progress.put(callback, params):
             log.warning("progress of request %s is dropped: its callback is behind", params["id"])
 
     def _on_log(self, params: dict[str, Any]) -> None:
         """`$/log` goes to the host log as a structured record of the text and its byte count, and to the MCP
-        sink only when the client set a logging level the message reaches (FR-012). The schema bounds the text
-        (FR-073); the host neither scans nor changes it."""
-        level, text = params["level"], params["message"]
-        size = len(text.encode("utf-8", "surrogatepass"))
+        sink only when the client set a logging level the message reaches (FR-012). The text is cut at
+        `sinks.LOG_BYTES` for both (FR-073); the host neither scans nor changes it otherwise."""
+        level, text = params["level"], sinks.cap(params["message"], sinks.LOG_BYTES)
+        size = sinks.byte_count(text)
         log.log(
             LOG_LEVELS[level],
             "provider %s: %s",
@@ -1091,6 +1106,7 @@ class Connection:
         if settle:
             self._process.stderr.wait_closed(STDERR_SETTLE_SECONDS)
         failure.stderr_tail = self._process.stderr.tail()
+        self._log_stderr_tail(failure.stderr_tail)
         with self._lock:
             pending, self._pending = self._pending, {}
             waiting = self._drain_waiters()
@@ -1172,6 +1188,6 @@ def provider_error_failure(error: dict[str, Any]) -> ProviderFailure:
     data = error["data"]
     return provider_failure(
         data["code"],
-        error["message"],
+        sinks.cap(error["message"], sinks.ERROR_MESSAGE_BYTES),
         detail={key: data[key] for key in ("supported", "fix", "detail") if key in data} or None,
     )
