@@ -38,7 +38,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -76,6 +76,7 @@ SELECT_ACTION = (
     f"Install the {DISTRIBUTION} distribution, or select a development build with an absolute path in "
     f"{ENVIRONMENT_VARIABLE}. Don't work around this check."
 )
+VERSION_ACTION = "Install the benchhand-celcheck release this benchhand pins, or select a matching build."
 MAX_RELAYED = 50
 """The most tool findings one refusal relays."""
 KILL_WAIT_SECONDS: Final = 2.0
@@ -334,6 +335,17 @@ def _write_profile(source: RuleListSource, profile: ScopeProfile, work: Path) ->
     return manifest
 
 
+def profile_files(scope: str) -> tuple[Path, ...]:
+    """The packaged files of ``scope``'s profile that a check of the scope reads: the manifest first, then the
+    descriptor set it names, which is left out when the manifest doesn't verify (the read of it refuses)."""
+    manifest = Path(str(PACKAGED_PROFILES)) / f"{scope}.profile.json"
+    try:
+        descriptor = read_scope_profile(PACKAGED_PROFILES, scope).manifest.descriptor_set.file
+    except ScopeRefused:
+        return (manifest,)
+    return manifest, manifest.with_name(descriptor)
+
+
 def _bundle_name(source: RuleListSource) -> str:
     return (
         f"{PROJECT_BUNDLES}/{source.bundle_file}" if source.origin is Origin.project else source.bundle_file
@@ -373,16 +385,36 @@ def _refusal(source: RuleListSource, code: str, message: str, action: str | None
 
 def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: ScopeProfile) -> None:
     """Run the tool's ``version`` and refuse unless it is a checker of record of ``profile``, the list's scope's."""
-    try:
-        ran = _run([str(tool), "version"], b"", work)
-        reported = json.loads(ran.stdout) if ran.outcome is _Outcome.done and ran.returncode == 0 else None
-    except (OSError, ValueError):
-        reported = None
-    if not _of_record(profile, reported):
+    if not _of_record(profile, _reported_version(tool, work)):
         place = source.list_place
         message = f"the compile tool isn't a checker of record for {source.scope}"
-        action = "Install the benchhand-celcheck release this benchhand pins, or select a matching build."
-        raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, action)])
+        raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, VERSION_ACTION)])
+
+
+def tool_is_of_record(tool: Path, scopes: Iterable[str]) -> bool:
+    """Whether the tool's ``version`` is a checker of record of each scope in ``scopes``: the check a caller runs
+    before it knows which lists it compiles, so a run with no list still refuses a tool that isn't pinned."""
+    with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
+        reported = _reported_version(tool, Path(folder))
+    return all(_scope_of_record(scope, reported) for scope in scopes)
+
+
+def _reported_version(tool: Path, work: Path) -> object:
+    """The tool's ``version`` output, parsed, or None when it didn't answer with JSON and exit 0."""
+    try:
+        ran = _run([str(tool), "version"], b"", work)
+        return json.loads(ran.stdout) if ran.outcome is _Outcome.done and ran.returncode == 0 else None
+    except (OSError, ValueError):
+        return None
+
+
+def _scope_of_record(scope: str, reported: object) -> bool:
+    """Whether ``reported`` equals a checker of record of ``scope``'s packaged manifest; False when it doesn't read."""
+    try:
+        profile = read_scope_profile(PACKAGED_PROFILES, scope)
+    except ScopeRefused:
+        return False
+    return _of_record(profile, reported)
 
 
 def _of_record(profile: ScopeProfile, reported: object) -> bool:
