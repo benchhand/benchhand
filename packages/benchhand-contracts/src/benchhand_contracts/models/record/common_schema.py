@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 from ..common import quantity_schema
 
 
-class DefinitionsSharedByEveryBenchhandRecordDocument(RootModel[Any]):
+class Common(RootModel[Any]):
     root: Annotated[
         Any,
         Field(

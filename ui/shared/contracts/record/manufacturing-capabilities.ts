@@ -434,7 +434,7 @@ export type QtyMinBedContactArea = {
 /**
  * What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS
  */
-export interface BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml {
+export interface ManufacturingCapabilities {
   profiles: Profile[];
 }
 export interface Profile {

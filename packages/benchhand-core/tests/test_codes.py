@@ -16,7 +16,7 @@ from pathlib import Path
 
 import benchhand_core
 import pytest
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common.finding_schema import Finding
 from benchhand_core import codes
 from benchhand_core.providers.diagnostics import HOST_DIAGNOSTICS, finding_code
 from benchhand_provider import contract
@@ -46,9 +46,7 @@ def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
 
 @pytest.mark.parametrize("code", sorted(codes.CODES))
 def test_every_registered_code_is_a_finding_code_of_the_contract(code: str) -> None:
-    finding = BenchhandFinding.model_validate(
-        {"code": code, "severity": "info", "message": "m", "subject": "s"}
-    )
+    finding = Finding.model_validate({"code": code, "severity": "info", "message": "m", "subject": "s"})
     assert finding.code == code
     assert codes.CODES[code].strip() == codes.CODES[code] != ""
 

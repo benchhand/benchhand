@@ -42,7 +42,7 @@ class ToolRegistryEntry(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    descriptor: descriptor_schema.BenchhandToolDescriptorProvisional
+    descriptor: descriptor_schema.ToolDescriptor
     input: ContractReference
     """
     The input contract, which validates the whole arguments object
@@ -61,13 +61,14 @@ class ToolRegistryEntry(ContractModel):
     """
 
 
-class BenchhandToolRegistryProvisional(ContractModel):
+class ToolRegistry(ContractModel):
     """
     Provisional: every built benchhand tool, as the generator lifts it from the contracts. tools holds one entry per descriptor, sorted by name. just capabilities reads it to see the built tools, and the server registers its MCP tools from it
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand tool registry, provisional",
         populate_by_name=True,
     )
     tools: list[ToolRegistryEntry]
