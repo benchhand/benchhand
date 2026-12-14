@@ -593,7 +593,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.validate` | [record-validate](#record-validate) | read | `validation/tools.schema.json#/$defs/RecordValidateInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:23` | `validate.py` |
-| `record.write_decision` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/012-decisions-approvals/spec.md:569` | – |
+| `record.write_decision` | [record-ops](#record-ops) | write | `record/write-decision.schema.json` | `record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload` | sync | none | P3 | planned | contract: `contracts/record/write-decision.tsp:19` | – |
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (114)
+### Missing interfaces (113)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (92)
+#### Tools with no contract (91)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -856,7 +856,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `record.read`: input and output
 - `record.set_machine_profile`: input and output
 - `record.set_route`: input and output
-- `record.write_decision`: input and output
 - `release.package`: input
 - `render.compare`: input and output
 - `render.product`: input and output

@@ -59,6 +59,7 @@ _OWN: Mapping[str, str] = {
     "decision.file_name": "a decision file isn't named DR-###-<slug>.md, with the slug lowercase words joined by -",
     "decision.id_mismatch": "the id in a decision's front matter doesn't match its file name",
     "decision.ids_exhausted": "no free decision id is left to number a new decision",
+    "decision.not_design": "record.write_decision was given a decision that isn't a design decision; gate decisions are written by flow.transition",
     "decision.intervals_version": "a decision accepts intervals of a decision on another version",
     "decision.key_gate_auto": "a gate that needs a person, design freeze or release, is recorded through channel auto",
     "decision.migrated_gate": "a save adds, changes or removes a migrated_gate trace, which only the migration writes",
