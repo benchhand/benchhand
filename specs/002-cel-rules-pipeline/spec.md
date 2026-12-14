@@ -705,7 +705,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 - **SC-008**: The CEL specification run shows no change against the committed baseline on either engine.
 - **SC-009**: A maintainer can act on each refusal from its fields and its message: the file is in `path` or
   `host_path` and the location in `line` and `column`, where one applies, the message names the cause and not the
-  place, and `action` names the command to run. A standalone expression has no file, so its message gives the
+  place, and `action` names the command to run. A standalone expression has no file, so its message states the
   position and its finding has no path, line or column.
 - **SC-010**: A project list with no bundle, and one with each other judgement of FR-045's table (a malformed
   bundle, a bundle bound to another list, each stale reason and a payload that differs from its digest), loads after
