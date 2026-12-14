@@ -242,8 +242,8 @@ def load_bundle(
 
     ``host`` must type the scope ``rule_list.<kind>`` by the slot of the same name. A project's list whose bundle
     isn't valid is compiled once through ``compiler`` and the new bundle judged again; with no ``compiler`` it is
-    refused like any other list. A list that isn't there is refused with ``cel.path.outside_root``: it isn't a
-    regular file."""
+    refused like any other list. A list that isn't there is refused with ``cel.bundle.missing``, as the project
+    loader refuses it."""
     files = _Files(source, opener)
     try:
         loaded = host.load(source.scope)
@@ -306,8 +306,8 @@ class _Files:
         try:
             return self._read(source.list_root, source.file, MAX_TEXT_BYTES, place, self._opener)
         except FileNotFoundError:
-            message = f"{place.name}: the list isn't a regular file: no file is there"
-            raise BundleRefused([_finding(source, place, PATH_OUTSIDE_ROOT, message)], self.reads) from None
+            message = f"{place.name}: the list isn't there"
+            raise BundleRefused([_finding(source, place, BUNDLE_MISSING, message)], self.reads) from None
         except FileOverCapError:
             message = f"{place.name}: the list is larger than {MAX_TEXT_BYTES} bytes, the fixed text-read cap (FR-048)"
             raise BundleRefused(

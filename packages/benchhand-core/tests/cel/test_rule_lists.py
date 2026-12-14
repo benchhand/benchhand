@@ -686,7 +686,7 @@ class TestBundle:
         assert [file.name for file in loaded.read] == ["design/rules/dispatch.celpolicy"]
 
     def test_a_missing_list_is_refused(self, tmp_path: Path, host: CelHost) -> None:
-        """A list that isn't there isn't a regular file (FR-046): a refusal, never a ``FileNotFoundError``."""
+        """A list that isn't there is refused with ``cel.bundle.missing``, never a ``FileNotFoundError``."""
         source = RuleListSource(
             Origin.provider, RuleListKind.dispatch, "absent.celpolicy", tmp_path, PROVIDER
         )
@@ -695,8 +695,8 @@ class TestBundle:
             load_bundle(host, source)
 
         [found] = raised.value.findings
-        assert (found.code, found.host_path) == ("cel.path.outside_root", "provider:absent.celpolicy")
-        assert found.message == "provider:absent.celpolicy: the list isn't a regular file: no file is there"
+        assert (found.code, found.host_path) == ("cel.bundle.missing", "provider:absent.celpolicy")
+        assert found.message == "provider:absent.celpolicy: the list isn't there"
         assert raised.value.read == ()
 
     def test_a_verified_bundle_is_evaluated_without_a_check(
@@ -1956,7 +1956,7 @@ class TestReport:
         report = load_rule_lists(host, [good.source, absent])
 
         assert [(f.code, f.host_path) for f in report.findings] == [
-            ("cel.path.outside_root", "provider:absent.celpolicy")
+            ("cel.bundle.missing", "provider:absent.celpolicy")
         ]
         assert named(report) == [*PROFILE_FILES, ("package", LIST), ("package", BUNDLE)]
         assert [loaded.source for loaded in report.lists] == [good.source]
