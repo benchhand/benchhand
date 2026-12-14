@@ -828,6 +828,25 @@ def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
     assert any("the tool registry" in problem and "doesn't exist" in problem for problem in problems)
 
 
+def test_the_committed_catalogue_lists_version_verify_with_its_contract() -> None:
+    """bhn-dl6r7: version.verify's entry names its arguments and its payload, and cites its descriptor."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    [tool] = [tool for tool in catalogue.tools if tool["name"] == "version.verify"]
+    assert {key: tool[key] for key in ("capability", "access", "gate", "envelope", "phase", "status")} == {
+        "capability": "version-snapshots",
+        "access": "read",
+        "gate": "none",
+        "envelope": "sync",
+        "phase": 3,
+        "status": "planned",
+    }
+    assert (tool["input"], tool["output"]) == (
+        "version/verify.schema.json",
+        "version/verify.schema.json#/$defs/VersionVerifyPayload",
+    )
+    assert tool["source"] == {"kind": "contract", "ref": "contracts/version/verify.tsp:17"}
+
+
 def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     """FR-017 to FR-019, FR-058 and FR-059, read from the catalogue file as committed."""
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)

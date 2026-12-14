@@ -43,12 +43,9 @@ without a finding (FR-025), and so does a place whose cited interface has an end
 and no resolved end that is the placed part (FR-016); the record still validates and its order outcome says why.
 Every validate message here is fixed text: an id goes in the finding's `subject` only.
 
-One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
-`direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
-and the direction is an axis of the assembly frame but of none of the receiver's axes. Stated limit: a rotation
-by a multiple of 90 degrees about a principal axis maps the axis set onto itself, so this check can't tell the
-two frames apart there and gives no warning. The stronger check, a fasten's direction taken into the assembly
-frame against its joint axis, is the access check's (IR-220, Phase 4).
+There is no direction-frame check here (FR-028, research R14): a correct model-frame direction and an assembly-frame
+literal look the same to the record. A fasten's direction taken into the assembly frame against its joint axis is
+the access check's (IR-220, Phase 4).
 """
 
 from __future__ import annotations
@@ -69,7 +66,7 @@ from benchhand_contracts.quantity import unit_entry
 from pydantic import ValidationError
 
 from benchhand_core.record import documents
-from benchhand_core.record.finding import Finding, error, pointer, warning
+from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Assembly, Interfaces, Part, Record, as_json
 from benchhand_core.record.rules.assembly import (
     TOO_LARGE,
@@ -78,8 +75,6 @@ from benchhand_core.record.rules.assembly import (
     Occurrence,
     too_large,
 )
-from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
-from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
 from benchhand_core.record.rules.roles import resolve_occurrences
 from benchhand_core.record.rules.step_fields import RULES as STEP_RULES
 from benchhand_core.record.units import (
@@ -2666,76 +2661,6 @@ def _holds_something(step: StepState, state: AssemblyState, inventory: Inventory
     if op.id in state.unresolved:
         return False
     return not op.names_unit or _unit_base(state, step.part) in inventory.occurrences
-
-
-# --------------------------------------------------------------------------- direction frame (FR-028)
-
-DIRECTION_FRAME = "assembly.direction_frame"
-# A fixed bound, not a setting: the largest distance of a unit direction from a unit axis still read as along that
-# axis (research R14).
-AXIS_TOLERANCE = 1e-6
-_UNIT_AXES: tuple[Vec, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
-
-
-def _along(direction: Vec, axis: Sequence[float]) -> bool:
-    """Whether the unit `direction` is within the axis tolerance of the unit `axis`, either way along it."""
-    reverse = [-component for component in axis]
-    return min(math.dist(direction, axis), math.dist(direction, reverse)) <= AXIS_TOLERANCE
-
-
-def _looks_assembly_frame(direction: Vec, rotation: Quaternion) -> bool:
-    """An axis of the assembly frame but of none of the receiver's axes, each turned by `rotation`."""
-    if not any(_along(direction, axis) for axis in _UNIT_AXES):
-        return False
-    return not any(_along(direction, rotate(rotation, axis)) for axis in _UNIT_AXES)
-
-
-def _receiver_rotation(op: AssemblyOperation, inventory: Inventory) -> tuple[Occurrence, Quaternion] | None:
-    """The occurrence `into` names and the rotation of its composed placement; None when it doesn't resolve,
-    has no composed placement, or isn't rotated."""
-    if op.into is None:
-        return None
-    receiver = inventory.resolve(op.into)
-    if not isinstance(receiver, Occurrence):
-        return None
-    chain = inventory.placements.get(receiver.id)
-    pose = None if chain is None else net_pose(chain)
-    if pose is None or pose.rotation is None:
-        return None
-    return receiver, pose.rotation
-
-
-def _direction_frame(op: AssemblyOperation, inventory: Inventory) -> Finding | None:
-    found = _receiver_rotation(op, inventory)
-    if op.direction is None or found is None or not _looks_assembly_frame(op.direction, found[1]):
-        return None
-    message = (
-        "the step's direction is an axis of the assembly frame but of none of its receiving part's model axes, "
-        "which the receiver's composed placement rotates; direction is read in the receiving part's model frame"
-    )
-    action = "state direction in the receiving part's model frame"
-    at = pointer("operations", op.index, "direction")
-    return warning(DIRECTION_FRAME, ASSEMBLY, message, pointer=at, subject=op.id, action=action)
-
-
-def direction_frame_findings(
-    assembly: Mapping[str, Any], inventory: Inventory, nested: Sequence[Finding]
-) -> list[Finding]:
-    """One `assembly.direction_frame` warning per step whose direction looks written in the assembly frame
-    (research R14). Steps that can't be normalized give none here: `validator_findings` reports them.
-
-    A receiver's composed placement is its pose only when the record's placement chains are whole, so there is
-    no warning when the inventory is refused (an occurrence in two subassemblies, say, whose chain depends on
-    record order) or `nested`, the nesting check's findings, has a parent that names no subassembly, which cuts
-    the chain short. Both already give their own error."""
-    if inventory.refused or any(finding.code == PARENT_UNKNOWN for finding in nested):
-        return []
-    try:
-        operations = normalize(assembly)
-    except OperationsError:
-        return []
-    found = (_direction_frame(op, inventory) for op in operations.items)
-    return [finding for finding in found if finding is not None]
 
 
 # --------------------------------------------------------------------------- tool envelopes (FR-053, FR-054)
