@@ -36,6 +36,14 @@
             "HTTPS_PROXY",
             "SSH_AUTH_SOCK"
           ]
+        },
+        {
+          "initialize_timeout_s": 120,
+          "shutdown_timeout_s": 10,
+          "stderr_ring_bytes": 262144,
+          "stderr_tail_bytes": 8192,
+          "build_timeout_s": 1800,
+          "request_queue_length": 32
         }
       ],
       "invalid": [
@@ -157,6 +165,33 @@
             "env_passthrough": {
               "not": "an-array"
             }
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "initialize_timeout_s": 120,
+            "shutdown_timeout_s": 10,
+            "stderr_ring_bytes": 262144,
+            "stderr_tail_bytes": 8192,
+            "build_timeout_s": 1800,
+            "request_queue_length": 32,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "wrong-type",
+          "pointer": "/initialize_timeout_s",
+          "instance": {
+            "initialize_timeout_s": "not-a-number",
+            "shutdown_timeout_s": 10,
+            "stderr_ring_bytes": 262144,
+            "stderr_tail_bytes": 8192,
+            "build_timeout_s": 1800,
+            "request_queue_length": 32
           }
         }
       ]

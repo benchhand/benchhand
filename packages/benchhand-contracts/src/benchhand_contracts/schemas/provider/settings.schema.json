@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json",
   "title": "benchhand provider settings, provisional",
-  "description": "Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none",
+  "description": "Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, the two class defaults of a hook's deadline, and the host's other timers and bounds (spec 010, FR-004, FR-019, FR-022, FR-075; research R9). A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. Every integer field here is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. A project's value overrides the user's within that range",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -54,6 +54,72 @@
       "type": "integer",
       "minimum": 1,
       "default": 3600
+    },
+    "initialize_timeout_s": {
+      "description": "The reply timer of initialize, in seconds (FR-019, protocol §8)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 60
+    },
+    "shutdown_timeout_s": {
+      "description": "The reply timer of shutdown, in seconds, before the host sends exit (FR-022, protocol §2)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 5
+    },
+    "stderr_ring_bytes": {
+      "description": "The last bytes of a provider's standard error that the host keeps (FR-004). At least 64 KiB, so the failure tail always fits",
+      "type": "integer",
+      "minimum": 65536,
+      "default": 65536
+    },
+    "stderr_tail_bytes": {
+      "description": "The bytes of standard error that the host shows when a provider fails (FR-004, FR-073). Its ceiling is the ring's minimum",
+      "type": "integer",
+      "minimum": 1,
+      "default": 4096
+    },
+    "build_timeout_s": {
+      "description": "The time one environment build may take, in seconds (FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 900
+    },
+    "build_lock_wait_s": {
+      "description": "The time a build waits for another server's build lock on the same key, in seconds (FR-038, FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 900
+    },
+    "download_timeout_s": {
+      "description": "The time one pinned-file download may take, in seconds (FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 600
+    },
+    "download_max_bytes": {
+      "description": "The bytes one pinned-file download may hold (FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 2147483648
+    },
+    "warm_pool_size": {
+      "description": "The environment builds that run at once (FR-036, FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 4
+    },
+    "build_queue_keys": {
+      "description": "The distinct environment keys that may wait for the build pool, across all providers; a build past it gets provider-busy (FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 16
+    },
+    "request_queue_length": {
+      "description": "The requests that may wait for one provider, for a maxInFlight slot or for its environment's build; a request past it gets provider-busy (FR-075)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 64
     }
   },
   "examples": [
@@ -89,6 +155,14 @@
         "HTTPS_PROXY",
         "SSH_AUTH_SOCK"
       ]
+    },
+    {
+      "initialize_timeout_s": 120,
+      "shutdown_timeout_s": 10,
+      "stderr_ring_bytes": 262144,
+      "stderr_tail_bytes": 8192,
+      "build_timeout_s": 1800,
+      "request_queue_length": 32
     }
   ],
   "$defs": {
