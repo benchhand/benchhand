@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from benchhand_contracts import ContractViolation, validate, violations
@@ -45,6 +45,7 @@ from contracts_gen.sources import (
     write_class_named,
 )
 from contracts_gen.typescript import write_typescript
+from pydantic import RootModel
 
 NODE_READY = (
     shutil.which("node") is not None
@@ -355,6 +356,71 @@ def test_a_root_name_that_a_defs_class_would_also_take_is_refused(tmp_path: Path
         write_class_named(
             [Contract("demo/size.schema.json", schema)], {"demo/size.schema.json": "SizeUnit"}, tmp_path
         )
+
+
+def _synthetic_schema(name: str, body: dict[str, Any]) -> dict[str, Any]:
+    base = f"https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/{name}.schema.json"
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": base,
+        "x-version": "1.0.0",
+        **body,
+    }
+
+
+# A contract whose own root is a oneOf, so datamodel-codegen gives it a root model, and a $defs scalar beside it.
+STAMP_SCHEMA = _synthetic_schema(
+    "stamp",
+    {
+        "title": "synthetic stamp",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"tool": {"type": "string"}, "digest": {"$ref": "#/$defs/Digest"}},
+        "oneOf": [{"required": ["tool"]}, {"required": ["digest"]}],
+        "$defs": {"Digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+    },
+)
+# A contract that references the stamp's file root and its $defs scalar.
+HOLDER_SCHEMA = _synthetic_schema(
+    "holder",
+    {
+        "title": "synthetic holder",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "stamp": {"$ref": "stamp.schema.json"},
+            "digest": {"$ref": "stamp.schema.json#/$defs/Digest"},
+        },
+    },
+)
+
+
+def test_python_models_keep_a_contract_root_that_another_contract_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schemas = tmp_path / "schemas"
+    (schemas / SYNTHETIC_DIR).mkdir(parents=True)
+    for name, schema in (("stamp", STAMP_SCHEMA), ("holder", HOLDER_SCHEMA)):
+        (schemas / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema, indent=2))
+    out = tmp_path / "out" / "generated_models"
+    write_python(load_contracts(schemas), schemas, out)
+    monkeypatch.syspath_prepend(str(out.parent))
+    try:
+        stamp = importlib.import_module(f"generated_models.{SYNTHETIC_PACKAGE}.stamp_schema")
+        holder = importlib.import_module(
+            f"generated_models.{SYNTHETIC_PACKAGE}.holder_schema"
+        ).SyntheticHolder
+        branches = (stamp.SyntheticStamp1, stamp.SyntheticStamp2)
+        # The referenced file root stays written in its own module, as it is when nothing references it.
+        assert issubclass(stamp.SyntheticStamp, RootModel)
+        assert get_args(stamp.SyntheticStamp.model_fields["root"].annotation) == branches
+        # The holder still inlines it, and the $defs scalar still collapses to a plain str, with no RootModel.
+        assert get_args(holder.model_fields["stamp"].annotation) == (*branches, type(None))
+        assert holder.model_fields["digest"].annotation == str | None
+        assert not hasattr(stamp, "Digest")
+    finally:
+        for name in [name for name in sys.modules if name.startswith("generated_models")]:
+            del sys.modules[name]
 
 
 def test_fixtures_hold_valid_examples_and_rejected_mutations(schemas_dir: Path, tmp_path: Path) -> None:

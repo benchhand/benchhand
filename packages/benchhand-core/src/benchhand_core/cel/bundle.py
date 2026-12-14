@@ -180,8 +180,8 @@ class RuleListSource:
 
 Compiler = Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]
 """Compiles a project's list once and writes its bundle under ``.benchhand/rules/``: given the source, the list's
-bytes (read once, FR-046) and the reason, it returns the compile it ran. It is bhn-9143's ``compile_rule_list``;
-a failed compile raises the refusal that stops the load (FR-040)."""
+bytes (read once, FR-046) and the reason, it returns the compile it ran. It is ``compile.compile_rule_list``;
+a failed compile raises ``CompileRefused``, which stops the load with no older bundle evaluated (FR-040)."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -214,6 +214,15 @@ class BundleRefused(Exception):
         self.compiled = compiled
 
 
+class CompileRefused(Exception):
+    """A compile that stops the load of its list (FR-040): no trusted tool, a tool not of record, a list that
+    doesn't compile or a bound passed. ``findings`` holds the refusal."""
+
+    def __init__(self, findings: list[Finding]) -> None:
+        super().__init__("; ".join(finding.message for finding in findings))
+        self.findings = tuple(finding.model_copy(deep=True) for finding in findings)
+
+
 def load_bundle(
     host: CelHost,
     source: RuleListSource,
@@ -238,7 +247,10 @@ def load_bundle(
     except _NotValid as first:
         if first.reason is None or source.origin is not Origin.project or compiler is None:
             raise BundleRefused([first.finding], files.reads) from None
-        compiled = compiler(source, text, first.reason)  # once; the bytes are the ones read once (FR-046)
+        try:
+            compiled = compiler(source, text, first.reason)  # once; the bytes are the ones read once (FR-046)
+        except CompileRefused as refused:
+            raise BundleRefused(list(refused.findings), files.reads) from None
     try:
         return judge.verified(files.written_bundle_bytes(), files.reads, compiled)
     except _NotValid as again:

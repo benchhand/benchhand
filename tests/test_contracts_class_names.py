@@ -40,7 +40,6 @@ needs_node = pytest.mark.skipif(not NODE_READY, reason="needs node and `pnpm ins
 
 ENVELOPE = "envelope/envelope.schema.json"
 CONTRIBUTION = "policy/contribution.schema.json"
-PROVENANCE = "tool/provenance.schema.json"
 # The generated class name a prose title of a provisional root gave: a word ending in Provisional, maybe numbered.
 TITLE_CLASS = re.compile(r"\b[A-Za-z0-9]+Provisional\d*\b")
 
@@ -91,24 +90,10 @@ def test_every_root_has_a_python_class_and_a_typescript_type_of_its_typespec_nam
         name = root_names[contract.rel_path]
         types = (REPO_ROOT / TYPESCRIPT_OUT / f"{contract.stem}.ts").read_text()
         assert name in _type_names(types), contract.rel_path
-        if contract.rel_path == PROVENANCE:
-            continue  # its Python root is dropped by the generator; see the provenance test below
         root = getattr(_module(contract.stem), name)
         # The class of that name is the root, not a branch or a $defs entry: it takes every root example.
         for example in contract.schema["examples"]:
             root.model_validate(example)
-
-
-def test_the_provenance_stamp_branches_take_the_typespec_name() -> None:
-    # STUB(bhn-dtth): the generator drops the root union of tool/provenance, and benchhand_contracts.provenance
-    # builds it over the two generated branches, which take the root's TypeSpec name.
-    names = _class_names((REPO_ROOT / MODELS_OUT / "tool" / "provenance_schema.py").read_text())
-    assert [name for name in names if name.startswith("ProvenanceStamp")] == [
-        "ProvenanceStamp1",
-        "ProvenanceStamp2",
-    ]
-    assert ProvenanceStamp.model_validate(_published(PROVENANCE)["examples"][0])
-    assert provenance_schema.ProvenanceStamp1.__name__ == "ProvenanceStamp1"
 
 
 def test_each_provisional_root_keeps_x_status_and_its_class_names_no_status() -> None:
@@ -135,6 +120,7 @@ def test_the_loaders_use_the_generated_classes_by_their_stable_names() -> None:
     assert model.DecisionFrontMatter is decision_schema.DecisionFrontMatter
     assert issubclass(Envelope, envelope_schema.Envelope)
     assert issubclass(Finding, finding_schema.Finding)
+    assert issubclass(ProvenanceStamp, provenance_schema.ProvenanceStamp)
 
 
 def test_no_loader_or_test_names_a_root_class_by_its_title() -> None:
