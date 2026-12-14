@@ -53,6 +53,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, outcome_of
@@ -129,6 +130,16 @@ class ProviderLease:
     _started: bool = False
     _released: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def identity(self) -> ProcessIdentity | None:
+        """The process identity of the provider this lease holds, or None when it holds none."""
+        return None if self._process is None else self._process.connection.identity
+
+    @property
+    def failure(self) -> ProviderFailure | None:
+        """Why the lease holds no provider, or None when it does."""
+        return self._failure
 
     def call(
         self, method: str, params: dict[str, Any], *, progress: ProgressCallback | None = None
@@ -236,6 +247,12 @@ class ManagedProvider:
     @property
     def name(self) -> str:
         return str(self._manifest.name)
+
+    @property
+    def leases(self) -> int:
+        """How many leases hold the provider's process now; 0 while none is up."""
+        with self._lock:
+            return 0 if self._process is None else self._process.leases
 
     @property
     def unavailable(self) -> bool:

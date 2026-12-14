@@ -93,6 +93,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
+from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract, framing
 from benchhand_provider.errors import ProtocolError
@@ -303,6 +304,11 @@ class Connection:
             "error": self._on_error,
         }
         self._reader = threading.Thread(target=self._read_loop, name="provider-reader", daemon=True)
+
+    @property
+    def identity(self) -> ProcessIdentity:
+        """The provider supervisor's process identity."""
+        return self._process.identity
 
     @property
     def negotiated(self) -> negotiation.Negotiated:

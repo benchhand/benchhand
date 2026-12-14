@@ -47,7 +47,13 @@ class JobWork(Protocol):
         ...
 
     def exited(self) -> bool:
-        """Whether the work is over. Cheap, and safe to call again."""
+        """Whether the work is over, and the service may reap it. Cheap, and safe to call again."""
+        ...
+
+    def settled(self) -> bool:
+        """Whether the work's outcome is decided, so a stop can't change it: a cancel the service accepts from
+        then on leaves the job its own status. True once `exited()`, and it may be true before: a provider
+        request settles at its answer, which it then writes to the job's output. Cheap, and safe to call again."""
         ...
 
     def terminate(self, grace_seconds: float) -> int:
@@ -55,7 +61,9 @@ class JobWork(Protocol):
         The service passes the grace its launcher got in `WorkLaunch`; a `SupervisedProcess` escalates after that
         one whatever is passed here. Returns its exit status. A POSIX process gives its own, a negative one for the
         signal that ended it; other work gives 0 for success and 1 for failure (FR-058). Idempotent: once the work
-        is over it only returns the status. If it raises on work that is over, the job fails without a status."""
+        is over it only returns the status. If it raises on work that is over, the job fails without a status, or
+        ends `cancelled` when the service accepted its cancel. If it raises on work that still runs, the job stays
+        tracked, and a cancel the service accepted still ends it `cancelled` at the reap that ends it."""
         ...
 
 
@@ -72,5 +80,6 @@ class WorkLaunch:
 
 
 WorkLauncher = Callable[[WorkLaunch], JobWork]
-"""Builds and starts a job's work. The service owns the work, and stops it on a later error, only once the launcher
-returns it. A launcher that raises must first undo what it started itself, as `SupervisedProcess` does."""
+"""Builds and starts a job's work. The service calls it without holding its lock, so a launch that takes long, a
+provider's cold start, holds up no other job's call. The service owns the work, and stops it on a later error, only
+once the launcher returns it. A launcher that raises must first undo what it started itself, as `SupervisedProcess` does."""
