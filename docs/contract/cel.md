@@ -43,16 +43,16 @@ Beside the manifest the generator writes `benchhand_contracts/cel/<scope>.declar
 
 Declarations are trusted installed-wheel data. Generation and the drift check keep them consistent with the scope file. The profile digest doesn't cover them, so it neither authenticates their contents nor detects one replaced after install (spec 003, FR-063).
 
-`Cel.Profile` also defines `ScopeName` and `VariableName`, which the scope file and the bundle refer to. Contracts don't refer to each other in a cycle, because datamodel-codegen generates wrong models from a cross-file reference cycle.
+`Cel.Profile` also defines `ScopeName` and `VariableName`, which the scope file and the bundle refer to. Contracts don't refer to each other in a cycle, because datamodel-codegen generates wrong models from a cross-file reference cycle. The generator refuses such a cycle between definitions of two schemas before it runs datamodel-codegen, naming both schemas.
 
 ## Rules bundles
 
 Each rule list has its own bundle, in the shape of `Cel.Bundle.RulesBundle`:
 
 - A bundle of one of benchhand's own lists, or of a policy provider's, is `<stem>.celbundle.json` beside `<stem>.celpolicy`.
-- A project's own list lives under `design/rules/`. Its bundle is `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json`, and `<stem>.celbundle.mac` is beside it.
+- A project's own list lives under `design/rules/`. Its bundle is `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json`.
 
-The MAC file holds the bundle's HMAC-SHA256 as a hex string, and it isn't a contract shape. The key is 32 random bytes in `cel/bundle.key` under benchhand's user state folder, mode `0600`. The key is outside the project, so the host opens it through the confined open of FR-046, rooted at the user state folder. The open refuses a link at any part of the path and a file that isn't regular. The host's project compile creates and reads the key, and builds that open (`STUB(bhn-9143)`).
+A bundle isn't signed: there is no MAC and no per-user key (ADR-0026). The host's project compile is `benchhand_core.cel.compile.compile_rule_list`. It runs only a trusted `benchhand-celcheck`: the installed distribution's, else the development build that `BENCHHAND_CELCHECK` selects (an absolute path to a regular file outside the project). It runs the tool's `version` against the manifest's checkers of record, then the tool's `compile` on the list's bytes, which the host read once and passes on standard input. The tool publishes the bundle whole under `.benchhand/rules/`, and the host refuses a compile that passes the fixed time or output bound, with no bundle evaluated.
 
 A bundle's identity is its `profile_sha256`, its `checker` and the `sha256` of each payload. Only the compile tool writes a bundle, so its `checker` is always `benchhand-celcheck`, with the tool's version and its cel-go version. `rule_list` names the list it was compiled from. `file` is the list's path relative to its origin's root, which is benchhand's package data, the provider's package folder, or `design/rules/` for a project's list. `rule_list` also records the SHA-256 of the list's exact source bytes, the scope, the kind and the output type. `output` holds the list's checked expression. `explanation` is present when every choice of the list has one. Each payload is the base64 of a `google.protobuf.Any` that holds a `cel.expr.CheckedExpr`.
 
