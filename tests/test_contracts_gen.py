@@ -27,7 +27,7 @@ from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import drift, generate, publish
+from contracts_gen.generate import drift, generate, generate_from_schemas, publish
 from contracts_gen.python_models import write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -153,6 +153,53 @@ def test_load_contracts_discovers_every_schema_file(schemas_dir: Path) -> None:
         "provider/manifest.schema.json",
         f"{SYNTHETIC_DIR}/widget.schema.json",
     } <= set(rel_paths)
+
+
+def _write_pair(schemas_dir: Path, *, second_ref: str) -> None:
+    """``generator-test/first`` refers to ``second``'s ``Other``; ``second`` refers to ``second_ref``."""
+    for name, defs in (
+        ("first", {"Mine": {"$ref": "second.schema.json#/$defs/Other"}, "Plain": {"type": "string"}}),
+        ("second", {"Other": {"$ref": second_ref}, "Plain": {"type": "string"}}),
+    ):
+        schema = {
+            **NEW_SCHEMA,
+            "$id": NEW_ID.replace("widget", name),
+            "properties": {},
+            "required": [],
+            "$defs": defs,
+        }
+        (schemas_dir / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema))
+
+
+def test_load_contracts_refuses_a_cross_file_ref_cycle_and_names_both_schemas(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
+    with pytest.raises(
+        ContractSourceError,
+        match=r"generator-test/first\.schema\.json and generator-test/second\.schema\.json refer to each other "
+        r"in a \$ref cycle \(generator-test/first\.schema\.json#/\$defs/Mine -> "
+        r"generator-test/second\.schema\.json#/\$defs/Other -> generator-test/first\.schema\.json#/\$defs/Mine\)",
+    ):
+        load_contracts(schemas_dir)
+
+
+def test_a_cross_file_ref_cycle_fails_before_datamodel_codegen_runs(
+    schemas_dir: Path, tmp_path: Path
+) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
+    out_root = tmp_path / "out"
+    with pytest.raises(ContractSourceError, match="refer to each other in a .ref cycle"):
+        generate_from_schemas(schemas_dir, out_root)
+    assert not out_root.exists()
+
+
+def test_files_that_refer_to_each_other_without_a_definition_cycle_load(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Plain")
+    assert f"{SYNTHETIC_DIR}/second.schema.json" in [c.rel_path for c in load_contracts(schemas_dir)]
+
+
+def test_a_definition_that_refers_to_itself_within_one_file_loads(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="#/$defs/Other")
+    assert f"{SYNTHETIC_DIR}/second.schema.json" in [c.rel_path for c in load_contracts(schemas_dir)]
 
 
 def test_load_contracts_refuses_an_absolute_ref(schemas_dir: Path) -> None:
