@@ -139,7 +139,8 @@ def _merge(
     each evaluated only when the merge runs it."""
     lab = _LAB[-1]
     evaluators = {
-        provider: lab.evaluator(RuleListKind(kind), rule_list, data) for provider, rule_list in contributed.items()
+        provider: lab.evaluator(RuleListKind(kind), rule_list, data)
+        for provider, rule_list in contributed.items()
     }
     flow = lab.evaluator(RuleListKind(kind), flow_list, data)
     return merge_rule_lists(RuleListKind(kind), evaluators, flow, handlers=handlers)
@@ -151,7 +152,9 @@ def _failing_flow_list(kind: str) -> dict[str, Any]:
     no_match = NO_MATCH_TEXT[kind]
     return {
         "name": kind,
-        "rule": {"match": [{"condition": FAILING[kind], "output": TYPED_NO_MATCH[kind]}, {"output": no_match}]},
+        "rule": {
+            "match": [{"condition": FAILING[kind], "output": TYPED_NO_MATCH[kind]}, {"output": no_match}]
+        },
     }
 
 
