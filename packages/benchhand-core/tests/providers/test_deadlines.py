@@ -241,3 +241,18 @@ def test_deadlines_a_timer_scheduled_after_close_never_fires() -> None:
     fired = threading.Event()
     timers.schedule(0.0, fired.set)
     assert not fired.wait(0.3)
+
+
+def test_deadlines_on_a_clock_of_the_callers_a_timer_fires_only_once_the_clock_passes_its_due_time() -> None:
+    now = [50.0]
+    timers = Deadlines(clock=lambda: now[0])
+    fired = threading.Event()
+    timers.schedule(10.0, fired.set)
+    assert timers.now() == 50.0
+    now[0] = 59.9
+    timers.wake()
+    assert not fired.wait(0.3)  # real time passes, the clock's doesn't
+    now[0] = 60.0
+    timers.wake()
+    assert fired.wait(3.0)
+    timers.close()

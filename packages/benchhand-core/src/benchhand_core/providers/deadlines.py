@@ -25,7 +25,10 @@ settings. The ``initialize`` timer and the ``shutdown`` reply timer are registry
 
 ``Deadlines`` owns the policy and one timer thread on the monotonic clock. The thread only watches the clock: it
 runs each expiry's action on a thread of its own, so an action that blocks, on a write to a provider that stopped
-reading or on a callback of the caller's, never holds off another timer or a kill (S6). Every wait is bounded.
+reading or on a callback of the caller's, never holds off another timer or a kill (S6). Every wait is bounded. A
+connection reads the same clock through ``now()`` to check a deadline itself before a request's first byte, so a
+timer whose action runs late can't let an expired request onto the wire. A test may give its own clock, and calls
+``wake()`` when it moves it on.
 """
 
 from __future__ import annotations
@@ -240,8 +243,11 @@ class Deadlines:
     _shared: Deadlines | None = None
     _shared_lock = threading.Lock()
 
-    def __init__(self, policy: DeadlinePolicy | None = None) -> None:
+    def __init__(
+        self, policy: DeadlinePolicy | None = None, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self.policy = policy or DeadlinePolicy()
+        self._clock = clock
         self._wake = threading.Condition()
         self._queue: list[tuple[float, int, Timer]] = []
         self._counter = itertools.count()
@@ -260,7 +266,7 @@ class Deadlines:
     def schedule(self, seconds: float, action: Callable[[], None]) -> Timer:
         """Run ``action`` once ``seconds`` have passed, unless the returned timer is cancelled first. The action
         may block: it has a thread of its own."""
-        timer = Timer(time.monotonic() + max(0.0, seconds), action)
+        timer = Timer(self._clock() + max(0.0, seconds), action)
         with self._wake:
             if self._closed:
                 timer.cancel()
@@ -268,6 +274,15 @@ class Deadlines:
             heapq.heappush(self._queue, (timer.due, next(self._counter), timer))
             self._wake.notify()
         return timer
+
+    def now(self) -> float:
+        """The time on the clock the timers run on, in seconds."""
+        return self._clock()
+
+    def wake(self) -> None:
+        """Look at the clock again at once: for a clock that was moved on by hand."""
+        with self._wake:
+            self._wake.notify()
 
     def close(self) -> None:
         """Stop the thread; no timer fires after this."""
@@ -295,7 +310,7 @@ class Deadlines:
                 if timer.cancelled:
                     heapq.heappop(self._queue)
                     continue
-                remaining = due - time.monotonic()
+                remaining = due - self._clock()
                 if remaining > 0:
                     self._wake.wait(remaining)
                     continue

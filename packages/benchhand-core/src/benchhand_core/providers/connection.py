@@ -24,8 +24,9 @@ it fails at once with `provider-busy`, and a waiter whose caller cancels its fut
 nothing sent (FR-010, FR-075; `admission.py`). Ids are assigned under the write lock, when a request is encoded
 and written, so they reach the wire in increasing order and a waiter that is cancelled or refused uses none. A
 request's params are copied when it is called, so a caller that changes them later changes nothing that is sent.
-`$/progress` goes to the callback of the request's caller, and `$/log` to the host log and,
-when the client set a logging level, to the MCP sink (FR-011, FR-012). Every path of a request is absolute and each
+`$/progress` goes to the callback of the request's caller, on a delivery thread of its own with a bounded queue
+(`delivery.py`), never on the reader's, so a slow callback can't hold off the replies behind it. `$/log` goes to
+the host log and, when the client set a logging level, to the MCP sink (FR-011, FR-012). Every path of a request is absolute and each
 live request has its own `outDir` (FR-013).
 
 Each pending request's future has one owner, the path that takes it out of the table of pending requests: the
@@ -46,13 +47,18 @@ holds its lock: a callback of one may call `close()` again.
 
 A hook request has a deadline (`deadlines.py`; FR-019). It starts when `call()` is made, which is once the
 provider's environment is ready, and before the request waits for a slot, so the wait counts against it. When it
-passes before the request is sent, the request fails with `provider-timeout` and nothing is sent. After it was sent, the host
+passes before the request is sent, the request fails with `provider-timeout` and nothing is sent. Every wait before
+the first byte, for a slot, for the write lock or for room in the pipe, ends with the deadline, and the first byte
+goes out only while the deadline, read off the clock, is still ahead. After it was sent, the host
 sends `$/cancelRequest` and waits the cancel grace of 5 s; a reply that comes meanwhile, a result or an error, ends the
 request. Without one, the host kills the provider's group and fails the request with its own outcome:
 `provider-timeout`, or `request-cancelled` for `cancel()`. Every other request in flight on the provider fails
-with `provider-exited` (FR-020, FR-021, FR-023; critique C2). The timer thread only fires; the cancel's write and the kill each run
-on a thread of their own, and the kill needs neither the write lock nor the reader, so a blocked write or a slow
-progress callback can't hold it off (security review S6).
+with `provider-exited` (FR-020, FR-021, FR-023; critique C2). Each of those outcomes is published after the kill, on
+a thread of its own, so a callback of one future that waits for another can't hold that one back. A request whose
+write was still under way when the kill broke the pipe ends with its own outcome too, not with the broken pipe.
+The timer thread only fires; the cancel's write and the kill each run on a thread of their own, and the kill needs
+neither the write lock nor the reader, so a blocked write or a slow progress callback can't hold it off (security
+review S6).
 
 Deferred: the byte caps of T013's sinks beyond what the schema already bounds (`$/log` text at 4000 characters,
 `$/progress` messages at 500).
@@ -62,6 +68,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import functools
 import logging
 import os
 import select
@@ -85,6 +92,7 @@ from benchhand_core.providers import deadlines as timers
 from benchhand_core.providers import negotiation, wire
 from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.deadlines import EXIT_SECONDS, Deadlines, Timer
+from benchhand_core.providers.delivery import Delivery
 from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
     PROVIDER_PROTOCOL_VIOLATION,
@@ -137,6 +145,8 @@ class _Waiter:
     out_dir: str | None
     progress: ProgressCallback | None
     method: str = ""
+    seconds: float = 0.0  # the deadline, from the call
+    due: float = 0.0  # when it passes, on the clock of the deadlines
     timer: Timer | None = None  # the deadline's
     grace: Timer | None = None  # the cancel grace's, once a cancel went out
     stop: ProviderFailure | None = (
@@ -195,10 +205,6 @@ def _wait_writable(stream: IO[bytes], seconds: float) -> None:
     poller.poll(seconds * 1000)
 
 
-def _nothing() -> None:
-    return None
-
-
 def _fail(future: Future[Any], failure: ProviderFailure) -> None:
     """Fail `future` unless it is complete already: a path that comes second gives way and doesn't raise."""
     with suppress(InvalidStateError):
@@ -249,6 +255,7 @@ class Connection:
             set()
         )  # the outDirs of the live requests; None is the one the schema refuses
         self._mcp_log = mcp_log
+        self._progress = Delivery("progress callback")
         self._client_log_level: str | None = None
         self._pending: dict[int, _Pending] = {}
         self._terminal: ProviderFailure | None = None
@@ -310,7 +317,7 @@ class Connection:
 
         With every slot taken the request waits, and the future is its handle: cancelling it while it waits takes
         it out of the queue with nothing sent. `progress` gets each `$/progress` of the request, in order, on the
-        reader's thread (FR-011)."""
+        connection's delivery thread, never the reader's; one may come after the future completes (FR-011)."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
@@ -322,10 +329,16 @@ class Connection:
         )
         params = _snapshot(request.params)
         waiter = _Waiter(
-            dataclasses.replace(request, params=params), Future(), out_dir_key(params), progress, name
+            dataclasses.replace(request, params=params),
+            Future(),
+            out_dir_key(params),
+            progress,
+            name,
+            seconds,
         )
+        waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
         admitted = self._admit(waiter)
-        self._arm(waiter, seconds)
+        self._arm(waiter)
         if admitted:
             self._send_admitted(waiter)
         else:
@@ -388,8 +401,8 @@ class Connection:
             graceful = self._ready and self._terminal is None
         if graceful:
             self._shutdown()
-        _, settle = self._end_owing(closed, kill=False, settle=False)
-        owed.append(settle)
+        _, settles = self._end_owing(closed, kill=False, settle=False)
+        owed.extend(settles)
         self._process.close()
         if self._reader.is_alive() and threading.current_thread() is not self._reader:
             self._reader.join(READER_JOIN_SECONDS)
@@ -481,11 +494,13 @@ class Connection:
             self._disarm(waiter)
             raise
 
-    def _arm(self, waiter: _Waiter, seconds: float) -> None:
-        """Start the deadline of a request that was admitted or queued. It is over with the request."""
+    def _arm(self, waiter: _Waiter) -> None:
+        """Start the deadline of a request that was admitted or queued, due when it was called for. It is over
+        with the request."""
         with self._lock:
             self._live[waiter.future] = waiter
-        waiter.timer = self._deadlines.schedule(seconds, lambda: self._deadline_passed(waiter, seconds))
+        remaining = waiter.due - self._deadlines.now()
+        waiter.timer = self._deadlines.schedule(remaining, lambda: self._deadline_passed(waiter))
         waiter.future.add_done_callback(lambda _: self._disarm(waiter))
 
     def _disarm(self, waiter: _Waiter) -> None:
@@ -496,10 +511,17 @@ class Connection:
         with self._lock:
             self._live.pop(waiter.future, None)
 
-    def _deadline_passed(self, waiter: _Waiter, seconds: float) -> None:
+    def _deadline_passed(self, waiter: _Waiter) -> None:
         """The deadline of a request passed. It fails unsent when it hasn't been sent, and is cancelled when it has."""
-        what = f"the hook {waiter.method} passed its deadline of {seconds:g} s"
-        self._stop_request(waiter, host_failure(PROVIDER_TIMEOUT, what))
+        self._stop_request(waiter, _timeout_of(waiter))
+
+    def _stopped(self, waiter: _Waiter) -> ProviderFailure | None:
+        """How a request that mustn't be sent ends, or None while it may be: it was stopped, or its deadline is
+        behind on the clock though its timer's action hasn't run yet, which stops it now. The caller holds the
+        lock."""
+        if waiter.stop is None and self._deadlines.now() >= waiter.due:
+            waiter.stop = _timeout_of(waiter)
+        return waiter.stop
 
     def _stop_request(self, waiter: _Waiter, outcome: ProviderFailure) -> None:
         """End a request with `outcome`: at once and unsent while it waits for a slot or hasn't gone out, else
@@ -550,9 +572,9 @@ class Connection:
             f"the provider was killed: request {request_id} didn't stop within {timers.CANCEL_GRACE_SECONDS:g} s "
             "of its cancel",
         )
-        self._end(displaced, kill=True, settle=True)
+        _, settles = self._end_owing(displaced, kill=True, settle=True)
         outcome.stderr_tail = self._process.stderr.tail()
-        _fail(waiter.future, outcome)
+        _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
 
     def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
         """A waiter leaves the queue: its caller cancelled it (`done` is its cancelled future), or it was judged
@@ -624,13 +646,31 @@ class Connection:
         refused request leaves no gap. Raises the failure that stops it, with `entry` forgotten and its future
         failed by its owner once the write lock is free."""
         try:
-            with self._write_lock:
+            self._take_write_lock(entry.waiter)
+            try:
                 request_id = self._next_id
                 body = self._encode(make(request_id))
                 self._write_locked(body, lambda view: self._start_frame(view, request_id, entry))
+            finally:
+                self._write_lock.release()
         except ProviderFailure as failure:
-            self._give_up(entry, failure)
-            raise
+            # A request that was stopped ends with its own outcome, though the kill that stopped it broke the pipe.
+            own = entry.waiter.stop if entry.waiter is not None else None
+            self._give_up(entry, own or failure)
+            raise (own or failure) from None
+
+    def _take_write_lock(self, waiter: _Waiter | None) -> None:
+        """The write lock, for a hook request only until it is stopped or its deadline passes: a write that
+        blocks under the lock, on a provider that stopped reading, mustn't hold the request past its deadline.
+        Raises how the request ends then, with nothing sent."""
+        if waiter is None:
+            self._write_lock.acquire()
+            return
+        while not self._write_lock.acquire(timeout=WRITABLE_POLL_SECONDS):
+            with self._lock:
+                stop = self._stopped(waiter)
+            if stop is not None:
+                raise stop
 
     def _start_frame(self, view: memoryview, request_id: int, entry: _Pending) -> int:
         """The first bytes of a request's frame, written without blocking under the state lock, and the request
@@ -644,8 +684,9 @@ class Connection:
                     raise self._terminal
                 if entry.hook and self._closing:
                     raise _closed_failure()
-                if entry.waiter is not None and entry.waiter.stop is not None:
-                    raise entry.waiter.stop  # its deadline passed or its caller cancelled: nothing is sent
+                stop = self._stopped(entry.waiter) if entry.waiter is not None else None
+                if stop is not None:
+                    raise stop  # its deadline passed or its caller cancelled: nothing is sent
                 written = _write_nonblocking(stream, view)
                 if written:
                     entry.request_id = request_id
@@ -778,8 +819,8 @@ class Connection:
             if fraction is not None:
                 pending.fraction = fraction
             callback = pending.progress
-        if callback is not None:
-            self._call_out("progress callback", callback, params)
+        if callback is not None and not self._progress.put(callback, params):
+            log.warning("progress of request %s is dropped: its callback is behind", params["id"])
 
     def _on_log(self, params: dict[str, Any]) -> None:
         """`$/log` goes to the host log as a structured record of the text and its byte count, and to the MCP
@@ -895,7 +936,8 @@ class Connection:
         """End the connection with `failure`, unless it ended before for another reason: the first reason stays,
         and is returned. The pending requests fail on this thread, or on a thread of their own while a close
         runs: a callback of theirs that calls `close()` waits for that close, which may be joining this thread."""
-        first, settle_owed = self._end_owing(failure, kill=kill, settle=settle)
+        first, settles = self._end_owing(failure, kill=kill, settle=settle)
+        settle_owed = _in_turn(settles)
         if self._closing:
             threading.Thread(target=settle_owed, name="provider-end", daemon=True).start()
         else:
@@ -904,18 +946,18 @@ class Connection:
 
     def _end_owing(
         self, failure: ProviderFailure, *, kill: bool, settle: bool
-    ) -> tuple[ProviderFailure, Callable[[], None]]:
+    ) -> tuple[ProviderFailure, list[Callable[[], None]]]:
         """End the connection with `failure` unless it ended before. The one that ends it kills the group when
         asked, adds the stderr tail (after the provider's end, `settle` waits a moment for the reader to deliver
         what it wrote last) and takes the pending requests and the waiters. The first reason, and what fails
-        them, for the caller to run once it holds no lock."""
+        each of them, for the caller to run once it holds no lock."""
         with self._lock:
             existing = self._terminal
             if existing is None:
                 self._terminal = failure
                 self._slot_freed.notify_all()
         if existing is not None:
-            return existing, _nothing
+            return existing, []
         if kill and not self._closing:
             self._process.kill()
         if settle:
@@ -925,12 +967,9 @@ class Connection:
             pending, self._pending = self._pending, {}
             waiting = self._drain_waiters()
 
-        def fail_all() -> None:
-            _fail_unsent(waiting, failure)
-            for item in pending.values():
-                _fail(item.future, failure)
-
-        return failure, fail_all
+        settles = [functools.partial(_fail_unsent, [waiter], failure) for waiter in waiting]
+        settles += [functools.partial(_fail, item.future, failure) for item in pending.values()]
+        return failure, settles
 
 
 def _message_maker(method: str, params: Any) -> Callable[[int], dict[str, Any]]:
@@ -941,6 +980,29 @@ def _message_maker(method: str, params: Any) -> Callable[[int], dict[str, Any]]:
         return {**body, "params": params} if params is not None else body
 
     return message
+
+
+def _in_turn(settles: list[Callable[[], None]]) -> Callable[[], None]:
+    """One step that runs `settles` in turn."""
+
+    def run() -> None:
+        for settle in settles:
+            settle()
+
+    return run
+
+
+def _each_on_its_own_thread(settles: list[Callable[[], None]]) -> None:
+    """Run each of `settles` on a thread of its own, so a callback that one of them runs, and that waits for
+    another future, can't hold that future back."""
+    for settle in settles:
+        threading.Thread(target=settle, name="provider-outcome", daemon=True).start()
+
+
+def _timeout_of(waiter: _Waiter) -> ProviderFailure:
+    return host_failure(
+        PROVIDER_TIMEOUT, f"the hook {waiter.method} passed its deadline of {waiter.seconds:g} s"
+    )
 
 
 def _fail_unsent(waiting: list[_Waiter], failure: ProviderFailure) -> None:
