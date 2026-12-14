@@ -47,7 +47,7 @@ export type SealedCheckPath = string;
 /**
  * Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload
  */
-export interface VersionSealArgumentsProvisional {
+export interface VersionSealInput {
   /**
    * The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026)
    */

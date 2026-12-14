@@ -16,10 +16,10 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_core.envelope import refresh_guidance
 from benchhand_core.middleware import (
@@ -61,8 +61,8 @@ OUTBOUND_AFTER_CUT = ["audit.outbound", "policy.outbound", "validation.outbound"
 COMMIT = ["audit.commit", "cache.commit", "telemetry.commit"]
 
 
-def descriptor() -> BenchhandToolDescriptorProvisional:
-    return BenchhandToolDescriptorProvisional(
+def descriptor() -> ToolDescriptor:
+    return ToolDescriptor(
         name=TOOL,
         title="Example",
         description="An example tool.",

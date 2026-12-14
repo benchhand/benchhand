@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import EvidenceAssessment
-from benchhand_contracts.models.record.bundle_manifest_schema import BenchhandSealedBundleManifestManifestJson
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleManifest
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.recheck.stamp import PinnedRecord
 from benchhand_core.record import documents
@@ -173,7 +173,7 @@ def _seal_v1(root: Path) -> None:
         for path in sorted(version.rglob("*"))
         if path.is_file()
     }
-    manifest = BenchhandSealedBundleManifestManifestJson(files=sealed, version="v1", parts={})
+    manifest = BundleManifest(files=sealed, version="v1", parts={})
     wire = manifest.model_dump(mode="json", by_alias=True, exclude_none=True)
     (version / "manifest.json").write_text(json.dumps(wire, indent=1, sort_keys=True))
 

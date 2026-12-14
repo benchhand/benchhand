@@ -30,7 +30,7 @@ from benchhand_core.record.selection.reader import read_typed
 from benchhand_core.record.selection.rules.context import SelectionDocument, context
 from benchhand_core.record.selection.rules.decisions import judge
 
-SelectionAssessment = assessment.BenchhandSelectionAssessmentSelectionAssessPayloadProvisional
+SelectionAssessment = assessment.SelectionAssessment
 MissingFact = assessment.MissingFact1 | assessment.MissingFact2
 
 _UNHASHED = "0" * 64  # the draft's report_sha256, replaced once the payload without it is hashed

@@ -82,13 +82,11 @@ def test_an_owner_that_fails_to_import_fails_every_read() -> None:
             read()
 
 
-HOOK = (
-    'LimitEntry("providers.hook_timeout_s", "010", BenchhandProviderSettingsProvisional, LimitUnit.seconds)'
-)
-LONG_HOOK = 'LimitEntry("providers.long_hook_timeout_s", "010", BenchhandProviderSettingsProvisional, LimitUnit.seconds)'
+HOOK = 'LimitEntry("providers.hook_timeout_s", "010", ProviderSettings, LimitUnit.seconds)'
+LONG_HOOK = 'LimitEntry("providers.long_hook_timeout_s", "010", ProviderSettings, LimitUnit.seconds)'
 OWNER_HEADER = """\
 import sys
-from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.config import LimitEntry, LimitUnit
 
 hold = sys.modules[{holder!r}]

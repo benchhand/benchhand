@@ -15,8 +15,7 @@ from urllib.parse import urljoin
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow import guide_schema
-from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
-from benchhand_contracts.models.flow.guide_schema import GuideTool
+from benchhand_contracts.models.flow.guide_schema import GuideRequest, GuideTool
 from pydantic import ValidationError
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"

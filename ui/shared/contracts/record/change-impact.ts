@@ -151,7 +151,7 @@ export type TruncatedList =
 /**
  * Provisional: the payload of flow.impact, computed and never stored (spec 013, FR-020 to FR-028, FR-056, FR-057, FR-070). It compares an earlier record state with the current one over spec 007's domain fingerprints: the changed domains per subject, the subjects added and removed, the obligations and evidence made stale with their domains, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and the affected parts. Each list and map is sorted by its key and cut at a fixed bound; truncated names each cut list with the count left out, and a reader treats a non-empty truncated as an incomplete result. The in-process result is never cut
  */
-export interface BenchhandChangeImpactFlowImpactPayloadProvisional {
+export interface ChangeImpact {
   since: ImpactSince;
   /**
    * unchanged only when both sides were read in full and no domain, addition, removal or selection input changed; incomplete when a side couldn't be read
@@ -260,7 +260,7 @@ export interface BenchhandChangeImpactFlowImpactPayloadProvisional {
   truncated: {
     [k: string]: number;
   };
-  findings: BenchhandFinding[];
+  findings: Finding[];
 }
 /**
  * The earlier side: the sealed version flow.impact compared against (FR-064). The in-process comparison of two records returns its own result without since, and is never this payload
@@ -317,11 +317,11 @@ export interface SelectionComparison {
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;

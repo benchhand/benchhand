@@ -18,7 +18,7 @@ namespace Records.Decision;
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
 )
-model Decision {
+model DecisionFrontMatter {
   id: Common.decision;
   kind: "gate" | "design";
   ...Record<unknown>;
@@ -238,7 +238,7 @@ model migrated_gate {
 }
 
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-012",
     kind: "gate",
@@ -252,7 +252,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-013",
     kind: "gate",
@@ -271,7 +271,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-014",
     kind: "gate",
@@ -295,7 +295,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-015",
     kind: "gate",
@@ -314,7 +314,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-016",
     kind: "gate",
@@ -344,7 +344,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-017",
     kind: "gate",
@@ -364,7 +364,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-020",
     kind: "design",
@@ -382,7 +382,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-021",
     kind: "design",
@@ -394,7 +394,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-024",
     kind: "design",
@@ -406,7 +406,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-025",
     kind: "design",
@@ -419,7 +419,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-026",
     kind: "design",
@@ -434,7 +434,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-003",
     kind: "design",
@@ -445,7 +445,7 @@ model migrated_gate {
   }
 );
 @@example(
-  Decision,
+  DecisionFrontMatter,
   #{
     id: "DR-005",
     kind: "design",
