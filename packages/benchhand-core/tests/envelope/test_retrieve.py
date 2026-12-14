@@ -41,7 +41,13 @@ from benchhand_core.envelope.handle_rows import (
 from benchhand_core.envelope.limits import HANDLE_MAX_ROWS as MAX_ROWS
 from benchhand_core.envelope.marks import marked_lists
 from benchhand_core.envelope.retrieve import retrieve
-from benchhand_core.envelope.store import HandleRefused, PartFound, ResultStore, serialise_whole
+from benchhand_core.envelope.store import (
+    DROPPED_HANDLES_MAX,
+    HandleRefused,
+    PartFound,
+    ResultStore,
+    serialise_whole,
+)
 from benchhand_core.middleware import ToolRegistry
 from benchhand_core.middleware.step import CallContext
 from benchhand_core.record.finding import Finding
@@ -845,6 +851,37 @@ def test_no_row_offers_guide(
     assert next_calls(refused) == [("flow.guide", {}, False)]
 
 
+def test_a_lookup_with_no_database_creates_nothing(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    state_dir = tmp_path / "state"
+    for where in (ctx, replace(ctx, state_dir=state_dir)):
+        refused = retrieve(where, "a" * 32, store=project_store(tools))
+
+        assert [item.code for item in refused.findings] == ["envelope.handle_unknown"]
+        assert next_calls(refused) == [("flow.guide", {}, False)]
+    assert os.listdir(tmp_path / "lamp") == []
+    assert not state_dir.exists()
+
+
+def test_a_lookup_with_the_table_dropped_leaves_it_dropped(tmp_path: Path, tools: ReplayTools) -> None:
+    ctx = project_context(tmp_path)
+    store = project_store(tools)
+    handle = cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)
+    store.end_session("s1")
+    deleted_table(ctx)
+
+    refused = retrieve(ctx, handle, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+    connection = database(ctx)
+    try:
+        tables = connection.execute("SELECT name FROM sqlite_master WHERE name = 'result_handles'").fetchall()
+    finally:
+        connection.close()
+    assert tables == []
+
+
 def test_replay_checks(tmp_path: Path, tools: ReplayTools) -> None:
     ctx = project_context(tmp_path)
     store = project_store(tools)
@@ -867,6 +904,25 @@ def test_replay_checks(tmp_path: Path, tools: ReplayTools) -> None:
         assert [(item.tool, item.arguments) for item in refused.next_actions] == [("flow.guide", {})], name
         assert tool in refused.next_actions[0].reason, name
         assert tool not in [item.tool for item in refused.next_actions], name
+
+
+def test_a_foreign_row_and_an_unknown_handle_answer_alike_after_the_history_overflowed(
+    tmp_path: Path, tools: ReplayTools
+) -> None:
+    ctx = project_context(tmp_path)
+    store = ResultStore(rows=HandleRows(tools, clock=lambda: NOW), max_session_results=1, max_result_bytes=10)
+    cut_by(store, ctx, READ_TOOL, READ_ARGUMENTS)  # opens the database and makes the table
+    seed(ctx, "c" * 32, tmp_path / "elsewhere", READ_TOOL, READ_ARGUMENTS)
+    for number in range(DROPPED_HANDLES_MAX + 2):  # no tool name, so no row: only the history overflows
+        store.save(ctx, build(ResultParts(status=EnvelopeStatus.ok, payload={"n": str(number) * 8})))
+
+    foreign = retrieve(ctx, "c" * 32, store=store)
+    unknown = retrieve(ctx, "d" * 32, store=store)
+
+    assert foreign == unknown
+    assert [item.code for item in foreign.findings] == ["envelope.handle_expired"]
+    assert next_calls(foreign) == [("flow.guide", {}, False)]
+    assert READ_TOOL not in serialise_whole(foreign).decode()
 
 
 def test_other_project_row_unknown(tmp_path: Path, tools: ReplayTools) -> None:
@@ -949,10 +1005,20 @@ def test_retention_at_lookup(tmp_path: Path, tools: ReplayTools) -> None:
     store.end_session("s1")
     assert next_calls(retrieve(ctx, aged, store=store)) == [(READ_TOOL, READ_ARGUMENTS, False)]
     connection = database(ctx)
-    with connection:  # no write since: nothing removes these rows
+    with connection:  # no write since: nothing removes this row
         connection.execute(
             "UPDATE result_handles SET written_at = ? WHERE handle = ?", (NOW - 15 * DAY, aged)
         )
+    connection.close()
+    assert count_rows(ctx) == 3  # far under the row limit, so only the age can refuse the aged row
+
+    refused = retrieve(ctx, aged, store=store)
+
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
+
+    connection = database(ctx)
+    with connection:  # now the rows past the newest 1,000, with no write to remove any
         connection.executemany(
             "INSERT INTO result_handles VALUES (?, ?, 's0', ?, NULL, ?)",
             [(f"{n + 16:032x}", str(ctx.project_root), READ_TOOL, NOW) for n in range(MAX_ROWS - 1)],
@@ -960,11 +1026,10 @@ def test_retention_at_lookup(tmp_path: Path, tools: ReplayTools) -> None:
     connection.close()
     assert count_rows(ctx) == MAX_ROWS + 2
 
-    for handle in (aged, pushed_out):
-        refused = retrieve(ctx, handle, store=store)
+    refused = retrieve(ctx, pushed_out, store=store)
 
-        assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
-        assert next_calls(refused) == [("flow.guide", {}, False)]
+    assert [item.code for item in refused.findings] == ["envelope.handle_expired"]
+    assert next_calls(refused) == [("flow.guide", {}, False)]
     assert next_calls(retrieve(ctx, kept, store=store)) == [(READ_TOOL, READ_ARGUMENTS, False)]
 
 
