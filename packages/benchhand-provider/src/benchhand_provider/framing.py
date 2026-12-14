@@ -36,6 +36,10 @@ class FramingError(Exception):
     """A fatal framing violation: the reader can't trust the stream any more."""
 
 
+class StreamEnded(FramingError):
+    """The stream ended inside a frame: the writer closed its end, or ended, part way through one."""
+
+
 class ParseError(Exception):
     """The body isn't valid JSON. The stream stays usable."""
 
@@ -57,7 +61,7 @@ def _read_line(stream: IO[bytes]) -> bytes | None:
     if not line.endswith(b"\n"):
         if len(line) > MAX_HEADER_LINE + 2:
             raise FramingError(f"header line longer than {MAX_HEADER_LINE} bytes")
-        raise FramingError("stream ended inside a header line")
+        raise StreamEnded("stream ended inside a header line")
     if not line.endswith(b"\r\n") or b"\r" in line[:-2]:
         raise FramingError("header lines must end in CRLF")
     if len(line) - 2 > MAX_HEADER_LINE:
@@ -84,7 +88,7 @@ def _read_headers(stream: IO[bytes]) -> int | None:
         if line is None:
             if lines == 0:
                 return None
-            raise FramingError("stream ended inside a header block")
+            raise StreamEnded("stream ended inside a header block")
         if not line:
             break
         lines += 1
@@ -125,7 +129,7 @@ def _read_exactly(stream: IO[bytes], length: int) -> bytes:
     while remaining:
         chunk = stream.read(remaining)
         if not chunk:
-            raise FramingError("stream ended inside a body")
+            raise StreamEnded("stream ended inside a body")
         chunks.append(chunk)
         remaining -= len(chunk)
     return b"".join(chunks)
