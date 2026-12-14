@@ -3646,3 +3646,16 @@ def test_caps_the_unknown_methods_remembered_are_bounded_in_size_and_number(
     assert sum("no more are remembered" in r.getMessage() for r in caplog.records) == 1
     names = each.connection._dropped  # noqa: SLF001 - the bound is the point
     assert (len(names), max(utf8_len(name) for name in names)) == (64, 80)
+
+
+def test_caps_a_schema_violation_quotes_the_providers_value_at_512_bytes() -> None:
+    """A malformed reply's validator message quotes the provider's value; the failure quotes at most 512 bytes."""
+    from benchhand_contracts import ContractViolation
+    from benchhand_core.providers.wire import violation_failure
+
+    huge = "\u00e9" * 3000  # 6,000 bytes of two-byte characters
+    found = [ContractViolation("provider", "/error/message", "/x", f"[{huge!r}] is not of type 'string'")]
+    failure = violation_failure(found, "the initialize reply")
+    quoted = failure.message.split(": ", 1)[1]
+    assert len(quoted.encode("utf-8")) <= 512
+    assert failure.message.startswith("the initialize reply breaks the protocol schema at /error/message: ")
