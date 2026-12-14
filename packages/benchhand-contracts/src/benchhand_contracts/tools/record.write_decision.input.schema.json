@@ -7,7 +7,7 @@
     "version": "0.1.0"
   },
   "title": "benchhand record.write_decision arguments, provisional",
-  "description": "Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. The payload is RecordWriteDecisionPayload",
+  "description": "Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. With confirm, the call writes a new decision whose status is accepted, and takes no decision_id, slug or superseded_by. The payload is RecordWriteDecisionPayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
@@ -35,8 +35,53 @@
     "body": {
       "description": "The decision's Markdown body, which replaces the one it has",
       "type": "string"
+    },
+    "confirm": {
+      "description": "Confirms a selection candidate with this new decision",
+      "$ref": "#/$defs/record.write-decision.SelectionConfirmation"
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "confirm"
+        ]
+      },
+      "then": {
+        "required": [
+          "title",
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "accepted"
+            ]
+          }
+        },
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "decision_id"
+              ]
+            },
+            {
+              "required": [
+                "slug"
+              ]
+            },
+            {
+              "required": [
+                "superseded_by"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
   "if": {
     "required": [
       "decision_id"
@@ -123,6 +168,19 @@
       "type": "string",
       "pattern": "^DR-[0-9]{3}$"
     },
+    "record.common.pn": {
+      "description": "A part number",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "record.common.semantic_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "record.common.sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "record.decision.decisions": {
       "type": "array",
       "minItems": 1,
@@ -146,6 +204,28 @@
         "rejected",
         "superseded"
       ]
+    },
+    "record.write-decision.SelectionConfirmation": {
+      "description": "The selection a new decision confirms (spec 013, FR-049): the digest of the selection.assess report the user reviewed, the part and the candidate chosen under it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report_sha256",
+        "part",
+        "candidate"
+      ],
+      "properties": {
+        "report_sha256": {
+          "description": "The report_sha256 of the reviewed selection.assess report",
+          "$ref": "#/$defs/record.common.sha256"
+        },
+        "part": {
+          "$ref": "#/$defs/record.common.pn"
+        },
+        "candidate": {
+          "$ref": "#/$defs/record.common.semantic_id"
+        }
+      }
     }
   }
 }

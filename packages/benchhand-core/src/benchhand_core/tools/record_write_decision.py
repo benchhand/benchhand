@@ -9,7 +9,10 @@ It writes a new design decision through spec 001's write boundary, or updates on
 reads the decision back from disk and returns what it read as the payload. A refusal of the writer is
 ``refused`` with its findings, and nothing is written. A lock another holder keeps, a journal that can't be
 settled, a work limit, a commit not known to be on disk, a read-back that differs, or a call with no project
-is an ``error``. The tool writes design decisions only: a gate decision is ``flow.transition``'s."""
+is an ``error``. The tool writes design decisions only: a gate decision is ``flow.transition``'s.
+
+A new decision with ``confirm`` also confirms a selection candidate: ``selection_confirmation`` writes the decision
+and the confirmed ``selection.yaml`` in one commit (spec 013, FR-046, FR-049 and FR-051; bead ``bhn-zqzeo``)."""
 
 from __future__ import annotations
 
@@ -30,7 +33,7 @@ from benchhand_contracts.models.record.write_decision_schema import (
 )
 
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary
+from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteOutcome
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.flow.decisions import DecisionUpdate, UpdateOutcome, slug_of, update_decision
 from benchhand_core.flow.files import FlowFileError
@@ -46,6 +49,7 @@ from benchhand_core.record.store import (
     decision_from_text,
     read_decision,
 )
+from benchhand_core.tools.selection_confirmation import confirm_and_commit
 
 __all__ = ["NOT_DESIGN", "TOOL", "record_write_decision_body"]
 
@@ -125,11 +129,11 @@ def _update(boundary: WriteBoundary, arguments: Arguments) -> Envelope:
     return _answered(update_decision(boundary, update, refuse=_gate_refusal), created=False)
 
 
-def _answered(outcome: UpdateOutcome, *, created: bool) -> Envelope:
+def _answered(outcome: UpdateOutcome, *, created: bool, notes: tuple[Finding, ...] = ()) -> Envelope:
     if outcome.decision is None or outcome.findings:
         return _fail(outcome.findings)
     payload = _payload(outcome.decision, created=created, rewritten=outcome.rewritten)
-    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
+    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=notes))
 
 
 def _new(boundary: WriteBoundary, root: Path, arguments: Arguments, today: datetime.date) -> Envelope:
@@ -144,15 +148,35 @@ def _new(boundary: WriteBoundary, root: Path, arguments: Arguments, today: datet
     try:
         slug = slug_of(arguments.title or "")
         decision = decision_from_text(f"DR-001-{slug}.md", join_front_matter(data, body))
-        with boundary.write([]) as session:
-            written = session.commit(decision, {})
+        written = _commit(boundary, root, decision, arguments, today)
     except JournalRefusedError as refusal:
         return _fail(tuple(refusal.findings()))
     except RecordError as refusal:
         return _fail(tuple(refusal.findings()))
+    except FlowFileError as refusal:
+        return _fail((refusal.finding(),))
     if written.decision_id is None:
         return _fail(written.findings)
-    return _answered(_read_back(root, decision, written.decision_id), created=True)
+    return _answered(_read_back(root, decision, written.decision_id), created=True, notes=written.findings)
+
+
+def _commit(
+    boundary: WriteBoundary, root: Path, decision: Decision, arguments: Arguments, today: datetime.date
+) -> WriteOutcome:
+    """The one commit of a new decision: alone, or with the selection it confirms (spec 013, FR-051)."""
+    confirm = arguments.confirm
+    if confirm is None:
+        with boundary.write([]) as session:
+            return session.commit(decision, {})
+    return confirm_and_commit(
+        boundary,
+        root,
+        decision,
+        reviewed_sha256=confirm.report_sha256,
+        part=confirm.part,
+        candidate=confirm.candidate,
+        today=today,
+    )
 
 
 def _read_back(root: Path, written: Decision, decision_id: str) -> UpdateOutcome:
