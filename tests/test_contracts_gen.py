@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+from ajv_support import ajv_calls, run_ajv
 from benchhand_contracts import ContractViolation, validate, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
@@ -706,15 +707,13 @@ def test_adding_a_schema_leaves_the_other_validators_unchanged(schemas_dir: Path
 
 
 @needs_node
-def test_ajv_validators_accept_examples_and_reject_fixtures(tmp_path: Path) -> None:
+def test_ajv_validators_accept_examples_and_reject_fixtures() -> None:
     """The generated ESM validators load in Node and agree with the Python fixtures."""
     examples_root = REPO_ROOT / EXAMPLES_OUT
     script = """
-import { readFileSync } from "node:fs";
-const [modulePath, fixturePath] = process.argv.slice(2);
-const validators = await import(modulePath);
+const validators = await import(cases.module);
 const results = [];
-for (const testCase of JSON.parse(readFileSync(fixturePath, "utf8")).cases) {
+for (const testCase of JSON.parse(readFileSync(cases.fixture, "utf8")).cases) {
   const name = "validate" + (testCase.schema_id.split("#/$defs/")[1] ?? "");
   const check = validators[name];
   results.push({
@@ -725,17 +724,12 @@ for (const testCase of JSON.parse(readFileSync(fixturePath, "utf8")).cases) {
 }
 console.log(JSON.stringify(results));
 """
-    runner = tmp_path / "run.mjs"
-    runner.write_text(script)
     fixtures = sorted(examples_root.rglob("*.examples.json"))
     assert fixtures
     for fixture in fixtures:
         stem = fixture.relative_to(examples_root).as_posix().removesuffix(".examples.json")
         module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
-        output = subprocess.run(
-            ["node", str(runner), module.as_uri(), str(fixture)], capture_output=True, text=True, check=True
-        ).stdout
-        for result in json.loads(output):
+        for result in run_ajv(script, {"module": module.as_uri(), "fixture": str(fixture)}):
             assert all(result["valid"]), result
             assert not any(result["invalid"]), result
 
@@ -848,22 +842,14 @@ def _python_accepts(stem: str, name: str, instance: Any) -> bool:
 
 
 @needs_node
-def test_python_and_ajv_validators_agree_on_edge_cases(tmp_path: Path) -> None:
-    # json.dumps writes NaN and Infinity as the JavaScript literals, so the cases are a JS expression.
-    modules = {stem: (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri() for stem, *_ in EDGE_CASES}
-    cases = json.dumps([[modules[stem], name, instance] for stem, name, instance, _ in EDGE_CASES])
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const cases = {cases};\n"
-        "const results = [];\n"
-        "for (const [module, name, value] of cases) {\n"
-        "  results.push((await import(module))['validate' + name](value));\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+def test_python_and_ajv_validators_agree_on_edge_cases() -> None:
+    # The cases hold NaN and Infinity, which the helper carries across.
+    calls = [
+        (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js", f"validate{name}", instance)
+        for stem, name, instance, _ in EDGE_CASES
+    ]
     expected = [valid for *_, valid in EDGE_CASES]
-    assert json.loads(output) == expected
+    assert ajv_calls(calls) == expected
     assert [_python_accepts(stem, name, instance) for stem, name, instance, _ in EDGE_CASES] == expected
 
 
@@ -885,23 +871,20 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
 
 
 @needs_node
-def test_both_validators_refuse_a_lone_surrogate_at_the_same_place(tmp_path: Path) -> None:
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_place() -> None:
     cases = []
     for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
         name = "validate" + fragment.removeprefix("#/$defs/")
         cases.append([(REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri(), name, instance])
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const cases = {json.dumps(cases)};\n"
-        "const results = [];\n"
-        "for (const [module, name, value] of cases) {\n"
-        "  const check = (await import(module))[name];\n"
-        "  results.push([check(value), check.errors.map((e) => [e.keyword, e.instancePath])]);\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    script = """
+const results = [];
+for (const [module, name, value] of cases) {
+  const check = (await import(module))[name];
+  results.push([check(value), check.errors.map((e) => [e.keyword, e.instancePath])]);
+}
+console.log(JSON.stringify(results));
+"""
+    assert run_ajv(script, cases) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
     # Python ends the pointer at the object that holds a key with a lone surrogate, so the pointer is text a
     # finding can carry and names no member the instance lacks.
     for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
@@ -948,32 +931,35 @@ def test_the_python_scan_walks_a_deep_array_without_recursing() -> None:
 
 
 @needs_node
-def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Path) -> None:
-    common = (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri()
-    job = (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri()
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(common)});\n"
-        f"const {{ validateJobHandle, validateJobText }} = await import({json.dumps(job)});\n"
-        f"const handle = {json.dumps(_JOB_HANDLE)};\n"
-        "function deep(innermost) {\n"
-        "  const root = [];\n"
-        "  let level = root;\n"
-        f"  for (let i = 0; i < {DEEP - 1}; i += 1) {{ const inner = []; level.push(inner); level = inner; }}\n"
-        "  level.push(...innermost);\n"
-        "  return root;\n"
-        "}\n"
-        "const out = {};\n"
-        "out.deepValid = validate(deep(['fine']));\n"
-        "out.deepInvalid = [validate(deep(['x', '\\ud800'])), validate.errors[0].instancePath.length];\n"
-        "const cxt = (instancePath) => ({ instancePath, parentData: {}, parentDataProperty: 'job', rootData: {} });\n"
-        "out.prefixed = [validateJobHandle({ ...handle, error: '\\ud800' }, cxt('/job')), validateJobHandle.errors];\n"
-        "out.cleared = [validateJobHandle(handle, cxt('/job')), validateJobHandle.errors];\n"
-        "out.text = [validateJobText('\\ud800', cxt('/job/error')), validateJobText.errors[0].instancePath];\n"
-        "out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.errors];\n"
-        "console.log(JSON.stringify(out));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path() -> None:
+    script = """
+const { validate } = await import(cases.common);
+const { validateJobHandle, validateJobText } = await import(cases.job);
+const handle = cases.handle;
+function deep(innermost) {
+  const root = [];
+  let level = root;
+  for (let i = 0; i < cases.depth - 1; i += 1) { const inner = []; level.push(inner); level = inner; }
+  level.push(...innermost);
+  return root;
+}
+const out = {};
+out.deepValid = validate(deep(['fine']));
+out.deepInvalid = [validate(deep(['x', '\\ud800'])), validate.errors[0].instancePath.length];
+const cxt = (instancePath) => ({ instancePath, parentData: {}, parentDataProperty: 'job', rootData: {} });
+out.prefixed = [validateJobHandle({ ...handle, error: '\\ud800' }, cxt('/job')), validateJobHandle.errors];
+out.cleared = [validateJobHandle(handle, cxt('/job')), validateJobHandle.errors];
+out.text = [validateJobText('\\ud800', cxt('/job/error')), validateJobText.errors[0].instancePath];
+out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.errors];
+console.log(JSON.stringify(out));
+"""
+    cases = {
+        "common": (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri(),
+        "job": (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri(),
+        "handle": _JOB_HANDLE,
+        "depth": DEEP,
+    }
+    output = run_ajv(script, cases)
     surrogate_error = {
         "instancePath": "/job/error",
         "schemaPath": "",
@@ -981,7 +967,7 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
         "params": {},
         "message": "must not hold a lone surrogate",
     }
-    assert json.loads(output) == {
+    assert output == {
         "deepValid": True,
         "deepInvalid": [False, len("/0" * (DEEP - 1) + "/1")],
         "prefixed": [False, [surrogate_error]],

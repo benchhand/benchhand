@@ -1,0 +1,8 @@
+{
+  "cli/run": {
+    "call": {"command": "probe", "args": []},
+    "slow": {"command": "probe", "args": ["--slow"]},
+    "outside": {"command": "probe", "args": ["--outside"]},
+    "overlap": {"command": "probe", "args": ["--barrier"]}
+  }
+}

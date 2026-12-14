@@ -19,6 +19,7 @@ characters, with no ``"`` of its own, so it can't close its quote. No such value
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -30,7 +31,7 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
 from benchhand_contracts.models.provider.protocol_schema import Artifact
 
-from benchhand_core.envelope.order import order_findings
+from benchhand_core.envelope.order import is_ordered, order_findings
 from benchhand_core.envelope.verdict import weakest
 from benchhand_core.envelope.warm import ProviderUse, warm_report
 from benchhand_core.record.finding import Finding, Severity
@@ -59,6 +60,10 @@ WHOLE_ARGUMENTS = "the call's arguments"
 _LEFT_OUT = "Left out {count} of the items it was asked to cover: {items}. Why: {reason}"
 _JOB_FOLLOW_UP_REASON = "the work runs as a job; follow it until it finishes"
 _CUT = "…"
+
+_checked: weakref.WeakValueDictionary[int, Envelope] = weakref.WeakValueDictionary()
+"""The envelopes this module checked against the contract, by identity: only these take ``refresh_guidance``'s
+fast path. An entry goes when its envelope does, so a reused ``id`` never matches a stale one."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -121,12 +126,42 @@ def build(parts: ResultParts) -> Envelope:
 def refresh_guidance(envelope: Envelope) -> Envelope:
     """``envelope`` with its findings in order again, its guidance re-derived from them, and a check's verdict
     held at ``not_assessed`` or weaker when a finding added after the build says it left items out (FR-005,
-    FR-036)."""
+    FR-036).
+
+    An envelope this module checked, built by ``build`` or returned by this call, that already is what the refresh
+    would give (its findings in order, its verdict held, its guidance the one its findings and next actions
+    derive) comes back as a shallow copy without the rebuild, which copies and checks every finding again: with
+    thousands of findings that costs seconds, and the chain calls this on every result. Any other envelope, such
+    as a ``model_copy(update=...)`` that skipped the contract check, is rebuilt and checked whole.
+
+    A stated limit: an attribute assigned in place on a checked envelope isn't seen, since the envelope keeps its
+    identity; a change made through ``model_copy`` is."""
     fields = {name: getattr(envelope, name) for name in envelope.model_fields_set}
+    held = fields.get("verdict")
+    if held is not None:
+        held = _held(held, fields["findings"])
+    if _checked.get(id(envelope)) is envelope and _settled(envelope, held):
+        return _remembered(envelope.model_copy())
     fields.pop("guidance", None)
-    if fields.get("verdict") is not None:
-        fields["verdict"] = _held(fields["verdict"], fields["findings"])
+    if held is not None:
+        fields["verdict"] = held
     return _finished(fields)
+
+
+def _settled(envelope: Envelope, held: Verdict | None) -> bool:
+    """Whether a refresh would change nothing: the findings are in order, the verdict is already ``held``, and
+    the guidance is the one the findings and next actions give."""
+    return (
+        is_ordered(envelope.findings)
+        and envelope.verdict == held
+        and envelope.guidance == _guidance(envelope.findings, envelope.next_actions)
+    )
+
+
+def _remembered(envelope: Envelope) -> Envelope:
+    """``envelope``, remembered as one this module checked against the contract."""
+    _checked[id(envelope)] = envelope
+    return envelope
 
 
 def _finished(fields: dict[str, Any]) -> Envelope:
@@ -134,7 +169,7 @@ def _finished(fields: dict[str, Any]) -> Envelope:
     findings = order_findings(fields["findings"])
     guidance = _guidance(findings, fields["next_actions"])
     extra: dict[str, Any] = {"findings": findings} | ({} if guidance is None else {"guidance": guidance})
-    return Envelope(**(fields | extra))  # not model_validate, which runs the schema check twice
+    return _remembered(Envelope(**(fields | extra)))  # not model_validate, which runs the schema check twice
 
 
 def _verdict(check: Sequence[Verdict] | None, findings: Sequence[Finding]) -> Verdict | None:
