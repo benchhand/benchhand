@@ -19,7 +19,7 @@ import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.change_impact_schema import (
-    BenchhandChangeImpactFlowImpactPayloadProvisional,
+    ChangeImpact,
 )
 
 CHANGE_IMPACT_ID = "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json"
@@ -47,7 +47,7 @@ def test_the_example_validates_carries_removals_and_loads_into_the_generated_mod
     impact = _impact()
     assert violations(CHANGE_IMPACT_ID, impact) == []
     assert impact["removals"] == ["IF-001"]
-    model = BenchhandChangeImpactFlowImpactPayloadProvisional.model_validate(impact)
+    model = ChangeImpact.model_validate(impact)
     assert model.status.value == "impact"
 
 

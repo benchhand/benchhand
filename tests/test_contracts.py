@@ -23,7 +23,7 @@ import pytest
 import regress
 from ajv_support import ajv_verdicts
 from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
+    DecisionFrontMatter as DecisionFront,
 )
 from benchhand_contracts.validation import ContractValidator, violations
 from benchhand_core.record import documents

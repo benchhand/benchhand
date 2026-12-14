@@ -20,7 +20,7 @@ import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.staged_build_schema import (
-    BenchhandStagedBuildManifestBuildJsonProvisional,
+    StagedBuildManifest,
 )
 from pydantic import ValidationError
 
@@ -55,7 +55,7 @@ def _pointers(instance: dict[str, Any]) -> set[str]:
 def test_a_staged_build_loads_into_the_generated_model() -> None:
     build = _build()
     assert violations(STAGED_BUILD_ID, build) == []
-    model = BenchhandStagedBuildManifestBuildJsonProvisional.model_validate(build)
+    model = StagedBuildManifest.model_validate(build)
     assert (model.job_id, model.completed_at.isoformat()) == ("build-01JDQ3", "2026-11-28T09:30:00+00:00")
     owned = {output for part in model.parts.values() for output in part.outputs or []}
     assert owned == {"parts/LMP-0001.step"}
@@ -76,7 +76,7 @@ def test_a_staged_build_missing_a_field_is_refused(field: str) -> None:
 
 def test_the_generated_model_refuses_a_build_without_its_completion_time() -> None:
     with pytest.raises(ValidationError, match="completed_at"):
-        BenchhandStagedBuildManifestBuildJsonProvisional.model_validate(_without("completed_at"))
+        StagedBuildManifest.model_validate(_without("completed_at"))
 
 
 def test_a_version_label_is_refused_because_a_staged_build_has_none() -> None:
