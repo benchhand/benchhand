@@ -423,8 +423,16 @@ def publish_bundle(
 def read_manifest(folder: Path) -> BundleManifest | None:
     """The manifest of the bundle at `folder`, or None where `manifest.json` is missing, too large, or isn't one."""
     try:
-        return BundleManifest.model_validate_json(read_regular(folder / MANIFEST, MANIFEST_CAP))
-    except (OSError, ValueError):
+        return parse_manifest(read_regular(folder / MANIFEST, MANIFEST_CAP))
+    except OSError:
+        return None
+
+
+def parse_manifest(data: bytes) -> BundleManifest | None:
+    """The manifest the bytes `data` of a `manifest.json` hold, None where they aren't one."""
+    try:
+        return BundleManifest.model_validate_json(data)
+    except ValueError:
         return None
 
 

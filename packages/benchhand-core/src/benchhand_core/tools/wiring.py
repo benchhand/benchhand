@@ -25,6 +25,7 @@ from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
+from benchhand_core.tools.version_verify import version_verify_body
 
 TOOL_NOT_BUILT = "tool.not_built"
 """The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
@@ -89,6 +90,11 @@ def _rules_compile(_inputs: RunInputs) -> ToolBody:
     return rules_compile_body()
 
 
+def _version_verify(_inputs: RunInputs) -> ToolBody:
+    """Spec 003's ``version.verify`` body. It reads the project root from each call."""
+    return version_verify_body()
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
@@ -116,6 +122,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)
+        "version.verify": _version_verify,
     }
 )
 """The body factory of each built tool, by tool name."""

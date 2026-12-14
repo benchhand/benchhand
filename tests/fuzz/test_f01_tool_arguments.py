@@ -110,9 +110,11 @@ BUILT_SEED_RESULTS = {
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.write_decision": ("ok", []),
+    "version.verify": ("error", ["version.not_sealed"]),
 }
-"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp
-and no staged decision. The third built tool, ``flow.migrate``, is behind the release flag ``flow-migration``."""
+"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
+no staged decision and no sealed version. The built tool ``flow.migrate`` is behind the release flag
+``flow-migration``."""
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
 SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
 
