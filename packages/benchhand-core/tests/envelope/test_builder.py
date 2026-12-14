@@ -663,6 +663,36 @@ def test_refresh_guidance_of_a_settled_envelope_checks_nothing(monkeypatch: pyte
     assert refreshed is not envelope
 
 
+def test_refresh_guidance_of_an_unchecked_copy_checks_it_whole() -> None:
+    """Review r1 P1: a settled envelope copied with ``model_copy(update=...)`` skipped the contract check, so it
+    doesn't take the fast path: a reason of "" is refused, as the contract's minLength refuses it."""
+    envelope = build(ResultParts(status=OK, findings=[finding("e1", ERROR)]))
+    copy = envelope.model_copy(update={"reason": ""})
+
+    with pytest.raises(ContractRefusal):
+        refresh_guidance(copy)
+
+
+def test_refresh_guidance_of_a_refreshed_envelope_takes_the_fast_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What refresh_guidance() returns was checked too, so a second refresh checks nothing again."""
+    envelope = build(ResultParts(status=OK, findings=[finding("e1", ERROR)]))
+    stale = envelope.model_copy(update={"findings": [*envelope.findings, finding("e2", ERROR)]})
+    refreshed = refresh_guidance(stale)
+    checked: list[str] = []
+    check = benchhand_contracts.checked.violations
+
+    def counted(schema_id: str, instance: Any) -> Sequence[Any]:
+        checked.append(schema_id)
+        return check(schema_id, instance)
+
+    monkeypatch.setattr(benchhand_contracts.checked, "violations", counted)
+    again = refresh_guidance(refreshed)
+    assert checked == []
+    assert again == refreshed
+
+
 def test_refresh_guidance_of_a_stale_guidance_derives_it_again() -> None:
     """A finding a step added changes the guidance, so the fast path doesn't apply."""
     envelope = build(ResultParts(status=OK, findings=[finding("i1", INFO)]))

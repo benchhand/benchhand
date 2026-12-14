@@ -30,6 +30,7 @@ from benchhand_core.envelope.bounded import (
     RESULT_BOUND_BYTES,
     Bounded,
     Fit,
+    Part,
     bound,
     next_part,
 )
@@ -125,6 +126,44 @@ def gate_view(blockers: int, incomplete: int = 0) -> dict[str, Any]:
         "incomplete_scope": [{"kind": "part", "id": f"LMP-{n:04d}"} for n in range(incomplete)],
         "listing_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
     }
+
+
+def long_gate_view(blockers: int = 40, incomplete: int = 0) -> dict[str, Any]:
+    """A valid gate view whose gate id, which the contract doesn't bound, makes its unmarked fields 1,500 bytes."""
+    return gate_view(blockers, incomplete) | {"gate": "g" * 1_500}
+
+
+def frame_of(view: dict[str, Any]) -> dict[str, Any]:
+    """``view`` with each marked list empty."""
+    return view | {name: [] for (name,) in marked_lists(GATE_VIEW)}
+
+
+def compact_size(value: Any) -> int:
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def part_size(part: Part) -> int:
+    """The bytes of a retrieved part's findings, each with its comma, and its payload."""
+    findings = sum(compact_size(_wire(item)) + 1 for item in part.findings)
+    return findings + (0 if part.payload is None else compact_size(part.payload))
+
+
+def _wire(item: Any) -> Any:
+    return item.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+
+def retrieved(whole: Envelope, budget: int) -> list[Part]:
+    """Every part of ``whole`` in ``budget`` bytes, from the start, each call given the last part's cursor."""
+    parts = [next_part(whole, 0, budget)]
+    while not parts[-1].done:
+        last = parts[-1]
+        parts.append(
+            next_part(
+                whole, last.position, budget, payload_shown=last.payload_shown, fields_named=last.fields_named
+            )
+        )
+        assert len(parts) < 100
+    return parts
 
 
 def job_handle() -> JobHandle:
@@ -276,16 +315,15 @@ def test_kept_parts_over_budget_reports_fallback() -> None:
 
 
 def test_unmarked_payload_over_budget_reports_fallback() -> None:
-    whole = stamped(
-        build(ResultParts(status=OK, findings=[finding(0)], payload={"blob": "x" * 5_000, "n": 1})),
-        NO_PAYLOAD,
-    )
+    view = long_gate_view()
+    whole = stamped(build(ResultParts(status=OK, findings=[finding(0)], payload=view)), GATE_VIEW)
 
     result = bound(whole, context(), 2_000, store=ResultStore())
 
     assert result.fit is Fit.does_not_fit
     assert result.truncated is not None
-    assert result.truncated.left_out.payload_bytes == 5_017
+    assert result.truncated.left_out.payload_bytes == compact_size(view)
+    assert result.truncated.left_out.findings.model_dump() == {"error": 1, "warning": 0, "info": 0}
 
 
 def first_finding_too_large_result(status: EnvelopeStatus) -> Envelope:
@@ -322,6 +360,28 @@ def test_first_finding_too_large(status: EnvelopeStatus) -> None:
     assert len(second.findings) == 4
     assert second.done
     assert size(shown) <= RESULT_BOUND_BYTES
+
+
+def test_an_error_result_cut_to_exactly_its_one_error_part() -> None:
+    """Review r1 P1: the budget equal to the size of a valid cut with one of two errors gets that cut, not the
+    fallback: the part is sized as it is, not by the largest numbers its guidance and left-out counts could hold."""
+    whole = build(
+        ResultParts(
+            status=EnvelopeStatus.error,
+            findings=[finding(0, message="a" * 1_000), finding(1, message="b" * 1_000)],
+        )
+    )
+    one_error = bound(whole, context(), size(whole) - 1, store=ResultStore()).envelope
+    assert [item.subject for item in one_error.findings] == ["LMP-0000"]
+
+    result = bound(whole, context(), size(one_error), store=ResultStore())
+
+    assert result.fit is Fit.cut
+    assert [item.subject for item in result.envelope.findings] == ["LMP-0000"]
+    assert size(result.envelope) == size(one_error)
+    assert result.truncated is not None
+    assert result.truncated.left_out.findings.model_dump() == {"error": 1, "warning": 0, "info": 0}
+    assert output_violations(result.envelope) == []
 
 
 def test_error_first_finding_too_large_reports_fallback() -> None:
@@ -364,16 +424,79 @@ def test_item_unshowable_advances() -> None:
 
 
 def test_oversized_unmarked_payload_unshowable() -> None:
-    whole = stamped(build(ResultParts(status=OK, payload={"blob": "x" * 5_000, "n": 1})), NO_PAYLOAD)
+    view = long_gate_view()
+    whole = stamped(build(ResultParts(status=OK, payload=view)), GATE_VIEW)
 
     part = next_part(whole, 0, 1_000)
 
     assert part.payload is None
     assert part.lossy
+    assert not part.done
+    assert [item.subject for item in part.findings] == ["/payload/gate", "/payload/version"]
+    assert {(item.code, item.severity, item.synthetic) for item in part.findings} == {
+        (PART_UNSHOWABLE, Severity.error, True)
+    }
+    assert "is 1502 bytes in RFC 8785 form" in part.findings[0].message
+    assert f"repeats beside it are {compact_size(frame_of(view))} bytes" in part.findings[0].message
+    assert (part.position, part.payload_shown, part.fields_named) == (0, False, 2)
+    assert part_size(part) == 707
+    assert part_size(part) <= 1_000
+
+
+def test_an_oversized_frame_names_every_field_and_item_it_leaves_out() -> None:
+    """Review r1 P1 (FR-039, FR-049): when the unmarked fields don't fit an empty part, each unmarked field and
+    each marked list item, the evidence blockers among them, is named by a stand-in, each part within its budget,
+    and no part advances past one it neither shows nor names."""
+    view = long_gate_view(blockers=2, incomplete=1)
+    whole = stamped(build(ResultParts(status=OK, payload=view)), GATE_VIEW)
+
+    parts = retrieved(whole, 1_000)
+
+    named = [item.subject for part in parts for item in part.findings]
+    assert named == [
+        "/payload/gate",
+        "/payload/version",
+        "/payload/listing_sha256",
+        "/payload/evidence_blockers/0",
+        "/payload/evidence_blockers/1",
+        "/payload/incomplete_scope/0",
+    ]
+    assert all(part.payload is None and part.lossy for part in parts)
+    assert all(part_size(part) <= 1_000 for part in parts)
+    assert [part.done for part in parts] == [False, False, True]
+
+
+def test_a_part_drops_the_frame_when_it_and_a_standin_break_the_budget() -> None:
+    """Review r1 P1: the frame fills the budget and one marked item remains. The part shows the item's stand-in
+    without the frame, within the budget, and the next part shows the frame."""
+    view = long_gate_view(blockers=1)
+    whole = stamped(build(ResultParts(status=OK, payload=view)), GATE_VIEW)
+    budget = compact_size(frame_of(view))
+
+    part = next_part(whole, 0, budget)
+
+    assert part.payload is None
+    assert [item.subject for item in part.findings] == ["/payload/evidence_blockers/0"]
+    assert part.lossy
+    assert part_size(part) <= budget
+    assert (part.position, part.payload_shown, part.done) == (1, False, False)
+    rest = next_part(whole, part.position, budget, payload_shown=part.payload_shown)
+    assert rest.payload == frame_of(view)
+    assert rest.findings == ()
+    assert rest.done
+
+
+def test_oversized_list_item_beside_a_frame_that_fits_keeps_both() -> None:
+    view = gate_view(2)
+    view["evidence_blockers"][0]["decision"] = "DR-" + "9" * 3_000
+    whole = stamped(build(ResultParts(status=OK, payload=view)), GATE_VIEW)
+
+    part = next_part(whole, 0, 1_500)
+
+    assert part.payload == frame_of(view) | {"evidence_blockers": [view["evidence_blockers"][1]]}
+    assert [item.subject for item in part.findings] == ["/payload/evidence_blockers/0"]
+    assert part_size(part) <= 1_500
     assert part.done
-    standin = part.findings[0]
-    assert (standin.code, standin.subject, standin.synthetic) == (PART_UNSHOWABLE, "/payload/blob", True)
-    assert "is 5002 bytes in RFC 8785 form" in standin.message
 
 
 def test_oversized_list_item_unshowable() -> None:
@@ -490,6 +613,17 @@ def test_guidance_follows_present_findings() -> None:
     assert cut.envelope.guidance is not None
     assert cut.envelope.guidance.startswith('The first finding blocks: check.interference on "LMP-0077"')
     assert "This part shows" in cut.envelope.guidance
+
+
+def test_bound_checks_an_unchecked_settled_copy_whole() -> None:
+    """Review r1 P1: a settled envelope copied with ``reason=""`` skipped the contract check. ``bound`` doesn't
+    send it whole or cut it: the builder refuses it, as for any envelope that breaks the contract."""
+    whole = failing_check(errors=60)
+    copy = whole.model_copy(update={"reason": ""})
+
+    for budget in (size(whole) + 100, 4_000):
+        with pytest.raises(ValueError, match="reason"):
+            bound(copy, context(), budget, store=ResultStore())
 
 
 # --- the oracle: reference/skills/cad-record/tests/test_emit.py ---------------------------------------------

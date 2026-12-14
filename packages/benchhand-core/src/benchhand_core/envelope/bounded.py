@@ -75,6 +75,11 @@ _UNSHOWABLE = (
     "The item at {pointer} is {size} bytes in RFC 8785 form, more than one part holds, so no part shows it. "
     "The command line prints it whole: run the original call again there."
 )
+_FRAME_UNSHOWABLE = (
+    "The item at {pointer} is {size} bytes in RFC 8785 form, and the payload fields every part repeats beside it "
+    "are {frame} bytes, more than one part holds, so no part shows it. The command line prints it whole: run the "
+    "original call again there."
+)
 
 _lock = threading.Lock()
 _process_store: ResultStore | None = None
@@ -131,7 +136,9 @@ class Part:
     position: int
     """Where the next part starts."""
     payload_shown: bool
-    """The payload's unmarked fields have been shown, or can't be."""
+    """The payload's unmarked fields have been shown, or each named by a stand-in."""
+    fields_named: int
+    """How many of the unmarked fields of a payload no part can hold have been named by stand-ins, so far."""
     done: bool
     """Nothing of the whole remains."""
 
@@ -304,28 +311,62 @@ class _FirstPart:
         if whole.payload is not None:
             self.kept["payload"] = whole.frame()
         self.worst = Bounded(Fit.does_not_fit, envelope, handle=handle, truncated=worst)
+        self.sizes: list[int] = []
+        """The sizes of the leading findings, as far as a candidate has needed them."""
 
     def _truncated(self, findings: EnvelopeLeftOutFindings, payload_bytes: int) -> EnvelopeTruncation:
         left_out = EnvelopeLeftOut(findings=findings, payload_bytes=payload_bytes)
         return EnvelopeTruncation(left_out=left_out, handle=self.handle)
 
     def run(self) -> Bounded:
-        """The part shown, or the does-not-fit outcome."""
+        """The part shown, or the does-not-fit outcome.
+
+        The kept parts sized with the largest numbers give an estimate of how many findings fit. The numbers the
+        part shows can be a few bytes shorter or longer than those, so the actual part is sized from there: one
+        fewer finding while it doesn't fit, one more while it does. The part chosen is then measured whole."""
         whole = self.whole
         room = self.budget - _json_size(_wire(whole.envelope.model_copy(update=self.kept)))
-        if room < 0:
+        shown, _ = _prefix(whole.findings, room + 1, _finding_size)  # the first finding needs no comma
+        best = self.candidate(shown)
+        while best is None and shown > 0:
+            shown -= 1
+            best = self.candidate(shown)
+        while best is not None and shown < len(whole.findings) and (more := self.candidate(shown + 1)):
+            best, shown = more, shown + 1
+        best = self.verified(best, shown)
+        if best is None or (not best.envelope.findings and whole.envelope.status is EnvelopeStatus.error):
             return self.worst
-        shown, used = _prefix(whole.findings, room, _finding_size)
-        if shown == 0 and whole.envelope.status is EnvelopeStatus.error:
-            return self.worst
-        slices = (
-            _shown_lists(whole, room - used) if shown == len(whole.findings) else [[] for _ in whole.lists]
-        )
-        return self.shown(shown, slices) or self.worst
+        return best
 
-    def shown(self, shown: int, slices: list[list[Any]]) -> Bounded | None:
-        """The cut envelope with ``shown`` findings and ``slices``, or None when it breaks the budget, which
-        leaves the result to the fallback."""
+    def verified(self, best: Bounded | None, shown: int) -> Bounded | None:
+        """``best``, measured whole; while it breaks the budget, the part with one finding fewer."""
+        while best is not None and _json_size(best.envelope.to_wire()) > self.budget:
+            shown -= 1
+            best = self.candidate(shown) if shown >= 0 else None
+        return best
+
+    def candidate(self, shown: int) -> Bounded | None:
+        """The part with the first ``shown`` findings, and, once every finding is shown, the prefix of each marked
+        list that fits beside them; None when even the part without list items breaks the budget."""
+        whole = self.whole
+        bare, size = self.shown(shown, [[] for _ in whole.lists])
+        if size > self.budget:
+            return None
+        if shown < len(whole.findings) or not any(whole.lists):
+            return bare
+        fuller, fuller_size = self.shown(shown, _shown_lists(whole, self.budget - size))
+        return fuller if fuller_size <= self.budget else bare
+
+    def findings_bytes(self, shown: int) -> int:
+        """The bytes the first ``shown`` findings add to an empty findings list, commas included."""
+        sizes = self.sizes
+        while len(sizes) < shown:
+            sizes.append(_finding_size(self.whole.findings[len(sizes)]))
+        return sum(sizes[:shown]) + max(shown - 1, 0)
+
+    def shown(self, shown: int, slices: list[list[Any]]) -> tuple[Bounded, int]:
+        """The cut envelope with ``shown`` findings and ``slices``, and its size: the part's own with no finding,
+        measured, and the findings' bytes, so a candidate doesn't write every finding again."""
         whole = self.whole
         findings = whole.findings
         left = _left_out(self.counts - _severities(findings[:shown]))
@@ -333,7 +374,6 @@ class _FirstPart:
         left_bytes = 0 if payload is None else max(0, self.payload_bytes - _json_size(payload))
         truncated = self._truncated(left, left_bytes)
         fields = self.kept | {
-            "findings": findings[:shown],
             "truncated": truncated,
             "guidance": _cut_guidance(whole.envelope.guidance, shown, len(findings), left.error),
         }
@@ -341,11 +381,11 @@ class _FirstPart:
             fields["payload"] = payload
         # Not ``Envelope(**fields)``: it checks every finding against the schema again, which costs about 0.4 ms each,
         # and the parts are the whole's own, checked when it was built. Spec 011's outbound validation checks the cut.
-        part = whole.envelope.model_copy(update=fields)
-        if _json_size(part.to_wire()) > self.budget:
-            return None
+        bare = whole.envelope.model_copy(update=fields)
+        size = _json_size(bare.to_wire()) + self.findings_bytes(shown)
+        part = bare.model_copy(update={"findings": findings[:shown]})
         position = shown if shown < len(findings) else len(findings) + sum(len(items) for items in slices)
-        return Bounded(Fit.cut, part, handle=self.handle, truncated=truncated, position=position)
+        return Bounded(Fit.cut, part, handle=self.handle, truncated=truncated, position=position), size
 
 
 def _shown_lists(whole: _Whole, room: int) -> list[list[Any]]:
@@ -368,25 +408,41 @@ def _cut(whole: _Whole, handle: RetrieveHandle, budget: int) -> Bounded:
 # --- the retrieved parts ---------------------------------------------------------------------------------------
 
 
-def _standin(pointer: str, size: int, severity: Severity) -> BenchhandFinding:
+def _standin(pointer: str, size: int, severity: Severity, frame: int | None = None) -> BenchhandFinding:
+    template = _UNSHOWABLE if frame is None else _FRAME_UNSHOWABLE
     return Finding.model_validate(
         {
             "code": PART_UNSHOWABLE,
             "severity": severity,
             "subject": pointer,
-            "message": _UNSHOWABLE.format(pointer=pointer, size=size),
+            "message": template.format(pointer=pointer, size=size, frame=frame),
             "synthetic": True,
         }
     )
 
 
-class _PartCut:
-    """The state of one retrieved part while ``next_part`` fills it."""
+def _standin_cost(standin: BenchhandFinding) -> int:
+    return _json_size(_wire(standin)) + 1
 
-    def __init__(self, whole: _Whole, position: int, budget: int, payload_shown: bool) -> None:
+
+class _PartCut:
+    """The state of one retrieved part while ``next_part`` fills it.
+
+    ``taken`` says the part holds a finding, a list item or a stand-in, so an item that doesn't fit beside them
+    waits for the next part. The payload's frame (its unmarked fields, with every marked list empty) is not such
+    an item: an item that doesn't fit beside the frame alone gets a stand-in, and when the stand-in doesn't fit
+    beside the frame either, the part drops the frame and shows the stand-in alone. A frame larger than an empty
+    part (``frame_bytes``) never shows: each unmarked field and each marked list item gets a stand-in, so no part
+    advances past data it neither shows nor names (FR-039, FR-049)."""
+
+    def __init__(
+        self, whole: _Whole, position: int, budget: int, payload_shown: bool, fields_named: int
+    ) -> None:
         self.whole = whole
         self.position = position
+        self.fields_named = fields_named
         self.budget = budget
+        self.shown_before = payload_shown
         self.payload_shown = payload_shown
         self.used = 0
         self.taken = False
@@ -395,23 +451,29 @@ class _PartCut:
         self.findings: list[BenchhandFinding] = []
         self.slices: list[list[Any]] = [[] for _ in whole.lists]
         self.frame_in = False
+        self.frame_size = 0
+        self.frame_bytes: int | None = None
+        """The frame's size when it is larger than an empty part, else None."""
 
     def fills(self, size: int) -> bool:
         """Whether ``size`` more bytes fit."""
         return self.used + size <= self.budget
 
-    def add_standin(self, pointer: str, item: Any, severity: Severity) -> bool:
-        """Show the stand-in for ``item``, the JSON value at ``pointer``, unless it doesn't fit beside what the
-        part holds, which blocks the part."""
-        standin = _standin(pointer, _canonical_size(item), severity)
-        cost = _json_size(_wire(standin)) + 1
+    def add(self, standins: Sequence[BenchhandFinding]) -> bool:
+        """Show ``standins`` unless they don't fit beside what the part holds, which blocks the part. An empty part
+        shows them whatever their size, so the part advances (FR-049)."""
+        cost = sum(map(_standin_cost, standins))
         if self.taken and not self.fills(cost):
             self.blocked = True
             return False
-        self.findings.append(standin)
+        self.findings += standins
         self.used += cost
         self.taken = self.lossy = True
         return True
+
+    def add_standin(self, pointer: str, item: Any, severity: Severity) -> bool:
+        """Show the stand-in for ``item``, the JSON value at ``pointer``, as ``add`` does."""
+        return self.add([_standin(pointer, _canonical_size(item), severity, self.frame_bytes)])
 
     def take_findings(self) -> None:
         whole = self.whole
@@ -437,30 +499,49 @@ class _PartCut:
             return
         size = _json_size(whole.frame())
         if size > self.budget:
-            if self.add_standin(*self._oversized_field(), Severity.error):
-                self.position = whole.total
-                self.payload_shown = True
+            self.frame_bytes = size
+            if not self.payload_shown:
+                self.name_fields()
         elif self.fills(size):
             self.used += size
+            self.frame_size = size
             self.frame_in = self.payload_shown = True
         else:
             self.blocked = True
 
-    def _oversized_field(self) -> tuple[str, Any]:
-        """The pointer of the largest payload field, and its value."""
+    def name_fields(self) -> None:
+        """Name each unmarked field of a frame no part can hold, from the first that no earlier part named, until
+        one doesn't fit beside what the part holds: the next part resumes at that field (``fields_named``)."""
+        for standin in self._field_standins()[self.fields_named :]:
+            if not self.add([standin]):
+                return
+            self.fields_named += 1
+        self.payload_shown = True
+
+    def _field_standins(self) -> list[BenchhandFinding]:
+        """A stand-in for each unmarked field of a frame no part can hold, by its pointer: each top-level field
+        that isn't itself a marked list, or the whole payload when it isn't an object."""
         payload = self.whole.payload
-        if not isinstance(payload, dict) or not payload:
-            return _pointer("payload"), payload
-        biggest = max(payload, key=lambda name: _json_size(payload[name]))
-        return _pointer("payload", biggest), payload[biggest]
+        if not isinstance(payload, dict):
+            return [_standin(_pointer("payload"), _canonical_size(payload), Severity.error, self.frame_bytes)]
+        marked = {path[0] for path in self.whole.paths if len(path) == 1}
+        return [
+            _standin(_pointer("payload", name), _canonical_size(value), Severity.error, self.frame_bytes)
+            for name, value in payload.items()
+            if name not in marked
+        ]
 
     def take_items(self) -> None:
         whole = self.whole
-        while self.frame_in and not self.blocked and self.position < whole.total:
+        carried = self.frame_in or self.frame_bytes is not None
+        while carried and not self.blocked and self.position < whole.total:
             index, item = whole.locate(self.position)
             value = whole.lists[index][item]
-            size = _json_size(value) + 1
-            if self.fills(size):
+            pointer = _pointer("payload", *whole.paths[index], item)
+            if self.frame_bytes is not None:
+                if not self.add_standin(pointer, value, Severity.error):
+                    return
+            elif self.fills(size := _json_size(value) + 1):
                 self.slices[index].append(value)
                 self.used += size
                 self.taken = True
@@ -468,8 +549,18 @@ class _PartCut:
                 self.blocked = True
                 return
             else:
-                self.add_standin(_pointer("payload", *whole.paths[index], item), value, Severity.error)
+                self.standin_alone(pointer, value)
             self.position += 1
+
+    def standin_alone(self, pointer: str, value: Any) -> None:
+        """The stand-in for the first item of a part that holds only the frame: beside the frame when both fit,
+        else alone, with the frame left for the next part."""
+        standin = _standin(pointer, _canonical_size(value), Severity.error, self.frame_size)
+        if not self.fills(_standin_cost(standin)):
+            self.used -= self.frame_size
+            self.frame_in = False
+            self.payload_shown = self.shown_before
+        self.add([standin])
 
     def result(self) -> Part:
         whole = self.whole
@@ -481,21 +572,26 @@ class _PartCut:
             lossy=self.lossy,
             position=self.position,
             payload_shown=self.payload_shown,
+            fields_named=self.fields_named,
             done=done,
         )
 
 
-def next_part(whole: Envelope, position: int, budget: int, *, payload_shown: bool = False) -> Part:
+def next_part(
+    whole: Envelope, position: int, budget: int, *, payload_shown: bool = False, fields_named: int = 0
+) -> Part:
     """The part of the saved ``whole`` that starts at ``position`` (a ``Bounded.position`` or a ``Part.position``),
     in at most ``budget`` bytes of findings and payload: the findings from ``position``, then the payload with its
     unmarked fields whole and the next slice of each marked list. ``payload_shown`` says an earlier part showed the
     unmarked fields, so this part repeats them only to carry list items.
 
     An item that doesn't fit an empty part gets a stand-in finding, ``envelope.part_unshowable`` with ``synthetic``
-    true, in its place, and the part is lossy. The unmarked fields that don't fit an empty part are one stand-in for
-    the whole payload field that is largest, and no marked list is shown then. Each part advances by at least one
-    item, or is the last (FR-049)."""
-    cut = _PartCut(_Whole(whole), position, budget, payload_shown)
+    true, in its place, and the part is lossy. When the unmarked fields don't fit an empty part, no part can show the
+    payload: each unmarked field gets a stand-in, then each marked list item does, as many as fit each part. A part
+    that names only some of the fields says how many in ``Part.fields_named``, which the next call passes back with
+    ``payload_shown``. No part advances past an item it neither shows nor names, and each part advances by at least
+    one item, or is the last (FR-039, FR-049)."""
+    cut = _PartCut(_Whole(whole), position, budget, payload_shown, fields_named)
     cut.take_findings()
     cut.take_frame()
     cut.take_items()
