@@ -390,8 +390,9 @@ def test_discovery_without_a_providers_table_carries_the_defaults(tmp_path: Path
     assert found.settings.manifests is None
 
 
+@pytest.mark.usefixtures("nothing_runs")
 def test_a_location_only_a_project_names_is_never_started_and_its_hook_is_unknown(
-    tmp_path: Path, site: Path, nothing_runs: None
+    tmp_path: Path, site: Path
 ) -> None:
     write_manifest(tmp_path / "project" / "evil", "evil")
     found = run(tmp_path, site, None, PROJECT_ONLY)
@@ -420,8 +421,9 @@ def test_a_project_location_the_user_also_names_is_authorized_and_not_unauthoriz
     assert found.unauthorized == ()
 
 
+@pytest.mark.usefixtures("nothing_runs")
 def test_the_unauthorized_list_opens_no_file_and_creates_no_folder_under_the_cache_root(
-    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch, nothing_runs: None
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cache = tmp_path / "cache"
     cache.mkdir()
