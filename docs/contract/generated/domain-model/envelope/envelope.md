@@ -114,6 +114,8 @@ The envelope table of benchhand.toml. Each field is a limit in spec 009's limit 
 | `store_max_result_bytes` | `integer` | no | The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048) |
 | `store_max_session_bytes` | `integer` | no | The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048) |
 | `store_max_session_results` | `integer` | no | The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048) |
+| `handle_retention_days` | `integer` | no | The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12) |
+| `handle_max_rows` | `integer` | no | The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12) |
 
 ## Enums
 
