@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance test-go cel-conformance cel-extensions cel-crosscheck cel-spec contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -116,6 +116,45 @@ cel-spec: (_need "go")
     trap 'rm -f "$tool"' EXIT
     "{{just_executable()}}" cel-tool "$tool"
     PYTHONPATH=tools/cel_spec uv run --all-packages --locked python -m cel_spec "$tool"
+
+# benchhand's own rule lists (spec 002, FR-032), the stems of the `*.celpolicy` files in the flow's package data. A
+# stem's kind is the stem with `-` read as `_`, and its scope is `rule_list.<kind>`.
+rule_lists_dir := "packages/benchhand-core/src/benchhand_core/flow/data"
+rule_list_stems := "checks-by-iteration dispatch fidelity rigor"
+
+# Compile each of benchhand's rule lists into its `<stem>.celbundle.json` beside it (spec 002, FR-021, FR-041), with
+# the compile tool this checkout builds. Run it after editing a list or a scope, and commit the bundles.
+cel-bundles: (_need "go")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tool=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")/benchhand-celcheck
+    trap 'rm -rf "$(dirname "$tool")"' EXIT
+    "{{just_executable()}}" cel-tool "$tool"
+    for stem in {{rule_list_stems}}; do
+        kind="${stem//-/_}"
+        "$tool" compile --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
+            --kind "$kind" "{{rule_lists_dir}}/$stem.celpolicy"
+    done
+
+# Fail when a shipped rule list's bundle is stale (spec 002, FR-021, SC-007): `verify` judges each bundle as the host
+# does, so an edited list, a changed scope profile and a checker other than the one of record each fail. It writes
+# nothing; `just cel-bundles` repairs it. Every list is judged, and the recipe exits 1 if any failed.
+cel-bundles-check dir=rule_lists_dir: (_need "go")
+    #!/usr/bin/env bash
+    set -uo pipefail
+    tool=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")/benchhand-celcheck
+    trap 'rm -rf "$(dirname "$tool")"' EXIT
+    "{{just_executable()}}" cel-tool "$tool" || exit 1
+    status=0
+    for stem in {{rule_list_stems}}; do
+        kind="${stem//-/_}"
+        if ! "$tool" verify --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
+            "{{dir}}/$stem.celpolicy"; then
+            echo "stale bundle: {{dir}}/$stem.celbundle.json (run \`just cel-bundles\`, then commit it)" >&2
+            status=1
+        fi
+    done
+    exit $status
 
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).

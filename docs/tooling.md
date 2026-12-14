@@ -41,6 +41,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Extension proofs on both CEL engines (FR-042) | `cel-extensions` | | | Yes | the `go` job and the tests, which run its two halves (`test-go`, `test`) |
 | Both checkers of record on every standalone expression of the flow (FR-036) | `cel-crosscheck` | | | Yes | `go` job |
 | The CEL specification's simple tests on cel-go and cel-expr-python, against the baselines in `tests/fixtures/cel/spec-simple/` | `cel-spec` | | | Yes | `check` job |
+| Each shipped rule list's `<stem>.celbundle.json` is current (spec 002, FR-021); `cel-bundles` rewrites them | `cel-bundles-check` | | | Yes | `go` job |
 | Licence and copyright data | `reuse` | Yes (the REUSE hook) | | Yes | `reuse` job (`fsfe/reuse-action`) |
 | Spelling | `spell` | Yes | | Yes | `hooks` job |
 | TOML format | `lint-toml` | A `.toml` file | | Yes | `hooks` job |
