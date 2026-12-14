@@ -429,8 +429,7 @@ FREECAD_PLACEHOLDER = _owner_missing("freecad", "FreeCAD", "freecad-runtime", Fa
 def phase3_sources(
     *,
     environ: Mapping[str, str],
-    config_findings: Iterable[Finding],
-    limits: ResolvedLimits | None = None,
+    config: ConfigCheck,
     project_root: Path | None,
     provider_names: Iterable[str] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
@@ -438,7 +437,7 @@ def phase3_sources(
     """The doctor's sources in research R7's order. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
     return (
         UvCheck(environ, budget=budget),
-        ConfigCheck(config_findings, limits),
+        config,
         *provider_placeholders(provider_names),
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,

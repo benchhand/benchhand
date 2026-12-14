@@ -703,7 +703,7 @@ def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], 
     environ = {**machine(tmp_path, UV_OK), "API_TOKEN": SECRET}
     sources = phase3_sources(
         environ=environ,
-        config_findings=findings,
+        config=ConfigCheck(findings),
         project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF}),
         provider_names=["kernel-local"],
     )
@@ -884,7 +884,7 @@ def test_colliding_provider_names_give_no_placeholder_and_the_service_reports_th
     names = ["a-b", "a_b"]
     assert provider_placeholders(names) == ()
     sources = phase3_sources(
-        environ=machine(tmp_path, UV_OK), config_findings=(), project_root=None, provider_names=names
+        environ=machine(tmp_path, UV_OK), config=ConfigCheck([]), project_root=None, provider_names=names
     )
     report = DoctorService(sources, benchhand_version="1", provider_names=names).run()
     assert [check.id for check in report.checks] == [PROVIDER_NAMES_CHECK_ID]
@@ -893,7 +893,7 @@ def test_colliding_provider_names_give_no_placeholder_and_the_service_reports_th
 def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -> None:
     environ = machine(tmp_path, UV_OK)
     report = DoctorService(
-        phase3_sources(environ=environ, config_findings=(), project_root=None), benchhand_version="1"
+        phase3_sources(environ=environ, config=ConfigCheck([]), project_root=None), benchhand_version="1"
     ).run()
     assert [check.id for check in report.checks] == [
         "uv",
@@ -962,7 +962,7 @@ def test_probe_allowlist(
     network connection."""
     sources = phase3_sources(
         environ=machine(tmp_path, UV_OK),
-        config_findings=(),
+        config=ConfigCheck([]),
         project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON}),
         provider_names=["kernel-local"],
     )
@@ -1006,7 +1006,7 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
         from pathlib import Path
         from benchhand_core.env import DoctorService, phase3_sources
         environ, root = json.loads(sys.argv[1]), Path(sys.argv[2])
-        sources = phase3_sources(environ=environ, config_findings=(), project_root=root, provider_names=["k"])
+        sources = phase3_sources(environ=environ, config=ConfigCheck([]), project_root=root, provider_names=["k"])
         before = {name.split(".")[0] for name in sys.modules}
         DoctorService(sources, benchhand_version="1").run()
         after = {name.split(".")[0] for name in sys.modules}
