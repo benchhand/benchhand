@@ -175,7 +175,11 @@ class Repo:
         self.root = root
         self.catalogue = _catalogue()
         self.register = _register()
-        self.index: dict[str, Any] = {"specs": ["engine", "decisions"], "not_yet_specced": ["snapshots"], "speckit": {}}
+        self.index: dict[str, Any] = {
+            "specs": ["engine", "decisions"],
+            "not_yet_specced": ["snapshots"],
+            "speckit": {},
+        }
         self.specs = {"engine": _engine(), "decisions": _decisions()}
         self.bodies = copy.deepcopy(BODIES)
         self.speckit: dict[str, dict[str, str]] = {}
@@ -777,7 +781,9 @@ def test_a_speckit_entry_without_its_spec_file_is_a_problem(repo: Repo) -> None:
 
 def test_a_speckit_spec_that_doesnt_name_the_capability_is_a_problem(repo: Repo) -> None:
     _speckit_covers_snapshots(repo, {"spec.md": "# Other\n\nThe `snapshots-more` capability.\n"})
-    assert "speckit snapshots: no page of specs/010-snapshots/ names the capability" in "\n".join(repo.check())
+    assert "speckit snapshots: no page of specs/010-snapshots/ names the capability" in "\n".join(
+        repo.check()
+    )
 
 
 def test_a_speckit_folder_name_that_isnt_a_numbered_folder_is_a_schema_problem(repo: Repo) -> None:

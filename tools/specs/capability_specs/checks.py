@@ -13,7 +13,17 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .specs import INDEX_FILE, PAGE_FILE, PHASE, REQUIREMENTS_HEADING, SPECKIT_DIR, SPECS_DIR, Index, Sources, Spec
+from .specs import (
+    INDEX_FILE,
+    PAGE_FILE,
+    PHASE,
+    REQUIREMENTS_HEADING,
+    SPECKIT_DIR,
+    SPECS_DIR,
+    Index,
+    Sources,
+    Spec,
+)
 
 _SPAN = re.compile(r"`([^`\s]+)`")
 _POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
@@ -98,7 +108,11 @@ def _coverage(index: Index, specs: list[Spec], sources: Sources) -> Iterator[str
         elif capability in index.speckit:
             yield f"{INDEX_FILE}: not_yet_specced names {capability}, which a SpecKit spec covers"
     for capability in sources.phase_capabilities():
-        if capability not in covered and capability not in index.not_yet_specced and capability not in index.speckit:
+        if (
+            capability not in covered
+            and capability not in index.not_yet_specced
+            and capability not in index.speckit
+        ):
             yield (
                 f"Phase {PHASE} capability {capability} has no spec and is in neither {INDEX_FILE} "
                 "not_yet_specced nor its speckit"
@@ -117,7 +131,9 @@ def _speckit(index: Index, specs: list[Spec], sources: Sources, repo_root: Path)
             yield f"{where}: not a Phase {PHASE} capability"
         elif capability in covered:
             yield f"{where}: a spec of {SPECS_DIR}/ covers it; list it there only"
-        yield from _speckit_folder(where, capability, repo_root / SPECKIT_DIR / folder, f"{SPECKIT_DIR}/{folder}")
+        yield from _speckit_folder(
+            where, capability, repo_root / SPECKIT_DIR / folder, f"{SPECKIT_DIR}/{folder}"
+        )
 
 
 def _speckit_folder(where: str, capability: str, folder: Path, name: str) -> Iterator[str]:
