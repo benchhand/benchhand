@@ -9,14 +9,18 @@
 `maxMessageBytes`. A framing error, an unparsable body, a message past the transport limits of section 1 (read
 or not), a message that can't be attributed to a request and breaks the schema, and any byte outside a frame
 are fatal: the host kills the provider's process group and fails every pending request with
-`provider-protocol-violation` (FR-003). Every message's envelope is validated before it is routed or ignored. A
+`provider-protocol-violation` (FR-003). An output that ends inside a frame is one too; the host first waits a
+moment for the process to end, and when it has, the kill only cleans up and the end is the provider's own, a
+crash (FR-027). Every message's envelope is validated before it is routed or ignored. A
 message of a known request that breaks the schema fails that request alone, with the schema path (FR-009). Two
 messages are ignored once their envelope validates: a response to an id nobody waits for (FR-010), and a
 notification of a method the schema doesn't name (protocol section 5).
 
 The reader dispatches on the message kind through a table of handlers. It starts once `initialize` is written,
 so nothing it answers can go out first (FR-005). `start()` runs the handshake and returns when `initialize` and `initialized` have completed; `call()` refuses before that, and refuses a hook the
-provider didn't declare before anything is sent (FR-005, FR-008).
+provider didn't declare before anything is sent (FR-005, FR-008). The `initialize` timer bounds the whole handshake,
+its writes included: when it runs out first the group is killed, which also ends a write that blocks on a provider
+that stopped reading.
 
 A hook request holds one of the provider's `maxInFlight` slots (at most 16) from the moment it is sent until its
 answer. A request that finds none waits in a queue of `providers.request_queue_length`; one that would wait past
@@ -115,6 +119,7 @@ log = logging.getLogger("benchhand.providers")
 
 READER_JOIN_SECONDS = 2.0  # for the reader to see its pipe close
 STDERR_SETTLE_SECONDS = 0.5  # for the stderr reader to deliver what the provider wrote before it ended
+EXIT_OBSERVE_SECONDS = 1.0  # for a provider whose output ended inside a frame to be seen to end
 SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-022, the registry's entry
 WRITABLE_POLL_SECONDS = 0.05  # how often a request whose first bytes don't fit the pipe checks it again
 REQUEST_QUEUE_LENGTH = ENTRIES["providers.request_queue_length"].default  # FR-075, the registry's entry
@@ -127,6 +132,8 @@ LOG_LEVELS = {
 # The levels of MCP logging, lowest first. The four of `$/log` are among them.
 MCP_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 HOST_VERSION = "0"  # STUB(bhn-mol-psm3.1): the host's version string, for `initialize`'s host.version
+CRASHED = "crashed"  # `Connection.ending`: the provider's process ended on its own
+ENDED_BY_HOST = "ended-by-host"  # `Connection.ending`: the host closed it or killed its group
 
 
 @dataclass(frozen=True)
@@ -233,6 +240,10 @@ def _closed_failure() -> ProviderFailure:
     return host_failure(PROVIDER_EXITED, "the connection was closed")
 
 
+def _handshake_timeout() -> ProviderFailure:
+    return host_failure(PROVIDER_TIMEOUT, "the provider didn't complete initialize in time")
+
+
 class Connection:
     """A provider process that has been told nothing yet. `start()` negotiates; `call()` sends hook requests."""
 
@@ -250,7 +261,8 @@ class Connection:
         self._manifest = manifest
         self._project_root = project_root
         self._initialize_seconds = initialize_seconds
-        self._deadlines = deadlines or Deadlines.shared()
+        self._owns_deadlines = deadlines is None  # one of its own, closed at the end of close()
+        self._deadlines = deadlines or Deadlines()
         self._live: dict[Future[Any], _Waiter] = {}  # the hook requests that have a deadline running
         self._lock = threading.Lock()
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
@@ -271,8 +283,10 @@ class Connection:
         self._client_log_level: str | None = None
         self._pending: dict[int, _Pending] = {}
         self._terminal: ProviderFailure | None = None
+        self._host_killed = False  # the host killed the group: a deadline, a cancel or a protocol violation
         self._closing = False
         self._ready = False
+        self._overdue = False  # the `initialize` timer ran out before the handshake completed
         self._limit = framing.PRE_INITIALIZE_LIMIT
         self._negotiated: negotiation.Negotiated | None = None
         self._dropped: set[str] = set()
@@ -291,35 +305,86 @@ class Connection:
             raise RuntimeError("the connection has not completed initialize")
         return self._negotiated
 
+    @property
+    def ending(self) -> str | None:
+        """How the provider's process ended: None while it is up, `ENDED_BY_HOST` when the host ended it and
+        `CRASHED` when it ended on its own (FR-027, FR-028). The host ends it with `close()`, and with a group kill
+        it starts itself: for a request that passed its deadline or was cancelled and didn't stop, or for a
+        protocol violation. Only an exit the host neither asked for nor caused is a crash. A child of the provider
+        that ends doesn't count."""
+        with self._lock:
+            known = self._known_ending()
+        if known is not None:
+            return known
+        if not self._exited():
+            return None
+        with self._lock:  # a kill the host started sets its flag before the signal, so it is seen here
+            return self._known_ending() or CRASHED
+
+    def _exited(self) -> bool:
+        """Whether the provider's process has ended, without waiting."""
+        try:
+            self._process.wait(0)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
+    def _known_ending(self) -> str | None:
+        """The ending the connection's state tells already, without asking the process. The caller holds the
+        lock."""
+        if self._closing or self._host_killed:
+            return ENDED_BY_HOST
+        return CRASHED if self._terminal is not None else None
+
     # ---- the handshake and the calls
 
     def start(self) -> negotiation.Negotiated:
         """`initialize`, its reply checked against the host's offer and the manifest, then `initialized`. Raises the
         `ProviderFailure` that stops the load; the provider is stopped then (FR-005 to FR-007). The reader starts
         only once `initialize` is written, so no answer of the host's to a provider that writes first can precede
-        it."""
+        it. The `initialize` timer bounds the whole handshake, the writes too: a provider that stops reading
+        mid-handshake blocks a write, and when the timer runs out its group is killed, which ends the write."""
+        overdue: Timer | None = None
         try:
             seconds = self._initialize_seconds
             if seconds is None:
                 seconds = self._deadlines.policy.initialize_seconds()
-            future = self._send(
-                "initialize",
-                negotiation.initialize_params(
-                    self._manifest, self._project_root, HOST_VERSION, framing.DEFAULT_MAX_MESSAGE_BYTES
-                ),
-                on_result=self._accept_initialize,
-            )
-            self._reader.start()
-            negotiated = future.result(timeout=seconds)
-            self._notify("initialized")
+            overdue = self._deadlines.schedule(seconds, self._handshake_overdue)
+            negotiated = self._handshake(seconds)
         except FutureTimeout:
-            raise self._stop(
-                host_failure(PROVIDER_TIMEOUT, "the provider didn't answer initialize in time")
-            ) from None
+            raise self._stop(_handshake_timeout()) from None
         except ProviderFailure as failure:
             raise self._stop(failure) from None
-        self._ready = True
+        finally:
+            if overdue is not None:
+                overdue.cancel()
         return negotiated
+
+    def _handshake(self, seconds: float) -> negotiation.Negotiated:
+        """`initialize`, its reply within `seconds`, then `initialized`; ready unless the timer ran out first."""
+        future = self._send(
+            "initialize",
+            negotiation.initialize_params(
+                self._manifest, self._project_root, HOST_VERSION, framing.DEFAULT_MAX_MESSAGE_BYTES
+            ),
+            on_result=self._accept_initialize,
+        )
+        self._reader.start()
+        negotiated = future.result(timeout=seconds)
+        self._notify("initialized")
+        with self._lock:
+            self._ready = not self._overdue
+        if not self._ready:
+            raise _handshake_timeout()
+        return negotiated
+
+    def _handshake_overdue(self) -> None:
+        """The `initialize` timer ran out. A handshake that hasn't completed is stopped: the group is killed."""
+        with self._lock:
+            if self._ready:
+                return
+            self._overdue = True
+        self._stop(_handshake_timeout())
 
     def call(
         self,
@@ -416,6 +481,8 @@ class Connection:
                     self._close_now(closed, owed)
                 finally:
                     self._closed = True
+                    if self._owns_deadlines:
+                        self._deadlines.close()
         finally:
             for settle in owed:
                 settle()
@@ -884,12 +951,20 @@ class Connection:
                     return
                 self._dispatch(framing.loads_strict(body), body)
         except (framing.FramingError, framing.ParseError) as exc:
+            if isinstance(exc, framing.StreamEnded):
+                self._await_exit()
             self._stop(host_failure(PROVIDER_PROTOCOL_VIOLATION, f"framing error on standard output: {exc}"))
         except (OSError, ValueError):
             self._ended("the provider's output failed")  # closed under us, or the process ended
         except Exception:
             log.exception("the host failed to read a message of the provider")
             self._stop(provider_failure(INTERNAL_ERROR, "the host failed to read a message of the provider"))
+
+    def _await_exit(self) -> None:
+        """The provider's output ended inside a frame, which it does when it ends part way through one: wait a
+        moment for the process to end, so that its exit is seen before the kill that cleans up (FR-027)."""
+        with suppress(subprocess.TimeoutExpired):
+            self._process.wait(EXIT_OBSERVE_SECONDS)
 
     def _dispatch(self, value: Any, body: bytes) -> None:
         """Route one message, after the transport limits that bind every message, read or not (FR-003). A
@@ -1077,12 +1152,15 @@ class Connection:
     ) -> tuple[ProviderFailure, list[Callable[[], None]]]:
         """End the connection with `failure` unless it ended before. The one that ends it kills the group when
         asked, adds the stderr tail (after the provider's end, `settle` waits a moment for the reader to deliver
-        what it wrote last) and takes the pending requests and the waiters. The first reason, and what fails
-        each of them, for the caller to run once it holds no lock."""
+        what it wrote last) and takes the pending requests and the waiters. A kill of a process that had ended
+        already only cleans up: the end stays the provider's own, a crash. The first reason, and what fails each
+        of them, for the caller to run once it holds no lock."""
+        exited = kill and self._exited()
         with self._lock:
             existing = self._terminal
             if existing is None:
                 self._terminal = failure
+                self._host_killed = kill and not self._closing and not exited
                 self._slot_freed.notify_all()
         if existing is not None:
             return existing, []

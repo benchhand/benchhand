@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
@@ -32,6 +32,7 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.jobs.identity import Unsupported, require_posix
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
+from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.diagnostics import (
     CONTAINER_FIX,
     HOOK_MISSING,
@@ -117,16 +118,14 @@ class PendingCall:
         self,
         future: Future[Any] | None = None,
         outcome: HookOutcome | None = None,
-        connection: Connection | None = None,
+        canceller: Callable[[Future[Any]], bool] | None = None,
     ) -> None:
+        """`canceller`, when given, is what `cancel()` does with the future: a connection's `cancel`, which also
+        stops a request the provider already has."""
         if (future is None) == (outcome is None):
             raise ValueError("a pending call has a future or an outcome, not both and not neither")
-        if (future is None) != (connection is None):
-            raise ValueError(
-                "a pending call with a future has the connection that sent it, and one without has none"
-            )
         self._future = future
-        self._connection = connection
+        self._canceller = canceller
         self._outcome = outcome
         self._lock = threading.Lock()
 
@@ -159,13 +158,21 @@ class PendingCall:
         return value
 
     def cancel(self) -> bool:
-        """Cancel the request through `Connection.cancel()`. One that still waits for a slot leaves the queue with
-        nothing sent. One the provider has gets `$/cancelRequest` and the cancel grace, then the kill, and ends
-        with `request-cancelled` (FR-020, FR-021). Returns at once: whether the request was still live, False for
-        a call that is over or never had a request. Read the end from `result()`."""
-        if self._future is None or self._connection is None:
+        """Cancel the request. Through a connection's `cancel` (the `canceller`), one that still waits for a slot
+        leaves the queue with nothing sent, and one the provider has gets `$/cancelRequest` and the cancel grace,
+        then the kill, and ends with `request-cancelled` (FR-020, FR-021). Returns at once: whether the request was
+        still live, False for a call that is over or never had a request. Read the end from `result()`."""
+        if self._future is None:
             return False
-        return self._connection.cancel(self._future)
+        return self._canceller(self._future) if self._canceller else self._future.cancel()
+
+    def add_done_callback(self, callback: Callable[[], None]) -> None:
+        """Run `callback` once the call is over, at once when it is: on the thread that ends it, which may be the
+        provider connection's reader."""
+        if self._future is None:
+            callback()
+        else:
+            self._future.add_done_callback(lambda _: callback())
 
     def done(self) -> bool:
         return self._outcome is not None or (self._future is not None and self._future.done())
@@ -197,22 +204,26 @@ def _send(connection: Connection, request: HookRequest, progress: ProgressCallba
         )
     except ProviderFailure as failure:
         return PendingCall(outcome=failed(failure))
-    return PendingCall(future, connection=connection)
+    return PendingCall(future, canceller=connection.cancel)
 
 
-def start_provider(  # noqa: PLR0913 - the manifest, command and the keyword-only start options
+def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, each keyword-only
     manifest: ProviderManifest,
     command: list[str],
     *,
     project_root: Path,
     initialize_seconds: float | None = None,
     mcp_log: McpLogSink | None = None,
+    deadlines: Deadlines | None = None,
+    on_spawn: Callable[[ProviderProcess], None] | None = None,
     discovered: DiscoveredProvider | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
-    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`). On a platform
-    that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
+    Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`). `deadlines` is
+    the host's scheduler, which the host closes; without it the connection has one of its own. `on_spawn` is told
+    the process as soon as it runs, before the handshake, so a host that closes meanwhile can kill its group. On a
+    platform that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
     A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
     value returned with nothing built, hashed or spawned (FR-074)."""
     if (refusal := platform_refusal()) is not None:
@@ -226,8 +237,15 @@ def start_provider(  # noqa: PLR0913 - the manifest, command and the keyword-onl
         process = ProviderProcess(command, project_root=project_root)
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
+    if on_spawn is not None:
+        on_spawn(process)
     connection = Connection(
-        process, manifest, project_root=project_root, initialize_seconds=initialize_seconds, mcp_log=mcp_log
+        process,
+        manifest,
+        project_root=project_root,
+        initialize_seconds=initialize_seconds,
+        mcp_log=mcp_log,
+        deadlines=deadlines,
     )
     try:
         connection.start()

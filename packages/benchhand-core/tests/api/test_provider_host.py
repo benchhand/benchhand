@@ -221,6 +221,37 @@ def test_connection_initialize_that_is_never_answered_ends_in_a_timeout_and_kill
     assert_group_killed(each)
 
 
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="the fill-input fault fills its own stdin through /proc/self/fd/0",
+)
+def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    stuck = tmp_path / "stuck"
+    each = session({"fault": "fill-input", "stuck": str(stuck), "with_child": True}, initialize_seconds=1.0)
+    raised: list[ProviderFailure] = []
+
+    def start() -> None:
+        try:
+            each.connection.start()
+        except ProviderFailure as failure:
+            raised.append(failure)
+
+    started = time.monotonic()
+    starter = threading.Thread(target=start, daemon=True)
+    starter.start()
+    starter.join(KILLED_SECONDS)
+    if starter.is_alive():
+        each.process.kill()  # free the `initialized` write, which nothing else ends
+        starter.join(KILLED_SECONDS)
+        pytest.fail("start() blocked on its `initialized` write past the initialize timer")
+    assert stuck.exists()  # the reply came: it was the write that blocked
+    assert [failure.code for failure in raised] == ["infra.provider.timeout"]
+    assert time.monotonic() - started < KILLED_SECONDS
+    assert_group_killed(each)
+
+
 def assert_ended_with(each: Session, schema_path: str | None = None) -> ProviderFailure:
     """The connection ended with a protocol violation: the group is gone and a later call gets the failure."""
     assert_group_killed(each)
@@ -762,7 +793,13 @@ def test_connection_the_providers_package_defines_no_model_of_any_kind_except_cl
 CI_RUNNER_FACTOR = 6
 
 
+# SC-002's number, 5 ms for a 60 KiB message, is a benchmark: `just bench` runs it serially, on a developer machine.
+# The suite runs under pytest-xdist on shared runners, where a wall-time budget that tight fails from load alone,
+# so it keeps only a sanity bound some 50 times the budget, which still catches a quadratic or a re-read loop.
 HOST_BUDGET_SECONDS = 0.005
+
+
+SANITY_BOUND_SECONDS = 0.250
 
 
 def best_of(work: Callable[[], object], runs: int = 25) -> float:
@@ -798,16 +835,22 @@ def message_work() -> tuple[Callable[[], None], Callable[[], None]]:
     return send, receive
 
 
+@pytest.mark.bench
 def test_connection_host_overhead_for_a_60_kib_message_is_under_5_ms() -> None:
     send, receive = message_work()
     sending, receiving = best_of(send), best_of(receive)
     print(f"host overhead for a 59 KiB message: {sending * 1000:.2f} ms out, {receiving * 1000:.2f} ms in")
-    # The 5 ms goal is for a developer machine; shared CI runners are slower (as test_compare's CI_RUNNER_FACTOR)
-    budget = HOST_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
-    assert sending < budget
-    assert receiving < budget
+    assert sending < HOST_BUDGET_SECONDS
+    assert receiving < HOST_BUDGET_SECONDS
 
 
+def test_connection_host_overhead_for_a_60_kib_message_is_under_the_250_ms_sanity_bound() -> None:
+    send, receive = message_work()
+    assert best_of(send) < SANITY_BOUND_SECONDS
+    assert best_of(receive) < SANITY_BOUND_SECONDS
+
+
+@pytest.mark.bench
 def test_connection_host_overhead_measure_still_fails_when_framing_is_10_times_slower() -> None:
     send, receive = message_work()
 
@@ -2997,10 +3040,13 @@ def fake(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Fake]]:
             pids.known.append(int(each.child.read_text()))
 
 
-def assert_the_host_serves_another_provider(tmp_path: Path) -> None:
-    """SC-002: after the fault, a second provider starts and answers a call through the same host."""
+def assert_the_host_serves_another_provider(tmp_path: Path, *, deadlines: Deadlines | None = None) -> None:
+    """SC-002: after the fault, a second provider starts and answers a call through the same host, on the host's
+    scheduler when the fault ran on one."""
     (tmp_path / "second-project").mkdir()
-    second = start_provider(manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project")
+    second = start_provider(
+        manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project", deadlines=deadlines
+    )
     assert isinstance(second, Connection), second
     try:
         result = second.call(build_request()).result(timeout=KILLED_SECONDS)
@@ -3087,7 +3133,7 @@ REACTIONS = {
         failed_start,
         "provider-timeout",
         "infra.provider.timeout",
-        "the provider didn't answer initialize in time",
+        "the provider didn't complete initialize in time",
         timer=1.0,
         options=lambda: {"initialize_seconds": 1.0},
     ),
@@ -3133,9 +3179,10 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
 ) -> None:
     reaction = REACTIONS[name]
     clock = Clock() if reaction.clocked else None
+    options = reaction.options()
     if clock is not None:
-        monkeypatch.setattr(Deadlines, "_shared", clock.deadlines)  # the host's scheduler, for both providers
-    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
+        options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
+    each = fake(reaction.fault, at=reaction.at, child=True, **options)
     each.clock = clock
     failure, elapsed = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
@@ -3148,7 +3195,7 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
         assert failure.stderr_tail == reaction.stderr
-    assert_the_host_serves_another_provider(tmp_path)
+    assert_the_host_serves_another_provider(tmp_path, deadlines=None if clock is None else clock.deadlines)
 
 
 def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(

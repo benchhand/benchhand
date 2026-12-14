@@ -232,7 +232,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - A provider prints a banner to standard output during its imports, before its first frame. That is a framing error. The runtime package offers a way to claim standard output before the imports run.
 - A provider sends `$/progress` for an id that isn't in flight, or with a fraction lower than the last one. The host drops it and logs it, and the request goes on.
 - A provider answers a request id that was never sent. The host ignores the answer and logs it.
-- A provider declares `maxInFlight` above 16. The host caps it at 16.
+- A provider declares `maxInFlight` above 16. The protocol schema allows 1 to 16, so the host doesn't cap the value: the `initialize` reply is a protocol violation, the host kills the provider's process group and the load stops with `provider-protocol-violation` (FR-009).
 - The host and the provider share no protocol version. The provider answers `protocol-version-unsupported` with its own range, and the host reports the provider as incompatible and names both ranges.
 - A provider requires a feature that the host doesn't offer. The load stops with `required-feature-missing`.
 - A provider writes a file outside its `outDir`, or a file in `outDir` that its reply doesn't list. The host doesn't accept it.
@@ -262,7 +262,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **FR-007**: The host MUST check the `initialize` reply against the manifest: the same kinds, no hook that the manifest doesn't list, and the same external needs. A mismatch MUST keep the provider out of use, with `provider-declaration-mismatch` (protocol §3).
 - **FR-008**: The host MUST call only the hooks that a provider declared, and MUST name them in diagnostics as `<provider>:<kind>/<id>` (protocol §3).
 - **FR-009**: The host MUST validate every message that it sends and receives against the published protocol schema. A receiver MUST drop properties that the schema doesn't define before it validates the rest. A violation MUST give a typed error with the schema path, and MUST NOT be coerced (protocol §9, design plan §6a, ADR-0017; the section 9 wording of the prior work).
-- **FR-010**: Request ids MUST be integers that count up from 1 and are never reused on a connection. The host MUST ignore and log a response to an unknown id. It MUST keep at most the provider's `maxInFlight` requests pending, capped at 16 (protocol §8).
+- **FR-010**: Request ids MUST be integers that count up from 1 and are never reused on a connection. The host MUST ignore and log a response to an unknown id. It MUST keep at most the provider's `maxInFlight` requests pending. A `maxInFlight` above 16 is a protocol violation (FR-009), never a value to cap (protocol §8).
 
 **Notifications, results and artifacts**
 

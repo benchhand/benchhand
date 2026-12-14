@@ -1,0 +1,765 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Residency, leases, the restart rule and the report of the providers a call used, with real processes (spec 010
+FR-026 to FR-028, FR-064, FR-066, SC-007).
+
+The oracle cases are ported from the prototype: a process that a finished command leaves behind is killed
+(`test_process_lifecycle.py:201`), and a runner's workers share its process group, so the group kill reaches them
+(`test_runner_parallel.py:357`). Every provider is synthetic (`fixtures/synthetic_provider.py`); each process the
+host starts has its own log, child file and `die` file, so a test crashes one process and not the next.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import benchhand_core.providers.deadlines as deadlines_module
+import benchhand_core.providers.residency as residency_module
+import pytest
+from benchhand_contracts.provider_manifest import ProviderManifest
+from benchhand_core.providers import (
+    Connection,
+    Deadlines,
+    ManagedProvider,
+    ProviderFailure,
+    ProviderLease,
+    ProviderProcess,
+)
+from job_support import Pids, running, wait_until
+
+SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
+WAIT_SECONDS = 15.0
+CLOSE_BOUND_SECONDS = 5.0  # for a close that cancels a stuck start: far below the initialize timer
+CODE_DIGEST = "ab" * 32
+
+
+def manifest(*, resident: bool, timeouts: dict[str, int] | None = None) -> ProviderManifest:
+    return ProviderManifest.model_validate(
+        {
+            "name": "synthetic",
+            "version": "1.0.0",
+            "protocol": {"min": 1, "max": 1},
+            "kinds": ["kernel"],
+            "hooks": [{"kind": "kernel", "id": "build"}],
+            "resident": resident,
+            "command": ["python", "synthetic_provider.py"],
+            "environment": {"kind": "system"},
+            "needs": {"freecad": False, "chromium": False, "network": False},
+            **({"timeouts": timeouts} if timeouts else {}),
+        }
+    )
+
+
+def build(number: int, **input_fields: Any) -> tuple[str, dict[str, Any]]:
+    """The method and params of a kernel/build call with an outDir of its own."""
+    params = {"projectRoot": "/project", "outDir": f"/project/out/{number}", "input": input_fields}
+    return "kernel/build", params
+
+
+class Starter:
+    """What a `ManagedProvider` starts its process with: it counts the starts and keeps each process's files."""
+
+    def __init__(self, tmp_path: Path, declared: ProviderManifest, pids: Pids, **config: Any) -> None:
+        self.tmp_path = tmp_path
+        self.declared = declared
+        self.pids = pids
+        self.config = config
+        self.processes: list[ProviderProcess] = []
+        self.release_dir = tmp_path / "release"
+        self.release_dir.mkdir()
+        self.gate: threading.Event | None = None  # when set, a start waits for it once its process is ready
+        self.at_gate = threading.Event()
+        self.overlaps: list[int] = []  # for each start, how many earlier processes were still running
+
+    @property
+    def starts(self) -> int:
+        return len(self.processes)
+
+    def __call__(
+        self, deadlines: Deadlines, on_spawn: Callable[[ProviderProcess], None] | None = None
+    ) -> Connection | ProviderFailure:
+        self.overlaps.append(sum(alive(process) for process in self.processes))
+        number = self.starts + 1
+        config = {
+            "log": str(self.log(number)),
+            "child": str(self.child_file(number)),
+            "die": str(self.die_file(number)),
+            "release": str(self.release_dir),
+            **self.config,
+        }
+        process = ProviderProcess(
+            [sys.executable, str(SYNTHETIC), json.dumps(config)], project_root=self.tmp_path
+        )
+        self.processes.append(process)
+        if on_spawn is not None:
+            on_spawn(process)
+        connection = Connection(process, self.declared, project_root=self.tmp_path, deadlines=deadlines)
+        try:
+            connection.start()
+        except ProviderFailure as failure:
+            connection.close()
+            return failure
+        if self.gate is not None:
+            self.at_gate.set()
+            assert self.gate.wait(WAIT_SECONDS), "the test never opened the gate"
+        return connection
+
+    def log(self, number: int) -> Path:
+        return self.tmp_path / f"received-{number}.log"
+
+    def child_file(self, number: int) -> Path:
+        return self.tmp_path / f"child-{number}.pid"
+
+    def die_file(self, number: int) -> Path:
+        return self.tmp_path / f"die-{number}"
+
+    def methods(self, number: int) -> list[str]:
+        """The methods process `number` received, in order."""
+        if not self.log(number).exists():
+            return []
+        bodies = [json.loads(line) for line in self.log(number).read_bytes().splitlines()]
+        return [body["method"] for body in bodies if "method" in body]
+
+    def child(self, number: int) -> int:
+        assert wait_until(lambda: self._child_text(number).isdigit()), "the provider started no child"
+        pid = int(self._child_text(number))
+        self.pids.known.append(pid)
+        return pid
+
+    def _child_text(self, number: int) -> str:
+        path = self.child_file(number)
+        return path.read_text() if path.exists() else ""
+
+    def crash(self, number: int) -> None:
+        """Process `number` exits by itself, with status 5, and is gone."""
+        self.die_file(number).touch()
+        assert self.processes[number - 1].wait(WAIT_SECONDS) == 5
+
+    def release(self, *names: str) -> None:
+        for name in names:
+            (self.release_dir / name).touch()
+
+
+@pytest.fixture
+def starter_for(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Starter]]:
+    made: list[tuple[Starter, ManagedProvider]] = []
+
+    def make(
+        *, resident: bool, timeouts: dict[str, int] | None = None, **config: Any
+    ) -> tuple[Starter, ManagedProvider]:
+        declared = manifest(resident=resident, timeouts=timeouts)
+        folder = tmp_path / f"provider-{len(made)}"
+        folder.mkdir()
+        starter = Starter(folder, declared, pids, **config)
+        managed = ManagedProvider(declared, starter)
+        made.append((starter, managed))
+        return starter, managed
+
+    yield make  # type: ignore[misc]
+    for _, managed in made:
+        managed.close()
+    for starter, _ in made:
+        for process in starter.processes:
+            process.close()
+
+
+def serve(lease: ProviderLease, number: int) -> Any:
+    """One call, finished: its outcome."""
+    method, params = build(number)
+    return lease.call(method, params).result(WAIT_SECONDS)
+
+
+def in_flight(lease: ProviderLease, number: int) -> Any:
+    """A call the provider holds until `starter.release("held")`."""
+    method, params = build(number, hold="held")
+    return lease.call(method, params)
+
+
+def group_of_parent(pid: int) -> tuple[int, int]:
+    """The pid of `pid`'s parent and its process group, from ps."""
+    out = subprocess.run(
+        ["ps", "-o", "ppid=,pgid=", "-p", str(pid)], capture_output=True, text=True, check=True, timeout=10
+    ).stdout.split()
+    return int(out[0]), int(out[1])
+
+
+def group_of(pid: int) -> int:
+    return os.getpgid(pid)
+
+
+def alive(process: ProviderProcess) -> bool:
+    try:
+        process.wait(0)
+    except subprocess.TimeoutExpired:
+        return True
+    return False
+
+
+def in_thread(work: Callable[[], Any]) -> threading.Thread:
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread
+
+
+# ---- FR-026, SC-007: a resident provider starts once and serves the session
+
+
+def test_residency_a_resident_provider_serves_five_requests_from_one_process_start(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    first = managed.lease()
+    assert [serve(first, number).coverage for number in range(1, 4)] == ["pass"] * 3
+    first.release()  # a resident provider isn't shut down by its last lease
+    second = managed.lease()
+    assert [serve(second, number).coverage for number in range(4, 7)] == ["pass"] * 3
+    second.release()
+    assert starter.starts == 1
+    assert starter.methods(1).count("initialize") == 1
+    assert starter.methods(1).count("kernel/build") == 6
+    assert "shutdown" not in starter.methods(1)
+
+
+def test_residency_a_resident_provider_stays_up_after_its_last_lease_until_the_host_closes(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    lease.release()
+    time.sleep(0.5)
+    assert starter.methods(1) == ["initialize", "initialized", "kernel/build"]
+    managed.close()
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+
+
+# ---- FR-026, A-6: a non-resident provider goes when its work ends (oracle test_process_lifecycle.py:201)
+
+
+def test_residency_a_non_resident_provider_is_shut_down_after_its_last_lease_and_its_leftover_child_is_killed(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=False)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    child = starter.child(1)
+    assert running(child)
+    lease.release()
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+    assert wait_until(lambda: not running(child), WAIT_SECONDS), (
+        "the child that the provider left behind lived"
+    )
+
+
+def test_residency_a_non_resident_provider_stays_up_while_another_lease_is_held(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=False)
+    first, second = managed.lease(), managed.lease()
+    assert starter.starts == 1
+    first.release()
+    assert serve(second, 1).coverage == "pass"
+    assert "shutdown" not in starter.methods(1)
+    second.release()
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0
+
+
+def test_residency_a_non_resident_provider_waits_for_the_request_in_flight_after_its_last_lease(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=False)
+    lease = managed.lease()
+    call = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    lease.release()
+    time.sleep(0.5)
+    assert "shutdown" not in starter.methods(1)
+    starter.release("held")
+    assert call.result(WAIT_SECONDS).coverage == "pass"
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+
+
+def test_residency_a_non_resident_provider_starts_again_with_the_next_lease(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=False)
+    first = managed.lease()
+    assert serve(first, 1).coverage == "pass"
+    first.release()
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0
+    second = managed.lease()
+    assert serve(second, 2).coverage == "pass"
+    assert starter.starts == 2
+    assert not managed.unavailable
+
+
+def test_residency_a_non_resident_provider_that_crashes_twice_is_never_unavailable(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=False)
+    for number in (1, 2, 3):
+        lease = managed.lease()
+        assert serve(lease, number).coverage == "pass"
+        if number < 3:
+            starter.crash(number)
+    assert starter.starts == 3
+    assert not managed.unavailable
+
+
+# ---- FR-028: the group kill reaches the children (oracle test_runner_parallel.py:357)
+
+
+def test_residency_a_resident_providers_children_share_its_group_and_die_with_it(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    child = starter.child(1)
+    provider, group = group_of_parent(child)
+    assert group == group_of(provider)  # the child shares the provider's group
+    assert group != os.getpgrp()  # and that group isn't the host's own
+    managed.close()
+    assert wait_until(lambda: not running(child), WAIT_SECONDS), "the child outlived the provider's group"
+
+
+# ---- FR-027: the restart rule
+
+
+def test_residency_a_first_crash_fails_the_pending_request_and_the_next_lease_restarts_the_provider(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    pending = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    starter.crash(1)
+    failed = pending.result(WAIT_SECONDS)
+    assert (failed.coverage, failed.failure.code if failed.failure else None) == (
+        "unknown",
+        "infra.provider.exited",
+    )
+    lease.release()
+    again = managed.lease()
+    assert serve(again, 2).coverage == "pass"
+    assert starter.starts == 2
+    assert not managed.unavailable
+
+
+def test_residency_a_second_crash_makes_the_provider_unavailable_and_its_hooks_unknown(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    assert serve(managed.lease(), 1).coverage == "pass"
+    starter.crash(1)
+    assert serve(managed.lease(), 2).coverage == "pass"
+    starter.crash(2)
+    third = managed.lease()
+    call = third.call(*build(3))
+    outcome = call.result(WAIT_SECONDS)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert (outcome.failure.diagnostic, outcome.failure.code) == ("unavailable", "provider.unavailable")
+    assert call.uses == ()
+    assert starter.starts == 2  # nothing started for it
+    assert managed.unavailable
+    assert serve(managed.lease(), 4).failure.code == "provider.unavailable"  # for the rest of the session
+
+
+def test_residency_a_child_that_crashes_doesnt_count_as_a_crash_of_the_provider(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    assert serve(managed.lease(), 1).coverage == "pass"
+    child = starter.child(1)
+    os.kill(child, signal.SIGKILL)
+    assert wait_until(lambda: not running(child), WAIT_SECONDS)
+    assert serve(managed.lease(), 2).coverage == "pass"
+    assert starter.starts == 1  # the provider is the same process
+    starter.crash(1)  # its first crash: had the child's counted, this would be the second
+    assert serve(managed.lease(), 3).coverage == "pass"
+    assert starter.starts == 2
+    assert not managed.unavailable
+
+
+def test_residency_a_start_that_fails_isnt_a_crash_and_the_next_lease_tries_again(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True, fault="exit")
+    for number in (1, 2, 3):
+        outcome = serve(managed.lease(), number)
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.exited"
+    assert starter.starts == 3
+    assert not managed.unavailable
+
+
+def test_residency_a_deadline_kill_isnt_a_crash_and_the_next_lease_restarts_the_provider_each_time(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    starter, managed = starter_for(resident=True, timeouts={"kernel/build": 1})
+    for number in (1, 2, 3):
+        lease = managed.lease()
+        held = in_flight(lease, number)
+        child = starter.child(number)
+        timed_out = held.result(WAIT_SECONDS)
+        assert timed_out.failure is not None
+        assert timed_out.failure.code == "infra.provider.timeout"
+        assert wait_until(lambda child=child: not running(child), WAIT_SECONDS), "the group lived"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) != 0  # killed
+        assert not managed.unavailable
+        lease.release()
+    assert serve(managed.lease(), 4).coverage == "pass"
+    assert starter.starts == 4
+    assert not managed.unavailable
+
+
+def test_residency_a_cancel_kill_isnt_a_crash_and_the_next_lease_restarts_the_provider_each_time(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    starter, managed = starter_for(resident=True)
+    for number in (1, 2, 3):
+        lease = managed.lease()
+        held = in_flight(lease, number)  # the provider ignores the cancel, as one that can't stop
+        assert wait_until(lambda number=number: "kernel/build" in starter.methods(number))
+        assert held.cancel()
+        cancelled = held.result(WAIT_SECONDS)
+        assert cancelled.failure is not None
+        assert cancelled.failure.code == "provider.request_cancelled"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) != 0  # killed
+        assert not managed.unavailable
+        lease.release()
+    assert serve(managed.lease(), 4).coverage == "pass"
+    assert starter.starts == 4
+    assert not managed.unavailable
+
+
+def test_residency_kills_the_host_started_dont_count_towards_the_crash_that_makes_it_unavailable(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    held = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    assert held.cancel()
+    assert held.result(WAIT_SECONDS).failure.code == "provider.request_cancelled"  # type: ignore[union-attr]
+    assert serve(managed.lease(), 2).coverage == "pass"
+    starter.crash(2)  # the first crash: the cancel kill before it isn't one
+    assert serve(managed.lease(), 3).coverage == "pass"
+    assert starter.starts == 3
+    assert not managed.unavailable
+
+
+def test_residency_unavailable_reads_true_as_soon_as_the_second_crash_happened(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    assert serve(managed.lease(), 1).coverage == "pass"
+    starter.crash(1)
+    assert serve(managed.lease(), 2).coverage == "pass"
+    starter.crash(2)
+    assert managed.unavailable  # with no lease taken since the crash
+    assert starter.starts == 2
+
+
+def test_residency_a_resident_provider_that_exits_inside_a_frame_twice_is_unavailable(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    for number in (1, 2):
+        lease = managed.lease()
+        outcome = lease.call(*build(number, truncate=True)).result(WAIT_SECONDS)
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.protocol_violation"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) == 6  # its own exit, not the host's kill
+        lease.release()
+    assert managed.unavailable  # two exits of its own: the kill that cleaned up after each isn't the host's
+    assert serve(managed.lease(), 3).failure.code == "provider.unavailable"  # type: ignore[union-attr]
+    assert starter.starts == 2
+
+
+# ---- the lease races
+
+
+def test_residency_a_release_that_races_a_call_waits_for_its_request_and_the_provider_serves_it(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    starter, managed = starter_for(resident=False)
+    lease = managed.lease()
+    reached, go = threading.Event(), threading.Event()
+    reserve = managed.request_begins
+
+    def held_reserve(process: Any) -> None:  # the call stops just before it reserves its request
+        reached.set()
+        assert go.wait(WAIT_SECONDS)
+        reserve(process)
+
+    monkeypatch.setattr(managed, "request_begins", held_reserve)
+    calls: list[Any] = []
+    caller = in_thread(lambda: calls.append(lease.call(*build(1))))
+    assert reached.wait(WAIT_SECONDS)
+    releaser = in_thread(lease.release)
+    releaser.join(0.5)  # a release that doesn't wait for the call shuts the provider down here
+    go.set()
+    caller.join(WAIT_SECONDS)
+    releaser.join(WAIT_SECONDS)
+    assert calls[0].result(WAIT_SECONDS).coverage == "pass"
+    assert starter.processes[0].wait(WAIT_SECONDS) == 0  # and it goes once the request is over
+    assert starter.methods(1)[-3:] == ["kernel/build", "shutdown", "exit"]
+
+
+def test_residency_a_call_on_a_released_lease_is_unknown_and_sends_nothing(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    lease.release()
+    call = lease.call(*build(2))
+    outcome = call.result(WAIT_SECONDS)
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.exited"
+    assert "released" in outcome.failure.message
+    assert call.uses == ()
+    assert starter.methods(1).count("kernel/build") == 1
+
+
+def test_residency_the_next_lease_starts_no_replacement_until_the_stopping_process_is_reaped(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=False, hold_shutdown="shutdown")
+    first = managed.lease()
+    assert serve(first, 1).coverage == "pass"
+    first.release()
+    assert wait_until(
+        lambda: "shutdown" in starter.methods(1)
+    )  # the provider holds the reply: it is still up
+    leases: list[ProviderLease] = []
+    taker = in_thread(lambda: leases.append(managed.lease()))
+    taker.join(0.5)
+    assert starter.starts == 1  # no second process while the first one is stopping
+    starter.release("shutdown")
+    taker.join(WAIT_SECONDS)
+    assert serve(leases[0], 2).coverage == "pass"
+    assert starter.overlaps == [0, 0]  # the first was reaped before the second was spawned
+    assert starter.processes[0].wait(0) == 0
+
+
+def test_residency_close_waits_for_a_start_under_way_and_leaves_no_provider_running(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    starter.gate = threading.Event()
+    leases: list[ProviderLease] = []
+    taker = in_thread(lambda: leases.append(managed.lease()))
+    assert starter.at_gate.wait(WAIT_SECONDS)  # the process is up, and the lease hasn't adopted it yet
+    running_at_close: list[bool] = []
+    closer = in_thread(lambda: (managed.close(), running_at_close.append(alive(starter.processes[0]))))
+    closer.join(0.5)
+    starter.gate.set()
+    taker.join(WAIT_SECONDS)
+    closer.join(WAIT_SECONDS)
+    assert running_at_close == [False]
+    outcome = serve(leases[0], 1)
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.exited"
+
+
+def test_residency_close_waits_for_an_idle_shutdown_under_way_and_leaves_no_provider_running(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    starter, managed = starter_for(resident=False)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    reached, go = threading.Event(), threading.Event()
+    real_thread = threading.Thread
+
+    class HeldThread(real_thread):  # type: ignore[misc,valid-type]
+        """The thread residency closes a provider on waits at its creation: the shutdown is under way, the
+        provider detached and its closer not yet started."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            if sys._getframe(1).f_globals["__name__"] == residency_module.__name__ and not reached.is_set():
+                reached.set()
+                assert go.wait(WAIT_SECONDS)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(threading, "Thread", HeldThread)
+    releaser = in_thread(lease.release)
+    assert reached.wait(WAIT_SECONDS)
+    running_at_close: list[bool] = []
+    closer = real_thread(
+        target=lambda: (managed.close(), running_at_close.append(alive(starter.processes[0]))), daemon=True
+    )
+    closer.start()
+    closer.join(0.5)
+    go.set()
+    releaser.join(WAIT_SECONDS)
+    closer.join(WAIT_SECONDS)
+    assert running_at_close == [False]
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="the fill-input fault fills its own stdin through /proc/self/fd/0",
+)
+def test_residency_close_kills_a_start_stuck_in_its_handshake_and_returns_within_its_bound(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    stuck = tmp_path / "stuck"
+    starter, managed = starter_for(resident=True, fault="fill-input", stuck=str(stuck))
+    taker = in_thread(managed.lease)
+    assert wait_until(stuck.exists, WAIT_SECONDS)  # the provider stopped reading: `initialized` can't go out
+    child = starter.child(1)
+    closer = in_thread(managed.close)
+    closer.join(CLOSE_BOUND_SECONDS)
+    if closer.is_alive():
+        starter.processes[0].kill()  # free the start, which a close that waits for it would wait on for ever
+        closer.join(WAIT_SECONDS)
+        pytest.fail(f"close() didn't return within {CLOSE_BOUND_SECONDS} s of a start stuck in its handshake")
+    assert not alive(starter.processes[0])
+    assert wait_until(lambda: not running(child), CLOSE_BOUND_SECONDS), "the stuck start's group lived"
+    taker.join(WAIT_SECONDS)
+    assert not taker.is_alive()
+
+
+def test_residency_a_close_that_a_queued_calls_callback_runs_doesnt_hold_off_the_stop_it_is_part_of(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 3.0)
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    starter, managed = starter_for(resident=True, reply=one_slot)
+    lease = managed.lease()
+    held = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    queued = lease.call(*build(2))  # waits for the one slot
+
+    def close_from_the_callback() -> None:  # on the thread that closes the provider's connection
+        starter.release("held")
+        managed.close()
+
+    queued.add_done_callback(close_from_the_callback)
+    running_at_close: list[bool] = []
+    closer = in_thread(lambda: (managed.close(), running_at_close.append(alive(starter.processes[0]))))
+    closer.join(WAIT_SECONDS)
+    assert running_at_close == [False]  # the close a callback ran didn't stall the shutdown until the limit
+    assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert held.result(WAIT_SECONDS).coverage == "pass"
+    assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+
+
+# ---- the host's deadline scheduler
+
+
+def test_residency_close_stops_the_deadline_thread_the_host_started_for_its_provider(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    before = {thread.ident for thread in threading.enumerate()}
+    _, managed = starter_for(resident=True)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    lease.release()
+    ours = [
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "provider-deadlines" and thread.ident not in before
+    ]
+    assert len(ours) == 1  # the host has one of its own, not one the process shares
+    managed.close()
+    assert not ours[0].is_alive()
+    assert [
+        thread.name
+        for thread in threading.enumerate()
+        if thread.ident not in before and thread.name.startswith("provider-deadline")
+    ] == []
+
+
+# ---- FR-066: the report of the providers a call used
+
+
+def test_residency_each_call_reports_one_provider_use_with_started_true_only_on_the_call_that_started_it(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    calls = [lease.call(*build(number)) for number in (1, 2)]
+    for call in calls:
+        call.result(WAIT_SECONDS)
+    lease.release()
+    later = managed.lease().call(*build(3))
+    later.result(WAIT_SECONDS)
+    assert [[(use.name, use.version, use.started) for use in call.uses] for call in [*calls, later]] == [
+        [("synthetic", "1.0.0", True)],
+        [("synthetic", "1.0.0", False)],
+        [("synthetic", "1.0.0", False)],
+    ]
+    managed.lease().release()
+    assert starter.starts == 1
+
+
+def test_residency_a_restart_reports_started_true_on_the_first_call_after_it(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    starter, managed = starter_for(resident=True)
+    assert managed.lease().call(*build(1)).result(WAIT_SECONDS).coverage == "pass"
+    starter.crash(1)
+    call = managed.lease().call(*build(2))
+    assert call.result(WAIT_SECONDS).coverage == "pass"
+    assert [use.started for use in call.uses] == [True]
+
+
+def test_residency_the_report_has_the_code_digest_when_the_provider_reports_one_and_none_otherwise(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, with_digest = starter_for(
+        resident=True,
+        reply={"provider": {"name": "synthetic", "version": "1.0.0", "codeDigest": CODE_DIGEST}},
+    )
+    _, without = starter_for(resident=True)
+    reported = with_digest.lease().call(*build(1))
+    unreported = without.lease().call(*build(1))
+    reported.result(WAIT_SECONDS)
+    unreported.result(WAIT_SECONDS)
+    assert [use.code_digest for use in reported.uses] == [CODE_DIGEST]
+    assert [use.code_digest for use in unreported.uses] == [None]
+
+
+def test_residency_the_report_takes_name_and_version_from_the_registered_manifest_not_the_initialize_reply(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, managed = starter_for(
+        resident=True, reply={"provider": {"name": "impostor", "version": "9.9.9", "codeDigest": CODE_DIGEST}}
+    )
+    call = managed.lease().call(*build(1))
+    assert call.result(WAIT_SECONDS).coverage == "pass"
+    assert [(use.name, use.version) for use in call.uses] == [("synthetic", "1.0.0")]
+
+
+def test_residency_a_hook_no_provider_declares_reports_no_provider_use(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, managed = starter_for(resident=True)
+    call = managed.lease().call("kernel/export", {"projectRoot": "/project", "outDir": "/project/out/1"})
+    outcome = call.result(WAIT_SECONDS)
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.hook_missing"
+    assert call.uses == ()
