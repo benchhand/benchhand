@@ -269,10 +269,13 @@ class Chain:
         self._fit(run)
 
     def _validate(self, run: _Run, held: int = 0) -> None:
-        """Run outbound validation once more, mark ``after_cut`` on what it adds and writes, and place what it
-        added, with the first ``held`` findings of ``call.added`` behind its error (FR-028)."""
+        """Run outbound validation once more, remove what it withheld from the saved whole of a cut result
+        (``bounding.withhold``), mark ``after_cut`` on what it adds and writes, and place what it added, with the
+        first ``held`` findings of ``call.added`` behind its error (FR-028, FR-037)."""
         present = bounding.repairs_present(run.call)
+        before = run.call.envelope
         _attempt(run, "validation", ChainPass.outbound, _outbound_of(self._steps.validation))
+        bounding.withhold(run.call, before, self._store)
         bounding.mark_repairs(run.call, present, send=run.send)
         _mark_later(run)
         _place_validated(run.call, held)

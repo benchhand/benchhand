@@ -219,6 +219,57 @@ def test_validation_errors_past_the_reserve_on_a_cut_part_give_the_fallback_that
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
 
 
+def holds_a_bundle(envelope: Envelope) -> bool:
+    """Whether any part of ``envelope``, its payload or a finding, holds a compiled bundle's path."""
+    return ".celbundle.json" in to_json(envelope.to_wire()).decode()
+
+
+def test_the_bundles_validation_withholds_on_a_refit_are_in_no_retrieved_part_and_no_saved_whole(
+    tmp_path: Path,
+) -> None:
+    """Review round 2: the 70 broken bundles the part showed are withheld, and the refit's fallback rewinds the
+    handle to the saved whole's start. The saved whole holds the findings and none of the bundles, so no retrieved
+    part returns one, and the whole says it is an error."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    body = compile_result(70, broken=70, found=[finding(n) for n in range(300)])
+    assert holds_a_bundle(body)
+
+    sent = call(chain_of(returning(body), compile_steps(), store), ctx)
+
+    assert sent.payload is None
+    assert not holds_a_bundle(sent)
+    saved = saved_whole(store, ctx, sent_handle(sent))
+    assert len(saved.findings) == 300
+    assert saved.payload is None
+    assert saved.status is EnvelopeStatus.error
+    parts = retrieved_parts(store, ctx, sent_handle(sent))
+    assert parts
+    assert [part for part in parts if holds_a_bundle(part)] == []
+    assert all(part.payload is not None and "payload" not in part.payload for part in parts)
+    assert {part.payload["whole_status"] for part in parts if part.payload is not None} == {"error"}
+    assert joined(sent, parts) == [wire(i) for i in saved.findings]
+
+
+def test_the_bundles_validation_withholds_from_a_cut_part_that_fits_leave_the_saved_whole(
+    tmp_path: Path,
+) -> None:
+    """The same rule with no refit: the part is cut, validation withholds its two broken bundles and the result
+    still fits. The saved whole loses the payload, and the part's truncation counts no payload bytes."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    body = compile_result(3, broken=2, found=[finding(n) for n in range(300)])
+
+    sent = call(chain_of(returning(body), compile_steps(with_later=False), store), ctx)
+
+    assert sent.truncated is not None
+    assert sent.truncated.left_out.payload_bytes == 0
+    saved = saved_whole(store, ctx, sent_handle(sent))
+    assert saved.payload is None
+    assert saved.status is EnvelopeStatus.error
+    parts = retrieved_parts(store, ctx, sent_handle(sent))
+    assert [part for part in parts if holds_a_bundle(part)] == []
+    assert joined(sent, parts) == [wire(i) for i in saved.findings]
+
+
 def test_the_largest_fallback_that_counts_unsaved_findings_still_fits_the_least_bound_with_the_reserve() -> (
     None
 ):

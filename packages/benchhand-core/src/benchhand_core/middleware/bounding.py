@@ -17,7 +17,9 @@ The bound holds for the envelope that leaves the chain, not only for the cut. Ou
 malformed result, which the cut left as it was, into one still over the bound, or add more findings than the reserve
 holds. So the chain measures the final envelope (``fits``) and, when it is over, cuts it again (``refit``): a result
 that was never cut is saved whole with every finding and cut, and one already cut or sent as the fallback becomes the
-fallback, which shows as many of the later findings as fit and counts the rest. Last, ``enforce`` sends
+fallback, which shows as many of the later findings as fit and counts the rest. What outbound validation withholds
+from a cut part, such as the payload of a result that broke its output contract, leaves the saved whole too
+(``withhold``), before any refit rewinds the handle to its start, so no retrieve call returns it. Last, ``enforce`` sends
 ``chain.result.cut_failed`` in place of anything still over, so no MCP result leaves the chain over the bound."""
 
 from __future__ import annotations
@@ -196,6 +198,58 @@ def mark_repairs(call: CallState, present: Counter[str], *, send: bool) -> None:
         else:
             marked.append(finding.model_copy(update={"after_cut": True}))
     call.envelope = envelope.model_copy(update={"findings": marked})
+
+
+# --- what outbound validation withheld --------------------------------------------------------------------------
+
+
+WITHHELD_KEPT = ("findings", "truncated")
+"""The fields of a cut part whose loss in outbound validation leaves the saved whole's own: the saved findings stay
+retrievable, and a part's truncation is no field of the whole."""
+WITHHELD_STATE = ("status", "warm", "warm_reason")
+"""The fields of the validated part the saved whole takes, so that it says it is an error as the part does."""
+
+
+def withhold(call: CallState, before: Envelope | None, store: ResultStore | None = None) -> None:
+    """Remove from the saved whole of a cut result what outbound validation withheld from ``before``, the part it
+    checked: a field it left out of the call's envelope, such as the payload of a result that broke its output
+    contract, leaves the saved whole too, which takes the validated status. The saved findings stay. So no retrieve
+    call returns a part outbound validation rejected (spec 011 FR-037), and the part's truncation counts only what
+    remains to retrieve."""
+    after = call.envelope
+    if before is None or before.truncated is None or after is None or after is before:
+        return
+    removed = before.model_fields_set - after.model_fields_set - set(WITHHELD_KEPT)
+    if not removed and (after.status is not EnvelopeStatus.error or before.status is EnvelopeStatus.error):
+        return
+    from benchhand_core.envelope.bounded import left_out_after, process_store  # noqa: PLC0415
+    from benchhand_core.envelope.store import PartFound, RetrieveHandle  # noqa: PLC0415
+
+    held = process_store() if store is None else store
+    handle = RetrieveHandle(str(before.truncated.handle))
+    found = held.lookup(call.context, handle)
+    if not isinstance(found, PartFound):
+        return
+    whole = _stripped(found.whole, removed, after)
+    held.replace_whole(call.context, handle, whole)
+    truncated = after.truncated
+    if truncated is not None and str(truncated.handle) == handle:
+        left = left_out_after(whole, found.cursor)
+        call.envelope = after.model_copy(
+            update={"truncated": truncated.model_copy(update={"left_out": left})}
+        )
+
+
+def _stripped(whole: Envelope, removed: set[str], validated: Envelope) -> Envelope:
+    """``whole`` without the fields in ``removed`` and with the state of ``validated``; when that breaks the envelope
+    contract, the saved findings alone under that state."""
+    state = {key: value for key, value in validated.to_wire().items() if key in WITHHELD_STATE}
+    kept = {key: value for key, value in whole.to_wire().items() if key not in {*removed, *WITHHELD_STATE}}
+    fields = {"next_actions": [], **kept, **state}
+    try:
+        return Envelope.model_validate(fields)
+    except ValueError:
+        return Envelope.model_validate({**state, "findings": fields["findings"], "next_actions": []})
 
 
 def fits(call: CallState, bound_bytes: int, *, send: bool) -> bool:
