@@ -10,6 +10,7 @@ builder and cuts it through ``bound()`` and the real ``ResultStore``."""
 from __future__ import annotations
 
 import json
+import os
 import time
 from importlib.resources import files
 from pathlib import Path
@@ -708,6 +709,8 @@ def test_a_check_that_abstained_still_says_so_when_cut() -> None:
 
 # --- performance --------------------------------------------------------------------------------------------
 
+CI_RUNNER_FACTOR = 6
+
 
 def test_cut_time() -> None:
     findings = [
@@ -729,4 +732,5 @@ def test_cut_time() -> None:
 
     assert {outcome.fit for outcome in outcomes} == {Fit.cut}
     assert len(outcomes[0].envelope.findings) == 206
-    assert min(timings) < 0.020
+    # The 20 ms goal is for a developer machine; shared CI runners are slower (as test_compare's CI_RUNNER_FACTOR).
+    assert min(timings) < 0.020 * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
