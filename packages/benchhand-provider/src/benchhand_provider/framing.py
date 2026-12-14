@@ -44,10 +44,20 @@ class ParseError(Exception):
     """The body isn't valid JSON. The stream stays usable."""
 
 
+_NAME_BYTES = frozenset(b"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+"""The bytes a header name is made of (RFC 9110 token). A header line starts with one, or with the CR that
+ends the block."""
+
+
 def _read_line(stream: IO[bytes]) -> bytes | None:
-    line = stream.readline(MAX_HEADER_LINE + 3)
-    if not line:
+    first = stream.read(1)
+    if not first:
         return None
+    if first != b"\r" and first[0] not in _NAME_BYTES:
+        # Classified as it arrives: a provider that writes this one byte and keeps stdout open must not
+        # wait for a newline that never comes.
+        raise FramingError(f"byte 0x{first[0]:02x} can't begin a header line")
+    line = first + stream.readline(MAX_HEADER_LINE + 2)
     if not line.endswith(b"\n"):
         if len(line) > MAX_HEADER_LINE + 2:
             raise FramingError(f"header line longer than {MAX_HEADER_LINE} bytes")
