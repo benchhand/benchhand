@@ -518,32 +518,19 @@ def test_fallback_per_status(make: Callable[..., Rig], status: EnvelopeStatus) -
     assert saved.artifacts == whole.artifacts
     assert saved.next_actions == whole.next_actions
     assert codes.PROVENANCE_STAMP_SAVED not in [item.code for item in sent.findings]
-
-
-def test_fallback_error_shows_exactly_the_one_finding(make: Callable[..., Rig]) -> None:
-    sent = make(of_status(EnvelopeStatus.error), later=LATER).call()
-
-    assert [item.code for item in shown(sent)] == [codes.RESULT_OVER_BOUND]
-    assert [item.severity for item in shown(sent)] == [Severity.error]
-
-
-def test_fallback_refused_keeps_its_reason_and_the_retrieve_action(make: Callable[..., Rig]) -> None:
-    sent = make(of_status(EnvelopeStatus.refused), later=LATER).call()
-
-    assert sent.reason == "the staged build isn't finished"
-    assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
-
-
-def test_fallback_pending_keeps_the_job_and_the_follow_up_call(make: Callable[..., Rig]) -> None:
-    whole = of_status(EnvelopeStatus.pending)
-    assert whole.job is not None
-
-    sent = make(whole, later=LATER).call()
-
-    assert sent.job == whole.job
-    assert [action.tool for action in sent.next_actions] == ["jobs.status", RETRIEVE_TOOL]
-    assert sent.next_actions[0].arguments == {"job_id": whole.job.job_id}
-    assert sent.next_actions[0].needs_user is False
+    if status is EnvelopeStatus.error:  # the first finding doesn't fit, and the fallback shows exactly one
+        assert [(item.code, item.severity) for item in shown(sent)] == [
+            (codes.RESULT_OVER_BOUND, Severity.error)
+        ]
+    if status is EnvelopeStatus.refused:
+        assert sent.reason == "the staged build isn't finished"
+        assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
+    if status is EnvelopeStatus.pending:
+        assert whole.job is not None
+        assert sent.job == whole.job
+        assert [action.tool for action in sent.next_actions] == ["jobs.status", RETRIEVE_TOOL]
+        assert sent.next_actions[0].arguments == {"job_id": whole.job.job_id}
+        assert sent.next_actions[0].needs_user is False
 
 
 # --- what the leading parts return after a fallback (spec 008 FR-054) ---------------------------------------------
