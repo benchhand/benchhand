@@ -45,16 +45,9 @@ class StepFailure:
         return f"{self.step}.{self.chain_pass}"
 
 
-_STOPPING_CODES = {"validation": codes.VALIDATION_FAILED, "policy": codes.POLICY_FAILED}
+_STOPPING_STEPS = ("validation", "policy")
 """The steps whose inbound failure stops the call before the body (FR-032)."""
 
-_WARNING_CODES = {
-    "policy": codes.POLICY_FAILED,
-    "audit": codes.AUDIT_NOT_WRITTEN,
-    "provenance": codes.PROVENANCE_NOT_STAMPED,
-    "cache": codes.CACHE_FAILED,
-}
-"""The steps whose failure keeps the outcome and adds a warning (FR-033, FR-034)."""
 
 _WARNING_OUTCOMES = {
     "policy": "the outcome is kept",
@@ -67,7 +60,7 @@ _WARNING_OUTCOMES = {
 def step_failed(call: CallState, failure: StepFailure, *, body_ran: bool) -> Envelope | None:
     """Give ``call`` the outcome of FR-061's row for ``failure``. Return the error envelope that stops the call
     for an inbound validation or policy failure, else None. An inbound cache failure so runs as a miss."""
-    if failure.chain_pass is ChainPass.inbound and failure.step in _STOPPING_CODES:
+    if failure.chain_pass is ChainPass.inbound and failure.step in _STOPPING_STEPS:
         return _stopped(failure)
     if failure.step == "validation":
         _withhold_payload(call, failure, body_ran=body_ran)
@@ -101,8 +94,10 @@ def tool_failed(call: CallState, error: Exception) -> Envelope:
 
 def _stopped(failure: StepFailure) -> Envelope:
     message = f"The {failure.step} step failed unexpectedly ({_type_name(failure)}); the tool did not run."
-    code = _STOPPING_CODES[failure.step]
-    finding = codes.chain_finding(code, Severity.error, failure.subject(), message)
+    if failure.step == "validation":
+        finding = codes.chain_finding(codes.VALIDATION_FAILED, Severity.error, failure.subject(), message)
+    else:
+        finding = codes.chain_finding(codes.POLICY_FAILED, Severity.error, failure.subject(), message)
     return Envelope(
         status=EnvelopeStatus.error,
         warm=True,
@@ -132,7 +127,16 @@ def _warning(failure: StepFailure) -> Finding:
     message = (
         f"The {failure.step} step failed on the {failure.chain_pass} pass ({_type_name(failure)}); {outcome}."
     )
-    return codes.chain_finding(_WARNING_CODES[failure.step], Severity.warning, failure.subject(), message)
+    subject = failure.subject()
+    match failure.step:
+        case "policy":
+            return codes.chain_finding(codes.POLICY_FAILED, Severity.warning, subject, message)
+        case "audit":
+            return codes.chain_finding(codes.AUDIT_NOT_WRITTEN, Severity.warning, subject, message)
+        case "provenance":
+            return codes.chain_finding(codes.PROVENANCE_NOT_STAMPED, Severity.warning, subject, message)
+        case _:  # cache
+            return codes.chain_finding(codes.CACHE_FAILED, Severity.warning, subject, message)
 
 
 def _type_name(failure: StepFailure) -> str:

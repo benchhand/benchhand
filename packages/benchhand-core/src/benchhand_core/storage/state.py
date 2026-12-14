@@ -496,10 +496,12 @@ def _lock_refused(reason: StateUnavailableReason) -> _Refusal:
     """A refusal of the project lock. It names the lock's project-relative path, which lies in the project
     whichever folder holds the database."""
     if reason is StateUnavailableReason.path_refused:
-        severity, code = Severity.error, "storage.path_refused"
+        severity = Severity.error
+        code = "storage.path_refused"
         message = f"{LOCK_PATH} {_OUTSIDE}, so it wasn't used."
     else:
-        severity, code = Severity.info, "state.unavailable"
+        severity = Severity.info
+        code = "state.unavailable"
         message = f"{LOCK_PATH} {_UNAVAILABLE_MESSAGES[reason]}; the work runs without the database."
     fields = {"code": code, "severity": severity, "subject": _SUBJECT, "path": LOCK_PATH, "message": message}
     return _Refusal(reason, Finding.model_validate(fields))
