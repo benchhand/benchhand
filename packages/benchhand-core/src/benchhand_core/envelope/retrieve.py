@@ -53,7 +53,6 @@ from benchhand_core.envelope.store import (
     HANDLE_NOT_SAVED,
     HANDLE_UNKNOWN,
     NOT_SAVED_REASON,
-    UNKNOWN_REASON,
     Cursor,
     HandleRefused,
     PartFound,
@@ -127,7 +126,7 @@ def _refused(context: CallContext, store: ResultStore, handle: str, refused: Han
     if row is None:
         return _refusal(refused)
     if context.project_root is None or row.project != project_id(context.project_root):
-        return _refusal(HandleRefused(HANDLE_UNKNOWN, UNKNOWN_REASON))
+        return _refusal(refused)  # a foreign row answers as the store answers any handle it has no entry for
     return _refusal(HandleRefused(HANDLE_EXPIRED, EXPIRED_REASON), _replay_action(context, store, row))
 
 

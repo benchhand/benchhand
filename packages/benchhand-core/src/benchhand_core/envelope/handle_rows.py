@@ -40,7 +40,7 @@ from benchhand_contracts.models.tool.descriptor_schema import Access
 
 from benchhand_core.envelope.limits import HANDLE_MAX_ROWS, HANDLE_RETENTION_DAYS
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.state import StateDatabase, TableRegistry, TableSchema
+from benchhand_core.storage.state import StateDatabase, TableRegistry, TableSchema, read_database
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.registry import ToolRegistry
@@ -157,20 +157,30 @@ class HandleRows:
 
     def read(self, context: CallContext, handle: str) -> HandleRow | None:
         """The row of ``handle``, or None when there is none: no project, no table, no database, a row past the
-        retention or past the newest rows, whether or not a write has removed it."""
+        retention or past the newest rows, whether or not a write has removed it. A read creates nothing: it opens
+        no write transaction and makes no table, file or folder."""
         if context.project_root is None:
             return None
         try:
-            with _opened(context) as connection:
-                if connection is None:
-                    return None
-                found = connection.execute(
-                    _SELECT, (handle, self._clock() - self._retention_s, self._max_rows)
-                ).fetchone()
+            found = self._found(context.project_root, context.state_dir, handle)
         except (sqlite3.Error, OSError, ValueError) as error:
             log.debug("result_handles read failed: %s", type(error).__name__)
             return None
         return None if found is None else _row(*found)
+
+    def _found(
+        self, root: Path, state_dir: Path | None, handle: str
+    ) -> tuple[str, str, str, str | None] | None:
+        """The columns of ``handle``'s row, read from the existing database without creating anything."""
+        connection = read_database(ProjectLayout(Path(os.path.abspath(root))), state_dir)
+        if connection is None:
+            return None
+        try:
+            return connection.execute(
+                _SELECT, (handle, self._clock() - self._retention_s, self._max_rows)
+            ).fetchone()
+        finally:
+            connection.close()
 
     def replayable(self, context: CallContext, row: HandleRow) -> bool:
         """Whether the call of ``row`` may be offered again to the call's surface now: the row holds arguments,
