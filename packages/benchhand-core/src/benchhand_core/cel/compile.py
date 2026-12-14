@@ -280,10 +280,7 @@ def compile_rule_list(
     except CompileRefused as refused:
         place = source.list_place
         raise CompileRefused(
-            [
-                _finding(source, place, found.code, f"{place.name}: {found.message}", found.action)
-                for found in refused.findings
-            ]
+            [_finding(source, place, found.code, found.message, found.action) for found in refused.findings]
         ) from None
     with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
         work = Path(folder)
@@ -299,6 +296,7 @@ def compile_rule_list(
             "--root", str(root),
             "--file", source.file,
             "--out", str(root / source.bundle_file),
+            *_project_path(source),
             "-",
         ]  # fmt: skip
         ran = _start(source, argv, text, work)
@@ -354,6 +352,13 @@ def _destination(source: RuleListSource) -> Path:
     return root
 
 
+def _project_path(source: RuleListSource) -> list[str]:
+    """The tool's flag that names a project's list by its project path, so a finding of its own carries ``path``."""
+    if source.origin is not Origin.project:
+        return []
+    return ["--project-path", source.list_place.name]
+
+
 def _start(source: RuleListSource, argv: list[str], stdin: bytes, work: Path) -> _Ran:
     try:
         return _run(argv, stdin, work)
@@ -363,7 +368,7 @@ def _start(source: RuleListSource, argv: list[str], stdin: bytes, work: Path) ->
 
 def _refusal(source: RuleListSource, code: str, message: str, action: str | None = None) -> CompileRefused:
     place = source.list_place
-    return CompileRefused([_finding(source, place, code, f"{place.name}: {message}", action)])
+    return CompileRefused([_finding(source, place, code, message, action)])
 
 
 def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: ScopeProfile) -> None:
@@ -375,7 +380,7 @@ def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: Sc
         reported = None
     if not _of_record(profile, reported):
         place = source.list_place
-        message = f"{place.name}: the compile tool isn't a checker of record for {source.scope}"
+        message = f"the compile tool isn't a checker of record for {source.scope}"
         action = "Install the benchhand-celcheck release this benchhand pins, or select a matching build."
         raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, action)])
 
@@ -412,13 +417,13 @@ def _relayed(source: RuleListSource, stdout: bytes) -> list[Finding]:
         given = _tool_finding(line)
         if given is None:
             continue
-        message = f"{place.name}: the compile tool refused the list with {given.code}"
+        message = f"the compile tool refused the list with {given.code}"
         try:
             relayed.append(_finding(source, place, given.code, message, None, **given.where))
         except (ValidationError, ContractRefusal):
             continue  # a code or a location the contract doesn't accept isn't relayed
     if not any(finding.code == COMPILE_FAILED for finding in relayed):
-        message = f"{place.name}: the list doesn't compile"
+        message = "the list doesn't compile"
         relayed.insert(0, _finding(source, place, COMPILE_FAILED, message))
     return relayed
 

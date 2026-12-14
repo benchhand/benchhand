@@ -3944,8 +3944,8 @@
         "file": "specs/002-cel-rules-pipeline/spec.md",
         "line": 706,
         "ref": "SC-009",
-        "text_sha256": "1f0abc32f41787ef3fabeec78d4ae35a5e66c9ddaf9dbe9b193965e99b177cff",
-        "text": "**SC-009**: A maintainer can act on each refusal from its message alone: it names the file, the location where one applies, and the command to run.",
+        "text_sha256": "99d090ee592992db8ac3cc0cf14844b9a9370db4643f2489908b17b378e13752",
+        "text": "**SC-009**: A maintainer can act on each refusal from its fields and its message: the file is in `path` or `host_path` and the location in `line` and `column`, where one applies, the message names the cause and not the place, and `action` names the command to run. A standalone expression has no file, so its message states the position and its finding has no path, line or column.",
         "spec": "002"
       },
       "report_only": false
@@ -3955,7 +3955,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/002-cel-rules-pipeline/spec.md",
-        "line": 708,
+        "line": 710,
         "ref": "SC-010",
         "text_sha256": "415ecca8610ed3687312a734da7b20c48080e8d914d1fb2094c1c0d8b964ca13",
         "text": "**SC-010**: A project list with no bundle, and one with each other judgement of FR-045's table (a malformed bundle, a bundle bound to another list, each stale reason and a payload that differs from its digest), loads after one compile by the host with no command run by hand. Every such compile appears in the load's report. A project whose descriptor set differs from the manifest is refused instead, with the reinstall action.",
@@ -3968,7 +3968,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/002-cel-rules-pipeline/spec.md",
-        "line": 712,
+        "line": 714,
         "ref": "SC-011",
         "text_sha256": "f78acad73b204d11b7a9599f24fc37d3b823c4c6fcf23908b84c9de26fabc2f5",
         "text": "**SC-011**: Each of the four enabled extensions passes its conformance cases on both engines, or the run fails with a finding that names it.",

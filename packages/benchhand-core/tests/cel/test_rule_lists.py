@@ -562,7 +562,7 @@ class TestBundle:
         refused = refusal(CelHost(DISPATCH), setup, recorder)
         found = only(refused)
         assert found.code == "cel.descriptor_set.mismatch"
-        assert "benchhand_contracts/cel/rule_list.dispatch.binpb" in found.message
+        assert found.host_path == "benchhand_contracts/cel/rule_list.dispatch.binpb"
         assert found.action is not None
         assert "Reinstall benchhand" in found.action
         assert (recorder.calls, refused.read, program_spy) == ([], (), [])
@@ -627,10 +627,10 @@ class TestBundle:
         setup.publish()
         recorder = Recorder()
         found = only(refusal(CelHost(DISPATCH), setup, recorder))
-        assert (found.code, "MAX_ARTIFACT_BYTES" in found.message, file in found.message) == (
+        assert (found.code, "MAX_ARTIFACT_BYTES" in found.message, found.host_path) == (
             "cel.limit.exceeded",
             True,
-            True,
+            f"benchhand_contracts/cel/{file}",
         )
         assert recorder.calls == []
 
@@ -1044,6 +1044,84 @@ class TestCompileFailures:
         )
 
 
+# A dispatch list whose first condition reads a name the scope doesn't declare: line 4, column 18.
+UNDECLARED = (
+    "name: dispatch\nrule:\n  match:\n"
+    '    - condition: nothing_here == "weld"\n'
+    "      output: '\"weld-check\"'\n"
+    "    - output: '\"other\"'\n"
+)
+RELAYED_MESSAGE = "the compile tool refused the list with cel.check.failed"
+
+
+class TestListRefusalLocations:
+    """The finding of a refused list names its file in ``path`` (a project's) or ``host_path`` (any other) and its
+    place in ``line`` and ``column``, and its message names neither (FR-026, SC-009). The real tool refuses."""
+
+    def test_a_shipped_list_is_named_by_host_path(self, tmp_path: Path, selected: Path) -> None:
+        source = RuleListSource(Origin.benchhand, RuleListKind.dispatch, LIST, tmp_path)
+
+        with pytest.raises(CompileRefused) as raised:
+            celcompile.compile_rule_list(source, UNDECLARED.encode(), CompileReason.missing)
+
+        assert [
+            (f.code, f.host_path, f.path, f.line, f.column, f.subject, f.message)
+            for f in raised.value.findings
+        ] == [
+            (
+                "cel.compile.failed",
+                "package:dispatch.celpolicy",
+                None,
+                None,
+                None,
+                SCOPE,
+                "the list doesn't compile",
+            ),
+            ("cel.check.failed", "package:dispatch.celpolicy", None, 4, 18, SCOPE, RELAYED_MESSAGE),
+        ]
+
+    def test_a_project_list_is_named_by_path(self, project: Project, host: CelHost, selected: Path) -> None:
+        project.list_path.write_text(UNDECLARED, encoding="utf-8")
+
+        refused = refused_load(host, project)
+
+        assert [
+            (f.code, f.path, f.host_path, f.line, f.column, f.subject, f.message) for f in refused.findings
+        ] == [
+            (
+                "cel.compile.failed",
+                "design/rules/dispatch.celpolicy",
+                None,
+                None,
+                None,
+                SCOPE,
+                "the list doesn't compile",
+            ),
+            (
+                "cel.check.failed",
+                "design/rules/dispatch.celpolicy",
+                None,
+                4,
+                18,
+                SCOPE,
+                RELAYED_MESSAGE,
+            ),
+        ]
+
+    def test_a_tool_failure_names_no_place_in_its_message(
+        self, project: Project, host: CelHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        select(monkeypatch, fake_tool(tmp_path / "tool", "sys.exit(2)"))
+
+        found = only(refused_load(host, project))
+
+        assert (found.code, found.path, found.message) == (
+            "cel.compile.failed",
+            "design/rules/dispatch.celpolicy",
+            "the list doesn't compile",
+        )
+
+
 def _write_dist(site: Path, tool: Path) -> None:
     """An installed ``benchhand-celcheck`` distribution in ``site``, whose RECORD lists ``tool``."""
     info = site / "benchhand_celcheck-0.1.0.dist-info"
@@ -1164,7 +1242,8 @@ class TestCompileLaunch:
         manifest = f"{launch['cwd']}/profile/{MANIFEST.name}"  # the copy of the profile the load read
         assert launch["argv"] == [
             str(tool), "compile", "--scope", manifest, "--kind", "dispatch",
-            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json", "-",
+            "--root", rules, "--file", LIST, "--out", f"{rules}/dispatch.celbundle.json",
+            "--project-path", f"design/rules/{LIST}", "-",
         ]  # fmt: skip
         assert launch["stdin"] == (FIXTURES / LIST).read_text(encoding="utf-8")
         assert Path(launch["cwd"]).name.startswith("benchhand-celcheck-")

@@ -143,6 +143,7 @@ func TestCheckRefusesAnUnguardedReadAtItsPosition(t *testing.T) {
 	if len(findings) != 1 || findings[0].Code != "cel.presence.unguarded" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
+	assertExpressionFinding(t, findings[0])
 	if findings[0].Subject == nil || *findings[0].Subject != gateScope {
 		t.Fatalf("finding %+v names no scope", findings[0])
 	}
