@@ -167,6 +167,21 @@ secrets-range base: (_need "gitleaks")
 audit: (_need "osv-scanner")
     osv-scanner scan source --lockfile uv.lock --lockfile ui/pnpm-lock.yaml --lockfile contracts/pnpm-lock.yaml
 
+# Pinned downloads (a provider manifest's `files`, freecad-versions.toml): Renovate bumps a URL but can't recompute
+# its sha256 (tools/pins, docs/tooling.md "Dependency updates"). `pins-check` downloads each pin and fails, naming
+# `just pins-refresh`, when a hash is stale; `pins-refresh` rewrites those hashes from the downloaded bytes.
+# `since` is a git ref: only the pins that differ from the files at that ref are downloaded (CI passes the PR's
+# base). Without it every pin is downloaded. Both need the network, so `check` doesn't run them; CI does.
+[positional-arguments]
+pins-check since="":
+    PYTHONPATH=tools/pins uv run --locked python -m pins check ${1:+--since "$1"}
+
+# Rewrite the sha256 of each pinned download from its downloaded bytes. Review the diff: the new hash is whatever
+# the URL serves now.
+[positional-arguments]
+pins-refresh since="":
+    PYTHONPATH=tools/pins uv run --locked python -m pins refresh ${1:+--since "$1"}
+
 # Type-check the Python (pyright, [tool.pyright]) and the TypeScript in ui/, the generated contract types included.
 typecheck: typecheck-python typecheck-ui
 

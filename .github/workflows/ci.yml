@@ -239,10 +239,35 @@ jobs:
             uvx slopvac $files
           fi
 
+  # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL but
+  # can't recompute its hash, so a bump PR fails here until `just pins-refresh` rewrites it. A pull request checks the
+  # pins that differ from its base; the nightly run checks all of them, so an upstream that changed a file under its
+  # URL shows up. It needs the network, so `just check` leaves it out.
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: Pinned downloads against their sha256
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch -q --depth=1 origin "$BASE_REF"
+            just pins-check FETCH_HEAD
+          else
+            just pins-check
+          fi
+
   # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
   # job above passed. Its name is what the branch rule required when this was one job.
   check:
-    needs: [reuse, tests, shards, wheels, fuzz, typescript, contracts, go, prose]
+    needs: [reuse, tests, shards, wheels, fuzz, typescript, contracts, go, prose, pins]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -273,7 +298,7 @@ jobs:
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every job passed
         env:
-          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} go=${{ needs.go.result }} prose=${{ needs.prose.result }}
+          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} go=${{ needs.go.result }} prose=${{ needs.prose.result }} pins=${{ needs.pins.result }}
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"
