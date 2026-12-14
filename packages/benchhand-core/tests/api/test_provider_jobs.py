@@ -454,6 +454,30 @@ def test_a_cancel_while_a_settled_answer_is_written_past_the_works_wait_never_fa
     assert (managed.leases, len(lease_ends)) == (0, 1)
 
 
+def test_a_writer_that_ends_right_after_the_works_wait_timed_out_is_recorded_with_its_real_outcome(
+    bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write ends between the terminate's timeout and the service's recheck of `exited()`: the cancel still
+    raises and keeps the job tracked, and the next reap, a status read, records `succeeded`, the saved answer, not a failure
+    to read the exit status."""
+    job_id, _, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
+    terminate = ProviderRequestWork.terminate
+
+    def terminate_then_finish_the_write(work: ProviderRequestWork, grace_seconds: float) -> int:
+        try:
+            return terminate(work, grace_seconds)
+        finally:
+            held_write.go.set()
+            assert wait_until(work.exited, WAIT_SECONDS)
+
+    monkeypatch.setattr(ProviderRequestWork, "terminate", terminate_then_finish_the_write)
+    with pytest.raises(TimeoutError):
+        bench.service.cancel(job_id)
+    handle = bench.service.status(job_id)  # reaps the work that ended: still tracked, not failed
+    assert (handle.status, handle.exit_code, handle.error) == (JobStatus.succeeded, 0, None)
+    assert managed.leases == 0
+
+
 def test_closing_while_a_settled_answer_is_written_waits_for_the_write_and_keeps_the_jobs_success(
     bench: Bench, held_write: HeldWrite, monkeypatch: pytest.MonkeyPatch, lease_ends: list[object]
 ) -> None:
@@ -515,6 +539,38 @@ def test_a_cold_start_that_hangs_in_initialize_doesnt_hold_up_the_cancel_of_a_ru
         cancelling.join(WAIT_SECONDS)
     assert len(launches) == 1
     assert managed.leases == 0 and cold.leases == 0
+
+
+def test_a_cold_start_confirmed_late_during_a_cancel_doesnt_hold_the_cancel_of_another_job(
+    faulty: tuple[Bench, Faults],
+) -> None:
+    """SC-010: a start whose confirmation failed is confirmed by the catch-up of an unrelated job's cancel. Its
+    launch, which hangs in `initialize` (its timer is 60 s), runs on a thread of its own, so the cancel ends
+    its job within the cancel grace plus 1 s."""
+    jobs, faults = faulty
+    starter, managed = jobs.starter_for(resident=True)
+    job_id, _ = jobs.start(managed, hold="held", on_cancel="cancelled")
+    assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
+    cold_starter, cold = jobs.starter_for(resident=True, fault="hang")
+    faults.arm(COMMIT, "after")  # the row reached the file, then the COMMIT raised
+    with pytest.raises(StartUndetermined):
+        jobs.start(cold, key="sweep:cold")
+    assert cold_starter.starts == 0  # unconfirmed: nothing launched yet
+    cancels: list[JobStatus] = []
+    cancelling = threading.Thread(
+        target=lambda: cancels.append(jobs.service.cancel(job_id).status), daemon=True
+    )
+    try:
+        began = time.monotonic()
+        cancelling.start()
+        cancelling.join(GRACE + 1)
+        assert cancels == [JobStatus.cancelled]
+        assert time.monotonic() - began < GRACE + 1
+        assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)  # it did launch
+    finally:
+        cold.close()  # kills the stuck start, whose launch then fails
+        cancelling.join(WAIT_SECONDS)
+    assert (managed.leases, cold.leases) == (0, 0)
 
 
 def test_the_kill_of_an_ignoring_resident_provider_fails_its_other_request_provider_exited(
