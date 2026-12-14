@@ -92,7 +92,9 @@ def test_a_sealed_file_changed_in_place_is_named_as_changed(
     assert found(layout) == [("version.file_changed", "error", f"{V1}/build/metrics.json")]
 
 
-def test_a_missing_sealed_file_is_named_as_missing(layout: ProjectLayout, store: FilesystemObjectStore) -> None:
+def test_a_missing_sealed_file_is_named_as_missing(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
     folder = seal_version(layout, store)
     (folder / "record/product.yaml").unlink()
 
@@ -175,7 +177,9 @@ def test_a_version_that_is_not_sealed_is_refused_never_passed(layout: ProjectLay
     ]
 
 
-def test_a_version_named_with_a_path_is_not_sealed(layout: ProjectLayout, store: FilesystemObjectStore) -> None:
+def test_a_version_named_with_a_path_is_not_sealed(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
     seal_version(layout, store)
 
     assert [(f.code, f.subject) for f in verify_versions(layout, version="../v1")] == [
