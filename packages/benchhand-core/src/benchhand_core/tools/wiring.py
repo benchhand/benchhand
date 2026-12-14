@@ -23,6 +23,7 @@ from benchhand_core.record.finding import Severity
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
+from benchhand_core.tools.record_write_decision import record_write_decision_body
 
 TOOL_NOT_BUILT = "tool.not_built"
 """The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
@@ -76,6 +77,11 @@ def _recheck_verify(_inputs: RunInputs) -> ToolBody:
     return recheck_verify_body()
 
 
+def _record_write_decision(_inputs: RunInputs) -> ToolBody:
+    """Spec 012's ``record.write_decision`` body. It reads the project root from each call."""
+    return record_write_decision_body()
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
@@ -94,9 +100,10 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
         "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
-        "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
+        "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
+        "record.write_decision": _record_write_decision,
         "result.retrieve": _placeholder("result.retrieve"),  # STUB(spec 008 T036, result.retrieve's body)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
