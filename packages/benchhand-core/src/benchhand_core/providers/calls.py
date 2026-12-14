@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
@@ -92,10 +92,18 @@ def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
 class PendingCall:
     """One hook call in flight. `result()` gives its `HookOutcome` and never raises a `ProviderFailure`."""
 
-    def __init__(self, future: Future[Any] | None = None, outcome: HookOutcome | None = None) -> None:
+    def __init__(
+        self,
+        future: Future[Any] | None = None,
+        outcome: HookOutcome | None = None,
+        canceller: Callable[[Future[Any]], bool] | None = None,
+    ) -> None:
+        """`canceller`, when given, is what `cancel()` does with the future: a connection's `cancel`, which also
+        stops a request the provider already has."""
         if (future is None) == (outcome is None):
             raise ValueError("a pending call has a future or an outcome, not both and not neither")
         self._future = future
+        self._canceller = canceller
         self._outcome = outcome
         self._lock = threading.Lock()
 
@@ -131,7 +139,17 @@ class PendingCall:
         """Take the request out of the queue when it still waits for a slot, with nothing sent. Whether it did.
         A request the provider already has isn't cancelled here: `$/cancel` and the deadline come with the
         timers (T011)."""
-        return self._future is not None and self._future.cancel()
+        if self._future is None:
+            return False
+        return self._canceller(self._future) if self._canceller else self._future.cancel()
+
+    def add_done_callback(self, callback: Callable[[], None]) -> None:
+        """Run `callback` once the call is over, at once when it is: on the thread that ends it, which may be the
+        provider connection's reader."""
+        if self._future is None:
+            callback()
+        else:
+            self._future.add_done_callback(lambda _: callback())
 
     def done(self) -> bool:
         return self._outcome is not None or (self._future is not None and self._future.done())

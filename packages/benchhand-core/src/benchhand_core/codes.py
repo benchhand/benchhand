@@ -478,6 +478,7 @@ _OWN: Mapping[str, str] = {
     "provider.protocol_version_unsupported": "the provider answered that it supports no protocol version the host offers",
     "provider.request_cancelled": "a request was cancelled before the provider answered it",
     "provider.required_feature_missing": "the provider answered that the host lacks a feature it requires",
+    "provider.unavailable": "a resident provider crashed twice in the session, so its hooks are UNKNOWN",
     # setup: project setup
     "setup.consent_missing": "setup changes nothing without consent to the plan",
     "setup.freecad_declined": "the FreeCAD download was declined, so what needs FreeCAD stays unavailable",

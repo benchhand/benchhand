@@ -282,6 +282,22 @@ class Connection:
             raise RuntimeError("the connection has not completed initialize")
         return self._negotiated
 
+    @property
+    def crashed(self) -> bool:
+        """Whether the provider's process ended without `close()` asking for it: it exited, was killed for a
+        protocol violation, or was killed because a request passed its deadline or was cancelled and didn't stop
+        (FR-027, FR-028). A child of the provider that ends doesn't count. Once close has begun, never."""
+        with self._lock:
+            if self._closing:
+                return False
+            if self._terminal is not None:
+                return True
+        try:
+            self._process.wait(0)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
     # ---- the handshake and the calls
 
     def start(self) -> negotiation.Negotiated:
