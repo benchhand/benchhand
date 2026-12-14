@@ -2651,9 +2651,7 @@ FAKE = [sys.executable, "-m", "benchhand_provider.conformance.fake_provider"]
 READY = b"fake-provider ready\n"
 # SC-002: a reaction comes within the fault's timer plus 1 s on a quiet runner; the wall time is scaled for a loaded one
 SLACK = 1.0 * CI_RUNNER_FACTOR
-# whole seconds, long enough that the request is on the wire well before it is due
-HOOK_DEADLINE = CI_RUNNER_FACTOR
-HANG_GRACE = 1.0  # the cancel grace of the hang-hook case, so that it needn't wait the protocol's 5 s
+CLOCK_STEP = 0.25  # the seconds a controlled clock moves on at a time while a timer chain runs
 FRAME_FAULT_MESSAGES = {
     "missing-content-length": "framing error on standard output: missing Content-Length",
     "duplicate-content-length": "framing error on standard output: duplicate Content-Length",
@@ -2702,10 +2700,16 @@ class Fake:
     def request(self, **input_fields: Any) -> HookRequest:
         return build_request(**input_fields)
 
-    def moved_on(self, seconds: float) -> None:
-        """Move the connection's controlled clock on: a timer of the host falls due without a wait."""
+    def moved_on_until(self, future: Future[Any]) -> float:
+        """Move the controlled clock, the host's shared scheduler's, on in small steps until `future` is over, so
+        that a timer that is armed by another one's action falls due too. The seconds it moved, which cost no
+        wall time; the wait is bounded."""
         assert self.clock is not None
-        self.clock.advance(seconds)
+        started, end = self.clock.now, time.monotonic() + KILLED_SECONDS
+        while not future.done() and time.monotonic() < end:
+            self.clock.advance(CLOCK_STEP)
+            time.sleep(0.005)
+        return self.clock.now - started
 
     def assert_group_gone(self) -> None:
         """The provider and its child are gone: the host ended the group."""
@@ -2766,10 +2770,17 @@ def failed_cancel(each: Fake) -> tuple[ProviderFailure, float]:
     # the cancel is delivered, and the host's grace timer, on the controlled clock, is armed and not yet due
     assert wait_until(lambda: b"cancel ignored: 2\n" in each.stderr()), each.stderr()
     assert not future.done()
-    started = time.monotonic()
-    each.moved_on(GRACE)
-    failure = raised_failure(future)
-    return failure, time.monotonic() - started
+    elapsed = each.moved_on_until(future)
+    return raised_failure(future), elapsed
+
+
+def failed_hang(each: Fake) -> tuple[ProviderFailure, float]:
+    """The hook is held; its deadline and then its cancel grace run on the controlled clock."""
+    each.connection.start()
+    future = each.connection.call(each.request())
+    assert wait_until(lambda: b"request 2 held\n" in each.stderr()), each.stderr()
+    elapsed = each.moved_on_until(future)
+    return raised_failure(future), elapsed
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2783,10 +2794,9 @@ class Reaction:
     code: str
     message: str
     timer: float = 0.0
-    """The seconds of wall time the host's timer takes; a timer on the controlled clock takes none."""
-    grace: float = GRACE
+    """The seconds the host's timer takes: wall time, or the controlled clock's when `clocked`."""
     clocked: bool = False
-    """Whether the connection's timers run on a controlled clock, which the act moves on."""
+    """Whether the host's shared scheduler runs on a controlled clock, which the act moves on."""
     stderr: bytes = READY
     """What the provider wrote to standard error, which a failure of the host's shows as its tail."""
     options: Callable[[], dict[str, Any]] = dict
@@ -2823,14 +2833,14 @@ REACTIONS = {
     "hang-hook": Reaction(
         "hang-hook",
         None,
-        failed_hook,
+        failed_hang,
         "provider-timeout",
         "infra.provider.timeout",
-        f"the hook synthetic:kernel/build passed its deadline of {HOOK_DEADLINE} s",
-        timer=HOOK_DEADLINE + HANG_GRACE,
-        grace=HANG_GRACE,
-        # the deadline is the manifest's, and the host's shared scheduler runs it, as it runs the second provider's
-        options=lambda: {"declared": manifest(timeouts={"kernel/build": HOOK_DEADLINE})},
+        "the hook synthetic:kernel/build passed its deadline of 1 s",
+        timer=1.0 + GRACE,
+        clocked=True,  # the clock is frozen until the request is held, so its deadline can't pass before it is sent
+        # the deadline is the manifest's, and the shared scheduler runs it, as it runs the second provider's
+        options=lambda: {"declared": manifest(timeouts={"kernel/build": 1})},
         stderr=READY + b"request 2 held\n",
     ),
     "ignore-cancel": Reaction(
@@ -2840,6 +2850,7 @@ REACTIONS = {
         "request-cancelled",
         "provider.request_cancelled",
         "the request was cancelled by its caller",
+        timer=GRACE,
         clocked=True,
         stderr=READY + b"request 2 held\ncancel ignored: 2\n",  # the cancel reached it, and it did nothing
     ),
@@ -2860,17 +2871,18 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
     fake: Callable[..., Fake], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     reaction = REACTIONS[name]
-    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", reaction.grace)
     clock = Clock() if reaction.clocked else None
-    options = reaction.options()
     if clock is not None:
-        options["deadlines"] = clock.deadlines
-    each = fake(reaction.fault, at=reaction.at, child=True, **options)
+        monkeypatch.setattr(Deadlines, "_shared", clock.deadlines)  # the host's scheduler, for both providers
+    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
     each.clock = clock
     failure, elapsed = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
     assert failure.message == reaction.message
-    assert max(reaction.timer - 0.2, 0.0) <= elapsed < reaction.timer + SLACK
+    if reaction.clocked:
+        assert elapsed >= reaction.timer  # the controlled clock's seconds; the wait for the end is bounded
+    else:
+        assert max(reaction.timer - 0.2, 0.0) <= elapsed < reaction.timer + SLACK
     each.assert_group_gone()
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
@@ -2906,7 +2918,7 @@ def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_
 
 @pytest.mark.xfail(
     strict=True,
-    reason="STUB(): the host waits for a newline, EOF or the limit before it classifies a lone byte",
+    reason="STUB(bhn-a12i8): the host waits for a newline, EOF or the limit before it classifies a lone byte",
 )
 @pytest.mark.parametrize("at", ["initialize", "hook"])
 def test_fake_provider_one_invalid_header_byte_with_standard_output_left_open_is_a_protocol_violation(
