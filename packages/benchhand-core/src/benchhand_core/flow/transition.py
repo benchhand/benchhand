@@ -23,7 +23,11 @@ returns None to go on, or the result that ends the call:
    nothing and leaves the gate open (FR-012). The decision records the approval scope, every item the record holds
    with its fingerprint, and an item that can't be fingerprinted refuses it (spec 012, FR-024, FR-069);
 6. `_check_requirements`: the edge's guard and the human step's requirements hold, or the call is refused;
-7. `_write`: the decision and the stage, through the write boundary, in one record transaction that orders the
+7. `_check_binding`: the design freeze edge only: the latest person's approval still binds to the evidence as it reads
+   now, or the call is refused with `approval.evidence_changed` naming the decision (spec 012, FR-033, FR-065). Any
+   other edge goes on, so the next person's gate is never blocked by a stale earlier approval. The freeze stays
+   refused until plan B9 can confirm the blocker from a fresh view;
+8. `_write`: the decision and the stage, through the write boundary, in one record transaction that orders the
    decision with its effect (FR-018). A plain edge needs no approval and writes no decision (FR-009).
 
 A refused call has status `refused`, a reason and at least one next action, and writes nothing: the stage stays. A
@@ -68,9 +72,15 @@ from benchhand_core.flow.activation import (
 from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import FlowCel
-from benchhand_core.flow.decision_request import TRANSITION_TOOL, RequestContext, decision_for_request
+from benchhand_core.flow.decision_request import (
+    GUIDE_TOOL,
+    TRANSITION_TOOL,
+    RequestContext,
+    decision_for_request,
+)
 from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
+from benchhand_core.flow.evidence_binding import current_evidence_binding
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
@@ -95,7 +105,6 @@ __all__ = [
     "unapproved_edges",
 ]
 
-GUIDE_TOOL = "flow.guide"
 PRODUCT = documents.PRODUCT.path
 
 _NO_DIGEST = "0" * 64
@@ -485,6 +494,25 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
     return _refused(call, reason, (), check.unknown)
 
 
+def _check_binding(call: TransitionState) -> FlowResult | None:
+    """Refuse the design freeze to release edge while the latest person's approval no longer matches the evidence
+    as it reads now: the finding `approval.evidence_changed` names the decision, and nothing is written. Only this
+    edge refuses; ordinary progress to the next person's gate goes on."""
+    edge = call.edge
+    assert edge is not None and call.record is not None
+    if (edge.from_, edge.to) != (Stage.design_freeze, Stage.release):
+        return None
+    root = root_path(call.boundary.root)
+    found = current_evidence_binding(root, call.record, legacy_record=call.legacy_record)
+    if found.authorises or found.blocker is None:
+        return None
+    reason = (
+        f"approval.evidence_changed: the evidence approved by {found.blocker.decision} changed, "
+        f"so the edge {_describe(edge)} is refused"
+    )
+    return _refused(call, reason, found.next_actions, found.findings)
+
+
 def _moved_product(call: TransitionState) -> str:
     """The new text of product.yaml: the stage moved along the edge, every other value and its order as it was."""
     assert call.record is not None and call.edge is not None
@@ -508,7 +536,16 @@ def _write(call: TransitionState) -> FlowResult | None:
     return FlowResult(EnvelopeStatus.ok, call.edge.to, decision_id=written.decision_id)
 
 
-_STEPS = (_load, _merge, _check_order, _resolve_edge, _check_approval, _check_requirements, _write)
+_STEPS = (
+    _load,
+    _merge,
+    _check_order,
+    _resolve_edge,
+    _check_approval,
+    _check_requirements,
+    _check_binding,
+    _write,
+)
 
 
 def _run(call: TransitionState) -> FlowResult:

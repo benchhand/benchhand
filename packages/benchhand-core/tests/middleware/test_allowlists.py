@@ -101,7 +101,7 @@ STAMP_ALLOWLIST = frozenset(
 )
 """FR-049 and data-model.md, "Provenance stamp"."""
 STAMP_INPUT_ALLOWLIST = frozenset({"root", "path", "sha256"})
-STAMP_PROVIDER_ALLOWLIST = frozenset({"name", "version", "code_sha256"})
+STAMP_PROVIDER_ALLOWLIST = frozenset({"name", "version", "code_sha256", "runtime"})
 TELEMETRY_ALLOWLIST = frozenset(
     {"tool", "access", "stage_gate_class", "status", "finding_codes", "duration_ms", "cached"}
 )

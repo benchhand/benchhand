@@ -63,7 +63,15 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.model import Record
 
-__all__ = ["Baseline", "ItemStates", "Selector", "baselines", "current_item_states", "item_states"]
+__all__ = [
+    "Baseline",
+    "ItemStates",
+    "Selector",
+    "baselines",
+    "current_item_states",
+    "human_approvals",
+    "item_states",
+]
 
 SELECTOR_POINTER = "/reapproval_scope"
 _SELECTOR_FAILED = "the reapproval_scope expression failed for the item, or gave neither true nor false"
@@ -136,8 +144,9 @@ def _withdrawn(record: Record) -> set[str]:
     }
 
 
-def _approvals(record: Record) -> list[GateDecision]:
-    """The effective person-approved gate decisions that carry a scope, lowest number first (FR-066)."""
+def human_approvals(record: Record) -> list[GateDecision]:
+    """The effective gate decisions with a person's approval, lowest number first: status `approved`, no `void`
+    withdraws it, channel `app` or `chat`. A provisional, void or `auto` decision is none (FR-066, FR-068)."""
     withdrawn = _withdrawn(record)
     found = [
         front
@@ -147,9 +156,13 @@ def _approvals(record: Record) -> list[GateDecision]:
         and front.id not in withdrawn
         and front.approval is not None
         and front.approval.channel in _HUMAN
-        and front.scope is not None
     ]
     return sorted(found, key=lambda front: _number(front.id))
+
+
+def _approvals(record: Record) -> list[GateDecision]:
+    """The effective person-approved gate decisions that carry a scope, lowest number first (FR-066)."""
+    return [front for front in human_approvals(record) if front.scope is not None]
 
 
 def _baselines(approvals: Iterable[GateDecision]) -> dict[Key, Baseline]:
