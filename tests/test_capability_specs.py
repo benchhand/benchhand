@@ -30,7 +30,8 @@ from capability_specs.specs import (
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
 POINTED = "docs/plan.md"
-"""A five-line file the fixture's requirements point into."""
+"""A five-line file the fixture's requirements point into. Its headings are `one` and `Gate decisions`; the
+third heading-like line is in a code fence."""
 
 Spec = dict[str, Any]
 
@@ -183,7 +184,7 @@ class Repo:
         (self.root / SPECS_DIR).mkdir(parents=True, exist_ok=True)
         (self.root / "docs/architecture").mkdir(parents=True, exist_ok=True)
         (self.root / "docs/migration").mkdir(parents=True, exist_ok=True)
-        (self.root / POINTED).write_text("one\ntwo\nthree\nfour\nfive\n", encoding="utf-8")
+        (self.root / POINTED).write_text("# one\n## Gate decisions\n```\n# Not a heading\n```\n", encoding="utf-8")
         (self.root / CATALOGUE_FILE).write_text(yaml.safe_dump(self.catalogue), encoding="utf-8")
         (self.root / REGISTER_FILE).write_text(yaml.safe_dump(self.register), encoding="utf-8")
         (self.root / INDEX_FILE).write_text(_document(self.index, ["# Specs"]), encoding="utf-8")
@@ -381,6 +382,34 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
     assert f"{SPECS_DIR}/engine.md:{line}: {pointer}" in problems
     assert problem in problems
+
+
+def test_a_heading_anchor_is_a_source_that_survives_the_headings_moving(repo: Repo) -> None:
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decisions`."
+    assert repo.check() == []
+
+
+@pytest.mark.parametrize(
+    ("pointer", "problem"),
+    [
+        ("docs/plan.md#gate-decision", "docs/plan.md has no heading with the anchor #gate-decision"),
+        ("docs/plan.md#not-a-heading", "docs/plan.md has no heading with the anchor #not-a-heading"),
+        ("docs/missing.md#gate-decisions", "no file docs/missing.md"),
+    ],
+)
+def test_a_heading_anchor_that_does_not_resolve_is_a_problem_on_its_line(
+    repo: Repo, pointer: str, problem: str
+) -> None:
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `{pointer}`."
+    problems = "\n".join(repo.check())
+    lines = (repo.root / SPECS_DIR / "engine.md").read_text(encoding="utf-8").splitlines()
+    line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
+    assert f"{SPECS_DIR}/engine.md:{line}: {pointer}: {problem}" in problems
+
+
+def test_a_requirement_whose_only_source_is_an_unresolved_anchor_cites_no_source(repo: Repo) -> None:
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decision`."
+    assert any("REQ-1 cites no source" in problem for problem in repo.check())
 
 
 def test_a_span_that_isnt_a_pointer_is_not_checked(repo: Repo) -> None:

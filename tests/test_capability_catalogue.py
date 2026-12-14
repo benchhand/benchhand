@@ -148,6 +148,30 @@ def _surface(**fields: Any) -> dict[str, Any]:
     return {**surface, "baseline": ["jobs.status"], **fields}
 
 
+FLOW = "docs/contract/flow.md"
+TRANSITION = f"{FLOW}#decided-2026-11-27-one-transition-tool"
+
+
+def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": TRANSITION})
+    assert [p for p in _problems(data) if TRANSITION in p] == []
+
+
+@pytest.mark.parametrize(
+    ("ref", "message"),
+    [
+        (f"{FLOW}#rule-lists", f"{FLOW}#rule-lists doesn't name flow.record_decision"),
+        (f"{FLOW}#decided-2026-11-27", f"{FLOW} has no heading with the anchor #decided-2026-11-27"),
+        (FLOW, f"its {FLOW} needs a path:LINE or a path#anchor"),
+    ],
+)
+def test_a_contract_source_cited_by_anchor_must_resolve_and_name_the_tool(ref: str, message: str) -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": ref})
+    assert any(message in problem for problem in _problems(data)), _problems(data)
+
+
 def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_path: Path) -> None:
     data = _catalogue()
     data["capabilities"][0]["mcp"] = _surface(baseline=[])

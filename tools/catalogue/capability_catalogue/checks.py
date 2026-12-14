@@ -266,7 +266,41 @@ def pointer_problem(repo_root: Path, pointer: str) -> str | None:
         count = len(target.read_text(encoding="utf-8").splitlines())
         if not 1 <= int(found["line"]) <= count:
             return f"{pointer}: {found['path']} has {count} lines"
+    if found["anchor"] is not None and heading_section(target, found["anchor"]) is None:
+        return f"{pointer}: {found['path']} has no heading with the anchor #{found['anchor']}"
     return None
+
+
+_HEADING = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
+
+
+def _slug(title: str) -> str:
+    """The anchor GitHub gives a heading: lower case, punctuation but `-` and `_` dropped, spaces to `-`."""
+    return re.sub(r"[^\w\- ]", "", title.lower().replace("`", "")).replace(" ", "-")
+
+
+def heading_section(path: Path, anchor: str) -> list[str] | None:
+    """The lines of the Markdown section whose heading has ``anchor``, its heading to the next heading of the
+    same or a higher level, or None when no heading has it or ``path`` is not Markdown. A repeated heading takes
+    the suffix `-1`, `-2`, as on GitHub."""
+    if path.suffix != ".md":
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    seen: Counter[str] = Counter()
+    start, level, fenced = None, 0, False
+    for number, line in enumerate(lines):
+        fenced ^= line.startswith("```")
+        heading = None if fenced else _HEADING.match(line)
+        if not heading:
+            continue
+        if start is not None and len(heading["marks"]) <= level:
+            return lines[start:number]
+        base = _slug(heading["title"])
+        name = base if not seen[base] else f"{base}-{seen[base]}"
+        seen[base] += 1
+        if start is None and name == anchor:
+            start, level = number, len(heading["marks"])
+    return None if start is None else lines[start:]
 
 
 def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:
@@ -318,12 +352,16 @@ def tool_named(name: str, line: str) -> bool:
 
 def _named_on_line(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
     found = _LINE.match(pointer)
-    if not found or found["line"] is None:
-        return f"its {pointer} needs a path:LINE"
+    if not found or found["line"] is None and found["anchor"] is None:
+        return f"its {pointer} needs a path:LINE or a path#anchor"
     problem = pointer_problem(repo_root, pointer)
     if problem:
         return problem
-    line = (repo_root / found["path"]).read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
+    target = repo_root / found["path"]
+    if found["anchor"] is not None:
+        section = heading_section(target, found["anchor"]) or []
+        return None if any(named(name, line) for line in section) else f"{pointer} doesn't name {name}"
+    line = target.read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
     return None if named(name, line) else f"{pointer} doesn't name {name}"
 
 

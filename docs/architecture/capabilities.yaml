@@ -451,7 +451,7 @@ capabilities:
       entry skills/cad-record/scripts/evidence.py).
       The owner decided on 2026-11-28 that a freeze requires
       evidence_sha256 and is refused when the assessment refuses
-      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md:74).'
+      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).'
     owner:
       - packages/benchhand-core
     contracts:
@@ -546,7 +546,7 @@ capabilities:
       or releases is checked against flow.stage, and that a freeze requires
       evidence_sha256 and is refused when the assessment refuses
       (docs/specs/flow-engine.md REQ-23 and REQ-24,
-      docs/contract/flow.md:73-74).
+      docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
     adrs:
       - 3
       - 14
@@ -697,7 +697,7 @@ capabilities:
     note: The engine supplies the citation of the interval-acceptance
       decision from the record, and TransitionRequest has no field
       for it; the owner decided this on 2026-11-27
-      (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
+      (docs/phases/phase-0-1.md:132, docs/contract/flow.md#gate-decisions).
   - id: scoped-reapproval
     title: Scoped approvals and changed-since-approval
     purpose: A human-gate approval records the items it covers with
@@ -729,7 +729,7 @@ capabilities:
       docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on
       2026-11-28 how the confirmation is recorded, and that freeze and
       release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
-      REQ-18, docs/contract/flow.md:88-89).
+      REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
   - id: result-envelope
     title: Result envelope and next actions
     purpose: 'Every tool returns one envelope as structuredContent:
@@ -1427,7 +1427,7 @@ capabilities:
       - validate-surface
     note: The owner decided on 2026-11-28 that building and checking run at any
       stage, so these tools are not checked against flow.stage
-      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
     adrs:
       - 7
       - 17
@@ -1703,7 +1703,7 @@ capabilities:
       - existing-equipment
     note: The owner decided on 2026-11-28 that building and checking run at any
       stage, so model.build is not checked against flow.stage
-      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
       Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4)
       that model.build writes its verified outputs into spec 003's staging
       folder and spec 003's seal moves them, which resolves artifact-placement.
@@ -2178,7 +2178,7 @@ capabilities:
     note: The owner decided on 2026-11-28 that a release is checked against
       flow.stage and that a freeze requires evidence_sha256
       (docs/specs/flow-engine.md REQ-23 and REQ-24,
-      docs/contract/flow.md:73-74).
+      docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
     adrs:
       - 17
       - 23
@@ -3327,10 +3327,10 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: docs/contract/flow.md:62
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
     note: The owner dropped it on 2026-11-27 for flow.transition, which
       records a human-gate decision as its approval
-      (docs/contract/flow.md:62).
+      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
   - name: flow.record_provisional
     capability: decision-records
     access: write
@@ -3342,9 +3342,9 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: docs/contract/flow.md:62
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
     note: The owner dropped it on 2026-11-27 for flow.transition, whose
-      provisional step the engine records itself (docs/contract/flow.md:62).
+      provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
       The envelope example names flow.transition since envelope/envelope
       0.4.1 (spec 012, FR-003).
   - name: flow.advance
@@ -3363,7 +3363,7 @@ tools:
       - docs/design-plan.md:37
       - docs/design-plan.md:161
     note: The owner dropped it on 2026-11-27 for flow.transition
-      (docs/contract/flow.md:62). The interpreter is the normal writer of
+      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of
       flow.stage; the prototype agent wrote it by hand.
   - name: flow.transition
     capability: flow-engine
@@ -3376,7 +3376,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: docs/contract/flow.md:62
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
     note: The one tool that moves the flow, flow.transition {to?, version?,
       decision?, approval?, listing_sha256?}. Its request is
       TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).

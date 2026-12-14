@@ -17,7 +17,10 @@ from .specs import INDEX_FILE, PAGE_FILE, PHASE, REQUIREMENTS_HEADING, SPECS_DIR
 
 _SPAN = re.compile(r"`([^`\s]+)`")
 _POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]")
+_ANCHOR_POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md)#(?P<anchor>[A-Za-z0-9_-]+)$")
+"""A pointer to a heading of a Markdown file: `path.md#anchor`. It survives edits that move lines."""
+_HEADING = re.compile(r"^#{1,6}\s+(?P<title>.+?)\s*#*\s*$")
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md#[A-Za-z0-9_-]+$")
 """A span that reads as a pointer, a path then a colon and a digit, whether or not it is a well-formed one."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
@@ -194,7 +197,8 @@ def _sourced(text: str, sources: Sources, repo_root: Path) -> bool:
     if PROPOSAL in text or any(_known_id(token, sources) for token in _ID.findall(text)):
         return True
     return any(
-        _POINTER.match(span) and pointer_problem(repo_root, span) is None for span in _SPAN.findall(text)
+        (_POINTER.match(span) or _ANCHOR_POINTER.match(span)) and pointer_problem(repo_root, span) is None
+        for span in _SPAN.findall(text)
     )
 
 
@@ -330,6 +334,9 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
         return None
     if span.startswith(("/", "~")):
         return f"{span}: a pointer is a path relative to the repository"
+    anchored = _ANCHOR_POINTER.match(span)
+    if anchored:
+        return _anchor_problem(repo_root, span, anchored["path"], anchored["anchor"])
     found = _POINTER.match(span)
     if not found:
         return f"{span}: not a `path:line` or `path:first-last` pointer"
@@ -347,3 +354,30 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
     if not 1 <= last <= count or first < 1:
         return f"{span}: {found['path']} has {count} lines"
     return None
+
+
+def _anchor_problem(repo_root: Path, span: str, path: str, anchor: str) -> str | None:
+    if ".." in Path(path).parts:
+        return f"{span}: a pointer stays inside the repository"
+    target = repo_root / path
+    if not target.is_file():
+        return f"{span}: no file {path}"
+    if anchor not in _anchors(target.read_text(encoding="utf-8")):
+        return f"{span}: {path} has no heading with the anchor #{anchor}"
+    return None
+
+
+def _anchors(text: str) -> set[str]:
+    """The anchors GitHub gives the headings of a Markdown text: lower case, punctuation but `-` and `_` dropped,
+    spaces to `-`, and `-1`, `-2` on a repeated heading."""
+    seen: Counter[str] = Counter()
+    anchors: set[str] = set()
+    fenced = False
+    for line in text.splitlines():
+        fenced ^= line.startswith("```")
+        heading = None if fenced else _HEADING.match(line)
+        if heading:
+            base = re.sub(r"[^\w\- ]", "", heading["title"].lower().replace("`", "")).replace(" ", "-")
+            anchors.add(base if not seen[base] else f"{base}-{seen[base]}")
+            seen[base] += 1
+    return anchors
