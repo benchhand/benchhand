@@ -173,26 +173,32 @@ class _Items:
         self.snapshots = _Snapshots(root, record, legacy_record=legacy_record)
         self.now = record_values(record)
 
-    def baseline(self, key: Key) -> tuple[GateViewBaseline, str]:
+    def baseline(self, key: Key) -> GateViewBaseline | _Why:
+        """The item's baseline as the view shows it; or, for an approval that names no version (a decision update
+        can drop it), why there is none to show and no approved values to compare. The item stays listed, so the
+        freeze check still holds it unconfirmed."""
         found = self.base[key]
-        version = self.versions[found.decision]
-        assert version is not None  # a human approval of a gate names its version
-        return GateViewBaseline(
-            decision=found.decision, version=version, fingerprint=found.fingerprint
-        ), version
+        version = self.versions.get(found.decision)
+        if version is None:
+            return _Why(f"the approval {found.decision} names no version, so no snapshot holds its values")
+        return GateViewBaseline(decision=found.decision, version=version, fingerprint=found.fingerprint)
 
     def listed(self, state: ApprovedItemState, findings: tuple[Finding, ...]) -> GateViewItem:
         key = (state.kind, state.id)
         status = _STATUS[state.status]
-        baseline, version = self.baseline(key)
+        baseline = self.baseline(key)
+        shown = None if isinstance(baseline, _Why) else baseline
         if status is GateViewItemStatus.unreadable:
-            return _item(key, status, _unreadable_path(key, findings), baseline, None)
-        before = _approved_values(self.snapshots.of(version), key, baseline)
+            return _item(key, status, _unreadable_path(key, findings), shown, None)
+        if isinstance(baseline, _Why):
+            diff = _fingerprints_only(baseline.reason, self.base[key].fingerprint, state.fingerprint)
+            return _item(key, status, diff, None, state.fingerprint)
+        before = _approved_values(self.snapshots.of(baseline.version), key, baseline)
         if isinstance(before, _Why):
             diff = _fingerprints_only(before.reason, baseline.fingerprint, state.fingerprint)
         else:
             after = _ABSENT if status is GateViewItemStatus.removed else self.now.get(key, _ABSENT)
-            diff = _unified(before, after, f"{version} (approved)")
+            diff = _unified(before, after, f"{baseline.version} (approved)")
         return _item(key, status, diff, baseline, state.fingerprint)
 
     def added(self, addition: ApprovedItem) -> GateViewItem:

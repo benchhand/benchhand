@@ -29,6 +29,8 @@ from benchhand_contracts.models.flow.flow_schema import GateViewItemStatus
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.approval_scope import item_scope
+from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.freeze_check import check_freeze
 from benchhand_core.flow.gate_view import build_listing
@@ -388,5 +390,34 @@ def test_a_freeze_edge_through_no_gate_is_refused_while_an_evidence_blocker_stan
     assert _subjects(result.findings) == [("approval.unconfirmed", BASELINE_FREEZE)]
     assert result.reason is not None and BASELINE_FREEZE in result.reason
     assert [(a.tool, a.needs_user) for a in result.next_actions] == [("flow.guide", True)]
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "design_freeze"
+
+
+def test_a_freeze_edge_through_no_gate_refuses_a_removal_whose_approval_names_no_version_and_writes_nothing(
+    lamp_arm: Path, flow_folder: Path
+) -> None:
+    """A decision update can drop `version` from the approval DR-011 and keep its scope. The removal of an item it
+    approved still lists, with no baseline to show and no values to compare, and refuses the freeze."""
+    flow = _freeze_flow(flow_folder, FREEZE_EDGE)
+    _approved_at_analysis(lamp_arm, flow)
+    dropped = update_decision(
+        WriteBoundary(lamp_arm, RecordStoreDecisionWriter()),
+        DecisionUpdate(BASELINE_FREEZE, fields={"version": None}),
+    )
+    assert dropped.decision is not None and not dropped.findings
+    assert getattr(dropped.decision.front, "version", None) is None
+    _delete_interface(lamp_arm, "IF-005")
+    removed = next(item for item in _listing(lamp_arm, None).items if item.id == "IF-005")
+    assert (removed.status, removed.baseline) == (GateViewItemStatus.removed, None)
+    assert f"the approval {BASELINE_FREEZE} names no version" in removed.diff
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, flow))
+
+    assert result.status is EnvelopeStatus.refused and result.decision_id is None
+    assert ("approval.unconfirmed", "interface:IF-005") in _subjects(result.findings)
+    assert {code for code, _ in _subjects(result.findings)} == {"approval.unconfirmed"}
+    assert result.reason is not None and "interface:IF-005" in result.reason
     assert _project(lamp_arm) == before
     assert _stage_of(lamp_arm) == "design_freeze"
