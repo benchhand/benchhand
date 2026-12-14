@@ -23,8 +23,9 @@ Relationships in diagram 1:
 | benchhand | composition via `record` | RecordSettings | 0..1 |
 | benchhand | composition via `chain` | ChainSettings | 0..1 |
 | benchhand | association via `audit` | AuditSettings (tool/audit) | 0..1 |
+| benchhand | association via `envelope` | EnvelopeSettings (envelope/envelope) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
+Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
 ## Types
 
@@ -39,6 +40,7 @@ Types of other contracts, drawn as stubs: [`jobs/job`](../jobs/job.md), [`provid
 | `record` | `RecordSettings` | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) |
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
+| `envelope` | `EnvelopeSettings` | no | The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19) |
 
 ### `FlowSettings`
 

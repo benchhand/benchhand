@@ -9,6 +9,7 @@ from benchhand_contracts.base import ContractModel
 from ..provider import settings_schema
 from ..jobs import job_schema
 from ..tool import audit_schema
+from ..envelope import envelope_schema
 
 
 class FlowSettings(ContractModel):
@@ -123,4 +124,8 @@ class BenchhandConfig(ContractModel):
     audit: audit_schema.AuditSettings | None = None
     """
     The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21)
+    """
+    envelope: envelope_schema.EnvelopeSettings | None = None
+    """
+    The envelope table, the limits of the saved results behind a retrieve handle (spec 008, FR-048; research R19)
     """

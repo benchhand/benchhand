@@ -21,7 +21,9 @@ four, ordered fail, unknown, not_assessed, pass (FR-021):
   unknown, and a fail stays a fail.
 
 An obligation the gate doesn't judge always gets an information finding that names it: one that isn't due at the
-gate's stage, or that is out of scope for the service class (FR-020). Its result isn't rewritten.
+gate's stage, or that is out of scope for the service class (FR-020). Its result isn't rewritten. Scope is spec
+007's ``scope.in_scope()`` over its one service-class table (007, FR-032 and FR-033): the gates keep no class list of
+their own, and an unknown or absent class keeps every obligation in scope.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from benchhand_core.flow.findings import (
 )
 from benchhand_core.flow.gates import STAGES
 from benchhand_core.flow.invariant import SEALED_VERSIONS
+from benchhand_core.record.evidence.scope import in_scope
 from benchhand_core.record.finding import Finding, error, info
 
 __all__ = [
@@ -116,14 +119,6 @@ def aggregate(results: Iterable[str]) -> str:
     return next((result for result in ORDER if result in found), NOT_ASSESSED) if found else NOT_ASSESSED
 
 
-# STUB(bhn-bwew): spec 007's `scope.in_scope()` over its service-class table replaces this body (research R12;
-# 007, FR-032 and FR-033). Until then every obligation is in scope, which can block a fit-only prototype wrongly and
-# never passes an unproved one. The gates keep no class list of their own.
-def in_scope(obligation: Obligation, service_class: str | None) -> bool:
-    """Whether a gate of a design of ``service_class`` must resolve ``obligation``; None when the design has none."""
-    return True
-
-
 def _value(member: object) -> str:
     return str(member.value) if isinstance(member, Enum) else str(member)
 
@@ -137,7 +132,7 @@ def _out_of_scope(path: str, obligation: Obligation, service_class: str | None) 
     return info(
         OBLIGATION_OUT_OF_SCOPE,
         path,
-        f"an obligation is out of scope for the service class {known}, so it blocks no gate",
+        f"the rule {obligation.family} is out of scope for the service class {known}, so it blocks no gate",
         subject=obligation.id,
     )
 

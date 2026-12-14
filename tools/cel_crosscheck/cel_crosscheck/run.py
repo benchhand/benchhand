@@ -23,12 +23,7 @@ from typing import Any
 
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost
-from benchhand_core.cel.findings import (
-    CHECK_OUTPUT_TYPE,
-    PRESENCE_DYNAMIC_RECEIVER,
-    PRESENCE_HAS_ON_REQUIRED,
-    PRESENCE_UNGUARDED,
-)
+from benchhand_core.cel.findings import CHECK_OUTPUT_TYPE
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import read_scope_declaration
 from benchhand_core.flow.expressions import NotAnExpression, standalone_expressions
@@ -38,7 +33,6 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 TOOL_TIMEOUT_SECONDS = 60
 """How long one run of the compile tool may take. A tool that hangs is an infrastructure failure, not a verdict."""
 
-_PRESENCE = frozenset({PRESENCE_UNGUARDED, PRESENCE_HAS_ON_REQUIRED, PRESENCE_DYNAMIC_RECEIVER})
 _TOOL_TYPE = re.compile(r"the expression gives (.+?), not ")
 
 
@@ -120,18 +114,14 @@ def scope_names() -> dict[ScopeSlot, str]:
 
 
 def host_checker(scopes: Mapping[ScopeSlot, str]) -> Checker:
-    """The host's verdict: ``CelHost.check`` against the scope of the slot.
-
-    STUB(bhn-rzqg): the compile tool has no presence lint yet, so the host's three presence refusals (``cel.presence.*``)
-    don't make it refuse an expression here. Both checkers then differ only where the type check differs. When the
-    tool's lint lands, delete ``_PRESENCE`` and count them."""
+    """The host's verdict: ``CelHost.check`` against the scope of the slot, its presence refusals
+    (``cel.presence.*``) counted as the compile tool's lint counts them."""
     host = CelHost(scopes)
 
     def check(slot: ScopeSlot, text: str) -> Verdict:
         _need_scope(scopes, slot)
         result = host.check(slot, text)
-        refusals = [issue for issue in result.issues if issue.code not in _PRESENCE]
-        return Verdict(not refusals, result.output_type)
+        return Verdict(not result.issues, result.output_type)
 
     return check
 

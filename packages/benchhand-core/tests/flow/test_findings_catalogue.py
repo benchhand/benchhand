@@ -166,7 +166,8 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     "flow/merge.py:_list_name": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_wrong_type": {"_list_name(kind, origin)": _LIST},
     "flow/obligations.py:_out_of_scope": {
-        "known": "a service class of the record's table or `unknown`, a closed set"
+        "obligation.family": "the check family of an obligation, a dotted rule name of the contract's grammar",
+        "known": "a service class of the record's table or `unknown`, a closed set",
     },
     "flow/policy.py:_read_refusal": {
         "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
@@ -255,6 +256,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/transition.py:_unavailable": {
         "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/evidence_binding.py:_changed": {
+        "'approval.evidence_changed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"

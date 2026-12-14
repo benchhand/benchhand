@@ -61,12 +61,13 @@ def test_a_fresh_process_resolves_the_owners_limits_without_importing_them(tmp_p
 
 def test_the_module_registry_loads_the_listed_owners() -> None:
     assert limit_owners.LIMIT_OWNERS[0] == "benchhand_core.flow.limits"
-    assert len(limit_owners.LIMIT_OWNERS) == 5
+    assert len(limit_owners.LIMIT_OWNERS) == 6
     assert {entry.owner for entry in REGISTRY.entries()} == {
         "001",
         "004",
         "006",
         "007",
+        "008",
         "010",
         "011",
     }

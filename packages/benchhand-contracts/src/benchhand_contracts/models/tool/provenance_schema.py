@@ -6,8 +6,9 @@ from __future__ import annotations
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
-from typing import Annotated, Literal
+from ..common import runtime_schema
 from . import registry_schema
+from typing import Annotated, Literal
 
 
 class Root(Enum):
@@ -43,6 +44,19 @@ class ProvenanceInput(ContractModel):
     """
 
 
+class ProvenanceContracts(ContractModel):
+    """
+    The tool's input and payload contracts, as in the tool registry
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    input: registry_schema.ContractReference
+    payload: registry_schema.ContractReference
+
+
 class ProvenanceProvider(ContractModel):
     """
     One provider the call used, with the fields the provider host reports
@@ -58,24 +72,15 @@ class ProvenanceProvider(ContractModel):
     """
     The sha256 of the provider's code, when the provider reports one
     """
-
-
-class ProvenanceContracts(ContractModel):
+    runtime: runtime_schema.RuntimeReport | None = None
     """
-    The tool's input and payload contracts, as in the tool registry
+    The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits
     """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    input: registry_schema.ContractReference
-    payload: registry_schema.ContractReference
 
 
 class BenchhandProvenanceStampProvisional1(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -115,7 +120,7 @@ class BenchhandProvenanceStampProvisional1(ContractModel):
 
 class BenchhandProvenanceStampProvisional2(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
