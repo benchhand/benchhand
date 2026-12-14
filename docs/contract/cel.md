@@ -50,7 +50,7 @@ Declarations are trusted installed-wheel data. Generation and the drift check ke
 Each rule list has its own bundle, in the shape of `Cel.Bundle.RulesBundle`:
 
 - A bundle of one of benchhand's own lists, or of a policy provider's, is `<stem>.celbundle.json` beside `<stem>.celpolicy`.
-- A project's own list lives under `design/rules/`. Its bundle is `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json`, and `<stem>.celbundle.mac` is beside it.
+- A project's own list lives under `design/rules/`. Its bundle is `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json`.
 
 A bundle isn't signed: there is no MAC and no per-user key (ADR-0026). The host's project compile is `benchhand_core.cel.compile.compile_rule_list`. It runs only a trusted `benchhand-celcheck`: the installed distribution's, else the development build that `BENCHHAND_CELCHECK` selects (an absolute path to a regular file outside the project). It runs the tool's `version` against the manifest's checkers of record, then the tool's `compile` on the list's bytes, which the host read once and passes on standard input. The tool publishes the bundle whole under `.benchhand/rules/`, and the host refuses a compile that passes the fixed time or output bound, with no bundle evaluated.
 
