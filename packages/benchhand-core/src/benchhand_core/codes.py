@@ -157,6 +157,7 @@ _OWN: Mapping[str, str] = {
     "approval.provisional_voided": "a void withdrew the provisional decision of this gate and version",
     "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
     "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
+    "approval.view_stale": "an approval names no gate view or one that is not the view of the record now, so it is refused with the fresh view",
     # assembly: the assembly record, its sequence of steps and its build rules
     "assembly.bench_misplaced": "a sub-build has a second bench step, or a bench step that isn't its first",
     "assembly.bench_subassembly_unknown": "a bench step's sub_build names no subassembly of the record",
@@ -299,6 +300,7 @@ _OWN: Mapping[str, str] = {
     "cel.compile.failed": "the compile tool refused a rule list, or published a bundle that isn't the list's",
     "cel.compile.timeout": "the compile tool ran past its fixed time and was killed",
     "cel.descriptor_set.mismatch": "a descriptor set's SHA-256 differs from the one its profile manifest records",
+    "cel.dispatch.unknown": 'a dispatch list gave "unknown", so its obligation has no handler and its coverage is unknown',
     "cel.eval.unknown": "a CEL evaluation gave no value, so its result is unknown",
     "cel.extension.unsupported": "a profile names an extension that the CEL engine's inventory lacks",
     "cel.limit.exceeded": "a CEL expression or profile file is past a fixed bound",

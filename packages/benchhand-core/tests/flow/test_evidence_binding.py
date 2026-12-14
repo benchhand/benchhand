@@ -29,6 +29,7 @@ from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_item_states import _selector
 from .test_transition import (
     _approval_request,
+    _approve,
     _at,
     _decision,
     _edited_flow,
@@ -137,7 +138,7 @@ def test_only_the_latest_persons_approval_is_checked_and_a_later_one_with_the_cu
     )
     _at(lamp_arm, "intent")
 
-    again = transition(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+    again = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
 
     assert (again.status, again.decision_id) == (EnvelopeStatus.ok, "DR-012")
     second = _decision(lamp_arm, "DR-012").evidence_sha256
@@ -301,7 +302,7 @@ def test_the_design_freeze_edge_is_refused_on_a_changed_digest_and_writes_nothin
     _at_freeze(lamp_arm)
     control = tmp_path / "control"
     shutil.copytree(lamp_arm, control)
-    approved = transition(_state(control, holding), version="v1", request=_approval_request())
+    approved = _approve(_state(control, holding), version="v1", request=_approval_request())
     assert (approved.status, approved.stage.value if approved.stage else None) == (
         EnvelopeStatus.ok,
         "release",
@@ -310,14 +311,14 @@ def test_the_design_freeze_edge_is_refused_on_a_changed_digest_and_writes_nothin
     _flip_a_byte(lamp_arm / INSERT)
     before = _project(lamp_arm)
 
-    hidden = transition(_state(lamp_arm, stubbed), version="v1", request=_approval_request())
+    hidden = _approve(_state(lamp_arm, stubbed), version="v1", request=_approval_request())
 
     # The stubbed requirements refuse the step first: this path never reaches the binding there.
     assert hidden.status is EnvelopeStatus.refused
     assert hidden.reason and "the human step of gate design_freeze doesn't hold" in hidden.reason
     assert [f.code for f in hidden.findings] == []
 
-    refused = transition(_state(lamp_arm, holding), version="v1", request=_approval_request())
+    refused = _approve(_state(lamp_arm, holding), version="v1", request=_approval_request())
 
     assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
     assert refused.stage is not None and refused.stage.value == "design_freeze"

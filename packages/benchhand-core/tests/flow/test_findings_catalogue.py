@@ -245,8 +245,17 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_voided": {
         "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
-    "flow/decision_request.py:_scope": {
+    "flow/decision_request.py:_stale": {
+        "'approval.view_stale'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_complete": {
         "'approval.scope_incomplete'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_unsealed_item": {
+        "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_sealed_agrees": {
+        "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/approval_scope.py:unreadable_finding": {
         "'approval.item_unreadable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"

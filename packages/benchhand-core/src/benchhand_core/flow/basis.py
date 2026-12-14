@@ -43,7 +43,15 @@ from benchhand_contracts.models.record.product_schema import BasisItem, Commitme
 from benchhand_core.record.evidence.fingerprints import digest
 from benchhand_core.record.model import Record, as_json
 
-__all__ = ["BASIS_KINDS", "approach_items", "basis_from_scope", "brief_items", "changed_items", "scope_items"]
+__all__ = [
+    "BASIS_KINDS",
+    "approach_items",
+    "basis_from_scope",
+    "brief_items",
+    "changed_items",
+    "scope_items",
+    "scope_values",
+]
 
 # The approved item kinds each named commitment binds (spec 001 FR-068; spec 012 FR-060).
 BASIS_KINDS: Mapping[CommitmentKind, frozenset[ApprovedItemKind]] = {
@@ -54,43 +62,52 @@ BASIS_KINDS: Mapping[CommitmentKind, frozenset[ApprovedItemKind]] = {
 }
 
 
-def _item(kind: ApprovedItemKind, ident: str, value: Any) -> ApprovedItem:
-    return ApprovedItem(kind=kind, id=ident, fingerprint=digest(value))
+Value = tuple[ApprovedItemKind, str, Any]
 
 
-def _brief_scope(record: Record) -> list[ApprovedItem]:
-    items: list[ApprovedItem] = []
+def _brief_values(record: Record) -> list[Value]:
+    values: list[Value] = []
     for requirement in as_json(record.requirements).get("requirements", []):
         rest = {key: value for key, value in requirement.items() if key != "verification"}
-        items.append(_item(ApprovedItemKind.requirement, requirement["id"], rest))
-        items.append(_item(ApprovedItemKind.verification, requirement["id"], requirement.get("verification")))
-    return items
+        values.append((ApprovedItemKind.requirement, requirement["id"], rest))
+        values.append((ApprovedItemKind.verification, requirement["id"], requirement.get("verification")))
+    return values
 
 
-def _approach_scope(record: Record) -> list[ApprovedItem]:
+def _approach_values(record: Record) -> list[Value]:
     selection_model = record.manufacturing.get("selection")
     selection = as_json(selection_model) if selection_model is not None else {}
     chosen = {
         "candidate": (selection.get("recommendation") or {}).get("primary"),
         "decision": (selection.get("assessment") or {}).get("decision"),
     }
-    items = [_item(ApprovedItemKind.variant, "chosen", chosen)]
+    values: list[Value] = [(ApprovedItemKind.variant, "chosen", chosen)]
     for candidate in selection.get("candidates", []):
-        items.append(_item(ApprovedItemKind.scores, candidate["id"], candidate.get("preference_scores")))
+        values.append((ApprovedItemKind.scores, candidate["id"], candidate.get("preference_scores")))
     for interface in as_json(record.interfaces).get("interfaces", []):
-        items.append(_item(ApprovedItemKind.interface, interface["id"], interface))
-    return items
+        values.append((ApprovedItemKind.interface, interface["id"], interface))
+    return values
+
+
+def scope_values(kind: CommitmentKind, record: Record) -> tuple[Value, ...]:
+    """The value of each approval-scope item of a brief or an approach in `record`, in the record's order, as
+    `scope_items` fingerprints it: for the brief a requirement and then its verification plan; for the approach
+    `variant:chosen`, then each candidate's scores and each interface."""
+    if kind is CommitmentKind.brief:
+        return tuple(_brief_values(record))
+    if kind is CommitmentKind.approach:
+        return tuple(_approach_values(record))
+    raise ValueError(f"a {kind.value} commitment binds sealed files, not named items")
 
 
 def scope_items(kind: CommitmentKind, record: Record) -> tuple[ApprovedItem, ...]:
     """The approval-scope items of a brief or an approach in `record`, in the record's order: for the brief a
     requirement and then its verification plan; for the approach `variant:chosen`, then each candidate's scores
     and each interface."""
-    if kind is CommitmentKind.brief:
-        return tuple(_brief_scope(record))
-    if kind is CommitmentKind.approach:
-        return tuple(_approach_scope(record))
-    raise ValueError(f"a {kind.value} commitment binds sealed files, not named items")
+    return tuple(
+        ApprovedItem(kind=item, id=ident, fingerprint=digest(value))
+        for item, ident, value in scope_values(kind, record)
+    )
 
 
 def basis_from_scope(kind: CommitmentKind, scope: ApprovalScope) -> tuple[BasisItem, ...]:
