@@ -7,7 +7,7 @@
     "node": "26.x"
   },
   "scripts": {
-    "sync": "node scripts/sync-docs.mjs && node scripts/python-api.mjs && node scripts/cli-reference.mjs",
+    "sync": "node scripts/sync-docs.mjs && node scripts/python-api.mjs && node scripts/cli-reference.mjs && node scripts/codes-reference.mjs",
     "dev": "pnpm sync && astro dev",
     "build": "pnpm sync && astro build",
     "preview": "astro preview",

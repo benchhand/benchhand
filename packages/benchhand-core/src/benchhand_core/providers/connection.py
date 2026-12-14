@@ -37,6 +37,7 @@ from typing import IO, Any
 
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract, framing
+from benchhand_provider.errors import ProtocolError
 
 from benchhand_core.providers import negotiation, wire
 from benchhand_core.providers.diagnostics import (
@@ -255,7 +256,7 @@ class Connection:
         """A request from the provider: in protocol 1 only the host sends them, so a valid one gets
         `invalid-request`, whatever its method (protocol section 5)."""
         message = wire.accept_envelope(value, body, "Request", any_method=True)
-        error = provider_error("invalid-request", "the host accepts no request from a provider")
+        error = ProtocolError("invalid-request", "the host accepts no request from a provider").to_wire()
         self._answer({"jsonrpc": "2.0", "id": message["id"], "error": error}, "ErrorResponse")
 
     def _on_notification(self, value: Any, body: bytes) -> None:
@@ -382,11 +383,6 @@ def _no_kind(value: Any) -> ProviderFailure:
     if found:
         return wire.violation_failure(found, "the message")
     return host_failure(PROVIDER_PROTOCOL_VIOLATION, "the message is no request, notification or response")
-
-
-def provider_error(code: str, message: str) -> dict[str, Any]:
-    """An error object for a reply of the host, from the contract's numeric codes."""
-    return {"code": contract.error_codes()[code], "message": message, "data": {"code": code}}
 
 
 def provider_error_failure(error: dict[str, Any]) -> ProviderFailure:
