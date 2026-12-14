@@ -412,7 +412,8 @@ def _state_dir(environ: Mapping[str, str]) -> Path | None:
 
 
 def _slots(limits: ResolvedLimits) -> ChainSlots:
-    """The chain's limits in force: the bounds on a call's arguments and the audit's retention and rotation."""
+    """The chain's limits in force: the bounds on a call's arguments, the audit's retention and rotation, and the
+    bound on a result the MCP surface sends (spec 008 FR-037)."""
 
     def value(name: str) -> int:
         return limits.values[name].value
@@ -424,6 +425,7 @@ def _slots(limits: ResolvedLimits) -> ChainSlots:
         audit=AuditSettings(
             retention_days=value("audit.retention_days"), rotate_bytes=value("audit.rotate_bytes")
         ),
+        result_bound=value("envelope.result_bound_bytes"),
     )
 
 

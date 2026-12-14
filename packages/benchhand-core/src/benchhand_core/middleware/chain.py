@@ -11,7 +11,9 @@ that order, and the first envelope a step returns, a refusal or a cache answer, 
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
 provenance and audit (FR-063). Then audit, cache and telemetry commit, in that order, on the final envelope; a
 warning a commit adds is placed after the cut, carries ``after_cut: true`` on a call that was cut, and the
-envelope is validated once more.
+envelope is validated once more. After outbound validation and again before telemetry commits, the envelope is
+measured against the run's result bound, and cut again when the steps after the cut made it too large
+(``bounding.refit``), so no result leaves the MCP surface over the bound.
 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
@@ -29,6 +31,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from pydantic import BaseModel
 
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.audit import AuditStep, audit_defaults
 from benchhand_core.middleware.cache import Cache, CacheStep
@@ -106,6 +109,9 @@ class ChainSlots:
     store: ResultStore | None = field(default=None, kw_only=True)
     """The store that keeps the whole of each result the cut leaves out of the part it sends (spec 008, FR-048).
     None is the server process's store (``bounded.process_store``)."""
+    result_bound: int = field(default=RESULT_BOUND_BYTES, kw_only=True)
+    """The bound in bytes on a result the MCP surface sends, the effective ``envelope.result_bound_bytes`` of the run
+    (spec 008 FR-037; spec 009 FR-072). The cut leaves the chain's reserve of it to the steps after the cut."""
 
 
 class ChainSteps(NamedTuple):
@@ -159,26 +165,26 @@ class Chain:
         with no schemas is refused with ``chain.validation.failed`` (FR-032); ``ToolRegistry.chain`` passes them.
         Raises ``InputModelMissing`` when no generated model answers a tool's input contract."""
         chosen = slots or ChainSlots()
-        self._bind(tools, _steps_for(chosen, schemas or {}), chosen.arguments, chosen.store)
+        self._bind(tools, _steps_for(chosen, schemas or {}), chosen)
 
     @classmethod
     def _with_steps(
-        cls, tools: Mapping[str, BoundTool], steps: ChainSteps, store: ResultStore | None = None
+        cls,
+        tools: Mapping[str, BoundTool],
+        steps: ChainSteps,
+        store: ResultStore | None = None,
+        *,
+        result_bound: int = RESULT_BOUND_BYTES,
     ) -> Chain:
         """For tests only: a chain over ``steps`` in place of the steps the slots build."""
         chain = cls.__new__(cls)
-        chain._bind(tools, steps, DEFAULT_BOUNDS, store)
+        chain._bind(tools, steps, ChainSlots(store=store, result_bound=result_bound))
         return chain
 
-    def _bind(
-        self,
-        tools: Mapping[str, BoundTool],
-        steps: ChainSteps,
-        arguments: ArgumentBounds,
-        store: ResultStore | None,
-    ) -> None:
-        self._arguments = arguments
-        self._store = store
+    def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps, slots: ChainSlots) -> None:
+        self._arguments: ArgumentBounds = slots.arguments
+        self._store = slots.store
+        self._result_bound = slots.result_bound
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
         }
@@ -250,17 +256,35 @@ class Chain:
         # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
-        bounding.cut(run.call, refresh=refresh, send=run.send, store=self._store)
+        bounding.cut(
+            run.call, refresh=refresh, send=run.send, store=self._store, bound_bytes=self._result_bound
+        )
         # From here on a step only appends: the part shown keeps its order, and each finding added carries
         # ``after_cut`` (FR-028). Outbound validation's error goes first.
         for name in ("audit", "policy"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
             _mark_later(run)
             _place_added(run.call, Placement.after_cut)
-        held = len(run.call.added)
-        _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+        self._validate(run, len(run.call.added))
+        self._fit(run)
+
+    def _validate(self, run: _Run, held: int = 0) -> None:
+        """Run outbound validation once more, mark ``after_cut`` on what it adds and writes, and place what it
+        added, with the first ``held`` findings of ``call.added`` behind its error (FR-028)."""
+        present = bounding.repairs_present(run.call)
+        _attempt(run, "validation", ChainPass.outbound, _outbound_of(self._steps.validation))
+        bounding.mark_repairs(run.call, present, send=run.send)
         _mark_later(run)
         _place_validated(run.call, held)
+
+    def _fit(self, run: _Run) -> None:
+        """Keep the envelope inside the run's result bound (FR-063): cut it again when it is over, validate the new
+        part, and send ``chain.result.cut_failed`` in place of anything still over."""
+        if bounding.fits(run.call, self._result_bound, send=run.send):
+            return
+        bounding.refit(run.call, self._result_bound, self._store)
+        self._validate(run)
+        bounding.enforce(run.call, self._result_bound, send=run.send)
 
     def _commit(self, run: _Run) -> None:
         steps = self._steps
@@ -271,9 +295,8 @@ class Chain:
         if warned:
             # A warning added at commit comes after the outbound validation check, so the envelope is checked
             # once more (research R6, "The commit phase").
-            _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
-            _mark_later(run)
-            _place_added(run.call, Placement.validation_first)
+            self._validate(run)
+        self._fit(run)
         _attempt(run, "telemetry", ChainPass.commit, _commit_of(steps.telemetry))
 
 
