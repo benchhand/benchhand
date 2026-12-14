@@ -104,7 +104,9 @@ class PendingCall:
         if (future is None) == (outcome is None):
             raise ValueError("a pending call has a future or an outcome, not both and not neither")
         if (future is None) != (connection is None):
-            raise ValueError("a pending call with a future has the connection that sent it, and one without has none")
+            raise ValueError(
+                "a pending call with a future has the connection that sent it, and one without has none"
+            )
         self._future = future
         self._connection = connection
         self._outcome = outcome
