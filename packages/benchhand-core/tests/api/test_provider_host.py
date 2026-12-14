@@ -1242,8 +1242,8 @@ def test_close_sends_shutdown_once_a_slot_frees_within_the_shutdown_timer(
     release.release("h0")
     closing.join(WAIT_SECONDS)
     assert not closing.is_alive()
-    assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
     assert each.methods() == ["initialize", "initialized", "kernel/build", "shutdown", "exit"]
+    assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
     assert each.process.wait(WAIT_SECONDS) == 0
 
 
@@ -1362,9 +1362,9 @@ def test_a_promoted_waiter_registered_as_close_begins_sends_nothing(
     go.set()  # close has begun
     closing.join(WAIT_SECONDS)
     assert not closing.is_alive()
+    assert hook_out_dirs(each) == ["/project/out/0"]
     assert first.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
     assert promoted.exception(timeout=WAIT_SECONDS).code == "infra.provider.exited"  # type: ignore[union-attr]
-    assert hook_out_dirs(each) == ["/project/out/0"]
     assert each.methods()[-2:] == ["shutdown", "exit"]  # its slot came back in time for shutdown
 
 
