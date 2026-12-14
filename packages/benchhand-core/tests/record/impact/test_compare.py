@@ -98,7 +98,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.record.change_impact_schema import (
-    BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
+    ChangeImpact,
 )
 from benchhand_contracts.models.record.common_schema import Obligation, Stage
 from benchhand_core.record.errors import RecordError

@@ -4,7 +4,7 @@
 /**
  * The saved whole's provenance stamp, whole, in a leading part after a fallback. The retrieve envelope's own provenance stamps the retrieve call. A stamp too large for an empty part is absent, and an envelope.part_unshowable stand-in with the subject /stamp takes its place
  */
-export type BenchhandProvenanceStampProvisional = {
+export type ProvenanceStamp = {
   /**
    * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
    */
@@ -41,7 +41,7 @@ export type BenchhandProvenanceStampProvisional = {
 /**
  * Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart
  */
-export interface BenchhandRetrieveRequestProvisional {
+export interface RetrieveRequest {
   /**
    * The handle from a truncated result's truncated.handle
    */
@@ -90,7 +90,7 @@ export interface RetrievedPart {
    * The next slice of the saved whole's artifacts, in a leading part after a fallback
    */
   artifacts?: Artifact[];
-  stamp?: BenchhandProvenanceStampProvisional;
+  stamp?: ProvenanceStamp;
   /**
    * More of the saved metadata follows in the next part. Only ever true. A part that carries it carries no payload slice
    */

@@ -18,9 +18,9 @@ export type Decisions = [string, ...string[]];
 export type Decisions1 = [string, ...string[]];
 
 /**
- * Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. The payload is RecordWriteDecisionPayload
+ * Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. With confirm, the call writes a new decision whose status is accepted, and takes no decision_id, slug or superseded_by. The payload is RecordWriteDecisionPayload
  */
-export interface BenchhandRecordWriteDecisionArgumentsProvisional {
+export interface RecordWriteDecisionArguments {
   /**
    * The decision to update. Absent writes a new one
    */
@@ -39,6 +39,35 @@ export interface BenchhandRecordWriteDecisionArgumentsProvisional {
    * The decision's Markdown body, which replaces the one it has
    */
   body?: string;
+  confirm?: SelectionConfirmation;
+}
+/**
+ * Confirms a selection candidate with this new decision
+ */
+export interface SelectionConfirmation {
+  /**
+   * The report_sha256 of the reviewed selection.assess report
+   */
+  report_sha256: string;
+  /**
+   * A part number
+   */
+  part: string;
+  candidate: string;
+}
+/**
+ * The selection a new decision confirms (spec 013, FR-049): the digest of the selection.assess report the user reviewed, the part and the candidate chosen under it
+ */
+export interface SelectionConfirmation1 {
+  /**
+   * The report_sha256 of the reviewed selection.assess report
+   */
+  report_sha256: string;
+  /**
+   * A part number
+   */
+  part: string;
+  candidate: string;
 }
 /**
  * The decision as read back from disk after the write (spec 012, FR-012). rewritten lists the other project files whose links to the old file name changed, sorted

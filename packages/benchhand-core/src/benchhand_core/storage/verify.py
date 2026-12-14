@@ -42,7 +42,7 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleManifest,
 )
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from pydantic import ValidationError

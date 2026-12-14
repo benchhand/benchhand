@@ -22,13 +22,11 @@ from pathlib import Path
 import yaml
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     StageGateClass,
+    ToolDescriptor,
 )
 
 from benchhand_core.record.finding import Finding, error
-
-ToolDescriptor = BenchhandToolDescriptorProvisional
 
 
 @dataclass(frozen=True)

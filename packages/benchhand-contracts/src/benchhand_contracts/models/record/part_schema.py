@@ -981,13 +981,14 @@ class Intent(ContractModel):
     rationale: Rationale | None = None
 
 
-class BenchhandPartRecordDesignPartsPnPartYaml(ContractModel):
+class Part(ContractModel):
     """
     One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand part record (design/parts/<PN>/part.yaml)",
         populate_by_name=True,
     )
     pn: Annotated[str, Field(alias="PN", pattern="^[A-Z]{2,5}-[0-9]{4}$")]

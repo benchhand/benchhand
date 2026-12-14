@@ -9,13 +9,14 @@ from enum import Enum
 from typing import Annotated
 
 
-class BenchhandDoctorArgumentsProvisional(ContractModel):
+class DoctorInput(ContractModel):
     """
     Provisional: the arguments of env.doctor, which benchhand doctor and the MCP tool share (spec 009, FR-019 to FR-031). The payload is DoctorReport, whose status covers the required checks only
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand doctor arguments, provisional",
         populate_by_name=True,
     )
     allow_unsupported: bool = False

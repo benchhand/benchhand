@@ -25,8 +25,8 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
-    BenchhandProviderSettingsProvisional,
     PinnedManifest,
+    ProviderSettings,
 )
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
@@ -56,8 +56,8 @@ def _paths(tmp_path: Path, user: str | None = None, project: str | None = None) 
     return ConfigPaths(user_file=user_file, project_file=project_file, home=home)
 
 
-def _load(paths: ConfigPaths) -> LoadedConfig[BenchhandProviderSettingsProvisional]:
-    return load_config(paths, schema_id=SETTINGS_ID, model=BenchhandProviderSettingsProvisional)
+def _load(paths: ConfigPaths) -> LoadedConfig[ProviderSettings]:
+    return load_config(paths, schema_id=SETTINGS_ID, model=ProviderSettings)
 
 
 def _only(findings: tuple[Finding, ...]) -> Finding:

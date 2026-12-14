@@ -12,15 +12,15 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.staged_build_schema import (
-    BenchhandStagedBuildManifestBuildJsonProvisional,
+    StagedBuildManifest,
 )
 from pydantic import ValidationError
 
@@ -55,7 +55,7 @@ def _pointers(instance: dict[str, Any]) -> set[str]:
 def test_a_staged_build_loads_into_the_generated_model() -> None:
     build = _build()
     assert violations(STAGED_BUILD_ID, build) == []
-    model = BenchhandStagedBuildManifestBuildJsonProvisional.model_validate(build)
+    model = StagedBuildManifest.model_validate(build)
     assert (model.job_id, model.completed_at.isoformat()) == ("build-01JDQ3", "2026-11-28T09:30:00+00:00")
     owned = {output for part in model.parts.values() for output in part.outputs or []}
     assert owned == {"parts/LMP-0001.step"}
@@ -76,7 +76,7 @@ def test_a_staged_build_missing_a_field_is_refused(field: str) -> None:
 
 def test_the_generated_model_refuses_a_build_without_its_completion_time() -> None:
     with pytest.raises(ValidationError, match="completed_at"):
-        BenchhandStagedBuildManifestBuildJsonProvisional.model_validate(_without("completed_at"))
+        StagedBuildManifest.model_validate(_without("completed_at"))
 
 
 def test_a_version_label_is_refused_because_a_staged_build_has_none() -> None:
@@ -119,11 +119,4 @@ def test_the_description_keeps_the_build_digest_apart_from_the_version_digest() 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_build(), _without("completed_at"), {**_build(), "binaries": ["build/assembly.step"]}]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(STAGED_BUILD_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False, False]
+    assert ajv_verdicts(STAGED_BUILD_VALIDATOR, instances) == [True, False, False]

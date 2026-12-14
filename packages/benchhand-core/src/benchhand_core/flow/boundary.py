@@ -235,20 +235,29 @@ class WriteSession:
         self.lock = lock
         self._open = True
         self._index: DecisionIndex | None = None
+        self._relist: Callable[[ProjectAnchor], Iterable[str]] | None = None
 
     def commit(
-        self, decision: Decision, effects: Mapping[str, str], *, expect_id: str | None = None
+        self,
+        decision: Decision,
+        effects: Mapping[str, str],
+        *,
+        expect_id: str | None = None,
+        relist: Callable[[ProjectAnchor], Iterable[str]] | None = None,
     ) -> WriteOutcome:
         """Write `decision`, with the next decision id, and each effect's new text, by `effects`' project path, in
         one record transaction, with the decision index regenerated in it. Each effect is a flow effect document
         the call read. A caller whose effects cite the decision's id passes it as `expect_id`: when the id
-        the transaction allocates is another, the commit gives `flow.write.conflict` and writes nothing. A file the call read that
+        the transaction allocates is another, the commit gives `flow.write.conflict` and writes nothing. A caller
+        whose paths came from a listing passes it again as `relist`: at the re-check the listing is made once
+        more, and a path added to it or gone from it since the call read is a `flow.write.conflict` too. A file the call read that
         changed by the time the decision is rendered, or a file at the decision's new name, gives
         `flow.write.conflict`, and a design decision with a migrated_gate trace, which only
         record migrate writes, `flow.write.migrated_gate`; then nothing is written."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its lock is held")
         self._open = False
+        self._relist = relist
         _check_effects(self.state, effects)
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
             return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
@@ -334,6 +343,8 @@ class WriteSession:
         ]
         if self._index is not None:
             changed.extend(self._index.changed(root))
+        if self._relist is not None and isinstance(root, ProjectAnchor):
+            changed.extend(set(self._relist(root)).symmetric_difference(self.state.files))
         return list(dict.fromkeys(changed))
 
     def _index_text(self, decision: Decision, own_paths: tuple[str, ...], staged: Mapping[str, str]) -> str:

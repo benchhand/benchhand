@@ -41,7 +41,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 from benchhand_contracts.models.record.evidence_assessment_schema import BuildStaleness, EvidenceResult
 from benchhand_contracts.models.record.recheck_stamp_schema import (
-    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+    RecheckStamp,
 )
 
 from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, RecheckGit, TrackedFile
