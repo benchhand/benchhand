@@ -24,6 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
@@ -1413,6 +1414,90 @@ def test_requests_an_exit_nobody_asked_for_fails_every_pending_request_with_prov
         assert raised.value.code == "infra.provider.exited"
         assert raised.value.diagnostic == "provider-exited"
         assert raised.value.stderr_tail == b"x" * 4096
+
+
+# ---- a callback that waits for another future holds back none of the futures that end together
+
+
+def wait_for_next(first: Future[Any], second: Future[Any]) -> list[str]:
+    """Make the callback of `first` wait up to 2 s for `second` to fail; the diagnostics it saw, once it has run."""
+    seen: list[str] = []
+
+    def callback(done: Future[Any]) -> None:
+        try:
+            failure = second.exception(timeout=2.0)
+        except FutureTimeout:
+            seen.append("timed-out")
+        else:
+            seen.append(failure.diagnostic)  # type: ignore[union-attr]
+
+    first.add_done_callback(callback)
+    return seen
+
+
+def test_requests_a_callback_that_waits_for_the_next_request_doesnt_hold_it_back_when_the_provider_exits(
+    session: Callable[..., Session], release: Release, tmp_path: Path
+) -> None:
+    die = tmp_path / "die"
+    each = session(release.config(die=str(die)))
+    each.connection.start()
+    first, second = (each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2))
+    assert wait_until(lambda: len(hook_ids(each)) == 2)
+    seen = wait_for_next(first, second)
+    die.touch()
+    assert wait_until(lambda: seen == ["provider-exited"], WAIT_SECONDS)
+
+
+def test_requests_a_callback_that_waits_for_the_next_request_doesnt_hold_it_back_when_close_fails_waiters(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short_close_timers(monkeypatch, 0.5, 0.5)
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+    each.connection.call(request_in(0, hold="h0"))
+    first, second = (each.connection.call(request_in(n)) for n in (1, 2))  # one holds the queue's place
+    seen = wait_for_next(first, second)
+    closing = threading.Thread(target=each.connection.close, daemon=True)
+    closing.start()
+    assert wait_until(lambda: seen == ["provider-exited"], WAIT_SECONDS)
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+
+
+def test_requests_a_callback_that_waits_for_the_next_request_doesnt_hold_it_back_when_close_fails_requests_in_flight(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short_close_timers(monkeypatch, 0.5, 0.5)
+    each = session(release.config(fault="ignore-shutdown", with_child=True))
+    each.connection.start()
+    first, second = (each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2))
+    assert wait_until(lambda: len(hook_ids(each)) == 2)
+    seen = wait_for_next(first, second)
+    closing = threading.Thread(target=each.connection.close, daemon=True)
+    closing.start()
+    assert wait_until(lambda: seen == ["provider-exited"], WAIT_SECONDS)
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+
+
+def test_requests_a_callback_that_waits_for_the_next_request_doesnt_hold_it_back_when_the_sender_cant_start(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    each = session(release.config(**limits(1)))
+    each.connection.start()
+
+    class RefusingThread(threading.Thread):
+        def start(self) -> None:
+            if self.name == "provider-send":
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    monkeypatch.setattr(threading, "Thread", RefusingThread)
+    each.connection.call(request_in(0, hold="h0"))
+    first, second = (each.connection.call(request_in(n)) for n in (1, 2))
+    seen = wait_for_next(first, second)
+    release.release("h0")
+    assert wait_until(lambda: seen == ["internal-error"], WAIT_SECONDS)
 
 
 # ---- close, ids and completion under concurrency

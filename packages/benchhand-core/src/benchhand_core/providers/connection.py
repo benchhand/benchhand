@@ -52,6 +52,8 @@ within the shutdown timer, and goes straight to `exit` and the kill rule only wh
 own writes `shutdown`, then `exit`, so `exit` never overtakes it; the closing thread only waits, so a write that
 blocks on a provider that stopped reading never holds off the kill (FR-075). Close completes no future while it
 holds its lock: a callback of one may call `close()` again.
+The futures that close, the provider's exit and a sender that can't start fail are each settled on a thread of their
+own, so a callback that waits for another of them can't hold it back.
 
 A hook request has a deadline (`deadlines.py`; FR-019). It starts when `call()` is made, which is once the
 provider's environment is ready, and before the request waits for a slot, so the wait counts against it. When it
@@ -85,7 +87,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from concurrent.futures import Future, InvalidStateError
+from concurrent.futures import Future, InvalidStateError, wait
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from dataclasses import dataclass
@@ -118,6 +120,7 @@ from benchhand_core.providers.process import ProviderProcess
 log = logging.getLogger("benchhand.providers")
 
 READER_JOIN_SECONDS = 2.0  # for the reader to see its pipe close
+SETTLE_SECONDS = 5.0  # for the futures of a connection that ended to be complete, each on a thread of its own
 STDERR_SETTLE_SECONDS = 0.5  # for the stderr reader to deliver what the provider wrote before it ended
 EXIT_OBSERVE_SECONDS = 1.0  # for a provider whose output ended inside a frame to be seen to end
 SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-022, the registry's entry
@@ -168,6 +171,9 @@ class _Waiter:
     )
     pending: _Pending | None = None  # set once it is registered, as its first bytes go out
     on_result: Callable[[Any], Any] | None = None
+
+
+_Settle = tuple[Future[Any], Callable[[], None]]  # a future, and the step that completes it
 
 
 @dataclass
@@ -469,10 +475,9 @@ class Connection:
         waiters that fail at once it runs the handshake itself, and later it returns at once."""
         closed = _closed_failure()
         unsent, held = self._begin_close(closed)
-        if held is not None:
-            _fail(held.future, closed)
-        _fail_unsent(unsent, closed)
-        owed: list[Callable[[], None]] = []
+        first = [_failing(held.future, closed)] if held is not None else []
+        _settle_apart(first + [_failing_unsent(waiter, closed) for waiter in unsent])
+        owed: list[_Settle] = []
         try:
             with self._close_lock:
                 if self._closed:
@@ -484,10 +489,9 @@ class Connection:
                     if self._owns_deadlines:
                         self._deadlines.close()
         finally:
-            for settle in owed:
-                settle()
+            _settle_apart(owed)
 
-    def _close_now(self, closed: ProviderFailure, owed: list[Callable[[], None]]) -> None:
+    def _close_now(self, closed: ProviderFailure, owed: list[_Settle]) -> None:
         """The handshake and the end. The failures of the requests that are left go to `owed`, for the caller
         to settle once it holds no lock."""
         with self._lock:
@@ -670,7 +674,7 @@ class Connection:
         )
         _, settles = self._end_owing(displaced, kill=True, settle=True)
         outcome.stderr_tail = self._process.stderr.tail()
-        _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
+        _settle_apart([_failing(waiter.future, outcome), *settles])
 
     def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
         """A waiter leaves the queue, or the handoffs with its slot given on: its caller cancelled it (`done` is
@@ -734,9 +738,8 @@ class Connection:
             stranded += batch
             if not any(launch):
                 break
-        _fail_unsent(
-            stranded, provider_failure(INTERNAL_ERROR, "the host couldn't start a thread to send the request")
-        )
+        refusal = provider_failure(INTERNAL_ERROR, "the host couldn't start a thread to send the request")
+        _settle_apart([_failing_unsent(waiter, refusal) for waiter in stranded])
 
     def _run_sender(self) -> None:
         """The sender: the handoffs, one at a time in the order they queued, each written whole before the next
@@ -1140,16 +1143,15 @@ class Connection:
         and is returned. The pending requests fail on this thread, or on a thread of their own while a close
         runs: a callback of theirs that calls `close()` waits for that close, which may be joining this thread."""
         first, settles = self._end_owing(failure, kill=kill, settle=settle)
-        settle_owed = _in_turn(settles)
         if self._closing:
-            threading.Thread(target=settle_owed, name="provider-end", daemon=True).start()
+            threading.Thread(target=_settle_apart, args=(settles,), name="provider-end", daemon=True).start()
         else:
-            settle_owed()
+            _settle_apart(settles)
         return first
 
     def _end_owing(
         self, failure: ProviderFailure, *, kill: bool, settle: bool
-    ) -> tuple[ProviderFailure, list[Callable[[], None]]]:
+    ) -> tuple[ProviderFailure, list[_Settle]]:
         """End the connection with `failure` unless it ended before. The one that ends it kills the group when
         asked, adds the stderr tail (after the provider's end, `settle` waits a moment for the reader to deliver
         what it wrote last) and takes the pending requests and the waiters. A kill of a process that had ended
@@ -1174,9 +1176,9 @@ class Connection:
             waiting = self._drain_waiters()
             handed, held = self._take_handoffs(failure)
 
-        settles = [functools.partial(_fail, held.future, failure)] if held is not None else []
-        settles += [functools.partial(_fail_unsent, [waiter], failure) for waiter in handed + waiting]
-        settles += [functools.partial(_fail, item.future, failure) for item in pending.values()]
+        settles = [_failing(held.future, failure)] if held is not None else []
+        settles += [_failing_unsent(waiter, failure) for waiter in handed + waiting]
+        settles += [_failing(item.future, failure) for item in pending.values()]
         return failure, settles
 
 
@@ -1210,11 +1212,29 @@ def _started(target: Callable[[], None]) -> bool:
     return True
 
 
-def _each_on_its_own_thread(settles: list[Callable[[], None]]) -> None:
-    """Run each of `settles` on a thread of its own, so a callback that one of them runs, and that waits for
-    another future, can't hold that future back."""
-    for settle in settles:
-        threading.Thread(target=settle, name="provider-outcome", daemon=True).start()
+def _failing(future: Future[Any], failure: ProviderFailure) -> _Settle:
+    """The step that fails `future` with `failure`, with the future it settles."""
+    return future, functools.partial(_fail, future, failure)
+
+
+def _failing_unsent(waiter: _Waiter, failure: ProviderFailure) -> _Settle:
+    """The step that fails a waiter taken out of the queue; a cancelled one stays cancelled."""
+    return waiter.future, functools.partial(_fail_unsent, [waiter], failure)
+
+
+def _settle_apart(settles: list[_Settle]) -> None:
+    """Settle each future on a thread of its own, the first on this one, so a callback that waits for another
+    of them can't hold it back. Returns once every future is complete, whatever its callbacks still do; no
+    lock is held here. A thread that can't start gives way to this one."""
+    for _, settle in settles[1:]:
+        try:
+            threading.Thread(target=settle, name="provider-outcome", daemon=True).start()
+        except RuntimeError:
+            log.exception("the host couldn't start a thread to settle a request")
+            settle()
+    if settles:
+        settles[0][1]()
+        wait([future for future, _ in settles], timeout=SETTLE_SECONDS)
 
 
 def _timeout_of(waiter: _Waiter) -> ProviderFailure:
