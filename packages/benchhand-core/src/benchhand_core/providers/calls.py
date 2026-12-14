@@ -95,10 +95,18 @@ def outcome_of(result: dict[str, Any], out_dir: Any) -> HookOutcome:
 class PendingCall:
     """One hook call in flight. `result()` gives its `HookOutcome` and never raises a `ProviderFailure`."""
 
-    def __init__(self, future: Future[Any] | None = None, outcome: HookOutcome | None = None) -> None:
+    def __init__(
+        self,
+        future: Future[Any] | None = None,
+        outcome: HookOutcome | None = None,
+        connection: Connection | None = None,
+    ) -> None:
         if (future is None) == (outcome is None):
             raise ValueError("a pending call has a future or an outcome, not both and not neither")
+        if (future is None) != (connection is None):
+            raise ValueError("a pending call with a future has the connection that sent it, and one without has none")
         self._future = future
+        self._connection = connection
         self._outcome = outcome
         self._lock = threading.Lock()
 
@@ -131,10 +139,13 @@ class PendingCall:
         return value
 
     def cancel(self) -> bool:
-        """Take the request out of the queue when it still waits for a slot, with nothing sent. Whether it did.
-        A request the provider already has isn't cancelled here: `$/cancel` and the deadline come with the
-        timers (T011)."""
-        return self._future is not None and self._future.cancel()
+        """Cancel the request through `Connection.cancel()`. One that still waits for a slot leaves the queue with
+        nothing sent. One the provider has gets `$/cancelRequest` and the cancel grace, then the kill, and ends
+        with `request-cancelled` (FR-020, FR-021). Returns at once: whether the request was still live, False for
+        a call that is over or never had a request. Read the end from `result()`."""
+        if self._future is None or self._connection is None:
+            return False
+        return self._connection.cancel(self._future)
 
     def done(self) -> bool:
         return self._outcome is not None or (self._future is not None and self._future.done())
@@ -163,7 +174,7 @@ def _send(connection: Connection, request: HookRequest, progress: ProgressCallba
         )
     except ProviderFailure as failure:
         return PendingCall(outcome=failed(failure))
-    return PendingCall(future)
+    return PendingCall(future, connection=connection)
 
 
 def start_provider(  # noqa: PLR0913 - the manifest, command and the keyword-only start options
