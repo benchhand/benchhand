@@ -326,6 +326,7 @@ class Connection:
         that ends doesn't count."""
         with self._lock:
             known = self._known_ending()
+        # accepted gap (P3): a helper slow enough to outlast this wait loses the crash count of an exit that was its own
         if known == ENDED_BY_HOST and self._kill_settled.wait(EXIT_OBSERVE_SECONDS):
             with self._lock:  # the supervisor may have found that the provider had ended before the kill
                 known = self._known_ending()

@@ -498,7 +498,13 @@ def test_a_kill_of_a_supervisor_that_stalls_signals_only_the_supervisor_and_its_
     )
     monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
     monkeypatch.setattr(process_module, "STOP_MARGIN_SECONDS", 0.3)
-    command = python(f"import os, time; open({str(marker)!r}, 'w').write(str(os.getpid())); time.sleep(60)")
+    command = python(
+        "import os, time\n"
+        f"temporary = {str(marker)!r} + '.tmp'\n"
+        "open(temporary, 'w').write(str(os.getpid()))\n"
+        f"os.replace(temporary, {str(marker)!r})\n"  # the marker appears whole, or not at all
+        "time.sleep(60)"
+    )
     signalled: list[int] = []
     monkeypatch.setattr(os, "killpg", lambda group, sig: signalled.append(group))
     process = SupervisedProcess(command, cwd=tmp_path, env=os.environ, output=None)

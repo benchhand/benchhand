@@ -261,6 +261,7 @@ def _wait_for(child: subprocess.Popen[bytes], watch: Watch) -> int:
                 os.killpg(watch.group, signal.SIGTERM)
         grace_over = bool(watch.stopping) and time.monotonic() - watch.stopping[0] > watch.grace_seconds
         if grace_over or (owner_gone and not watch.owner_gets_grace):
+            # accepted gap (P3): a deschedule here, after the command exited, can report `ended` for an exit of its own
             watch.signalled[:] = [True]
             with suppress(OSError):
                 os.killpg(watch.group, signal.SIGKILL)

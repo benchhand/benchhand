@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -215,6 +216,9 @@ def exit_then_write_invalid_frame() -> None:
     parent is gone (its parent changes as the provider becomes a zombie), so the host, which kills on reading the
     frame, always kills a provider that has exited."""
     me = os.getpid()
+    signal.signal(
+        signal.SIGTERM, signal.SIG_IGN
+    )  # before the fork: the host's wind-down TERM must not kill the helper
     if os.fork() == 0:
         while os.getppid() == me:
             time.sleep(0.001)
