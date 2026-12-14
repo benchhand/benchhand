@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The host's own diagnostics (protocol section 10, FR-018) and the typed failure that carries one.
+
+The eight names below are raised by the host and put in no protocol message: a provider never sees them, and
+the schema's error codes don't list them. A failure reaches the calling tool as a value (FR-065): its `code`
+is the envelope finding code, which can't be the section 10 name itself (spec 008's pattern), so a start or
+transport failure is `infra.provider.<name>` and a provider's own error or another UNKNOWN reason is
+`provider.<name>`, with the name's hyphens written as underscores.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+PROVIDER_TIMEOUT = "provider-timeout"
+PROVIDER_EXITED = "provider-exited"
+PROVIDER_PROTOCOL_VIOLATION = "provider-protocol-violation"
+PROVIDER_OUTPUT_INVALID = "provider-output-invalid"
+PROVIDER_SPAWN_FAILED = "provider-spawn-failed"
+PROVIDER_DECLARATION_MISMATCH = "provider-declaration-mismatch"
+PROVIDER_ENVIRONMENT_FAILED = "provider-environment-failed"
+PROVIDER_BUSY = "provider-busy"
+
+HOST_DIAGNOSTICS: frozenset[str] = frozenset({
+    PROVIDER_TIMEOUT,
+    PROVIDER_EXITED,
+    PROVIDER_PROTOCOL_VIOLATION,
+    PROVIDER_OUTPUT_INVALID,
+    PROVIDER_SPAWN_FAILED,
+    PROVIDER_DECLARATION_MISMATCH,
+    PROVIDER_ENVIRONMENT_FAILED,
+    PROVIDER_BUSY,
+})  # fmt: skip
+"""Every name the host raises on its own. No frame the host sends holds one of them (FR-018)."""
+
+INFRA_PREFIX = "infra.provider."
+PROVIDER_PREFIX = "provider."
+
+
+def finding_code(name: str, *, infra: bool) -> str:
+    """The finding code of a diagnostic or protocol error name: `infra.provider.protocol_violation` for
+    `provider-protocol-violation` with `infra`, and `provider.hook_missing` for `hook-missing` without it."""
+    short = name.removeprefix("provider-").replace("-", "_")
+    return (INFRA_PREFIX if infra else PROVIDER_PREFIX) + short
+
+
+def qualified_hook(provider: str, kind: str, hook_id: str) -> str:
+    """A hook as diagnostics name it: `<provider>:<kind>/<id>` (FR-008)."""
+    return f"{provider}:{kind}/{hook_id}"
+
+
+class ProviderFailure(Exception):
+    """A host diagnostic or a provider's error as a value the calling tool turns into a finding (FR-065).
+
+    `diagnostic` is the section 10 name or the protocol error name, `code` the finding code. `schema_path` and
+    `pointer` say where a message broke the contract (FR-009), `detail` carries what the reason needs (both
+    version ranges, the missing features) and `stderr_tail` the last bytes of the provider's standard error
+    (FR-003, FR-023), shown as it is (ADR-0026)."""
+
+    def __init__(  # noqa: PLR0913 - one value of named fields, read by name
+        self,
+        diagnostic: str,
+        code: str,
+        message: str,
+        *,
+        schema_path: str | None = None,
+        pointer: str | None = None,
+        detail: dict[str, Any] | None = None,
+        stderr_tail: bytes = b"",
+    ) -> None:
+        super().__init__(message)
+        self.diagnostic = diagnostic
+        self.code = code
+        self.message = message
+        self.schema_path = schema_path
+        self.pointer = pointer
+        self.detail = detail
+        self.stderr_tail = stderr_tail
+
+    def __str__(self) -> str:
+        where = f" (schema path {self.schema_path})" if self.schema_path else ""
+        return f"{self.code}: {self.message}{where}"
+
+
+def host_failure(diagnostic: str, message: str, **fields: Any) -> ProviderFailure:
+    """A start or transport failure: `infra.provider.<name>` (FR-065)."""
+    return ProviderFailure(diagnostic, finding_code(diagnostic, infra=True), message, **fields)
+
+
+def provider_failure(name: str, message: str, **fields: Any) -> ProviderFailure:
+    """A provider's own error, or a host UNKNOWN reason: `provider.<name>` (FR-065)."""
+    return ProviderFailure(name, finding_code(name, infra=False), message, **fields)
