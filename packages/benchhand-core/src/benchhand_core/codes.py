@@ -139,6 +139,7 @@ _OWN: Mapping[str, str] = {
     # The codes below were registered when the registry took in every emission site. Their summaries were written from
     # the messages at the sites, and no owner has reviewed them.
     # approval: the provisional approval and the approval scope of a gate decision (spec 012)
+    "approval.evidence_changed": "the evidence a decision approved has changed, or can't be formed now, so the approval authorises no advance",
     "approval.evidence_unavailable": "an approval needs the evidence digest of a built version, and the call names none",
     "approval.item_unreadable": "an approved item's fingerprint can't be computed, because a file it relies on isn't read",
     "approval.provisional_approval_given": "a provisional step carries an approval, which only the user's step takes",
@@ -292,6 +293,12 @@ _OWN: Mapping[str, str] = {
     "cel.extension.unsupported": "a profile names an extension that the CEL engine's inventory lacks",
     "cel.limit.exceeded": "a CEL expression or profile file is past a fixed bound",
     "cel.option.unsupported": "a profile names a checker option that the CEL engine can't set to that value",
+    "cel.bundle.malformed": "a rule list's bundle isn't JSON, isn't UTF-8, or breaks its contract",
+    "cel.bundle.missing": "a rule list has no bundle",
+    "cel.bundle.payload_mismatch": "a payload of a bundle isn't the one its digest names",
+    "cel.bundle.stale": "a rule list's bundle isn't of the list, profile or checker as they are now",
+    "cel.bundle.wrong_list": "a bundle is of another rule list",
+    "cel.path.outside_root": "a rule list or bundle path leaves the roots it may be read from",
     "cel.presence.dynamic_receiver": "a select is on a receiver that is neither a message nor a map",
     "cel.presence.has_on_required": "a has() tests a required scalar field",
     "cel.presence.unguarded": "an optional field is selected where no guard decides it is present",
@@ -318,7 +325,13 @@ _OWN: Mapping[str, str] = {
     "chain.validation.arguments_too_large": "a call's arguments are past the size or depth limit",
     "chain.validation.failed": "the validation step failed",
     "chain.validation.result_invalid": "a tool's result breaks its output contract and can't be repaired",
+    # doctor: the checks of benchhand doctor
+    "doctor.uv.probe_output": "the uv probe wrote more than its output cap, so uv's state is unknown",
+    "doctor.uv.probe_timeout": "the uv probe didn't end within its time limit, so uv's state is unknown",
     # envelope: the result envelope
+    "envelope.handle_expired": "a result handle belongs to an ended session, or its saved result was dropped",
+    "envelope.handle_not_saved": "a result handle's result wasn't kept, because it was over the store's size or saving it failed",
+    "envelope.handle_unknown": "a result handle names no saved result",
     "envelope.items_left_out": "a result left items out, so its verdict is held at not assessed or weaker",
     # evidence, intent, joint, packet, waiver: the evidence assessment of a version (spec 006)
     "evidence.acceptance_refused": "an accepted not-verified row is refused: no sealed bundle of that name, no outcome row, or the row isn't unknown",
@@ -402,6 +415,8 @@ _OWN: Mapping[str, str] = {
     # selection: the selection of a design choice
     "selection.assessment_stale": "the recorded selection assessment isn't of the current inputs",
     "selection.choice_eliminated": "the recorded final choice is eliminated by a mandatory constraint",
+    "selection.confirm_ineligible": "a confirmation names a candidate that isn't final under its part, or whose recommendation is conditional",
+    "selection.confirm_stale": "a confirmation's reviewed report isn't the report of the current record",
     "selection.occurrence_unresolved": "a selection names an occurrence that doesn't resolve",
     "selection.refresh_conflict": "the selection or its inputs changed since a refresh was planned, so nothing was written",
     # settings: benchhand.toml and the settings layers
@@ -721,7 +736,21 @@ class _Walker(ast.NodeVisitor):
         if scoped:
             self.stack.pop()
 
+    def _take_doctor_fact(self, node: ast.Call) -> None:
+        """A `DoctorFact` named by the literal `"code"` holds a code as its value."""
+        func = node.func
+        if (func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)) != "DoctorFact":
+            return
+        named = {keyword.arg: keyword.value for keyword in node.keywords}
+        for index, field in enumerate(("name", "value")):
+            if field not in named and index < len(node.args):
+                named[field] = node.args[index]
+        name = named.get("name")
+        if isinstance(name, ast.Constant) and name.value == "code" and "value" in named:
+            self._take(named["value"])
+
     def visit_Call(self, node: ast.Call) -> None:
+        self._take_doctor_fact(node)
         for keyword in node.keywords:
             if keyword.arg == "code":
                 self._take(keyword.value)

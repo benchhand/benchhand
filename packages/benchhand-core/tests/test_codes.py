@@ -163,6 +163,32 @@ def test_a_computed_code_is_refused_with_its_file_and_line(tmp_path: Path) -> No
     assert codes.computed(tmp_path) == [f"emitter.py:{line}" for line in (5, 6, 7, 8, 10, 11)]
 
 
+def test_a_doctor_fact_named_code_holds_a_code_in_its_value(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "emitter.py",
+        """
+        FIXED = "doctor.fixed.probe_timeout"
+
+        def f(outcome, name, value):
+            code = "doctor.a.probe_timeout" if outcome else "doctor.a.probe_output"
+            yield DoctorFact(name="code", value=code)
+            yield DoctorFact(name="code", value=FIXED)
+            yield DoctorFact("code", "doctor.positional.probe_output")
+            yield DoctorFact(name="code", value=f"doctor.{outcome}.probe_timeout")
+            yield DoctorFact(name="version", value="doctor.not_a_code.here")
+            yield DoctorFact(name=name, value=value)
+        """,
+    )
+    assert codes.unregistered(tmp_path) == [
+        "doctor.a.probe_output",
+        "doctor.a.probe_timeout",
+        "doctor.fixed.probe_timeout",
+        "doctor.positional.probe_output",
+    ]
+    assert codes.computed(tmp_path) == ["emitter.py:9"]
+
+
 def test_a_code_the_function_assigns_is_checked_at_its_assignments(tmp_path: Path) -> None:
     _write(
         tmp_path,
