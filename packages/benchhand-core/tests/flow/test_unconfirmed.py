@@ -33,6 +33,8 @@ from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.basis import basis_from_scope, brief_items, changed_items
 from benchhand_core.flow.decision_request import RequestContext
 from benchhand_core.flow.definition import Flow, LoadedFlow
+from benchhand_core.flow.item_states import baselines, current_item_states, human_approvals
+from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
 from benchhand_core.record import documents
 from benchhand_core.record.model import Decision, Record
@@ -254,6 +256,40 @@ def _put(root: Path, name: str, text: str) -> Record:
 def _migrated(root: Path) -> list[tuple[str, str, str]]:
     found = current_unconfirmed_items(root, _record(root))
     return [(m.id, m.migrated_gate.from_.value, m.migrated_gate.to.value) for m in found.migrated_decisions]
+
+
+def test_the_former_gate_approvals_are_found_from_the_trace_alone_after_a_reload(
+    prototype_migrated: Path,
+) -> None:
+    """FR-039: the record is read again from disk, and only the accepted decisions with a `migrated_gate` trace are
+    found. DR-022 is a proposed prototype gate, and DR-023 and DR-036 are accepted design decisions with no trace."""
+    record = _record(prototype_migrated)
+    assert {"DR-022", "DR-023", "DR-036"} <= set(record.decisions)
+
+    assert [front.id for front in migrated_gate_approvals(record.decisions)] == ["DR-011", "DR-024", "DR-037"]
+
+
+def test_a_former_gate_approval_covers_no_items_and_never_the_whole_stage(prototype_migrated: Path) -> None:
+    """FR-039: no item has a baseline from a migrated decision, so the record holds no approved item state, nothing
+    is `changed_since_approval`, and no person's approval exists that could cover a stage."""
+    record = _record(prototype_migrated)
+    states = current_item_states(prototype_migrated, record)
+
+    assert baselines(record) == {}
+    assert human_approvals(record) == []
+    assert states.states == ()
+    assert current_unconfirmed_items(prototype_migrated, record).items == ()
+    assert current_unconfirmed_items(prototype_migrated, record).unscoped == ()
+
+
+def test_migration_produces_no_removed_item(prototype_migrated: Path) -> None:
+    """FR-056: a migrated record has no approved item, so none is `removed`, whatever the record holds."""
+    record = _record(prototype_migrated)
+
+    states = current_item_states(prototype_migrated, record).states
+    listed = current_unconfirmed_items(prototype_migrated, record).items
+
+    assert [state.status.value for state in (*states, *listed)] == []
 
 
 def test_a_migrated_decision_no_confirms_names_is_listed_and_dropped_once_a_gate_decision_confirms_it(
