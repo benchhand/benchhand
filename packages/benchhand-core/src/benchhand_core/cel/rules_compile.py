@@ -6,18 +6,24 @@
 compile operation, ``compile.compile_rule_list``. It adds no compile path of its own.
 
 The body finds each ``*.celpolicy`` under ``root`` and runs ``compile_rule_list`` on it with reason ``requested``.
-The list's origin decides where its bundle goes, as spec 002's FR-013 says: a root under the project's
-``design/rules/`` is a project's own lists, whose bundles the compile writes under ``.benchhand/rules/`` and nothing
-into ``design/``, exactly as a host load does; a root under the ``package`` root holds benchhand's own lists, and any
-other root a provider's; those bundles go beside the list. A bundle carries no MAC and no per-user key (ADR-0026).
+The root, resolved with its links followed, must lie in one of the folders a compile may write to, or the run is
+``rules.compile.root_invalid`` and nothing is listed. The folder it lies in is the lists' origin, which decides where
+their bundles go, as spec 002's FR-013 says: a root under the project's ``design/rules/`` is a project's own lists,
+whose bundles the compile writes under ``.benchhand/rules/`` and nothing into ``design/``, exactly as a host load
+does; any other folder of the project is refused. A root under the ``package`` root holds benchhand's own lists, and
+one under the ``provider`` root a provider's; those bundles go beside the list. A bundle carries no MAC and no
+per-user key (ADR-0026).
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
-that ``BENCHHAND_CELCHECK`` selects, else ``infra.celcheck.missing``. A tool that isn't a checker of record ends the
-run at the first list with ``infra.celcheck.version``. Either way the run has one finding and no bundle (FR-045).
+that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
+``infra.celcheck.missing``. Its ``version`` is then checked against the checkers of record of every rule-list
+scope, before the walk, so a tool that isn't pinned is ``infra.celcheck.version`` even for a root with no list.
+Either way the run has one finding and no bundle (FR-045).
 
 Every read goes through ``ToolReport.open_input`` and ``bundle``'s confined read, so a list or a link that resolves
 outside its root is refused, and the stamp names each list read and each scope's profile manifest under its root
-(FR-058). The walk follows no link to a directory: one that leaves the root is a finding, and one that stays inside
+(FR-058). A scope whose manifest lies under no root of the call can't be stamped, so its lists aren't compiled:
+each is ``rules.compile.manifest_unreported``. The walk follows no link to a directory: one that leaves the root is a finding, and one that stays inside
 is reached by its target. The walk has no entry, depth or list-count bound (FR-069, ADR-0026). Each list is bounded by
 spec 002's FR-048: past a bound the list has spec 002's finding and no entry, and the other lists still compile.
 
@@ -51,7 +57,15 @@ from benchhand_core.cel.bundle import (
     _Files,
     _finding,
 )
-from benchhand_core.cel.compile import COMPILE_FAILED, _manifest, compile_rule_list, find_celcheck
+from benchhand_core.cel.compile import (
+    CELCHECK_VERSION,
+    COMPILE_FAILED,
+    VERSION_ACTION,
+    _manifest,
+    compile_rule_list,
+    find_celcheck,
+    tool_is_of_record,
+)
 from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import (
@@ -70,12 +84,15 @@ TOOL: Final = "rules.compile"
 ROOT_INVALID = "rules.compile.root_invalid"
 KIND_UNKNOWN = "rules.compile.kind_unknown"
 NO_LISTS = "rules.compile.no_lists"
+MANIFEST_UNREPORTED = "rules.compile.manifest_unreported"
 CELCHECK_PREFIX: Final = "infra.celcheck."
 """The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
 
 _ROOT_ACTION = (
-    "Give the directory that holds the rule lists: an absolute path, or one relative to the project."
+    "Give the directory that holds the rule lists, the project's design/rules/ or a folder in it, or one under"
+    " the package or the provider root: an absolute path, or one relative to the project."
 )
+_MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _KINDS = ", ".join(kind.value for kind in RuleListKind)
 
 
@@ -96,10 +113,9 @@ def run_rules_compile(root: str, context: CallContext, report: ToolReport) -> En
     target = _target(root, context)
     if isinstance(target, Finding):
         return _envelope([], [target])
-    try:
-        find_celcheck(target.base)
-    except CompileRefused as refused:
-        return _stopped(refused.findings)
+    refused = _tool_refused(target, context)
+    if refused is not None:
+        return _stopped((refused,))
     run = _Run(target, report)
     files, findings = _walk(target)
     run.findings.extend(findings)
@@ -133,26 +149,70 @@ def _note(severity: Severity, code: str, message: str, action: str | None = None
 
 
 def _target(root: str, context: CallContext) -> _Target | Finding:
-    """Where ``root`` is, and which origin its lists have, or the finding that refuses it."""
-    project = None if context.project_root is None else context.project_root.resolve()
+    """Where ``root`` is, and which origin its lists have, or the finding that refuses it. The root is resolved
+    with its links followed and must then lie in an origin's folder; nothing under it is listed before that."""
+    project = _resolved(context.project_root)
     given = Path(root)
     if not given.is_absolute() and project is None:
-        return _note(Severity.error, ROOT_INVALID, "a relative root needs a project", _ROOT_ACTION)
+        return _invalid("a relative root needs a project")
     try:
         directory = (given if project is None else project / given).resolve()
     except (OSError, RuntimeError):
-        return _note(Severity.error, ROOT_INVALID, "the root can't be resolved", _ROOT_ACTION)
+        return _invalid("the root can't be resolved")
+    target = _origin(directory, project, context)
+    if target is None:
+        return _invalid(
+            "the root lies outside the project's design/rules/, the package and the provider root"
+        )
     if not directory.is_dir():
-        return _note(Severity.error, ROOT_INVALID, "the root isn't a directory", _ROOT_ACTION)
+        return _invalid("the root isn't a directory")
+    return target
+
+
+def _origin(directory: Path, project: Path | None, context: CallContext) -> _Target | None:
+    """The target of ``directory`` by the origin folder that holds it, or None when none does. A folder of the
+    project outside ``design/rules/``, ``design/`` itself among them, is no origin's, whatever else holds it."""
     if project is not None:
         lists = (project / PROJECT_LISTS).resolve()
         if directory.is_relative_to(lists):
             return _Target(Origin.project, project, directory, lists)
-    package = None if context.package_root is None else context.package_root.resolve()
-    origin = (
-        Origin.benchhand if package is not None and directory.is_relative_to(package) else Origin.provider
-    )
-    return _Target(origin, directory, directory, directory)
+        if directory.is_relative_to(project):
+            return None
+    for origin, folder in (
+        (Origin.benchhand, context.package_root),
+        (Origin.provider, context.provider_root),
+    ):
+        resolved = _resolved(folder)
+        if resolved is not None and directory.is_relative_to(resolved):
+            return _Target(origin, directory, directory, directory)
+    return None
+
+
+def _resolved(folder: Path | None) -> Path | None:
+    try:
+        return None if folder is None else folder.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _invalid(message: str) -> Finding:
+    return _note(Severity.error, ROOT_INVALID, message, _ROOT_ACTION)
+
+
+def _tool_refused(target: _Target, context: CallContext) -> Finding | None:
+    """The finding that stops the run before the walk: no trusted tool, or one whose ``version`` isn't a checker
+    of record of every rule-list scope (FR-045). A selected build must lie outside the root's origin folder and
+    the loaded project both."""
+    try:
+        tool = find_celcheck(target.base)
+        if context.project_root is not None:
+            find_celcheck(context.project_root)
+    except CompileRefused as refused:
+        return refused.findings[0]
+    if tool_is_of_record(tool, (f"rule_list.{kind.value}" for kind in RuleListKind)):
+        return None
+    message = "the compile tool isn't a checker of record for the rule-list scopes"
+    return _note(Severity.error, CELCHECK_VERSION, message, VERSION_ACTION)
 
 
 def _stopped(findings: tuple[Finding, ...]) -> Envelope:
@@ -224,7 +284,7 @@ class _Run:
     entries: list[RuleListCompile] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     stopped: tuple[Finding, ...] | None = None
-    _manifests: set[str] = field(default_factory=set)
+    _manifests: dict[str, bool] = field(default_factory=dict)
 
     def compile(self, file: str) -> None:
         """Compile ``file``, add its entry or its findings, and set ``stopped`` when the tool can't run."""
@@ -237,7 +297,11 @@ class _Run:
         text = self._read(source)
         if text is None:
             return
-        self._report_manifest(source)
+        if not self._report_manifest(source):
+            place = source.list_place
+            message = f"{place.name}: the profile manifest of {source.scope} lies under no root of the call"
+            self.findings.append(_finding(source, place, MANIFEST_UNREPORTED, message, _MANIFEST_ACTION))
+            return
         try:
             self.entries.append(compile_rule_list(source, text, CompileReason.requested))
         except CompileRefused as refused:
@@ -258,17 +322,22 @@ class _Run:
             )
         return None
 
-    def _report_manifest(self, source: RuleListSource) -> None:
-        """Name the scope's profile manifest in the stamp, once. One that no root of the call holds stays out of
-        the stamp, and the chain's finding for the refused input says so."""
-        if source.scope in self._manifests:
-            return
-        self._manifests.add(source.scope)
+    def _report_manifest(self, source: RuleListSource) -> bool:
+        """Name the scope's profile manifest in the stamp, once, and say whether the stamp names it. One that no
+        root of the call holds can't be stamped, and the chain's finding for the refused input says so too."""
+        if source.scope not in self._manifests:
+            self._manifests[source.scope] = self._read_manifest(source)
+        return self._manifests[source.scope]
+
+    def _read_manifest(self, source: RuleListSource) -> bool:
         try:
             with self.report.open_input(_manifest(source)) as handle:
                 handle.read(MAX_ARTIFACT_BYTES + 1)
-        except (InputOutsideRoots, OSError):
+        except InputOutsideRoots:
+            return False
+        except OSError:
             pass  # the compile reads the manifest itself and refuses what it can't use
+        return True
 
 
 def _kind(file: str) -> RuleListKind | None:
