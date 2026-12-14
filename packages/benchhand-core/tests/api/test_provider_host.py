@@ -217,6 +217,7 @@ def test_connection_initialize_that_is_never_answered_ends_in_a_timeout_and_kill
     assert_group_killed(each)
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the fill-input fault fills its own stdin through /proc/self/fd/0")
 def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
