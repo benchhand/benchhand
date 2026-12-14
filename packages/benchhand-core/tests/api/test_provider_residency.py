@@ -520,6 +520,24 @@ def test_residency_a_provider_that_exits_inside_a_frame_is_a_crash_though_a_help
     assert starter.starts == 2
 
 
+def test_residency_a_provider_that_writes_an_invalid_frame_and_exits_before_the_supervisor_reports_it_is_a_crash(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    """The provider is gone when the host reads its frame, but the supervisor, which looks every 50 ms at most,
+    hasn't told. The supervisor saw the exit before it acted on the host's kill, and says so."""
+    starter, managed = starter_for(resident=True)
+    for number in (1, 2):
+        lease = managed.lease()
+        outcome = lease.call(*build(number, invalid_then_exit=True)).result(WAIT_SECONDS)
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.protocol_violation"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) == 6  # its own exit, not the host's kill
+        lease.release()
+    assert managed.unavailable  # two exits of its own
+    assert serve(managed.lease(), 3).failure.code == "provider.unavailable"  # type: ignore[union-attr]
+    assert starter.starts == 2
+
+
 # ---- the lease races
 
 
@@ -720,7 +738,7 @@ def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_inclu
     stuck = threading.Event()
 
     class SlowKill:
-        def kill(self) -> int:
+        def kill(self, timeout: float | None = None) -> int:  # noqa: ARG002 - the Cancellation signature
             time.sleep(1.5)  # a supervisor slow to die: the kill uses up the deadline
             return -9
 
@@ -795,6 +813,77 @@ def test_residency_a_callback_that_closes_the_host_and_then_waits_on_its_held_ca
     assert waited == ["infra.provider.timeout"]
     assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
     assert not alive(starter.processes[0])
+
+
+def test_residency_a_close_that_times_out_while_a_stop_is_held_by_a_callback_leaves_the_scheduler_to_that_stop(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The callback waits on a held call for longer than the close waits: the close gives up on the stop, and the
+    held call still needs its 1 s deadline, and the kill after it, to end."""
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 0.3)
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    starter, managed = starter_for(resident=True, timeouts={"kernel/build": 1}, reply=one_slot)
+    lease = managed.lease()
+    held = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    queued = lease.call(*build(2))  # waits for the one slot
+    waited: list[str] = []
+
+    def wait_on_the_held_call() -> None:  # on the thread that closes the provider's connection
+        managed.close()
+        try:
+            waited.append(held.result(6.0).failure.code)  # type: ignore[union-attr]
+        except TimeoutError:
+            waited.append("stranded")
+
+    queued.add_done_callback(wait_on_the_held_call)
+    closer = in_thread(managed.close)
+    closer.join(WAIT_SECONDS)
+    assert not closer.is_alive()
+    assert wait_until(lambda: waited != [], 8.0)
+    assert waited == ["infra.provider.timeout"]
+    assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert wait_until(lambda: not managed._deadlines._thread.is_alive(), WAIT_SECONDS)  # noqa: SLF001 - the last stop closed it
+
+
+def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 1.5)
+    given: dict[str, float | None] = {}
+    real_close = Deadlines.close
+
+    def recording_close(self: Deadlines, timeout: float = 2.0) -> None:
+        given["scheduler"] = timeout
+        real_close(self, timeout)
+
+    monkeypatch.setattr(Deadlines, "close", recording_close)
+    stuck = threading.Event()
+
+    class SlowKill:
+        def kill(self, timeout: float | None = None) -> int:
+            given["kill"] = timeout
+            time.sleep(1.0)
+            stuck.set()  # the kill ends the start
+            return -9
+
+    def start(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        on_spawn(SlowKill())
+        stuck.wait(WAIT_SECONDS)
+        return host_failure(PROVIDER_SPAWN_FAILED, "the start was ended by the kill")
+
+    managed = ManagedProvider(manifest(resident=True), start)
+    taker = in_thread(managed.lease)
+    assert wait_until(lambda: managed._spawned is not None, WAIT_SECONDS)  # noqa: SLF001 - the start is under way
+    managed.close()
+    taker.join(WAIT_SECONDS)
+    assert given["kill"] is not None
+    assert 1.4 < given["kill"] <= 1.5  # the whole deadline, when the kill begins
+    assert given["scheduler"] is not None
+    assert 0.3 < given["scheduler"] <= 0.5  # 1.5 s, less the 1 s the kill took
 
 
 # ---- the host's deadline scheduler

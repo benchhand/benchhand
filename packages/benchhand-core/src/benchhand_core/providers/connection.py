@@ -288,6 +288,8 @@ class Connection:
         self._pending: dict[int, _Pending] = {}
         self._terminal: ProviderFailure | None = None
         self._host_killed = False  # the host killed the group: a deadline, a cancel or a protocol violation
+        self._kill_settled = threading.Event()  # no host kill is under way: one that is may find it too late
+        self._kill_settled.set()
         self._closing = False
         self._ready = False
         self._overdue = False  # the `initialize` timer ran out before the handshake completed
@@ -324,6 +326,10 @@ class Connection:
         that ends doesn't count."""
         with self._lock:
             known = self._known_ending()
+        # accepted gap (P3): a helper slow enough to outlast this wait loses the crash count of an exit that was its own
+        if known == ENDED_BY_HOST and self._kill_settled.wait(EXIT_OBSERVE_SECONDS):
+            with self._lock:  # the supervisor may have found that the provider had ended before the kill
+                known = self._known_ending()
         if known is not None:
             return known
         if not self._exited():
@@ -987,6 +993,17 @@ class Connection:
             log.exception("the host failed to read a message of the provider")
             self._stop(provider_failure(INTERNAL_ERROR, "the host failed to read a message of the provider"))
 
+    def _kill_group(self) -> None:
+        """Kill the provider's group. The supervisor tells whether the provider had ended before it acted on the
+        kill: an exit it saw first is the provider's own, a crash, though this thread had not seen it yet."""
+        try:
+            self._process.kill()
+            if self._process.ended_on_its_own():
+                with self._lock:
+                    self._host_killed = False
+        finally:
+            self._kill_settled.set()
+
     def _await_exit(self) -> None:
         """The provider's output ended inside a frame, which it does when it ends part way through one: wait a
         moment for the provider to end, so that its exit is seen before the kill that cleans up (FR-027). Only the
@@ -1202,11 +1219,13 @@ class Connection:
             if existing is None:
                 self._terminal = failure
                 self._host_killed = kill and not self._closing and not exited
+                if self._host_killed:
+                    self._kill_settled.clear()
                 self._slot_freed.notify_all()
         if existing is not None:
             return existing, []
         if kill and not self._closing:
-            self._process.kill()
+            self._kill_group()
         if settle:
             self._process.stderr.wait_closed(STDERR_SETTLE_SECONDS)
         failure.stderr_tail = self._stderr_tail()

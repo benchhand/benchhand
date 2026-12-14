@@ -159,8 +159,9 @@ class StderrRing:
 class Cancellation(Protocol):
     """What a start publishes as soon as the supervisor runs, before the provider has started: the way to end it."""
 
-    def kill(self) -> int:
-        """Kill the group now. Bounded; raises subprocess.TimeoutExpired when the supervisor outlives its own KILL."""
+    def kill(self, timeout: float | None = None) -> int:
+        """Kill the group now, within `timeout` seconds in all when it is given. Bounded; raises
+        subprocess.TimeoutExpired when the supervisor outlives its own KILL, or the budget."""
         ...
 
 
@@ -242,11 +243,17 @@ class ProviderProcess:
         the supervisor outlives its own KILL. Idempotent."""
         return self._process.terminate()
 
-    def kill(self) -> int:
+    def kill(self, timeout: float | None = None) -> int:
         """Stop the provider now, for a protocol deadline that ran out: the supervisor kills the group at once, with
-        no TERM and no grace, and this reaps it within a bound. Returns the provider's status (-SIGKILL). Raises
-        subprocess.TimeoutExpired when the supervisor outlives its own KILL. Idempotent."""
-        return self._process.kill()
+        no TERM and no grace, and this reaps it within a bound, `timeout` seconds in all when it is given. Returns
+        the provider's status (-SIGKILL). Raises subprocess.TimeoutExpired when the supervisor outlives its own KILL,
+        or the budget. Idempotent."""
+        return self._process.kill(timeout)
+
+    def ended_on_its_own(self) -> bool:
+        """Whether the provider ended before the supervisor signalled its group, whatever the host asked for
+        meanwhile: after a `kill()`, whether the kill found the provider gone already."""
+        return self._process.ended_on_its_own()
 
     def close(self) -> None:
         """`terminate()`, then close the caller's pipes and stop the stderr reader. The reader is stopped, not

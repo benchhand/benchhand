@@ -282,14 +282,15 @@ class Deadlines:
         with self._wake:
             self._wake.notify()
 
-    def close(self) -> None:
-        """Stop the thread; no timer fires after this. Idempotent."""
+    def close(self, timeout: float = 2.0) -> None:
+        """Stop the thread; no timer fires after this. Waits up to `timeout` seconds, at most 2, for the thread
+        to end. Idempotent."""
         with self._wake:
             self._closed = True
             self._queue.clear()
             self._wake.notify()
         if threading.current_thread() is not self._thread:
-            self._thread.join(2.0)
+            self._thread.join(min(timeout, 2.0))
 
     def _watch(self) -> None:
         while True:
