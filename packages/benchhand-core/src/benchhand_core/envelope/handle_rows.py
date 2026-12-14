@@ -11,8 +11,8 @@ losing it only weakens a refusal, which then points to ``flow.guide`` as it does
 
 The arguments are kept only for a tool the caller's ``ReplayTools`` says is ``read`` on the call's surface, and
 as given: they aren't scanned for values (ADR-0026). A write or admin tool's row holds none, so the table never
-offers to run one again. A row is removed at each write when it is older than ``RETENTION_DAYS`` or past the
-newest ``MAX_ROWS``, and a lookup applies the same two limits itself, so a row no write has removed yet still
+offers to run one again. A row is removed at each write when it is older than ``envelope.handle_retention_days`` (14 days) or past the
+newest ``envelope.handle_max_rows`` (1,000), and a lookup applies the same two limits itself, so a row no write has removed yet still
 counts as no row.
 
 A row alone proves nothing about the current call. ``HandleRows.replayable`` checks, for the call that asks, that
@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from benchhand_contracts import violations
 from benchhand_contracts.models.tool.descriptor_schema import Access
 
+from benchhand_core.envelope.limits import HANDLE_MAX_ROWS, HANDLE_RETENTION_DAYS
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.state import StateDatabase, TableRegistry, TableSchema
 
@@ -46,12 +47,6 @@ if TYPE_CHECKING:
     from benchhand_core.middleware.step import CallContext, JsonObject, Surface
 
 log = logging.getLogger("benchhand.envelope")
-
-RETENTION_DAYS = 14  # STUB(bhn-5gsb): registry entry envelope.handle_retention_days (ceiling 224)
-"""The days a row is kept."""
-
-MAX_ROWS = 1_000  # STUB(bhn-5gsb): registry entry envelope.handle_max_rows (ceiling 16,000)
-"""The newest rows kept."""
 
 _SECONDS_PER_DAY = 86_400
 
@@ -134,8 +129,8 @@ class HandleRows:
         self,
         tools: ReplayTools | None = None,
         *,
-        retention_days: int = RETENTION_DAYS,
-        max_rows: int = MAX_ROWS,
+        retention_days: int = HANDLE_RETENTION_DAYS,
+        max_rows: int = HANDLE_MAX_ROWS,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._tools = tools

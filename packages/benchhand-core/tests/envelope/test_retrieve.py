@@ -33,12 +33,12 @@ from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.envelope import ResultParts, build
 from benchhand_core.envelope.bounded import PART_UNSHOWABLE, Fit, bound
 from benchhand_core.envelope.handle_rows import (
-    MAX_ROWS,
     RESULT_HANDLES_TABLE,
     HandleRows,
     RegistryTools,
     ReplayTools,
 )
+from benchhand_core.envelope.limits import HANDLE_MAX_ROWS as MAX_ROWS
 from benchhand_core.envelope.marks import marked_lists
 from benchhand_core.envelope.retrieve import retrieve
 from benchhand_core.envelope.store import HandleRefused, PartFound, ResultStore, serialise_whole
