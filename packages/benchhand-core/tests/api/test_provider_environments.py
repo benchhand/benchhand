@@ -12,6 +12,8 @@ test that reached a build would fail."""
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -28,6 +30,7 @@ from benchhand_core.providers.environments.key import (
 from benchhand_core.providers.environments.lock import lock_missing_for_builtin, parse_resolved_set
 from benchhand_core.providers.environments.store import (
     MARKER_FILE,
+    CacheDirRefused,
     Lookup,
     cache_root,
     environments_folder,
@@ -79,7 +82,8 @@ def lock_text(wheel: str) -> str:
 
 
 def key_of(lock: str, files: tuple[PinnedFileRef, ...] = ()) -> EnvironmentKey:
-    return environment_key("3.12.3", "linux-x86_64", parse_resolved_set(lock), files)
+    resolved = parse_resolved_set(lock, default_index="https://index.test/simple")
+    return environment_key("3.12.3", "linux-x86_64", resolved, files)
 
 
 def make_environment(folder: Path, key: EnvironmentKey, files: dict[str, bytes] | None = None) -> Path:
@@ -208,6 +212,121 @@ def test_reuse_refuses_a_marker_that_does_not_hold_the_key(tmp_path: Path, conte
     assert locate_environment(key, (), cache=cache).found is None
 
 
+def refusals(key: EnvironmentKey, cache: Path, files: tuple[PinnedFileRef, ...] = ()) -> list[str]:
+    lookup = locate_environment(key, files, cache=cache)
+    assert lookup.found is None
+    return [refusal.reason for refusal in lookup.refused]
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("key", "{other}"), ("key", "{key}")],
+        [("key", "{key}"), ("key", "{key}")],
+        [("key", "{key}"), ("extra", "{other}")],
+    ],
+    ids=["conflicting-key-last-matches", "repeated-key", "another-member"],
+)
+def test_reuse_refuses_a_marker_that_is_not_one_unambiguous_key(
+    tmp_path: Path, members: list[tuple[str, str]]
+) -> None:
+    key, other = key_of(lock_text(WHEEL_A)), key_of(lock_text(WHEEL_B))
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    fields = ",".join(
+        f"{json.dumps(name)}:{json.dumps(value.format(key=key.digest, other=other.digest))}"
+        for name, value in members
+    )
+    (folder / MARKER_FILE).write_text("{" + fields + "}")
+
+    assert refusals(key, cache) == ["the marker isn't one unambiguous key"]
+
+
+def test_reuse_refuses_a_marker_that_is_a_fifo_without_waiting_on_it(tmp_path: Path) -> None:
+    key = key_of(lock_text(WHEEL_A))
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    (folder / MARKER_FILE).unlink()
+    os.mkfifo(folder / MARKER_FILE)
+
+    assert refusals(key, cache) == ["the marker isn't a regular file"]
+
+
+def test_reuse_refuses_a_marker_past_its_cap_unread(tmp_path: Path) -> None:
+    key = key_of(lock_text(WHEEL_A))
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    (folder / MARKER_FILE).write_text(json.dumps({"key": key.digest}) + " " * 5000)
+
+    assert refusals(key, cache) == ["the marker is larger than 4096 bytes"]
+
+
+def test_reuse_refuses_a_pinned_file_that_links_out_of_the_environment(tmp_path: Path) -> None:
+    pinned = (PinnedFileRef("ccx.tar.bz2", sha(b"upstream")),)
+    key = key_of(lock_text(WHEEL_A), pinned)
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    outside = tmp_path / "elsewhere.tar.bz2"
+    outside.write_bytes(b"upstream")  # the right bytes, but not the environment's own file
+    (folder / "files" / "ccx.tar.bz2").symlink_to(outside)
+
+    assert refusals(key, cache, pinned) == ["the pinned file ccx.tar.bz2 resolves outside the environment"]
+
+
+def test_reuse_refuses_a_pinned_file_whose_files_folder_links_out_of_the_environment(tmp_path: Path) -> None:
+    pinned = (PinnedFileRef("ccx.tar.bz2", sha(b"upstream")),)
+    key = key_of(lock_text(WHEEL_A), pinned)
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "ccx.tar.bz2").write_bytes(b"upstream")
+    (folder / "files").rmdir()
+    (folder / "files").symlink_to(elsewhere)
+
+    assert refusals(key, cache, pinned) == ["the pinned file ccx.tar.bz2 resolves outside the environment"]
+
+
+def test_reuse_refuses_a_pinned_name_that_climbs_out_of_the_environment(tmp_path: Path) -> None:
+    pinned = (PinnedFileRef("../../escape.bin", sha(b"upstream")),)
+    key = key_of(lock_text(WHEEL_A))
+    cache = tmp_path / "cache"
+    make_environment(env_path(cache, key), key)
+    (environments_folder(cache) / "escape.bin").write_bytes(b"upstream")
+
+    assert refusals(key, cache, pinned) == [
+        "the pinned file ../../escape.bin resolves outside the environment"
+    ]
+
+
+def test_reuse_uses_a_pinned_file_that_links_inside_the_environment(tmp_path: Path) -> None:
+    pinned = (PinnedFileRef("ccx.tar.bz2", sha(b"upstream")),)
+    key = key_of(lock_text(WHEEL_A), pinned)
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    (folder / "bin" / "ccx.tar.bz2").write_bytes(b"upstream")
+    (folder / "files" / "ccx.tar.bz2").symlink_to(folder / "bin" / "ccx.tar.bz2")
+
+    assert locate_environment(key, pinned, cache=cache).found is not None
+
+
+@pytest.mark.parametrize("kind", ["fifo", "folder"])
+def test_reuse_refuses_a_pinned_file_that_is_not_a_regular_file_without_waiting_on_it(
+    tmp_path: Path, kind: str
+) -> None:
+    pinned = (PinnedFileRef("ccx.tar.bz2", sha(b"upstream")),)
+    key = key_of(lock_text(WHEEL_A), pinned)
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    target = folder / "files" / "ccx.tar.bz2"
+    if kind == "fifo":
+        os.mkfifo(target)
+    else:
+        target.mkdir()
+
+    assert refusals(key, cache, pinned) == ["the pinned file ccx.tar.bz2 isn't a regular file"]
+
+
 def test_reuse_refuses_a_folder_whose_pinned_file_no_longer_hashes_to_its_sha256(tmp_path: Path) -> None:
     pinned = (PinnedFileRef("ccx.tar.bz2", sha(b"upstream")),)
     key = key_of(lock_text(WHEEL_A), pinned)
@@ -307,6 +426,19 @@ def test_prebuilt_root_is_the_variable_or_none() -> None:
 
 def test_reuse_cache_root_is_benchhand_cache_dir(tmp_path: Path) -> None:
     assert cache_root({"BENCHHAND_CACHE_DIR": str(tmp_path / "chosen")}) == tmp_path / "chosen"
+
+
+@pytest.mark.parametrize("value", [".", "cache", "./cache", "../cache", "~/cache"])
+def test_reuse_cache_root_refuses_a_relative_benchhand_cache_dir(value: str) -> None:
+    with pytest.raises(CacheDirRefused) as refusal:
+        cache_root({"BENCHHAND_CACHE_DIR": value})
+
+    assert refusal.value.finding.model_dump(mode="json", exclude_none=True) == {
+        "code": "cache.dir_not_absolute",
+        "severity": "error",
+        "subject": "BENCHHAND_CACHE_DIR",
+        "message": "BENCHHAND_CACHE_DIR must be an absolute path; unset it to use the default",
+    }
 
 
 def test_reuse_cache_root_without_the_variable_is_the_platform_user_cache_folder(

@@ -13,7 +13,9 @@ from dataclasses import replace
 
 import pytest
 from benchhand_core.providers.environments.key import (
+    DirectSource,
     EnvironmentKey,
+    IndexSource,
     PinnedFileRef,
     ResolvedDistribution,
     environment_key,
@@ -25,8 +27,10 @@ B = "b" * 64
 C = "c" * 64
 D = "d" * 64
 
-NUMPY = ResolvedDistribution("numpy", "2.1.0", (A,), "https://index.test/simple")
-MESHIO = ResolvedDistribution("meshio", "5.3.5", (B,), "https://index.test/simple")
+INDEX = IndexSource("https://index.test/simple")
+CONFIGURED = "https://configured.test/simple"
+NUMPY = ResolvedDistribution("numpy", "2.1.0", (A,), INDEX)
+MESHIO = ResolvedDistribution("meshio", "5.3.5", (B,), INDEX)
 FILE = PinnedFileRef("ccx.tar.bz2", C)
 
 
@@ -41,21 +45,48 @@ def key(**changes: object) -> EnvironmentKey:
     return environment_key(**parts)  # type: ignore[arg-type]
 
 
+SOURCE_JSON = (
+    '{"default_index":"https://index.test/simple","extra_indexes":[],"find_links":[],"type":"index"}'
+)
+
+
 def test_key_is_the_sha256_of_the_canonical_json_of_every_input() -> None:
     expected_json = (
         '{"files":[{"name":"ccx.tar.bz2","sha256":"' + C + '"}],'
         '"interpreter":"3.12.3",'
         '"platform":"linux-x86_64",'
         '"resolved":['
-        '{"marker":"","name":"meshio","sha256":["'
-        + B
-        + '"],"source":"https://index.test/simple","version":"5.3.5"},'
-        '{"marker":"","name":"numpy","sha256":["'
-        + A
-        + '"],"source":"https://index.test/simple","version":"2.1.0"}'
+        '{"marker":"","name":"meshio","sha256":["' + B + '"],"source":' + SOURCE_JSON + ',"version":"5.3.5"},'
+        '{"marker":"","name":"numpy","sha256":["' + A + '"],"source":' + SOURCE_JSON + ',"version":"2.1.0"}'
         "]}"
     )
     assert key().digest == hashlib.sha256(expected_json.encode()).hexdigest()
+
+
+def test_key_holds_each_source_as_typed_ordered_fields() -> None:
+    mirrored = IndexSource(
+        "https://index.test/simple", ("https://b.test/simple", "https://a.test/simple"), ("/w",)
+    )
+    direct = DirectSource("https://files.test/numpy-2.1.0-py3-none-any.whl")
+    resolved = (replace(MESHIO, source=mirrored), replace(NUMPY, source=direct))
+    expected_json = (
+        '{"files":[],"interpreter":"3.12.3","platform":"linux-x86_64","resolved":['
+        '{"marker":"","name":"meshio","sha256":["'
+        + B
+        + '"],"source":{"default_index":"https://index.test/simple",'
+        '"extra_indexes":["https://b.test/simple","https://a.test/simple"],"find_links":["/w"],"type":"index"},'
+        '"version":"5.3.5"},'
+        '{"marker":"","name":"numpy","sha256":["' + A + '"],"source":{"type":"url",'
+        '"url":"https://files.test/numpy-2.1.0-py3-none-any.whl"},"version":"2.1.0"}]}'
+    )
+    assert key(resolved=resolved, files=()).digest == hashlib.sha256(expected_json.encode()).hexdigest()
+
+
+def test_key_tells_an_index_from_a_direct_url_of_the_same_text() -> None:
+    url = "https://index.test/simple"
+    assert key(resolved=(replace(NUMPY, source=DirectSource(url)),)) != key(
+        resolved=(replace(NUMPY, source=IndexSource(url)),)
+    )
 
 
 def test_key_changes_with_the_interpreter_version() -> None:
@@ -78,7 +109,7 @@ def test_key_changes_with_a_distributions_wheel_sha256_under_equal_versions() ->
 
 
 def test_key_changes_with_a_distributions_source() -> None:
-    elsewhere = replace(NUMPY, source="https://mirror.test/simple")
+    elsewhere = replace(NUMPY, source=IndexSource("https://mirror.test/simple"))
     assert key(resolved=(elsewhere, MESHIO)) != key()
 
 
@@ -130,57 +161,179 @@ Numpy==2.1.0 \\
 """
 
 
+def parse(text: str, default_index: str = CONFIGURED) -> tuple[ResolvedDistribution, ...]:
+    return parse_resolved_set(text, default_index=default_index)
+
+
+def lock_key(text: str, default_index: str = CONFIGURED) -> EnvironmentKey:
+    return environment_key("3.12.3", "linux-x86_64", parse(text, default_index))
+
+
 def test_a_lock_gives_the_resolved_set_with_wheel_hashes_and_the_index() -> None:
-    assert parse_resolved_set(LOCK) == (
-        ResolvedDistribution("meshio", "5.3.5", (B,), "https://index.test/simple"),
-        ResolvedDistribution("numpy", "2.1.0", (A, D), "https://index.test/simple"),
+    assert parse(LOCK) == (
+        ResolvedDistribution("meshio", "5.3.5", (B,), INDEX),
+        ResolvedDistribution("numpy", "2.1.0", (A, D), INDEX),
     )
 
 
 def test_the_same_lock_in_another_order_gives_one_key() -> None:
     lines = LOCK.split("\n")
     reordered = "\n".join([*lines[:3], *lines[7:], *lines[3:7]])
-    assert parse_resolved_set(reordered) == parse_resolved_set(LOCK)
+    assert parse(reordered) == parse(LOCK)
 
 
 def test_two_locks_with_equal_versions_and_one_other_wheel_hash_give_two_keys() -> None:
-    other = LOCK.replace(B, C)
-    first, second = (
-        environment_key("3.12.3", "linux-x86_64", parse_resolved_set(text)) for text in (LOCK, other)
-    )
-    assert first != second
+    assert lock_key(LOCK) != lock_key(LOCK.replace(B, C))
 
 
 def test_a_lock_without_an_index_names_the_configured_one_as_the_source() -> None:
-    [only] = parse_resolved_set(
-        f"meshio==5.3.5 --hash=sha256:{B}\n", default_source="https://configured.test/simple"
+    [only] = parse(f"meshio==5.3.5 --hash=sha256:{B}\n")
+    assert only.source == IndexSource(CONFIGURED)
+
+
+def test_a_lock_with_its_own_index_url_ignores_the_configured_one() -> None:
+    assert lock_key(LOCK, "https://one.test/simple") == lock_key(LOCK, "https://two.test/simple")
+
+
+PIN = f"meshio==5.3.5 --hash=sha256:{B}\n"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "--extra-index-url https://extra.test/simple\n",
+        "--find-links /wheels\n",
+        "-f /wheels\n--extra-index-url https://extra.test/simple\n",
+    ],
+    ids=["extra-index", "find-links", "both"],
+)
+def test_two_configured_default_indexes_give_two_keys_when_the_lock_names_only_other_sources(
+    header: str,
+) -> None:
+    assert lock_key(header + PIN, "https://one.test/simple") != lock_key(
+        header + PIN, "https://two.test/simple"
     )
-    assert only.source == "https://configured.test/simple"
-    [default] = parse_resolved_set(f"meshio==5.3.5 --hash=sha256:{B}\n")
-    assert default.source == "default-index"
+
+
+def test_the_effective_default_index_is_part_of_the_source_beside_the_extra_indexes_and_find_links() -> None:
+    [only] = parse(f"--find-links /wheels\n--extra-index-url https://b.test\n-f /more\n{PIN}")
+    assert only.source == IndexSource(CONFIGURED, ("https://b.test",), ("/wheels", "/more"))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # Each pair gave one key when the source was the space-joined, sorted text of its parts.
+        ("--extra-index-url find-links:/wheels\n", "--find-links /wheels\n"),
+        (
+            "--extra-index-url https://a.test\n--extra-index-url https://b.test\n",
+            "--extra-index-url https://b.test\n--extra-index-url https://a.test\n",
+        ),
+        ("-f /a\n-f /b\n", "-f /b\n-f /a\n"),
+    ],
+    ids=["extra-index-named-like-find-links", "extra-index-order", "find-links-order"],
+)
+def test_two_different_source_headers_give_two_keys(first: str, second: str) -> None:
+    assert lock_key(first + PIN) != lock_key(second + PIN)
 
 
 def test_a_direct_url_is_its_own_source() -> None:
-    [only] = parse_resolved_set(
-        f"meshio @ https://files.test/meshio-5.3.5-py3-none-any.whl --hash=sha256:{B}\n"
-    )
+    [only] = parse(f"meshio @ https://files.test/meshio-5.3.5-py3-none-any.whl --hash=sha256:{B}\n")
     assert (only.name, only.version, only.source) == (
         "meshio",
         "",
-        "https://files.test/meshio-5.3.5-py3-none-any.whl",
+        DirectSource("https://files.test/meshio-5.3.5-py3-none-any.whl"),
     )
+
+
+def test_a_lock_line_with_a_pep_508_marker_keeps_it() -> None:
+    marker = 'python_version >= "3.12" and (sys_platform == "linux" or platform_machine not in "arm64")'
+    [only] = parse(f"meshio==5.3.5 ; {marker} \\\n    --hash=sha256:{B}\n")
+    assert (only.version, only.marker) == ("5.3.5", marker)
+
+
+def test_an_exact_pin_with_a_local_version_and_extras_is_kept() -> None:
+    [only] = parse(f"torch[cuda] == 2.4.0+cpu --hash=sha256:{B}\n")
+    assert (only.name, only.version) == ("torch", "2.4.0+cpu")
+
+
+HASH = f"--hash=sha256:{B}"
+NOT_A_PIN = "a lock line isn't an exact pin or a direct URL: "
+BAD_MARKER = "a lock line has a marker the key can't cover: "
 
 
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ("meshio==5.3.5\n", "meshio without a sha256 hash"),
-        (f"meshio>=5 --hash=sha256:{B}\n", "isn't an exact pin"),
-        (f"-r other.txt\nmeshio==5.3.5 --hash=sha256:{B}\n", "can't cover: -r"),
-        (f"meshio==5.3.5 --hash=md5:{B[:32]}\n", "isn't a sha256 hash"),
-        (f"meshio==5.3.5 --hash=sha256:{B}\nMeshIO==5.3.5 --hash=sha256:{A}\n", "names meshio twice"),
+        ("meshio==5.3.5\n", "the lock pins meshio without a sha256 hash"),
+        (f"meshio>=5 {HASH}\n", NOT_A_PIN + "meshio>=5"),
+        (f"-r other.txt\nmeshio==5.3.5 {HASH}\n", "a lock line has an option the key can't cover: -r"),
+        (
+            f"meshio==5.3.5 --hash=md5:{B[:32]}\n",
+            "a lock line has an option that isn't a sha256 hash: --hash=md5:" + B[:29],
+        ),
+        (f"meshio==5.3.5 {HASH}\nMeshIO==5.3.5 --hash=sha256:{A}\n", "the lock names meshio twice"),
+        # An exact pin is `==` and one whole version: no wildcard, no `===`, no range after it.
+        (f"meshio==5.* {HASH}\n", NOT_A_PIN + "meshio==5.*"),
+        (f"meshio==5.3.* {HASH}\n", NOT_A_PIN + "meshio==5.3.*"),
+        (f"meshio===5.3.5 {HASH}\n", NOT_A_PIN + "meshio===5.3.5"),
+        (f"meshio==5.3.5,<6 {HASH}\n", NOT_A_PIN + "meshio==5.3.5,<6"),
+        # A marker is one whole PEP 508 expression.
+        (f"meshio==5.3.5 ; {HASH}\n", BAD_MARKER + "the marker is empty"),
+        (f"meshio==5.3.5 ;   {HASH}\n", BAD_MARKER + "the marker is empty"),
+        (f"meshio==5.3.5 ; python_version >= {HASH}\n", BAD_MARKER + "the marker ends where it needs more"),
+        (
+            f'meshio==5.3.5 ; python_version >= "3.12" and {HASH}\n',
+            BAD_MARKER + "the marker ends where it needs more",
+        ),
+        (
+            f'meshio==5.3.5 ; (python_version >= "3.12" "x") {HASH}\n',
+            BAD_MARKER + "the marker has an unclosed parenthesis",
+        ),
+        (
+            f'meshio==5.3.5 ; python >= "3.12" {HASH}\n',
+            BAD_MARKER + "the marker compares something that is neither a PEP 508 variable nor a string",
+        ),
+        (
+            f'meshio==5.3.5 ; python_version "3.12" {HASH}\n',
+            BAD_MARKER + "the marker has no comparison where it needs one",
+        ),
+        (
+            f'meshio==5.3.5 ; python_version >= "3.12" "x" {HASH}\n',
+            BAD_MARKER + "the marker has more after its expression",
+        ),
+        (
+            f'meshio==5.3.5 ; python_version >= "3.12 {HASH}\n',
+            BAD_MARKER + "the marker has a character PEP 508 doesn't allow",
+        ),
+        # `--hash` starts a new token: glued to the version it is no option.
+        (f"meshio==5.3.5{HASH}\n", "a lock line has --hash with no space before it"),
+        (
+            f'meshio==5.3.5 ; python_version >= "3.12"{HASH}\n',
+            "a lock line has --hash with no space before it",
+        ),
+        # A continued line must go on.
+        (f"meshio==5.3.5 \\\n    {HASH} \\\n", "the lock ends inside a continued line"),
+        (f"meshio==5.3.5 \\\n    {HASH} \\", "the lock ends inside a continued line"),
+        (f"meshio==5.3.5 \\\n\n    {HASH}\n", "a lock line continues into a blank or comment-only line"),
+        (
+            f"meshio==5.3.5 \\\n    # via x\n    {HASH}\n",
+            "a lock line continues into a blank or comment-only line",
+        ),
+        # One effective default index.
+        (
+            f"--index-url https://a.test\n-i https://b.test\n{PIN}",
+            "the lock names --index-url more than once",
+        ),
     ],
 )
 def test_a_lock_the_key_cannot_cover_is_refused(text: str, message: str) -> None:
-    with pytest.raises(ResolvedSetError, match=message):
-        parse_resolved_set(text)
+    with pytest.raises(ResolvedSetError) as refusal:
+        parse(text)
+    assert str(refusal.value) == message
+
+
+def test_a_lock_without_an_index_url_and_without_a_configured_default_index_is_refused() -> None:
+    with pytest.raises(ResolvedSetError) as refusal:
+        parse(f"--extra-index-url https://extra.test/simple\n{PIN}", default_index="")
+    assert str(refusal.value) == "the lock names no index and no configured default index was given"

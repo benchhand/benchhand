@@ -6,7 +6,8 @@
 
 The key is the sha256 of the RFC 8785 JSON of every build input: the interpreter's exact version, the platform tag,
 the resolved set, and the name and sha256 of each pinned file. The resolved set names each distribution by name,
-version, the sha256 of the wheels the install checks and its source. Two providers whose keys are equal share one
+version, the sha256 of the wheels the install checks and its source, as typed fields: the effective default index
+with the extra indexes and find-links in order, or a direct URL. Two providers whose keys are equal share one
 environment; a different pinned file or a different wheel hash under equal versions gives another key.
 
 The key never reads the declared dependencies, so declaring them in another order can't change it: it reads the
@@ -24,6 +25,26 @@ from benchhand_core.middleware.digest import canonical_sha256
 
 
 @dataclass(frozen=True)
+class IndexSource:
+    """Where an index install looks for a distribution: the effective default index (the lock's ``--index-url``,
+    else the one uv is configured with), then each extra index and each find-links location, in the lock's order."""
+
+    default_index: str
+    extra_indexes: tuple[str, ...] = ()
+    find_links: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DirectSource:
+    """A distribution installed from one direct URL, which no index setting changes."""
+
+    url: str
+
+
+Source = IndexSource | DirectSource
+
+
+@dataclass(frozen=True)
 class ResolvedDistribution:
     """One distribution of the resolved set: its normalised name, its exact version ('' for a direct URL), the
     sha256 of each wheel the install accepts, the source it comes from and the environment marker ('' for none)."""
@@ -31,7 +52,7 @@ class ResolvedDistribution:
     name: str
     version: str
     sha256: tuple[str, ...]
-    source: str
+    source: Source
     marker: str = ""
 
 
@@ -59,13 +80,32 @@ def pinned_files(manifest: ProviderManifest) -> tuple[PinnedFileRef, ...]:
     return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in listed)
 
 
+def _source_value(source: Source) -> dict[str, JsonValue]:
+    """The source as typed fields, each list in the order the install reads it. No field is joined into another,
+    so two different sources can't give one value."""
+    if isinstance(source, DirectSource):
+        if not source.url:
+            raise ValueError("a direct URL source needs its URL")
+        return {"type": "url", "url": source.url}
+    if not source.default_index:
+        raise ValueError("an index source needs its effective default index")
+    extra: list[JsonValue] = [*source.extra_indexes]
+    links: list[JsonValue] = [*source.find_links]
+    return {
+        "type": "index",
+        "default_index": source.default_index,
+        "extra_indexes": extra,
+        "find_links": links,
+    }
+
+
 def _distribution_value(dist: ResolvedDistribution) -> dict[str, JsonValue]:
     hashes: list[JsonValue] = [*sorted(set(dist.sha256))]
     return {
         "name": dist.name,
         "version": dist.version,
         "sha256": hashes,
-        "source": dist.source,
+        "source": _source_value(dist.source),
         "marker": dist.marker,
     }
 

@@ -5,24 +5,35 @@
 """Where environments live, and when a built one may be reused (spec 010, FR-039; research R9; security review S4).
 
 An environment is a folder named by its complete key, under ``<cache>/envs`` or under ``BENCHHAND_PREBUILT_ENVS``.
-A ready or prebuilt folder is used only when its marker records the same complete key and each pinned file in its
-``files`` folder still hashes to the sha256 the manifest pins. A folder that fails either is not used: the caller
-rebuilds a cache folder and refuses a prebuilt one, which is read-only and never changed. The cache root is
-``BENCHHAND_CACHE_DIR``, else the platform's user cache folder (A-3).
+A ready or prebuilt folder is used only when its marker records the same complete key, once, and each pinned file in
+its ``files`` folder resolves inside the folder and still hashes to the sha256 the manifest pins. A folder that fails
+either is not used: the caller rebuilds a cache folder and refuses a prebuilt one, which is read-only and never
+changed. The check runs right before each launch. The cache root is ``BENCHHAND_CACHE_DIR``, which must be an
+absolute path, else the platform's user cache folder (A-3).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from benchhand_core.middleware.digest import file_sha256
+from benchhand_contracts import Finding
+
 from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    inside,
+    read_regular,
+)
 from benchhand_core.storage.state import user_folders
 
 CACHE_DIR_VARIABLE = "BENCHHAND_CACHE_DIR"
@@ -32,6 +43,13 @@ MARKER_FILE = "benchhand-environment.json"
 FILES_FOLDER = "files"
 MAX_MARKER_BYTES = 4096
 """A marker holds one 64-digit key; a larger file isn't one."""
+CACHE_DIR_NOT_ABSOLUTE = "cache.dir_not_absolute"
+"""The refusal of a ``BENCHHAND_CACHE_DIR`` that isn't an absolute path, ``.`` included: a relative one would put
+the cache under the working directory, inside a project, where A-3 forbids it. No fallback to the platform folder."""
+CACHE_DIR_NOT_ABSOLUTE_MESSAGE = f"{CACHE_DIR_VARIABLE} must be an absolute path; unset it to use the default"
+"""Fixed text: it quotes no value of the variable."""
+_PINNED_READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+"""A pinned file is opened once, never through a link, and a FIFO opens at once instead of waiting for a writer."""
 
 Availability = Literal["ready", "prebuilt"]
 
@@ -41,9 +59,30 @@ def _value(environ: Mapping[str, str] | None, name: str) -> str | None:
     return value or None
 
 
+class CacheDirRefused(Exception):
+    """``BENCHHAND_CACHE_DIR`` holds a value that can't name the cache; ``finding`` says why and names the
+    variable."""
+
+    def __init__(self, finding: Finding) -> None:
+        self.finding = finding.model_copy(deep=True)
+        super().__init__(finding.message)
+
+
 def cache_root(environ: Mapping[str, str] | None = None) -> Path:
-    """The user cache folder: ``BENCHHAND_CACHE_DIR`` when set and not empty, else the platform's (A-3)."""
+    """The user cache folder: ``BENCHHAND_CACHE_DIR`` when set and not empty, else the platform's (A-3). A relative
+    value, ``.`` included, raises ``CacheDirRefused`` with ``cache.dir_not_absolute``."""
     value = _value(environ, CACHE_DIR_VARIABLE)
+    if value and not Path(value).is_absolute():
+        raise CacheDirRefused(
+            Finding.model_validate(
+                {
+                    "code": CACHE_DIR_NOT_ABSOLUTE,
+                    "severity": "error",
+                    "subject": CACHE_DIR_VARIABLE,
+                    "message": CACHE_DIR_NOT_ABSOLUTE_MESSAGE,
+                }
+            )
+        )
     return user_folders(cache_dir=Path(value) if value else None).cache
 
 
@@ -66,30 +105,72 @@ def write_marker(folder: Path, key: EnvironmentKey) -> None:
     temporary.replace(folder / MARKER_FILE)
 
 
+def _unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    names = [name for name, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError("a member appears twice")
+    return dict(pairs)
+
+
 def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:
-    marker = folder / MARKER_FILE
+    """Why the marker doesn't record ``key``, or None. It is read as a regular file up to its cap, so a FIFO or a
+    folder is refused unread, and it must hold exactly one member, ``key``, once: a marker that names a key twice
+    is refused whichever value comes last."""
     try:
-        with marker.open("rb") as handle:
-            raw = handle.read(MAX_MARKER_BYTES + 1)
-    except OSError:
+        raw = read_regular(folder / MARKER_FILE, MAX_MARKER_BYTES)
+    except NotRegularFileError:
+        return "the marker isn't a regular file"
+    except FileOverCapError:
+        return f"the marker is larger than {MAX_MARKER_BYTES} bytes"
+    except FileNotFoundError:
         return "the folder has no marker"
+    except OSError:
+        return "the marker can't be read"
     try:
-        recorded = json.loads(raw) if len(raw) <= MAX_MARKER_BYTES else None
+        recorded = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_members)
     except ValueError:
-        recorded = None
-    if not isinstance(recorded, dict) or recorded.get("key") != key.digest:
+        return "the marker isn't one unambiguous key"
+    if not isinstance(recorded, dict) or set(recorded) != {"key"} or not isinstance(recorded["key"], str):
+        return "the marker isn't one unambiguous key"
+    if recorded["key"] != key.digest:
         return "the marker records another key"
     return None
 
 
-def _file_problem(folder: Path, pinned: PinnedFileRef) -> str | None:
-    path = folder / FILES_FOLDER / pinned.name
-    if not path.is_file():
-        return f"the pinned file {pinned.name} is missing"
+def _open_pinned(folder: Path, name: str) -> int:
+    """The one handle of the pinned file ``name``: its path resolved inside ``folder``, then opened without
+    following a link and checked as a regular file on that handle."""
+    path = inside(folder, Path(FILES_FOLDER) / name)
+    fd = os.open(path, _PINNED_READ)
     try:
-        actual = file_sha256(path)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegularFileError(f"{name}: not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _file_problem(folder: Path, pinned: PinnedFileRef) -> str | None:
+    """Why the pinned file no longer matches its sha256, or None. The bytes hashed are those of the handle the
+    regular-file check ran on, so a file swapped between the check and the read is not the one hashed."""
+    try:
+        fd = _open_pinned(folder, pinned.name)
+    except PathOutsideRootError:
+        return f"the pinned file {pinned.name} resolves outside the environment"
+    except NotRegularFileError:
+        return f"the pinned file {pinned.name} isn't a regular file"
+    except FileNotFoundError:
+        return f"the pinned file {pinned.name} is missing"
     except OSError:
         return f"the pinned file {pinned.name} can't be read"
+    try:
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return f"the pinned file {pinned.name} can't be read"
+    finally:
+        os.close(fd)
     if actual != pinned.sha256:
         return f"the pinned file {pinned.name} no longer hashes to its sha256"
     return None
@@ -137,7 +218,10 @@ def locate_environment(
 ) -> Lookup:
     """Look for the key's environment, the prebuilt folder first, then the cache's (research R9). A folder is used
     only when its marker records ``key`` and each of ``files`` hashes again to its sha256 (FR-039). Nothing is
-    built, changed or removed here: a refused cache folder is the builder's to rebuild, a refused prebuilt one stays."""
+    built, changed or removed here: a refused cache folder is the builder's to rebuild, a refused prebuilt one stays.
+
+    The answer holds only for the moment it is given: the launcher calls this right before it starts the provider,
+    on every launch, and never reuses an earlier lookup."""
     candidates: list[tuple[Path, Availability]] = []
     if prebuilt is not None:
         candidates.append((prebuilt / key.digest, "prebuilt"))
