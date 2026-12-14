@@ -45,7 +45,7 @@ from benchhand_core.providers.diagnostics import (
     host_failure,
     provider_failure,
 )
-from benchhand_core.providers.process import ProviderProcess
+from benchhand_core.providers.process import Cancellation, ProviderProcess
 
 if TYPE_CHECKING:
     from benchhand_core.providers.discovery import DiscoveredProvider
@@ -214,14 +214,15 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     initialize_seconds: float | None = None,
     mcp_log: McpLogSink | None = None,
     deadlines: Deadlines | None = None,
-    on_spawn: Callable[[ProviderProcess], None] | None = None,
+    on_spawn: Callable[[Cancellation], None] | None = None,
     discovered: DiscoveredProvider | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
     Without `initialize_seconds` the `initialize` timer is the deadlines policy's (`deadlines.py`). `deadlines` is
     the host's scheduler, which the host closes; without it the connection has one of its own. `on_spawn` is told
-    the process as soon as it runs, before the handshake, so a host that closes meanwhile can kill its group. On a
+    how to kill the group as soon as the supervisor runs, before the provider has started and before the handshake,
+    so a host that closes meanwhile can kill it. On a
     platform that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
     A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
     value returned with nothing built, hashed or spawned (FR-074)."""
@@ -233,11 +234,9 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
         if (refusal := check_launch(discovered)) is not None:
             return refusal
     try:
-        process = ProviderProcess(command, project_root=project_root)
+        process = ProviderProcess(command, project_root=project_root, on_spawn=on_spawn)
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
-    if on_spawn is not None:
-        on_spawn(process)
     connection = Connection(
         process,
         manifest,

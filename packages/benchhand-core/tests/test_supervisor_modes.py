@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
@@ -100,7 +101,7 @@ def test_provider_mode_execs_exactly_the_payload_never_the_supervisors_environme
     env = {**payload, "SOME_OTHER_NAME": "s", ENVIRONMENT_VARIABLE: json.dumps(payload)}
     supervisor, status = supervise(started, python(PRINTER, str(marker)), env, provider=True)
     assert supervisor.returncode == 0
-    assert status == b"started\n"
+    assert status == b"started\nexited 0\n"
     assert marker.read_text().split() == sorted(payload)
 
 
@@ -110,7 +111,7 @@ def test_provider_mode_starts_a_command_with_an_empty_environment(
     marker = tmp_path / "ran"
     env = {**PATH_ONLY, ENVIRONMENT_VARIABLE: "{}"}
     supervisor, status = supervise(started, python(f"open({str(marker)!r}, 'w')"), env, provider=True)
-    assert status == b"started\n"
+    assert status == b"started\nexited 0\n"
     assert supervisor.returncode == 0
     assert marker.exists()
 
@@ -122,7 +123,7 @@ def test_a_job_whose_environment_names_the_payload_variable_inherits_it_unchange
     env = {**PATH_ONLY, "BENCHHAND_JOB_MARK": "m", ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
     supervisor, status = supervise(started, python(PRINTER, str(marker)), env, provider=False)
     assert supervisor.returncode == 0
-    assert status == b"started\n"
+    assert status == b"started\nexited 0\n"
     names = set(marker.read_text().split())
     assert {"BENCHHAND_JOB_MARK", ENVIRONMENT_VARIABLE, "PATH"} <= names
 
@@ -326,8 +327,15 @@ def outcome(parse: Callable[[int], None], record: bytes) -> tuple[object, ...]:
      b"error 2 a\xffb\n", b"\xff\n", b"x" * 300 + b"\n"],
 )  # fmt: skip
 def test_a_job_start_report_is_parsed_exactly_as_on_main(record: bytes) -> None:
-    job = object.__new__(SupervisedProcess)
-    job._popen = Ended()  # type: ignore[assignment]
-    job.command = ("program",)
+    def job_parse(fd: int) -> None:
+        job = object.__new__(SupervisedProcess)
+        job._popen = Ended()  # type: ignore[assignment]
+        job.command = ("program",)
+        job._status_fd, job._status_buffer, job._status_lock = fd, b"", threading.Lock()
+        try:
+            job._await_start()
+        finally:
+            job._close_status()  # a start that went on keeps the report open, for the owner to close
+
     expected = outcome(lambda fd: main_await_start(Ended(), fd, "program"), record)
-    assert outcome(job._await_start, record) == expected
+    assert outcome(job_parse, record) == expected

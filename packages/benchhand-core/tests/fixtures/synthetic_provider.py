@@ -32,6 +32,9 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   A held request's `input` may also say what `$/cancelRequest` does: `on_cancel` is `"cancelled"` (answers
   `request-cancelled` at once) or `"result"` (answers its result `cancel_delay` seconds later); with neither the
   cancel is ignored, as by a provider that can't stop. `ticks` makes it send `$/progress` every 0.1 s while held;
+- `helper`: a file, and `slow_helper`: seconds. With both, a helper whose standard streams are /dev/null is started;
+  it takes `slow_helper` seconds to clean up on TERM and then ends. Its pid is written to `helper` once its TERM
+  handler is in place, and the provider reads nothing before that;
 - `die`: a file; once it exists the provider writes `stderr_bytes` bytes (default 4) of `x` to standard error and
   exits with status 5;
 - `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
@@ -280,12 +283,35 @@ def on_initialized() -> None:
         hang()
 
 
+SLOW_HELPER = """
+import os, signal, sys, time
+def term(*_):
+    time.sleep(float(sys.argv[2]))
+    os._exit(0)
+signal.signal(signal.SIGTERM, term)
+open(sys.argv[1], "w").write(str(os.getpid()))
+time.sleep(600)
+"""
+
+
+def start_slow_helper(marker: Path, cleanup_seconds: float) -> None:
+    """A helper with no end of the provider's pipes, which takes `cleanup_seconds` to clean up on TERM."""
+    null = subprocess.DEVNULL
+    command = [sys.executable, "-c", SLOW_HELPER, str(marker), str(cleanup_seconds)]
+    subprocess.Popen(command, stdin=null, stdout=null, stderr=null)
+    deadline = time.monotonic() + 10
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
 def before_reading() -> None:
     if "die" in CONFIG:
         threading.Thread(target=die_when_told, daemon=True).start()
     if "child" in CONFIG:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         Path(CONFIG["child"]).write_text(str(child.pid))
+    if "slow_helper" in CONFIG:
+        start_slow_helper(Path(CONFIG["helper"]), float(CONFIG["slow_helper"]))
     if FAULT == "stray":
         OUT.write(b"x")
         OUT.flush()

@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.jobs.process as process_module
 import benchhand_core.providers.deadlines as deadlines_module
 import benchhand_core.providers.residency as residency_module
 import pytest
@@ -36,6 +37,8 @@ from benchhand_core.providers import (
     ProviderLease,
     ProviderProcess,
 )
+from benchhand_core.providers.diagnostics import PROVIDER_SPAWN_FAILED, host_failure
+from benchhand_core.providers.process import Cancellation
 from job_support import Pids, running, wait_until
 
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
@@ -87,23 +90,24 @@ class Starter:
         return len(self.processes)
 
     def __call__(
-        self, deadlines: Deadlines, on_spawn: Callable[[ProviderProcess], None] | None = None
+        self, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None] | None = None
     ) -> Connection | ProviderFailure:
         self.overlaps.append(sum(alive(process) for process in self.processes))
         number = self.starts + 1
         config = {
             "log": str(self.log(number)),
             "child": str(self.child_file(number)),
+            "helper": str(self.tmp_path / f"helper-{number}.pid"),
             "die": str(self.die_file(number)),
             "release": str(self.release_dir),
             **self.config,
         }
         process = ProviderProcess(
-            [sys.executable, str(SYNTHETIC), json.dumps(config)], project_root=self.tmp_path
+            [sys.executable, str(SYNTHETIC), json.dumps(config)],
+            project_root=self.tmp_path,
+            on_spawn=on_spawn,
         )
         self.processes.append(process)
-        if on_spawn is not None:
-            on_spawn(process)
         connection = Connection(process, self.declared, project_root=self.tmp_path, deadlines=deadlines)
         try:
             connection.start()
@@ -495,6 +499,24 @@ def test_residency_a_resident_provider_that_exits_inside_a_frame_twice_is_unavai
     assert starter.starts == 2
 
 
+def test_residency_a_provider_that_exits_inside_a_frame_is_a_crash_though_a_helper_is_slow_to_clean_up(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    """The helper's output isn't the provider's pipe, so the frame ends at once, and the group's cleanup takes 2 s on
+    TERM: longer than the 1 s the host gives the provider's exit to show. The provider's exit is its own all the same."""
+    starter, managed = starter_for(resident=True, slow_helper=2.0)
+    for number in (1, 2):
+        lease = managed.lease()
+        outcome = lease.call(*build(number, truncate=True)).result(WAIT_SECONDS)
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.protocol_violation"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) == 6
+        lease.release()
+    assert managed.unavailable  # two exits of its own: the host's kill of the slow group isn't one
+    assert serve(managed.lease(), 3).failure.code == "provider.unavailable"  # type: ignore[union-attr]
+    assert starter.starts == 2
+
+
 # ---- the lease races
 
 
@@ -642,6 +664,83 @@ def test_residency_close_kills_a_start_stuck_in_its_handshake_and_returns_within
     assert not taker.is_alive()
 
 
+def test_residency_close_kills_the_group_of_a_supervisor_that_stalls_before_it_reports_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrapper stands in for the supervisor's script: it stalls until released, then is the supervisor."""
+    wrapper, pid_file, go = tmp_path / "wrapper.py", tmp_path / "wrapper.pid", tmp_path / "go"
+    real = process_module.SUPERVISOR_SCRIPT
+    wrapper.write_text(
+        "import os, runpy, sys, time\n"
+        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        f"while not os.path.exists({str(go)!r}):\n    time.sleep(0.05)\n"
+        f"runpy.run_path({str(real)!r}, run_name='__main__')\n"
+    )
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
+    declared = manifest(resident=True)
+
+    def start(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        try:
+            ProviderProcess(
+                [sys.executable, str(SYNTHETIC), json.dumps({"log": str(tmp_path / "log")})],
+                project_root=tmp_path,
+                on_spawn=on_spawn,
+            )
+        except (OSError, TimeoutError) as failure:
+            return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider: {failure}")
+        raise AssertionError("the stalled supervisor started the provider")
+
+    managed = ManagedProvider(declared, start)
+    leases: list[ProviderLease] = []
+    taker = in_thread(lambda: leases.append(managed.lease()))
+    assert wait_until(pid_file.exists, WAIT_SECONDS)
+    supervisor = int(pid_file.read_text())
+    closer = in_thread(managed.close)
+    closer.join(CLOSE_BOUND_SECONDS)
+    stalled = closer.is_alive()
+    go.touch()  # free a start that the close didn't end
+    closer.join(WAIT_SECONDS)
+    taker.join(WAIT_SECONDS)
+    assert not stalled, (
+        f"close() didn't return within {CLOSE_BOUND_SECONDS} s of a supervisor that hadn't started"
+    )
+    assert wait_until(lambda: not running(supervisor), CLOSE_BOUND_SECONDS), "the supervisor lived"
+    assert leases[0].call(*build(1)).result(WAIT_SECONDS).failure is not None
+
+
+def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_included(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 1.5)
+    stuck = threading.Event()
+
+    class SlowKill:
+        def kill(self) -> int:
+            time.sleep(1.5)  # a supervisor slow to die: the kill uses up the deadline
+            return -9
+
+    def start(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        on_spawn(SlowKill())
+        stuck.wait(WAIT_SECONDS)  # a start that never ends by itself
+        return host_failure(PROVIDER_SPAWN_FAILED, "the start was ended by the test")
+
+    managed = ManagedProvider(manifest(resident=True), start)
+    taker = in_thread(managed.lease)
+    assert wait_until(lambda: managed._spawned is not None, WAIT_SECONDS)  # noqa: SLF001 - the start is under way
+    began = time.monotonic()
+    managed.close()
+    elapsed = time.monotonic() - began
+    stuck.set()
+    taker.join(WAIT_SECONDS)
+    assert elapsed < 2.4, (
+        f"close() took {elapsed:.1f} s: the kill and the wait for the start each had a deadline"
+    )
+
+
 def test_residency_a_close_that_a_queued_calls_callback_runs_doesnt_hold_off_the_stop_it_is_part_of(
     starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -665,6 +764,34 @@ def test_residency_a_close_that_a_queued_calls_callback_runs_doesnt_hold_off_the
     assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
     assert held.result(WAIT_SECONDS).coverage == "pass"
     assert starter.methods(1)[-2:] == ["shutdown", "exit"]
+
+
+def test_residency_a_callback_that_closes_the_host_and_then_waits_on_its_held_call_doesnt_strand_the_call(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    starter, managed = starter_for(resident=True, timeouts={"kernel/build": 1}, reply=one_slot)
+    lease = managed.lease()
+    held = in_flight(lease, 1)  # the provider holds it: only its 1 s deadline, and the kill after it, end it
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    queued = lease.call(*build(2))  # waits for the one slot
+    waited: list[Any] = []
+
+    def close_then_wait() -> None:  # on the thread that closes the provider's connection, which it holds up
+        managed.close()
+        try:
+            waited.append(held.result(6.0).failure.code)  # type: ignore[union-attr]
+        except TimeoutError:
+            waited.append("stranded")
+
+    queued.add_done_callback(close_then_wait)
+    closer = in_thread(managed.close)
+    closer.join(WAIT_SECONDS)
+    assert not closer.is_alive()
+    assert waited == ["infra.provider.timeout"]
+    assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert not alive(starter.processes[0])
 
 
 # ---- the host's deadline scheduler
