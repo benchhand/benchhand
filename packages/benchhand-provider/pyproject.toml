@@ -7,6 +7,9 @@ description = "Runtime and conformance kit for benchhand providers (JSON-RPC 2.0
 requires-python = ">=3.11"
 dependencies = ["benchhand-contracts"]
 
+[project.scripts]
+benchhand-provider = "benchhand_provider.command:main"
+
 [tool.uv.sources]
 benchhand-contracts = { workspace = true }
 
