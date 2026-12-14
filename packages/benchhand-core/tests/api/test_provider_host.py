@@ -1848,7 +1848,7 @@ def test_timeout_the_deadline_of_an_override_applies_over_the_manifests(
     assert 1.4 <= time.monotonic() - started < 3.0
 
 
-def test_timeout_initialize_gets_the_policys_timer_and_a_provider_that_never_answers_is_killed(
+def test_timeout_initialize_gets_the_timer_of_its_policy_and_a_provider_that_never_answers_is_killed(
     session: Callable[..., Session],
 ) -> None:
     each = session({"fault": "hang", "with_child": True}, deadlines=Deadlines(DeadlinePolicy(initialize_s=1)))

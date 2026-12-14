@@ -528,7 +528,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "provider.not_initialized",
         "provider.parse_error",
         "provider.protocol_version_unsupported",
-        "provider.request_cancelled",
         "provider.required_feature_missing",
     }
 )
