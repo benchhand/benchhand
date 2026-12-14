@@ -18,19 +18,29 @@ The reader dispatches on the message kind through a table of handlers. It starts
 so nothing it answers can go out first (FR-005). `start()` runs the handshake and returns when `initialize` and `initialized` have completed; `call()` refuses before that, and refuses a hook the
 provider didn't declare before anything is sent (FR-005, FR-008).
 
-Deferred to the next block (bhn-mol-psm3.1): the `maxInFlight` queue, `$/progress` and `$/log` forwarding, the
-`outDir` rule, the `shutdown` and `exit` exchange with its timers, and deadlines for a hook request.
-`close()` here stops the provider by the supervisor's rules, and a bound runs only on `initialize`.
+A hook request holds one of the provider's `maxInFlight` slots (at most 16) from the moment it is sent until its
+answer. A request that finds none waits in a queue of `providers.request_queue_length`; one that would wait past
+it fails at once with `provider-busy`, and a waiter whose caller cancels its future leaves the queue at once, with
+nothing sent (FR-010, FR-075; `admission.py`). Ids are assigned when a request is sent, so a waiter that is
+cancelled uses none. `$/progress` goes to the callback of the request's caller, and `$/log` to the host log and,
+when the client set a logging level, to the MCP sink (FR-011, FR-012). Every path of a request is absolute and each
+live request has its own `outDir` (FR-013). `close()` follows protocol section 2: `shutdown` with a reply timer,
+`exit`, and a kill of the group when the provider is still there 2 s later (FR-022).
+
+Deferred: the byte caps of T013's sinks beyond what the schema already bounds (`$/log` text at 4000 characters,
+`$/progress` messages at 500), and deadlines for a hook request (T011, bhn-mol-psm3.x).
 """
 
 from __future__ import annotations
 
 import itertools
 import logging
+import subprocess
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -38,7 +48,9 @@ from typing import IO, Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_provider import contract, framing
 
+from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import negotiation, wire
+from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
     PROVIDER_PROTOCOL_VIOLATION,
@@ -57,6 +69,19 @@ INITIALIZE_SECONDS = (
 )
 READER_JOIN_SECONDS = 2.0  # for the reader to see its pipe close
 STDERR_SETTLE_SECONDS = 0.5  # for the stderr reader to deliver what the provider wrote before it ended
+SHUTDOWN_SECONDS = float(ENTRIES["providers.shutdown_timeout_s"].default)  # FR-022, the registry's entry
+EXIT_SECONDS = (
+    2.0  # protocol section 2: the wait after `exit` before the group is killed; no setting changes it
+)
+REQUEST_QUEUE_LENGTH = ENTRIES["providers.request_queue_length"].default  # FR-075, the registry's entry
+LOG_LEVELS = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "warning": logging.WARNING,
+    "error": logging.ERROR,
+}
+# The levels of MCP logging, lowest first. The four of `$/log` are among them.
+MCP_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 HOST_VERSION = "0"  # STUB(bhn-mol-psm3.1): the host's version string, for `initialize`'s host.version
 
 
@@ -70,11 +95,29 @@ class HookRequest:
     params: dict[str, Any]
 
 
+ProgressCallback = Callable[[dict[str, Any]], None]
+McpLogSink = Callable[[str, str], None]
+
+
+@dataclass(eq=False)
+class _Waiter:
+    """A hook request that is admitted or queued: where its answer goes and what it holds once it is sent."""
+
+    request: HookRequest
+    future: Future[Any]
+    out_dir: str | None
+    progress: ProgressCallback | None
+
+
 @dataclass
 class _Pending:
     method: str
     future: Future[Any]
     on_result: Callable[[Any], Any] | None = None
+    hook: bool = False  # a hook request holds a slot and its outDir until it is answered
+    out_dir: str | None = None
+    progress: ProgressCallback | None = None
+    fraction: float | None = None
 
 
 def message_kind(value: Any) -> str | None:
@@ -105,6 +148,7 @@ class Connection:
         *,
         project_root: Path,
         initialize_seconds: float = INITIALIZE_SECONDS,
+        mcp_log: McpLogSink | None = None,
     ) -> None:
         self._process = process
         self._manifest = manifest
@@ -113,6 +157,13 @@ class Connection:
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._ids = itertools.count(1)
+        self._admission: Admission[_Waiter] | None = None
+        self._queue_length = REQUEST_QUEUE_LENGTH
+        self._out_dirs: set[str | None] = (
+            set()
+        )  # the outDirs of the live requests; None is the one the schema refuses
+        self._mcp_log = mcp_log
+        self._client_log_level: str | None = None
         self._pending: dict[int, _Pending] = {}
         self._terminal: ProviderFailure | None = None
         self._closing = False
@@ -162,42 +213,178 @@ class Connection:
         self._ready = True
         return negotiated
 
-    def call(self, request: HookRequest) -> Future[Any]:
+    def call(self, request: HookRequest, *, progress: ProgressCallback | None = None) -> Future[Any]:
         """Send a hook request and return its future: the validated result, or a `ProviderFailure`. Raises one,
-        before anything is sent, when the connection isn't ready or the provider didn't declare the hook (FR-005,
-        FR-008), or when the params break the schema (FR-009)."""
+        before anything is sent, when the connection isn't ready or has ended, the provider didn't declare the
+        hook, a path isn't absolute or another live request has the `outDir` (FR-005, FR-008, FR-013), the params
+        break the schema (FR-009), or the provider's queue is full (`provider-busy`, FR-075).
+
+        With every slot taken the request waits, and the future is its handle: cancelling it while it waits takes
+        it out of the queue with nothing sent. `progress` gets each `$/progress` of the request, in order, on the
+        reader's thread (FR-011)."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
             name = qualified_hook(self._manifest.name, request.kind, request.hook_id)
             raise provider_failure("hook-missing", f"the provider didn't declare the hook {name}")
-        return self._send(contract.hook_method(request.kind, request.hook_id), request.params)
+        waiter = _Waiter(request, Future(), out_dir_key(request.params), progress)
+        if self._admit(waiter):
+            self._send_admitted(waiter)
+        else:
+            self._check_queued(waiter)
+            waiter.future.add_done_callback(lambda done: self._withdraw(waiter, done))
+        return waiter.future
+
+    def set_client_log_level(self, level: str | None) -> None:
+        """The level the MCP client asked logging at, or None for none. `$/log` goes to the MCP sink only with a
+        level, and only from that level up (FR-012). Raises ValueError for a level MCP doesn't know."""
+        if level is not None and level not in MCP_LEVELS:
+            raise ValueError(f"unknown logging level {level!r}")
+        self._client_log_level = level
 
     def close(self) -> None:
-        """Stop the provider and fail what is pending with `provider-exited`. Idempotent."""
+        """Stop the provider and fail what is pending with `provider-exited`. Idempotent. A provider that is up
+        gets protocol section 2: `shutdown` with a reply timer, then `exit`, and its group is killed when it
+        is still there 2 s later (FR-022). The requests that wait for a slot fail at once, with nothing sent."""
+        graceful = self._ready and not self._closing and self._terminal is None
         self._closing = True
-        self._end(host_failure(PROVIDER_EXITED, "the connection was closed"), kill=False, settle=False)
+        closed = host_failure(PROVIDER_EXITED, "the connection was closed")
+        self._fail_waiters(closed)
+        if graceful:
+            self._shutdown()
+        self._end(closed, kill=False, settle=False)
         self._process.close()
         if self._reader.is_alive():
             self._reader.join(READER_JOIN_SECONDS)
 
+    def _shutdown(self) -> None:
+        """`shutdown`, its reply awaited for the timer, then `exit`, then the process awaited for 2 s before the
+        group is killed. A write that fails or an answer that doesn't come moves on to the next step."""
+        with suppress(ProviderFailure, FutureTimeout):
+            self._send("shutdown", None).result(timeout=SHUTDOWN_SECONDS)
+        with suppress(ProviderFailure):
+            self._notify("exit")
+        try:
+            self._process.wait(EXIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            log.warning("the provider is still up %s s after exit: its group is killed", EXIT_SECONDS)
+            self._process.kill()
+
+    # ---- admission
+
+    def _admit(self, waiter: _Waiter) -> bool:
+        """Take a slot for `waiter`, or queue it. Raises when the connection ended, the `outDir` is taken or the
+        queue is full. Whether it holds a slot."""
+        with self._lock:
+            if self._terminal is not None:
+                raise self._terminal
+            if self._closing:
+                raise host_failure(PROVIDER_EXITED, "the connection was closed")
+            if waiter.out_dir is not None and waiter.out_dir in self._out_dirs:
+                raise busy_out_dir(waiter.out_dir)
+            admission = self._admission
+            assert admission is not None  # set by initialize, which a ready connection has completed
+            admitted = admission.arrive(waiter)
+            self._out_dirs.add(waiter.out_dir)
+            return admitted
+
+    def _check_queued(self, waiter: _Waiter) -> None:
+        """A request that waits is judged now, so that its failure is its caller's at once and not a surprise
+        when a slot frees. The id is a stand-in: the real one is assigned when it is sent."""
+        try:
+            self._encode(self._request_message(0, waiter))
+        except ProviderFailure:
+            self._withdraw(waiter, None)
+            raise
+
+    def _withdraw(self, waiter: _Waiter, done: Future[Any] | None) -> None:
+        """A waiter leaves the queue: its caller cancelled it (`done` is its cancelled future), or it was judged
+        unfit. Nothing was sent for it."""
+        if done is not None and not done.cancelled():
+            return
+        with self._lock:
+            assert self._admission is not None
+            if self._admission.withdraw(waiter):
+                self._out_dirs.discard(waiter.out_dir)
+
+    def _release(self, out_dir: str | None) -> None:
+        """A request that held a slot is over: give its `outDir` back and hand the slot to the next waiter."""
+        with self._lock:
+            self._out_dirs.discard(out_dir)
+            successor = None
+            if self._admission is not None and self._terminal is None:
+                successor = self._admission.leave()
+        if successor is not None:
+            threading.Thread(
+                target=self._send_queued, args=(successor,), name="provider-send", daemon=True
+            ).start()
+
+    def _send_queued(self, waiter: _Waiter) -> None:
+        """Send a waiter that was given a slot, on a thread of its own: the reader mustn't block on a write while
+        the provider blocks on writing to it."""
+        try:
+            self._send_admitted(waiter)
+        except ProviderFailure as failure:
+            if not waiter.future.done():  # the connection's end may have failed it already
+                waiter.future.set_exception(failure)
+
+    def _send_admitted(self, waiter: _Waiter) -> None:
+        """Send a request that holds a slot. A waiter cancelled in the instant before gives its slot on; a
+        failure to send gives the slot and the `outDir` back and is raised."""
+        if not waiter.future.set_running_or_notify_cancel():
+            self._release(waiter.out_dir)
+            return
+        try:
+            self._send_request(waiter)
+        except ProviderFailure:
+            self._release(waiter.out_dir)
+            raise
+
+    def _fail_waiters(self, failure: ProviderFailure) -> None:
+        """Fail every request that waits for a slot with `failure`; nothing was sent for them."""
+        with self._lock:
+            waiting = self._admission.drain() if self._admission is not None else []
+            for waiter in waiting:
+                self._out_dirs.discard(waiter.out_dir)
+        for waiter in waiting:
+            if waiter.future.set_running_or_notify_cancel():
+                waiter.future.set_exception(failure)
+
     # ---- sending
 
+    def _request_message(self, request_id: int, waiter: _Waiter) -> dict[str, Any]:
+        method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
+        return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": waiter.request.params}
+
+    def _send_request(self, waiter: _Waiter) -> None:
+        method = contract.hook_method(waiter.request.kind, waiter.request.hook_id)
+        entry = _Pending(method, waiter.future, hook=True, out_dir=waiter.out_dir, progress=waiter.progress)
+        self._transmit(lambda request_id: self._request_message(request_id, waiter), entry)
+
     def _send(self, method: str, params: Any, on_result: Callable[[Any], Any] | None = None) -> Future[Any]:
+        entry = _Pending(method, Future(), on_result)
+
+        def message(request_id: int) -> dict[str, Any]:
+            body = {"jsonrpc": "2.0", "id": request_id, "method": method}
+            return {**body, "params": params} if params is not None else body
+
+        self._transmit(message, entry)
+        return entry.future
+
+    def _transmit(self, make: Callable[[int], dict[str, Any]], entry: _Pending) -> None:
+        """Give `entry` the next id, register it, and write its request. Raises the failure that stops the
+        write, with `entry` forgotten."""
         with self._lock:
             if self._terminal is not None:
                 raise self._terminal
             request_id = next(self._ids)
-            future: Future[Any] = Future()
-            self._pending[request_id] = _Pending(method, future, on_result)
-        message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+            self._pending[request_id] = entry
         try:
-            self._write("Request", message, wire.params_payload(method))
+            self._write_body(self._encode(make(request_id)))
         except ProviderFailure:
             with self._lock:
                 self._pending.pop(request_id, None)
             raise
-        return future
 
     def _notify(self, method: str) -> None:
         self._write("Notification", {"jsonrpc": "2.0", "method": method}, None)
@@ -205,12 +392,22 @@ class Connection:
     def _answer(self, message: dict[str, Any], envelope: str) -> None:
         self._write(envelope, message, None)
 
-    def _write(self, envelope: str, message: dict[str, Any], payload: wire.Payload | None) -> None:
+    def _encode(self, message: dict[str, Any]) -> bytes:
+        """The checked body of a request, within the negotiated limit."""
+        return self._body("Request", message, wire.params_payload(message["method"]))
+
+    def _body(self, envelope: str, message: dict[str, Any], payload: wire.Payload | None) -> bytes:
         body = wire.encode(message, envelope, payload)
         if len(body) > self._limit:
             raise provider_failure(
                 "message-too-large", f"the message is {len(body)} bytes, over the limit of {self._limit}"
             )
+        return body
+
+    def _write(self, envelope: str, message: dict[str, Any], payload: wire.Payload | None) -> None:
+        self._write_body(self._body(envelope, message, payload))
+
+    def _write_body(self, body: bytes) -> None:
         try:
             with self._write_lock:
                 _write_all(self._process.stdin, framing.encode_frame(body))
@@ -264,8 +461,66 @@ class Connection:
         if method not in contract.METHODS:
             self._drop_once(method)
             return
-        wire.accept_payload(message, body, "Notification", wire.params_payload(method))
-        log.debug("a %s notification of the provider is dropped: nothing consumes it yet", method)
+        accepted = wire.accept_payload(message, body, "Notification", wire.params_payload(method))
+        if method == "$/progress":
+            self._on_progress(accepted["params"])
+        elif method == "$/log":
+            self._on_log(accepted["params"])
+        else:
+            self._drop_once(method)
+
+    def _on_progress(self, params: dict[str, Any]) -> None:
+        """`$/progress` about a request in flight goes to its caller. One for an id that isn't in flight, or
+        whose fraction decreases, is dropped and logged, and the request goes on (FR-011). It extends no
+        deadline."""
+        with self._lock:
+            pending = self._pending.get(params["id"])
+            if pending is None or not pending.hook:
+                log.warning("progress for request %s, which isn't in flight, is dropped", params["id"])
+                return
+            fraction = params.get("fraction")
+            if fraction is not None and pending.fraction is not None and fraction < pending.fraction:
+                log.warning(
+                    "progress of request %s fell from %s to %s: dropped",
+                    params["id"],
+                    pending.fraction,
+                    fraction,
+                )
+                return
+            if fraction is not None:
+                pending.fraction = fraction
+            callback = pending.progress
+        if callback is not None:
+            self._call_out("progress callback", callback, params)
+
+    def _on_log(self, params: dict[str, Any]) -> None:
+        """`$/log` goes to the host log as a structured record of the text and its byte count, and to the MCP
+        sink only when the client set a logging level the message reaches (FR-012). The schema bounds the text
+        (FR-073); the host neither scans nor changes it."""
+        level, text = params["level"], params["message"]
+        size = len(text.encode("utf-8", "surrogatepass"))
+        log.log(
+            LOG_LEVELS[level],
+            "provider %s: %s",
+            self._manifest.name,
+            text,
+            extra={"provider_log_level": level, "provider_log_bytes": size},
+        )
+        client = self._client_log_level
+        if (
+            self._mcp_log is not None
+            and client is not None
+            and MCP_LEVELS.index(level) >= MCP_LEVELS.index(client)
+        ):
+            self._call_out("MCP log sink", self._mcp_log, level, text)
+
+    @staticmethod
+    def _call_out(what: str, callback: Callable[..., None], *args: Any) -> None:
+        """Run a callback of the caller's on the reader's thread; what it raises is logged and goes no further."""
+        try:
+            callback(*args)
+        except Exception:
+            log.exception("the %s raised", what)
 
     def _drop_once(self, method: str) -> None:
         if method not in self._dropped:
@@ -321,12 +576,16 @@ class Connection:
     def _take(self, request_id: int) -> _Pending | None:
         """The pending request `request_id` names, taken out of the table; None when nobody waits for it."""
         with self._lock:
-            return self._pending.pop(request_id, None)
+            pending = self._pending.pop(request_id, None)
+        if pending is not None and pending.hook:
+            self._release(pending.out_dir)
+        return pending
 
     def _accept_initialize(self, reply: dict[str, Any]) -> negotiation.Negotiated:
         """Runs on the reader thread, so the limit the reply fixes applies to the next frame it reads."""
         negotiated = negotiation.accept_reply(self._manifest, reply, framing.DEFAULT_MAX_MESSAGE_BYTES)
         self._negotiated = negotiated
+        self._admission = Admission(negotiated.max_in_flight, self._queue_length)
         self._limit = negotiated.max_message_bytes
         return negotiated
 
@@ -363,6 +622,7 @@ class Connection:
         first.stderr_tail = self._process.stderr.tail()
         with self._lock:
             pending, self._pending = self._pending, {}
+        self._fail_waiters(first)
         for item in pending.values():
             if not item.future.done():
                 item.future.set_exception(first)

@@ -263,7 +263,7 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
         "protocolVersion": 1,
         "minProtocolVersion": 1,
         "host": {"name": "benchhand", "version": "0"},
-        "capabilities": {"hooks": ["kernel"], "features": ["project-root"]},
+        "capabilities": {"hooks": ["kernel"], "features": ["project-root", "progress"]},
         "limits": {"maxMessageBytes": 16777216, "maxInFlight": 16},
         "projectRoot": str(each.log.parent),
     }

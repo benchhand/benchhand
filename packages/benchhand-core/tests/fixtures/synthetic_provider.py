@@ -20,14 +20,25 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `before_read`: messages written before the provider reads anything, then the file `ready` is created;
 - `after_initialized`: messages written after `initialized`;
 - `hook_output`: keys added to the `output` of each hook result;
-- `child`: a file; a child that sleeps is started and its pid written there.
+- `child`: a file; a child that sleeps is started and its pid written there;
+- `release`: a folder; a hook request whose `input.hold` is a name is answered once the file of that name is in
+  it, and until then other requests are read and answered;
+- `die`: a file; once it exists the provider writes `stderr_bytes` bytes (default 4) of `x` to standard error and
+  exits with status 5;
+- `fault` `ignore-shutdown`: `shutdown` is never answered and `exit` is ignored. The `shutdown`, `exit` and
+  stdin-close behaviour is otherwise the protocol's: `shutdown` answers `null`, `exit` exits with status 0.
+
+A hook request's `input` may carry `before_result`, messages sent before its answer in which the string `"@id"` in
+a `params.id` is replaced by the request's id.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -38,11 +49,13 @@ CONFIG = json.loads(sys.argv[1])
 FAULT = CONFIG.get("fault")
 OUT = sys.stdout.buffer
 LOG = Path(CONFIG["log"])
+SEND_LOCK = threading.Lock()
 
 
 def send(message: dict[str, Any] | list[Any]) -> None:
-    OUT.write(framing.encode_frame(framing.dumps(message)))
-    OUT.flush()
+    with SEND_LOCK:
+        OUT.write(framing.encode_frame(framing.dumps(message)))
+        OUT.flush()
 
 
 def reply_result() -> dict[str, Any]:
@@ -119,7 +132,31 @@ def on_hook(message: dict[str, Any]) -> None:
         }
         send({"jsonrpc": "2.0", "id": message["id"], "error": error})
         return
+    given = message["params"].get("input", {})
+    for before in given.get("before_result", []):
+        params = before.get("params", {})
+        if params.get("id") == "@id":
+            before = {**before, "params": {**params, "id": message["id"]}}
+        send(before)
+    if "hold" in given:
+        threading.Thread(target=answer_when_released, args=(message,), daemon=True).start()
+        return
     send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
+
+
+def answer_when_released(message: dict[str, Any]) -> None:
+    name = Path(CONFIG["release"]) / message["params"]["input"]["hold"]
+    while not name.exists():
+        time.sleep(0.01)
+    send({"jsonrpc": "2.0", "id": message["id"], "result": hook_result(message["params"])})
+
+
+def die_when_told() -> None:
+    while not Path(CONFIG["die"]).exists():
+        time.sleep(0.01)
+    sys.stderr.write("x" * CONFIG.get("stderr_bytes", 4))
+    sys.stderr.flush()
+    os._exit(5)
 
 
 def on_initialized() -> None:
@@ -132,6 +169,8 @@ def on_initialized() -> None:
 
 
 def before_reading() -> None:
+    if "die" in CONFIG:
+        threading.Thread(target=die_when_told, daemon=True).start()
     if "child" in CONFIG:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         Path(CONFIG["child"]).write_text(str(child.pid))
@@ -162,6 +201,12 @@ def main() -> None:
             on_initialize(message)
         elif method == "initialized":
             on_initialized()
+        elif method == "shutdown":
+            if FAULT != "ignore-shutdown":
+                send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+        elif method == "exit":
+            if FAULT != "ignore-shutdown":
+                return
         elif method is not None and "id" in message:
             on_hook(message)
 
