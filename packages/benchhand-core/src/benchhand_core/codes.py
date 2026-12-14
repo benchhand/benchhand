@@ -713,6 +713,8 @@ class _Walker(ast.NodeVisitor):
 
     def visit(self, node: ast.AST) -> None:
         scoped = isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda)
+        if isinstance(node, ast.Assign | ast.AnnAssign) and self._in_class():
+            self._take_class_code(node)
         if scoped:
             self.stack.append(node)
         super().visit(node)
@@ -748,20 +750,11 @@ class _Walker(ast.NodeVisitor):
         self._take_defaults(node)
         self.generic_visit(node)
 
-    def visit_Assign(self, node: ast.Assign) -> None:
-        if self._in_class() and any(isinstance(t, ast.Name) and t.id == "code" for t in node.targets):
+    def _take_class_code(self, node: ast.Assign | ast.AnnAssign) -> None:
+        """The value a class body gives its `code`."""
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if node.value is not None and any(isinstance(t, ast.Name) and t.id == "code" for t in targets):
             self._take(node.value)
-        self.generic_visit(node)
-
-    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        if (
-            self._in_class()
-            and node.value is not None
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "code"
-        ):
-            self._take(node.value)
-        self.generic_visit(node)
 
     def visit_Dict(self, node: ast.Dict) -> None:
         for key, value in zip(node.keys, node.values, strict=True):
