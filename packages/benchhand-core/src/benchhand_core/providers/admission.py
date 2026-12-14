@@ -41,6 +41,11 @@ class Admission[T]:
     def waiting(self) -> int:
         return len(self._waiting)
 
+    @property
+    def free(self) -> bool:
+        """Whether a slot is free: `shutdown` takes one on close, and isn't sent without one (protocol section 8)."""
+        return self._in_flight < self._max_in_flight
+
     def arrive(self, item: T) -> bool:
         """A request arrives. True when it took a slot and is to be sent now, False when it waits for one.
         Raises `provider-busy` when it would wait past the queue's bound (FR-075)."""

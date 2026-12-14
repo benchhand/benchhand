@@ -25,6 +25,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   it, and until then other requests are read and answered;
 - `die`: a file; once it exists the provider writes `stderr_bytes` bytes (default 4) of `x` to standard error and
   exits with status 5;
+- `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
+  blocks once the pipe is full;
 - `fault` `ignore-shutdown`: `shutdown` is never answered and `exit` is ignored. The `shutdown`, `exit` and
   stdin-close behaviour is otherwise the protocol's: `shutdown` answers `null`, `exit` exits with status 0.
 
@@ -166,6 +168,8 @@ def on_initialized() -> None:
         send({"jsonrpc": "2.0", "id": 7, "method": "kernel/build", "params": {}})
     if FAULT == "stray-response":
         send({"jsonrpc": "2.0", "id": 99, "result": {}})
+    if FAULT == "deaf":
+        hang()
 
 
 def before_reading() -> None:
