@@ -157,6 +157,7 @@ _OWN: Mapping[str, str] = {
     "approval.provisional_voided": "a void withdrew the provisional decision of this gate and version",
     "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
     "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
+    "approval.view_stale": "an approval names no gate view or one that is not the view of the record now, so it is refused with the fresh view",
     # assembly: the assembly record, its sequence of steps and its build rules
     "assembly.bench_misplaced": "a sub-build has a second bench step, or a bench step that isn't its first",
     "assembly.bench_subassembly_unknown": "a bench step's sub_build names no subassembly of the record",
@@ -299,6 +300,7 @@ _OWN: Mapping[str, str] = {
     "cel.compile.failed": "the compile tool refused a rule list, or published a bundle that isn't the list's",
     "cel.compile.timeout": "the compile tool ran past its fixed time and was killed",
     "cel.descriptor_set.mismatch": "a descriptor set's SHA-256 differs from the one its profile manifest records",
+    "cel.dispatch.unknown": 'a dispatch list gave "unknown", so its obligation has no handler and its coverage is unknown',
     "cel.eval.unknown": "a CEL evaluation gave no value, so its result is unknown",
     "cel.extension.unsupported": "a profile names an extension that the CEL engine's inventory lacks",
     "cel.limit.exceeded": "a CEL expression or profile file is past a fixed bound",
@@ -426,6 +428,11 @@ _OWN: Mapping[str, str] = {
     "recheck.stray_file": "untracked files stand under design/",
     "recheck.threshold_missing": "flow.recheck_from is missing or names no stage",
     "recheck.threshold_raised": "flow.recheck_from is later than the baseline's",
+    # rules: the rules.compile tool (spec 009, FR-043)
+    "rules.compile.kind_unknown": "a rule list's file name isn't one of the four rule-list kinds, so no compile can say its kind",
+    "rules.compile.manifest_unreported": "a scope's profile manifest lies under no root of the call, so its lists aren't compiled",
+    "rules.compile.no_lists": "the root holds no rule list, so nothing was compiled",
+    "rules.compile.root_invalid": "the root of a rules compile isn't a directory under design/rules/, the package or the provider",
     # selection: the selection of a design choice
     "selection.assessment_stale": "the recorded selection assessment isn't of the current inputs",
     "selection.choice_eliminated": "the recorded final choice is eliminated by a mandatory constraint",
@@ -511,7 +518,7 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 
 # Registered codes with no emission site that names them. A constant of the chain's findings
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. A provider host diagnostic that nothing raises
-# yet (`infra.provider.busy`, `.environment_failed`, `.output_invalid`, `.spawn_failed`). The `provider.<name>` of a
+# yet (`infra.provider.environment_failed`). The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
 # no site names it. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
@@ -520,8 +527,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "chain.provenance.failed",
         "chain.result.over_bound",
         "infra.provider.environment_failed",
-        "infra.provider.output_invalid",
-        "infra.provider.spawn_failed",
         "provider.external_missing",
         "provider.input_unsupported",
         "provider.invalid_request",
@@ -529,7 +534,6 @@ UNEMITTED: frozenset[str] = frozenset(
         "provider.not_initialized",
         "provider.parse_error",
         "provider.protocol_version_unsupported",
-        "provider.request_cancelled",
         "provider.required_feature_missing",
     }
 )

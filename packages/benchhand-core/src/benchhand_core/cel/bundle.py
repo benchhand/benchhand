@@ -59,7 +59,7 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.validation import violations
 from pydantic import JsonValue, ValidationError
 
-from benchhand_core.cel.findings import LIMIT_EXCEEDED
+from benchhand_core.cel.findings import COMPILE_FAILED, LIMIT_EXCEEDED
 from benchhand_core.cel.host import (
     SLOT_OUTPUT_TYPES,
     CelHost,
@@ -70,7 +70,7 @@ from benchhand_core.cel.host import (
     _verified_bundle_program,
 )
 from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES, MAX_JSON_DEPTH
-from benchhand_core.cel.profile import ScopeRefused
+from benchhand_core.cel.profile import ScopeProfile, ScopeRefused
 from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, Severity
@@ -138,10 +138,15 @@ class RuleListSource:
     kind: RuleListKind
     file: str
     root: Path
+    provider: str | None = None
+    """The registered name of the policy provider that owns a provider's list, which a load report names once the
+    list is applied (FR-050). None for any other origin."""
 
     def __post_init__(self) -> None:
         if not self.file.endswith(LIST_SUFFIX):
             raise ValueError(f"a rule list's file name ends in {LIST_SUFFIX}")
+        if self.provider is not None and self.origin is not Origin.provider:
+            raise ValueError("only a provider's list names a provider")
 
     @property
     def scope(self) -> str:
@@ -178,9 +183,10 @@ class RuleListSource:
         return BundleFile("package" if self.origin is Origin.benchhand else "provider", relative)
 
 
-Compiler = Callable[[RuleListSource, bytes, CompileReason], RuleListCompile]
+Compiler = Callable[[RuleListSource, bytes, CompileReason, ScopeProfile], RuleListCompile]
 """Compiles a project's list once and writes its bundle under ``.benchhand/rules/``: given the source, the list's
-bytes (read once, FR-046) and the reason, it returns the compile it ran. It is ``compile.compile_rule_list``;
+bytes (read once, FR-046), the reason and the scope's profile as the load read it, it returns the compile it ran,
+whose ``sha256`` the bundle the load then judges must match. It is ``compile.compile_rule_list``;
 a failed compile raises ``CompileRefused``, which stops the load with no older bundle evaluated (FR-040)."""
 
 
@@ -188,7 +194,8 @@ a failed compile raises ``CompileRefused``, which stops the load with no older b
 class LoadedBundle:
     """A verified bundle: the contract model, the output's program and the explanation's, when the list has one,
     each ready for ``CelHost.eval`` without a second check (FR-025). ``compiled`` is the compile the load ran, for
-    a project's list that needed one. ``read`` lists each file the load read, in order."""
+    a project's list that needed one. ``read`` lists each file the load read, in order. ``text`` is the list's
+    bytes, read once: the bytes the bundle was judged against."""
 
     source: RuleListSource
     bundle: RulesBundle
@@ -196,6 +203,7 @@ class LoadedBundle:
     explanation: Program | None
     compiled: RuleListCompile | None
     read: tuple[BundleFile, ...]
+    text: bytes
 
 
 class BundleRefused(Exception):
@@ -234,7 +242,8 @@ def load_bundle(
 
     ``host`` must type the scope ``rule_list.<kind>`` by the slot of the same name. A project's list whose bundle
     isn't valid is compiled once through ``compiler`` and the new bundle judged again; with no ``compiler`` it is
-    refused like any other list. Raises ``FileNotFoundError`` for a list that isn't there."""
+    refused like any other list. A list that isn't there is refused with ``cel.bundle.missing``, as the project
+    loader refuses it."""
     files = _Files(source, opener)
     try:
         loaded = host.load(source.scope)
@@ -248,11 +257,17 @@ def load_bundle(
         if first.reason is None or source.origin is not Origin.project or compiler is None:
             raise BundleRefused([first.finding], files.reads) from None
         try:
-            compiled = compiler(source, text, first.reason)  # once; the bytes are the ones read once (FR-046)
+            # once; the bytes are the ones read once, and the profile the one loaded (FR-046)
+            compiled = compiler(source, text, first.reason, loaded.profile)
         except CompileRefused as refused:
             raise BundleRefused(list(refused.findings), files.reads) from None
+    written = files.written_bundle_bytes()
+    if isinstance(written, bytes) and hashlib.sha256(written).hexdigest() != compiled.sha256:
+        place = source.bundle_place
+        message = f"{place.name}: the bundle changed after the compile published it"
+        raise BundleRefused([_finding(source, place, COMPILE_FAILED, message)], files.reads, compiled)
     try:
-        return judge.verified(files.written_bundle_bytes(), files.reads, compiled)
+        return judge.verified(written, files.reads, compiled)
     except _NotValid as again:
         raise BundleRefused([again.finding], files.reads, compiled) from None
 
@@ -285,11 +300,14 @@ class _Files:
 
     def list_bytes(self) -> bytes:
         """The list's bytes, read once. Raises ``BundleRefused`` for a path outside its root, a file that isn't
-        regular and a list past the text-read cap, and ``FileNotFoundError`` for no file."""
+        regular, no file and a list past the text-read cap."""
         source = self._source
         place = source.list_place
         try:
             return self._read(source.list_root, source.file, MAX_TEXT_BYTES, place, self._opener)
+        except FileNotFoundError:
+            message = f"{place.name}: the list isn't there"
+            raise BundleRefused([_finding(source, place, BUNDLE_MISSING, message)], self.reads) from None
         except FileOverCapError:
             message = f"{place.name}: the list is larger than {MAX_TEXT_BYTES} bytes, the fixed text-read cap (FR-048)"
             raise BundleRefused(
@@ -413,7 +431,7 @@ class _Judge:
         decoded = self._payloads(bundle)
         output = self._program(decoded[0], ProgramRole.output)
         explanation = None if len(decoded) == 1 else self._program(decoded[1], ProgramRole.explanation)
-        return LoadedBundle(self._source, bundle, output, explanation, compiled, tuple(reads))
+        return LoadedBundle(self._source, bundle, output, explanation, compiled, tuple(reads), self._text)
 
     def _fail(
         self,

@@ -16,7 +16,9 @@ no ``benchhand.toml`` selects a build (FR-052). Only then does the host run the 
 with the scope manifest's checkers of record: another one is ``infra.celcheck.version``.
 
 The host reads the list's bytes once and feeds them to the tool on standard input, so the bundle's
-``source_sha256`` is the hash of those bytes (FR-046). The tool publishes the bundle whole, a temporary file in
+``source_sha256`` is the hash of those bytes (FR-046). A load hands the compile the scope's profile as the load
+read it: the version check reads that manifest's checkers of record, and the tool reads copies of those manifest
+and descriptor-set bytes, written to its working folder, so it compiles against the profile the load reported. The tool publishes the bundle whole, a temporary file in
 the destination folder and a rename inside the confined open of that folder; the host publishes nothing itself.
 The tool runs from a direct argument list, in a fresh working folder, with an environment of ``HOME`` and
 ``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
@@ -36,7 +38,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -54,10 +56,10 @@ from benchhand_core.cel.bundle import (
     RuleListSource,
     _finding,
 )
-from benchhand_core.cel.findings import LIMIT_EXCEEDED
+from benchhand_core.cel.findings import COMPILE_FAILED, LIMIT_EXCEEDED
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.limits import COMPILE_TIMEOUT_SECONDS, MAX_ARTIFACT_BYTES, MAX_OUTPUT_BYTES
-from benchhand_core.cel.profile import ScopeRefused, read_scope_profile
+from benchhand_core.cel.profile import PROFILE_SUFFIX, ScopeProfile, ScopeRefused, read_scope_profile
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 
@@ -68,13 +70,13 @@ ENVIRONMENT_VARIABLE: Final = "BENCHHAND_CELCHECK"
 
 CELCHECK_MISSING = "infra.celcheck.missing"
 CELCHECK_VERSION = "infra.celcheck.version"
-COMPILE_FAILED = "cel.compile.failed"
 COMPILE_TIMEOUT = "cel.compile.timeout"
 
 SELECT_ACTION = (
     f"Install the {DISTRIBUTION} distribution, or select a development build with an absolute path in "
     f"{ENVIRONMENT_VARIABLE}. Don't work around this check."
 )
+VERSION_ACTION = "Install the benchhand-celcheck release this benchhand pins, or select a matching build."
 MAX_RELAYED = 50
 """The most tool findings one refusal relays."""
 KILL_WAIT_SECONDS: Final = 2.0
@@ -266,9 +268,12 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
 # --- the compile ----------------------------------------------------------------------------------------------
 
 
-def compile_rule_list(source: RuleListSource, text: bytes, reason: CompileReason) -> RuleListCompile:
+def compile_rule_list(
+    source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile | None = None
+) -> RuleListCompile:
     """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
-    ran. The bundle is published by the tool at ``source.bundle_root``. Raises ``CompileRefused`` for no trusted
+    ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
+    The bundle is published by the tool at ``source.bundle_root``. Raises ``CompileRefused`` for no trusted
     tool, a tool that isn't of record, a list that doesn't compile, a bound passed and a bundle that isn't the
     list's."""
     try:
@@ -278,10 +283,11 @@ def compile_rule_list(source: RuleListSource, text: bytes, reason: CompileReason
         raise CompileRefused(
             [_finding(source, place, found.code, found.message, found.action) for found in refused.findings]
         ) from None
-    manifest = _manifest(source)
     with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
         work = Path(folder)
-        _confirm_version(source, tool, work)
+        profile = profile if profile is not None else _packaged_profile(source)
+        _confirm_version(source, tool, work, profile)
+        manifest = _write_profile(source, profile, work)
         root = _destination(source)
         argv = [
             str(tool),
@@ -306,9 +312,38 @@ def compile_rule_list(source: RuleListSource, text: bytes, reason: CompileReason
     )
 
 
-def _manifest(source: RuleListSource) -> Path:
-    """The packaged manifest of the list's scope, which the tool reads with its descriptor set beside it."""
-    return Path(str(PACKAGED_PROFILES)) / f"{source.scope}.profile.json"
+def _packaged_profile(source: RuleListSource) -> ScopeProfile:
+    """The packaged profile of the list's scope, for a compile that no load handed one."""
+    try:
+        return read_scope_profile(PACKAGED_PROFILES, source.scope)
+    except ScopeRefused as refused:
+        raise CompileRefused(list(refused.findings)) from None
+
+
+PROFILE_FOLDER: Final = "profile"
+"""The folder in the tool's working folder that holds the copies of the profile the compile was handed."""
+
+
+def _write_profile(source: RuleListSource, profile: ScopeProfile, work: Path) -> Path:
+    """The manifest the tool reads, with its descriptor set beside it: copies of ``profile``'s bytes in the
+    working folder, so the tool compiles against the bytes the load read and reported (FR-046, FR-050)."""
+    folder = work / PROFILE_FOLDER
+    folder.mkdir()
+    manifest = folder / f"{source.scope}{PROFILE_SUFFIX}"
+    manifest.write_bytes(profile.manifest_bytes)
+    (folder / Path(profile.manifest.descriptor_set.file).name).write_bytes(profile.descriptor_set)
+    return manifest
+
+
+def profile_files(scope: str) -> tuple[Path, ...]:
+    """The packaged files of ``scope``'s profile that a check of the scope reads: the manifest first, then the
+    descriptor set it names, which is left out when the manifest doesn't verify (the read of it refuses)."""
+    manifest = Path(str(PACKAGED_PROFILES)) / f"{scope}.profile.json"
+    try:
+        descriptor = read_scope_profile(PACKAGED_PROFILES, scope).manifest.descriptor_set.file
+    except ScopeRefused:
+        return (manifest,)
+    return manifest, manifest.with_name(descriptor)
 
 
 def _bundle_name(source: RuleListSource) -> str:
@@ -348,31 +383,47 @@ def _refusal(source: RuleListSource, code: str, message: str, action: str | None
     return CompileRefused([_finding(source, place, code, message, action)])
 
 
-def _confirm_version(source: RuleListSource, tool: Path, work: Path) -> None:
-    """Run the tool's ``version`` and refuse unless it is a checker of record of the list's scope."""
-    try:
-        ran = _run([str(tool), "version"], b"", work)
-        reported = json.loads(ran.stdout) if ran.outcome is _Outcome.done and ran.returncode == 0 else None
-    except (OSError, ValueError):
-        reported = None
-    if not _of_record(source.scope, reported):
+def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: ScopeProfile) -> None:
+    """Run the tool's ``version`` and refuse unless it is a checker of record of ``profile``, the list's scope's."""
+    if not _of_record(profile, _reported_version(tool, work)):
         place = source.list_place
         message = f"the compile tool isn't a checker of record for {source.scope}"
-        action = "Install the benchhand-celcheck release this benchhand pins, or select a matching build."
-        raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, action)])
+        raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, VERSION_ACTION)])
 
 
-def _of_record(scope: str, reported: object) -> bool:
-    """Whether ``reported``, the tool's ``version`` output, equals a checker of record of ``scope``'s manifest."""
-    if not isinstance(reported, dict):
-        return False
+def tool_is_of_record(tool: Path, scopes: Iterable[str]) -> bool:
+    """Whether the tool's ``version`` is a checker of record of each scope in ``scopes``: the check a caller runs
+    before it knows which lists it compiles, so a run with no list still refuses a tool that isn't pinned."""
+    with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
+        reported = _reported_version(tool, Path(folder))
+    return all(_scope_of_record(scope, reported) for scope in scopes)
+
+
+def _reported_version(tool: Path, work: Path) -> object:
+    """The tool's ``version`` output, parsed, or None when it didn't answer with JSON and exit 0."""
     try:
-        records = read_scope_profile(PACKAGED_PROFILES, scope).manifest.checkers_of_record
+        ran = _run([str(tool), "version"], b"", work)
+        return json.loads(ran.stdout) if ran.outcome is _Outcome.done and ran.returncode == 0 else None
+    except (OSError, ValueError):
+        return None
+
+
+def _scope_of_record(scope: str, reported: object) -> bool:
+    """Whether ``reported`` equals a checker of record of ``scope``'s packaged manifest; False when it doesn't read."""
+    try:
+        profile = read_scope_profile(PACKAGED_PROFILES, scope)
     except ScopeRefused:
+        return False
+    return _of_record(profile, reported)
+
+
+def _of_record(profile: ScopeProfile, reported: object) -> bool:
+    """Whether ``reported``, the tool's ``version`` output, equals a checker of record of ``profile``'s manifest."""
+    if not isinstance(reported, dict):
         return False
     return any(
         reported == {"engine": record.engine.value, "version": record.version, "cel_go": record.cel_go}
-        for record in records
+        for record in profile.manifest.checkers_of_record
         if record.engine.value == DISTRIBUTION
     )
 

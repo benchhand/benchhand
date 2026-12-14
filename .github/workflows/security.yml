@@ -19,7 +19,6 @@ on:
       - mise.toml
       - mise.lock
       - .github/workflows/security.yml
-      - .github/actions/mise-install-locked/**
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
@@ -44,11 +43,10 @@ jobs:
         with:
           just-version: 1.59.0
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
         with:
           version: 2026.12.4
-          install: false
+          install_args: osv-scanner
           cache: false
-      - uses: ./.github/actions/mise-install-locked
-        with:
-          tools: osv-scanner
       - run: just audit

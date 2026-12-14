@@ -7,7 +7,7 @@ FR-068, FR-069).
 
 The cases run on the synthetic record and the lamp-arm record of the item-state tests, and on the record migrate's
 rules make from a prototype one. An approval goes through the decision writer; a decision that confirms goes through
-the same write boundary with its `removes` or `confirms` set, since the writer fills neither yet (B9). Each change
+the same write boundary with its `removes` or `confirms` set by hand; the approval of a gate that lists them fills both (`test_gate_view`, B9). Each change
 is made on disk and the record is read again before the list is computed."""
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from benchhand_contracts.models.record.decision_schema import (
 from benchhand_contracts.models.record.product_schema import Commitment
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.basis import basis_from_scope, brief_items, changed_items
-from benchhand_core.flow.decision_request import RequestContext, decision_for_request
+from benchhand_core.flow.decision_request import RequestContext
 from benchhand_core.flow.definition import Flow, LoadedFlow
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
 from benchhand_core.record import documents
@@ -50,7 +50,7 @@ from .test_approval_scope import (
     _without_requirements,
 )
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
-from .test_decision_request import APPROVAL, DAY, DIGEST, _policy, _request, _write, _write_policy
+from .test_decision_request import APPROVAL, DAY, DIGEST, _policy, _request, _write, _write_policy, decide
 from .test_item_states import INTERFACES, OUTSIDE, _edit_interface, _read
 from .test_migration import prototype_migrated as prototype_migrated  # noqa: F401 - the fixture
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
@@ -87,7 +87,7 @@ def _decide(root: Path, flow: Flow, **update: Any) -> GateDecision:
     _write_policy(root, {"policy_version": 1})
     scope = item_scope(root, _read(root))
     context = RequestContext(flow, _policy(root, flow), Stage.specify, [], DIGEST, DAY, scope=scope)
-    made = decision_for_request(context, _request(to="concept", version="v3", approval=APPROVAL))
+    made = decide(context, _request(to="concept", version="v3", approval=APPROVAL))
     front = made.front.model_copy(update=update)
     written = _write(root, Decision(made.slug, front, made.body), flow)
     assert isinstance(written.front, GateDecision)

@@ -60,15 +60,14 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - name: D2, buf and Go as pinned in mise.toml
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
         with:
           version: 2026.12.4
-          install: false
+          install_args: d2 buf go
           cache: false
-      - name: D2, buf and Go as pinned in mise.toml
-        uses: ./.github/actions/mise-install-locked
-        with:
-          tools: d2 buf go
       - run: uv sync --all-packages --locked
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
