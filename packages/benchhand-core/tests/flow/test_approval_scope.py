@@ -32,10 +32,9 @@ from benchhand_contracts.models.flow.flow_schema import (
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
-from benchhand_core.flow.decision_request import RequestContext, decision_for_request
+from benchhand_core.flow.decision_request import RequestContext
 from benchhand_core.flow.definition import Flow, LoadedFlow
 from benchhand_core.flow.records import read_evaluation_record
-from benchhand_core.flow.transition import transition
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.impact.sides import Side, current_side
@@ -46,9 +45,19 @@ from record.impact.test_guideline_staleness import guideline, nozzle, put
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW
-from .test_decision_request import APPROVAL, DAY, DIGEST, _policy, _refused, _request, _write, _write_policy
+from .test_decision_request import (
+    APPROVAL,
+    DAY,
+    DIGEST,
+    _policy,
+    _refused,
+    _request,
+    _write,
+    _write_policy,
+    decide,
+)
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
-from .test_transition import _approval_request, _at, _decision, _project, _state
+from .test_transition import _approval_request, _approve, _at, _decision, _project, _state
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 TEMPLATE_HW = LAMP_ARM_HW.parents[2] / "skills" / "cad-record" / "assets" / "project-template" / "hw"
@@ -91,7 +100,7 @@ def _fingerprints(scope: ApprovalScope | ItemScope | None) -> dict[tuple[str, st
 
 def _approve_intent(root: Path, flow: LoadedFlow) -> Any:
     """The intent gate's approval through `transition`, on v1 built."""
-    return transition(_state(root, flow), version="v1", request=_approval_request())
+    return _approve(_state(root, flow), version="v1", request=_approval_request())
 
 
 def _ready(root: Path) -> None:
@@ -363,7 +372,7 @@ def _approved(root: Path, flow: Flow, scope: ItemScope) -> GateDecision:
     """The concept gate's approval on v3, written through the write boundary and read back."""
     _write_policy(root, {"policy_version": 1})
     context = RequestContext(flow, _policy(root, flow), Stage.specify, [], DIGEST, DAY, scope=scope)
-    decision = decision_for_request(context, _request(to="concept", version="v3", approval=APPROVAL))
+    decision = decide(context, _request(to="concept", version="v3", approval=APPROVAL))
     front = _write(root, decision, flow).front
     assert isinstance(front, GateDecision)
     return front

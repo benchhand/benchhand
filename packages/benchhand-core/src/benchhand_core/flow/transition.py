@@ -21,12 +21,17 @@ returns None to go on, or the result that ends the call:
 5. `_check_approval`: a single human gate needs the user's approval unless the policy says none is needed, when the
    engine records the decision with channel `auto` (FR-009, FR-011). An empty, blank or declined answer records
    nothing and leaves the gate open (FR-012). The decision records the approval scope, every item the record holds
-   with its fingerprint, and an item that can't be fingerprinted refuses it (spec 012, FR-024, FR-069);
+   with its fingerprint, and an item that can't be fingerprinted refuses it (spec 012, FR-024, FR-069). A person's
+   approval names the `listing_sha256` of the gate view the user saw, which the call rebuilds from the record as
+   read under the lock: one that is missing or differs refuses with `approval.view_stale`, the fresh view in
+   `gate_view` and a replay next action that carries the fresh digest. An approval that passes confirms every
+   entry its view listed (FR-064, FR-065, FR-073);
 6. `_check_requirements`: the edge's guard and the human step's requirements hold, or the call is refused;
 7. `_check_binding`: the design freeze edge only: the latest person's approval still binds to the evidence as it reads
    now, or the call is refused with `approval.evidence_changed` naming the decision (spec 012, FR-033, FR-065). Any
-   other edge goes on, so the next person's gate is never blocked by a stale earlier approval. The freeze stays
-   refused until plan B9 can confirm the blocker from a fresh view;
+   other edge goes on, so the next person's gate is never blocked by a stale earlier approval. STUB(bhn-gtik9):
+   the freeze check that runs after the entries its own approval confirms (FR-061) is plan B9's freeze part, so the
+   freeze edge stays refused while the blocker is listed;
 8. `_write`: the decision and the stage, through the write boundary, in one record transaction that orders the
    decision with its effect (FR-018). A plain edge needs no approval and writes no decision (FR-009).
 
@@ -54,7 +59,7 @@ from dataclasses import dataclass, field
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.activation_schema import Kind
-from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionRequest
+from benchhand_contracts.models.flow.flow_schema import FlowEdge, GateView, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from pydantic import ValidationError
@@ -84,7 +89,9 @@ from benchhand_core.flow.evidence_binding import current_evidence_binding
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import STAGE_UNAPPROVED
+from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.gates import STAGES, DerivedGate, judged_on
+from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
@@ -121,7 +128,9 @@ class FlowResult:
     """What one transition gives spec 008's builder (data-model.md, `FlowResult`): the status (`ok`, `refused` or
     `error`), the stage the project is at after the call, the reason of a refusal, the findings, the next actions and
     the decision the call wrote, if any. `records` is what the write session's settles did before the call's own
-    step, apart from its outcome (spec 005, FR-081)."""
+    step, apart from its outcome (spec 005, FR-081). `gate_view` is the gate view of a refusal that waits on the
+    user's approval: the view the user is shown, with its `listing_sha256`, or the fresh one of an
+    `approval.view_stale` refusal (spec 012, FR-065, FR-073)."""
 
     status: EnvelopeStatus
     stage: Stage | None
@@ -130,6 +139,7 @@ class FlowResult:
     next_actions: tuple[EnvelopeNextAction, ...] = ()
     decision_id: str | None = None
     records: tuple[Finding, ...] = ()
+    gate_view: GateView | None = None
 
 
 @dataclass
@@ -175,11 +185,14 @@ def _refused(
     reason: str,
     next_actions: Sequence[EnvelopeNextAction],
     findings: Sequence[Finding] = (),
+    gate_view: GateView | None = None,
 ) -> FlowResult:
     """The refusal of FR-010: the reason, at least one next action and the stage as it is. With no call to name,
     the next action is the guide."""
     actions = tuple(next_actions) or (_guide(reason),)
-    return FlowResult(EnvelopeStatus.refused, _stage(call), reason, tuple(findings), actions)
+    return FlowResult(
+        EnvelopeStatus.refused, _stage(call), reason, tuple(findings), actions, gate_view=gate_view
+    )
 
 
 def _guide(reason: str) -> EnvelopeNextAction:
@@ -351,15 +364,29 @@ def _check_order(call: TransitionState) -> FlowResult | None:
     return _refused(call, reason, [_step_call(call, first, "Take the missing step")], stage_findings(behind))
 
 
-def _request_context(call: TransitionState, digest: str) -> RequestContext:
-    """What the request rules read: the record's gate decisions, the evidence digest and the approval scope, the
-    items of the record as read under the lock with their model sources and cited files as they read now."""
+def _request_context(call: TransitionState, digest: str | None) -> RequestContext:
+    """What the request rules read: the record's gate decisions, the evidence digest, the approval scope, the
+    items of the record as read under the lock with their model sources and cited files as they read now, and the
+    listing a human gate shows, read from the same record and scope (spec 012, FR-065). With no digest the rules
+    read a placeholder, and no decision they build is written."""
     assert call.record is not None
+    root = root_path(call.boundary.root)
     decisions = [d.front for d in call.record.decisions.values() if isinstance(d.front, GateDecision)]
-    scope = item_scope(root_path(call.boundary.root), call.record)
+    scope = item_scope(root, call.record)
+    states = item_states(call.record, scope, Selector.of(call.flow, call.cel))
+    listing = build_listing(
+        root, call.record, states, evidence_sha256=digest, legacy_record=call.legacy_record
+    )
     stage = call.record.product.flow.stage
     return RequestContext(
-        call.flow.flow, call.policy, stage, decisions, digest, call.today.isoformat(), scope=scope
+        call.flow.flow,
+        call.policy,
+        stage,
+        decisions,
+        digest or _NO_DIGEST,
+        call.today.isoformat(),
+        scope=scope,
+        listing=listing,
     )
 
 
@@ -377,7 +404,7 @@ def _digest(call: TransitionState) -> str | None:
 
 def _approval_refusal(call: TransitionState, refusal: GateDecisionError) -> FlowResult:
     reason = f"gate {call.edge.gate if call.edge else ''}: {refusal.finding.message}"
-    return _refused(call, reason, refusal.next_actions, refusal.findings())
+    return _refused(call, reason, refusal.next_actions, refusal.findings(), refusal.gate_view)
 
 
 def _decision_refusal(call: TransitionState, edge: FlowEdge) -> FlowResult:
@@ -400,6 +427,12 @@ def _unavailable() -> Finding:
     )
 
 
+def _no_evidence(call: TransitionState, edge: FlowEdge) -> FlowResult:
+    return _refused(
+        call, _NO_EVIDENCE, [_step_call(call, edge, "Name a built version in the step")], [_unavailable()]
+    )
+
+
 def _check_approval(call: TransitionState) -> FlowResult | None:
     """Build the gate decision the call records, or refuse it. A plain edge has none (FR-009). The decision writer's
     request rules judge the approval: a single human gate needs the user's, unless its mode is `auto` or its step is
@@ -416,14 +449,12 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
         return _refused(call, f"the step of the staged gate {edge.gate} is not taken by this call", ())
     digest = _digest(call)
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
-        call.decision = decision_for_request(_request_context(call, digest or _NO_DIGEST), call.request)
+        call.decision = decision_for_request(_request_context(call, digest), call.request)
     except GateDecisionError as refusal:
+        if digest is None and refusal.code == "approval.view_stale":  # no view of evidence that doesn't form
+            return _no_evidence(call, edge)
         return _approval_refusal(call, refusal)
-    if digest is None:
-        return _refused(
-            call, _NO_EVIDENCE, [_step_call(call, edge, "Name a built version in the step")], [_unavailable()]
-        )
-    return None
+    return None if digest is not None else _no_evidence(call, edge)
 
 
 class _Evaluated:
