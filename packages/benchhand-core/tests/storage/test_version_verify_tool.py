@@ -271,6 +271,32 @@ def test_the_stamp_names_a_malformed_check_manifest_by_the_bytes_read(
     assert stamped(shown)[f"{CHECK}/manifest.json"] == hashlib.sha256(garbage).hexdigest()
 
 
+VERSION_MANIFEST = ".benchhand/sealed/versions/v1/manifest.json"
+
+
+def test_a_check_manifest_over_the_cap_is_never_read_past_it_and_is_left_unstamped(
+    layout: ProjectLayout, store: FilesystemObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0026: a large file copied over a check's manifest fails the bundle without being read to its end."""
+    from benchhand_core.storage import verify
+
+    seal_version(layout, store)
+    check = seal_check(layout, store)
+    cap = (
+        len((check / "manifest.json").read_bytes()) + 64
+    )  # every real manifest fits; the copied file doesn't
+    monkeypatch.setattr(
+        verify, "MANIFEST_CAP", max(cap, len((layout.root / VERSION_MANIFEST).read_bytes()) + 64)
+    )
+    (check / "manifest.json").write_bytes(b"x" * 1_000_000)
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert [(f.code, f.path) for f in shown.findings] == [("version.file_changed", f"{CHECK}/manifest.json")]
+    assert f"{CHECK}/manifest.json" not in stamped(shown)
+
+
 def test_the_stamp_names_an_invalid_product_record_by_the_bytes_read(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:

@@ -34,7 +34,6 @@ A file or folder that can't be read or listed raises `OSError`; nothing is skipp
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import re
@@ -187,14 +186,11 @@ class _Verification:
 
     def _read_manifest(self) -> bytes:
         """The bytes of `manifest.json`, hashed as read before they are parsed, so a manifest that doesn't parse is
-        stamped too; b"" where it can't be read. One over the cap is streamed for its digest and read as absent."""
+        stamped too; b"" where it can't be read. One over the cap is read as absent and left unstamped: it is never
+        read past the cap (ADR-0026)."""
         path = self._folder / MANIFEST
         try:
             data = read_regular(path, MANIFEST_CAP)
-        except FileOverCapError:
-            with contextlib.suppress(OSError):
-                self._hashed[f"{self._bundle}/{MANIFEST}"] = sha256_regular(path)
-            return b""
         except OSError:
             return b""
         self._hashed[f"{self._bundle}/{MANIFEST}"] = hashlib.sha256(data).hexdigest()
