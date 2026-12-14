@@ -26,6 +26,9 @@ VALIDATION_ARGUMENT_NOT_JSON = "chain.validation.argument_not_json"
 VALIDATION_ARGUMENTS_TOO_LARGE = "chain.validation.arguments_too_large"
 VALIDATION_RESULT_INVALID = "chain.validation.result_invalid"
 RESULT_OVER_BOUND = "chain.result.over_bound"
+RESULT_CUT_FAILED = "chain.result.cut_failed"
+"""The cut itself raised; the call ends with an error that holds no part of the result (FR-063)."""
+PROVENANCE_STAMP_SAVED = "chain.provenance.stamp_saved"
 PROVENANCE_INPUT_OUTSIDE_ROOTS = "chain.provenance.input_outside_roots"
 POLICY_STAGE_UNKNOWN = "chain.policy.stage_unknown"
 AUDIT_NOT_WRITTEN = "chain.audit.not_written"
@@ -49,6 +52,20 @@ JOB_OUTPUT_INVALID = "chain.job.output_invalid"
 JOB_NOT_SUCCEEDED = "chain.job.not_succeeded"
 """A job that failed or was cancelled with output, which isn't used (FR-062; lead decision on bhn-zjg6)."""
 JOB_SUBJECT = "chain.job"
+
+CHAIN_RESERVE_BYTES = 2_048
+"""What spec 008's bound leaves to the steps after the cut: one finding from each of the outbound audit, policy and
+validation steps, and the commit's audit and cache warnings, each at its longest with ``after_cut: true``. A test
+computes the sum and checks that this is at least that (research R17, R21)."""
+
+FALLBACK_REASON_BYTES = 1_024
+"""The most bytes of a ``refused`` result's reason, as compact JSON, that the fallback keeps (research R17)."""
+
+FALLBACK_REASON = (
+    "The tool refused the call, and its reason is too long to send here. "
+    "The saved result holds it: call result.retrieve with the handle in the next actions."
+)
+"""The reason a ``refused`` fallback carries in place of one over ``FALLBACK_REASON_BYTES``."""
 
 INPUT_PATH_SUBJECT = "input path"
 """The ``subject`` of a refusal about an input path that doesn't fit the finding's ``path`` rule; the message

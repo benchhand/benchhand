@@ -57,6 +57,7 @@ from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
+    from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
     from benchhand_core.middleware.registry import ToolSchemas
 
@@ -102,6 +103,9 @@ class ChainSlots:
     """The cache; None passes every call through (FR-053)."""
     telemetry: Telemetry | None = None
     """The telemetry; None passes every call through (FR-054)."""
+    store: ResultStore | None = field(default=None, kw_only=True)
+    """The store that keeps the whole of each result the cut leaves out of the part it sends (spec 008, FR-048).
+    None is the server process's store (``bounded.process_store``)."""
 
 
 class ChainSteps(NamedTuple):
@@ -155,17 +159,26 @@ class Chain:
         with no schemas is refused with ``chain.validation.failed`` (FR-032); ``ToolRegistry.chain`` passes them.
         Raises ``InputModelMissing`` when no generated model answers a tool's input contract."""
         chosen = slots or ChainSlots()
-        self._bind(tools, _steps_for(chosen, schemas or {}), chosen.arguments)
+        self._bind(tools, _steps_for(chosen, schemas or {}), chosen.arguments, chosen.store)
 
     @classmethod
-    def _with_steps(cls, tools: Mapping[str, BoundTool], steps: ChainSteps) -> Chain:
+    def _with_steps(
+        cls, tools: Mapping[str, BoundTool], steps: ChainSteps, store: ResultStore | None = None
+    ) -> Chain:
         """For tests only: a chain over ``steps`` in place of the steps the slots build."""
         chain = cls.__new__(cls)
-        chain._bind(tools, steps, DEFAULT_BOUNDS)
+        chain._bind(tools, steps, DEFAULT_BOUNDS, store)
         return chain
 
-    def _bind(self, tools: Mapping[str, BoundTool], steps: ChainSteps, arguments: ArgumentBounds) -> None:
+    def _bind(
+        self,
+        tools: Mapping[str, BoundTool],
+        steps: ChainSteps,
+        arguments: ArgumentBounds,
+        store: ResultStore | None,
+    ) -> None:
         self._arguments = arguments
+        self._store = store
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
         }
@@ -237,24 +250,29 @@ class Chain:
         # (spec 008 FR-008), so the findings the steps added are appended in the order they came and sorted there.
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
-        bounding.cut(run.call, refresh=refresh, send=run.send)
+        bounding.cut(run.call, refresh=refresh, send=run.send, store=self._store)
+        # From here on a step only appends: the part shown keeps its order, and each finding added carries
+        # ``after_cut`` (FR-028). Outbound validation's error goes first.
         for name in ("audit", "policy"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
+            _mark_later(run)
             _place_added(run.call, Placement.after_cut)
         held = len(run.call.added)
         _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+        _mark_later(run)
         _place_validated(run.call, held)
 
     def _commit(self, run: _Run) -> None:
         steps = self._steps
         _attempt(run, "audit", ChainPass.commit, _commit_of(steps.audit))
-        warned = _place_committed(run.call, cut=run.send)
+        warned = _place_committed(run)
         _attempt(run, "cache", ChainPass.commit, _commit_of(steps.cache))
-        warned = _place_committed(run.call, cut=run.send) or warned
+        warned = _place_committed(run) or warned
         if warned:
             # A warning added at commit comes after the outbound validation check, so the envelope is checked
             # once more (research R6, "The commit phase").
             _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+            _mark_later(run)
             _place_added(run.call, Placement.validation_first)
         _attempt(run, "telemetry", ChainPass.commit, _commit_of(steps.telemetry))
 
@@ -394,12 +412,18 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     return envelope.model_copy(deep=True)
 
 
-def _place_committed(call: CallState, *, cut: bool) -> bool:
-    """Place the findings a commit added after the cut. On a call that was cut, each carries ``after_cut: true``,
-    because it isn't in the saved result (FR-028; plan A9). True when it placed any."""
-    if cut and bounding.cuts(call.context):
-        call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in call.added]
-    return _place_added(call, Placement.after_cut)
+def _mark_later(run: _Run) -> None:
+    """Mark each finding steps added since the cut with ``after_cut: true``, because the saved result doesn't
+    hold it (FR-028; plan A9). The debug surface and a job's final result carry none."""
+    if bounding.marks_later(run.call, send=run.send):
+        run.call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in run.call.added]
+
+
+def _place_committed(run: _Run) -> bool:
+    """Place the findings a commit added after the cut, each marked ``after_cut`` (FR-028). True when it placed
+    any."""
+    _mark_later(run)
+    return _place_added(run.call, Placement.after_cut)
 
 
 def _place_validated(call: CallState, held: int) -> None:
