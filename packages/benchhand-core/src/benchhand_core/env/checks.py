@@ -25,7 +25,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
 
-from benchhand_core.config.limits import LimitSource, ResolvedLimits
+from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 
@@ -280,10 +280,11 @@ class ConfigCheck:
 def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
     """A fact for each limit not at its default, by name: ``<value> (<source>)``, with ``, <file>`` after a file's
     source (FR-076)."""
+    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
     facts = []
     for name in sorted(limits.values):
         limit = limits.values[name]
-        if limit.source is LimitSource.default:
+        if limit.source is LimitSource.default or limit.value == defaults.get(name):
             continue
         where = limit.source.value if limit.file is None else f"{limit.source.value}, {limit.file}"
         facts.append(DoctorFact(name=name, value=f"{limit.value} ({where})"))

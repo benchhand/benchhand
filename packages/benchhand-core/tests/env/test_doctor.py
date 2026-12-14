@@ -774,6 +774,15 @@ def test_config_does_not_warn_when_a_project_value_raises_a_limit(tmp_path: Path
     assert facts_of(check) == {"jobs.max_running_jobs": "64 (project, benchhand.toml)"}
 
 
+def test_config_lists_no_fact_when_a_higher_layer_restores_the_default(tmp_path: Path) -> None:
+    """FR-076: the fact is for a value off its default, not for any value a file sets."""
+    findings, limits = resolved(
+        tmp_path, user="[jobs]\nmax_running_jobs = 2\n", project="[jobs]\nmax_running_jobs = 8\n"
+    )
+    check = only(ConfigCheck(findings, limits))
+    assert (check.status, check.facts) == (P, None)
+
+
 # fea.solver
 
 
