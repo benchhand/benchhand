@@ -21,7 +21,6 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.transition import transition
 from record.evidence.conftest import build
 
-from .test_approval_scope import _record
 from .test_freeze_check import (
     FREEZE_EDGE,
     MIGRATED,
