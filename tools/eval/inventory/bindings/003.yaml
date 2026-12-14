@@ -1236,6 +1236,16 @@
       sealed text path ignored despite the managed exceptions.'
   bound_sha256: 51f09da37a7a34059908643c5a4c4bdae4fb3e97eb766789feee6d0e46051fa8
 
+- id: S003-FR-072
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '**FR-072**: A version''s `manifest.json` MUST list the
+      check bundles the seal carried into it, in `carried`, each by
+      kind and subject, and verification MUST report one whose folder
+      is gone, or is a file, as `version.file_missing`, never as a pass.'
+  bound_sha256: dcf36cbba89fb66db037bbcfb0f6fe339b9a1c6a0933d09c88c721a0d383e8ab
+
 - id: S003-SC-001
   kind: simple
   surface: internal

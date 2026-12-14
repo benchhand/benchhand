@@ -30,7 +30,7 @@ between (FR-060, FR-061). The steps follow research R6:
    Still before any write, git is asked about every file the carried results will hold (as step 2 does for the
    version), and a carried manifest over the readers' cap, once it holds its version, refuses the seal.
 7. `assemble_bundle` writes the version under `.benchhand/staging/` with every file's sha256 as written, and the
-   manifest last; a manifest over the reader's 16 MiB cap is `storage.budget_exceeded`. The record is then hashed again; any change since step 4 refuses the seal.
+   manifest last, which lists the check bundles step 6 carried (`carried`, by kind and subject); a manifest over the reader's 16 MiB cap is `storage.budget_exceeded`. The record is then hashed again; any change since step 4 refuses the seal.
 8. The seal intent: bead bhn-mol-9jv.3.
 9. `publish_bundle` renames the version into `sealed/versions/<V>/`, the commit point. A failed sync of the
    folders after the rename is the warning `storage.durability_unconfirmed`, and the seal goes on.
@@ -358,9 +358,11 @@ def _read_outputs(build: CompletedBuild) -> tuple[dict[str, bytes], dict[str, st
     return texts, {_BUILD + path: outputs[path] for path in sorted(binaries)}
 
 
-def _version_fields(build: CompletedBuild, label: str) -> dict[str, Any]:
+def _version_fields(build: CompletedBuild, label: str, carried: tuple[Carried, ...]) -> dict[str, Any]:
+    """The version manifest's fields: its parts and the check bundles it carries, by kind and subject (FR-060)."""
     parts = {pn: part.model_dump(mode="json", exclude_none=True) for pn, part in build.manifest.parts.items()}
-    return {"version": label, "build_digest": build.digest, "parts": parts}
+    listed = [{"kind": item.entry.kind, "subject": item.entry.subject} for item in carried]
+    return {"version": label, "build_digest": build.digest, "parts": parts, "carried": listed}
 
 
 def _check_tracking(
@@ -415,7 +417,7 @@ def _assemble(
         kind=BundleKind.versions,
         files={**record, **texts, BUILD_JSON: _read_build_json(layout, build)},
         binaries=binaries,
-        fields=_version_fields(build, label),
+        fields=_version_fields(build, label, judgement.carried),
         cancelled=cancelled,
     )
     check_record_unchanged(build.manifest.inputs, snapshot(layout.root))  # step 7
