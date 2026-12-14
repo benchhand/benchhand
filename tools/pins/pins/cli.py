@@ -4,8 +4,8 @@
 
 """``python -m pins check|refresh``: compare each pinned download's sha256 with its bytes, or rewrite it.
 
-``--since REF`` limits the work to the pins whose url and sha256 pair isn't in the file at REF, which is a pin that
-Renovate or a person just changed. Without it every pin is downloaded, as the nightly run does, so an upstream that
+``--since REF`` limits the work to the pins whose entry (its file and table) doesn't hold the same url and sha256 at
+REF, which is a pin that Renovate or a person just changed or added. Without it every pin is downloaded, as the nightly run does, so an upstream that
 changed a file under its URL shows up too.
 """
 
@@ -31,15 +31,15 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _pairs_at(root: Path, path: Path, since: str) -> set[tuple[str, str]]:
-    """The (url, sha256) pairs of ``path`` at ``since``; none when the file didn't exist there."""
+def _entries_at(root: Path, path: Path, since: str) -> dict[str, tuple[str, str]]:
+    """The (url, sha256) of each entry of ``path`` at ``since``, by table; none when the file didn't exist there."""
     spec = f"{since}:{path.relative_to(root).as_posix()}"
     if _git(root, "cat-file", "-e", spec).returncode != 0:
-        return set()
+        return {}
     shown = _git(root, "show", spec)
     if shown.returncode != 0:
         raise PinsError(f"git show {spec} failed: {shown.stderr.strip()}")
-    return {(pin.url, pin.sha256) for pin in read_pins(path, shown.stdout)}
+    return {pin.table: (pin.url, pin.sha256) for pin in read_pins(path, shown.stdout)}
 
 
 def collect(root: Path, since: str | None) -> list[Pin]:
@@ -49,8 +49,8 @@ def collect(root: Path, since: str | None) -> list[Pin]:
     for path in find_pin_files(root):
         found = read_pins(path, path.read_text(encoding="utf-8"))
         if since is not None:
-            old = _pairs_at(root, path, since)
-            found = [pin for pin in found if (pin.url, pin.sha256) not in old]
+            old = _entries_at(root, path, since)
+            found = [pin for pin in found if old.get(pin.table) != (pin.url, pin.sha256)]
         pins.extend(found)
     return pins
 
@@ -80,15 +80,29 @@ def check(root: Path, since: str | None, digest: Digester = sha256_of_url) -> in
     return 0
 
 
+def _rewritten(path: Path, replacements: dict[int, tuple[str, str]]) -> str:
+    """``path``'s text with the new digests, checked to still read as the same pins with those digests."""
+    text = rewrite(path.read_bytes().decode("utf-8"), replacements)
+    expected = {(line, new) for line, (_, new) in replacements.items()}
+    found = {(pin.line, pin.sha256) for pin in read_pins(path, text)}
+    if not expected <= found:
+        raise PinsError(f"{path}: the rewritten file doesn't hold the new digests where the pins are")
+    return text
+
+
 def refresh(root: Path, since: str | None, digest: Digester = sha256_of_url) -> int:
     measured = measure(collect(root, since), digest)  # a failed download raises before anything is written
     edits: dict[Path, dict[int, tuple[str, str]]] = defaultdict(dict)
     for pin, actual in measured:
         if actual != pin.sha256:
             edits[pin.path][pin.line] = (pin.sha256, actual)
+    # Prepare and validate every file's new text before writing any, so a failure leaves all of them as they were.
+    prepared = {path: _rewritten(path, replacements) for path, replacements in edits.items()}
+    for pin, actual in measured:
+        if actual != pin.sha256:
             print(f"rewrote: {pin.where}: {pin.url}: sha256 {pin.sha256} -> {actual}")
-    for path, replacements in edits.items():
-        path.write_bytes(rewrite(path.read_bytes().decode("utf-8"), replacements).encode("utf-8"))
+    for path, text in prepared.items():
+        path.write_bytes(text.encode("utf-8"))
     print(f"pins-refresh: {len(measured)} pinned downloads, {sum(len(r) for r in edits.values())} rewritten")
     return 0
 

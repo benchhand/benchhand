@@ -4,24 +4,30 @@
 
 """Renovate for every pin, and the recipes that keep a pinned download's sha256 current (bead bhn-5sk5).
 
-The download is the only fake: `urllib.request.urlopen` serves bytes from a dict, and everything after it (the
+The CLI tests fake the download: `pins.download._open` serves bytes from a dict, and everything after it (the
 streaming hash, the scan, the rewrite, the exit code and the message) is the code `just pins-check` and
-`just pins-refresh` run."""
+`just pins-refresh` run. The download tests run the real opener against a local TLS server."""
 
 from __future__ import annotations
 
-import io
+import http.server
 import json
 import re
+import shutil
+import ssl
 import subprocess
+import threading
+import time
 import urllib.error
-import urllib.request
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from pins import download
 from pins.cli import main
+from pins.download import sha256_of_url
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,18 +70,34 @@ def served(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Serve SERVED from `urlopen`; the returned list records each URL fetched, in order."""
     fetched: list[str] = []
 
-    def urlopen(url: str, timeout: float) -> io.BytesIO:
+    def fake_open(url: str, deadline: download.Deadline) -> FakeResponse:
         fetched.append(url)
         if url not in SERVED:
             raise urllib.error.HTTPError(url, 404, "Not Found", None, None)  # type: ignore[arg-type]
-        return io.BytesIO(SERVED[url])
+        return FakeResponse(SERVED[url])
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(download, "_open", fake_open)
     return fetched
 
 
-def write_manifest(root: Path, text: str = MANIFEST) -> Path:
-    path = root / "providers" / "cad-app" / "benchhand-provider.toml"
+class FakeResponse:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self.headers: dict[str, str] = {"Content-Length": str(len(data))}
+
+    def __enter__(self) -> FakeResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def read1(self, size: int) -> bytes:
+        chunk, self._data = self._data[:size], self._data[size:]
+        return chunk
+
+
+def write_manifest(root: Path, text: str = MANIFEST, provider: str = "cad-app") -> Path:
+    path = root / "providers" / provider / "benchhand-provider.toml"
     path.parent.mkdir(parents=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -209,6 +231,44 @@ def test_pins_refresh_only_downloads_the_pins_that_differ_from_the_ref(
     assert CCX_SHA in text
 
 
+def test_pins_refresh_since_checks_a_new_pin_that_repeats_a_stale_url_and_hash(
+    tmp_path: Path, served: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    entry = f'[[environment.files]]\nname = "{{}}"\nurl = "{CCX_URL}"\nsha256 = "{STALE_SHA}"\n'
+    write_manifest(tmp_path, entry.format("a"))
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    manifest = tmp_path / "providers" / "cad-app" / "benchhand-provider.toml"
+    manifest.write_text(entry.format("a") + "\n" + entry.format("b"), encoding="utf-8")
+
+    code = main(["check", "--root", str(tmp_path), "--since", "HEAD"])
+
+    assert code == 1
+    assert served == [CCX_URL]
+    out = capsys.readouterr().out
+    assert f"stale: {manifest}:9: {CCX_URL}" in out
+    assert "1 of 1 pinned downloads have a stale sha256" in out
+
+
+def test_pins_refresh_writes_no_file_when_a_later_file_cannot_be_rewritten(
+    tmp_path: Path, served: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = write_manifest(tmp_path, provider="a")
+    repeated = MANIFEST.replace(
+        f'sha256 = "{STALE_SHA}"  # the 2.21 source', f'sha256 = "{STALE_SHA}"  # {STALE_SHA}'
+    )
+    second = write_manifest(tmp_path, repeated, provider="b")
+
+    code = main(["refresh", "--root", str(tmp_path)])
+
+    assert code == 1
+    assert "no longer holds the digest" in capsys.readouterr().out
+    assert first.read_text(encoding="utf-8") == MANIFEST
+    assert second.read_text(encoding="utf-8") == repeated
+
+
 # Acceptance 3: a CI check fails on a stale hash and names the recipe.
 
 
@@ -281,3 +341,146 @@ def test_ci_runs_pins_check_and_the_gate_needs_it() -> None:
     recipes = (ROOT / "justfile").read_text(encoding="utf-8")
     assert "python -m pins check" in recipes
     assert "python -m pins refresh" in recipes
+
+
+# The real opener, against a local TLS server: the deadline, the size, the redirects.
+
+
+class Stub:
+    def __init__(self, server: http.server.ThreadingHTTPServer, release: threading.Event) -> None:
+        self.server = server
+        self.release = release
+        self.routes: dict[str, Callable[[http.server.BaseHTTPRequestHandler], None]] = {}
+        self.hits: list[str] = []
+
+    def url(self, path: str) -> str:
+        return f"https://127.0.0.1:{self.server.server_address[1]}{path}"
+
+
+@pytest.fixture
+def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Stub]:
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl is needed to make the stub server's certificate")
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+         "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(cert)],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(cert, key)
+    client_context = ssl.create_default_context(cafile=str(cert))
+    monkeypatch.setattr(ssl, "_create_default_https_context", lambda: client_context)
+    holder: list[Stub] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            holder[0].hits.append(self.path)
+            holder[0].routes[self.path](self)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.socket = server_context.wrap_socket(server.socket, server_side=True)
+    release = threading.Event()
+    holder.append(Stub(server, release))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield holder[0]
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def send(handler: http.server.BaseHTTPRequestHandler, body: bytes, declared: int | None = None) -> None:
+    handler.send_response(200)
+    handler.send_header("Content-Length", str(len(body) if declared is None else declared))
+    handler.end_headers()
+    handler.wfile.write(body)
+    handler.wfile.flush()
+
+
+def redirect(handler: http.server.BaseHTTPRequestHandler, location: str) -> None:
+    handler.send_response(302)
+    handler.send_header("Location", location)
+    handler.end_headers()
+
+
+def test_a_download_hashes_the_bytes_it_is_served(stub: Stub) -> None:
+    stub.routes["/f"] = lambda h: send(h, CCX_BYTES)
+
+    assert sha256_of_url(stub.url("/f")) == CCX_SHA
+
+
+def test_a_download_cut_short_of_its_content_length_is_refused(stub: Stub) -> None:
+    stub.routes["/f"] = lambda h: send(h, CCX_BYTES[:5], declared=len(CCX_BYTES))
+
+    with pytest.raises(download.PinsError, match=f"announced {len(CCX_BYTES)} bytes and sent 5"):
+        sha256_of_url(stub.url("/f"))
+
+
+def test_a_stalled_download_stops_at_the_deadline(stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(download, "DEADLINE_SECONDS", 1)
+    monkeypatch.setattr(download, "TIMEOUT_SECONDS", 10)
+
+    def stall(handler: http.server.BaseHTTPRequestHandler) -> None:
+        send(handler, b"0123456789", declared=1000)
+        stub.release.wait(30)
+
+    stub.routes["/f"] = stall
+    started = time.monotonic()
+
+    with pytest.raises(download.PinsError, match="took longer than 1 s"):
+        sha256_of_url(stub.url("/f"))
+    assert time.monotonic() - started < 6
+
+
+def test_a_redirect_to_https_is_followed_without_reading_its_body(
+    stub: Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(download, "TIMEOUT_SECONDS", 4)
+
+    def redirect_with_endless_body(handler: http.server.BaseHTTPRequestHandler) -> None:
+        handler.send_response(302)
+        handler.send_header("Location", stub.url("/f"))
+        handler.send_header("Content-Length", str(10**9))
+        handler.end_headers()
+        handler.wfile.write(b"x" * 100)
+        handler.wfile.flush()
+        stub.release.wait(30)
+
+    stub.routes["/r"] = redirect_with_endless_body
+    stub.routes["/f"] = lambda h: send(h, CCX_BYTES)
+    started = time.monotonic()
+
+    assert sha256_of_url(stub.url("/r")) == CCX_SHA
+    assert time.monotonic() - started < 3
+
+
+def test_a_redirect_to_http_is_refused(stub: Stub) -> None:
+    stub.routes["/r"] = lambda h: redirect(h, stub.url("/f").replace("https://", "http://"))
+
+    with pytest.raises(download.PinsError, match="must use https"):
+        sha256_of_url(stub.url("/r"))
+    assert stub.hits == ["/r"]
+
+
+def test_a_chain_of_more_than_five_redirects_is_refused(stub: Stub) -> None:
+    for hop in range(10):
+        stub.routes[f"/{hop}"] = lambda h, hop=hop: redirect(h, stub.url(f"/{hop + 1}"))  # type: ignore[misc]
+    stub.routes["/10"] = lambda h: send(h, CCX_BYTES)
+
+    with pytest.raises(download.PinsError, match="more than 5 redirects"):
+        sha256_of_url(stub.url("/0"))
+    assert stub.hits == ["/0", "/1", "/2", "/3", "/4", "/5"]
+
+
+def test_a_chain_of_five_redirects_is_followed(stub: Stub) -> None:
+    for hop in range(5):
+        stub.routes[f"/{hop}"] = lambda h, hop=hop: redirect(h, stub.url(f"/{hop + 1}"))  # type: ignore[misc]
+    stub.routes["/5"] = lambda h: send(h, CCX_BYTES)
+
+    assert sha256_of_url(stub.url("/0")) == CCX_SHA

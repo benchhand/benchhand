@@ -25,6 +25,7 @@ SKIPPED_DIRS = frozenset({".git", ".venv", "node_modules", "reference", "researc
 SKIPPED_PREFIX = "tests/fixtures/"
 
 _HEADER = re.compile(r"^\s*\[")
+_HEADER_TEXT = re.compile(r"\s+|\s*#.*$")
 _URL = re.compile(r'^\s*url\s*=\s*"([^"\n]*)"\s*(#.*)?$')
 _SHA256 = re.compile(r'^\s*sha256\s*=\s*"([0-9a-f]{64})"\s*(#.*)?$')
 
@@ -39,6 +40,7 @@ class Pin:
     line: int  # 0-based index of the sha256 line
     url: str
     sha256: str
+    table: str = ""  # the table's identity in its file: its header, and which of the same-named headers it is
 
     @property
     def where(self) -> str:
@@ -62,15 +64,20 @@ def _scan(path: Path, lines: list[str]) -> list[Pin]:
     url: str | None = None
     sha_line: int | None = None
     sha: str | None = None
+    table = ""
+    seen: Counter[str] = Counter()
 
     def close() -> None:
         if url is not None and sha_line is not None and sha is not None:
-            pins.append(Pin(path, sha_line, url, sha))
+            pins.append(Pin(path, sha_line, url, sha, table))
 
     for index, line in enumerate(lines):
         if _HEADER.match(line):
             close()
             url = sha_line = sha = None
+            header = _HEADER_TEXT.sub("", line)
+            table = f"{header}#{seen[header]}"
+            seen[header] += 1
         elif match := _URL.match(line):
             url = match.group(1)
         elif match := _SHA256.match(line):
