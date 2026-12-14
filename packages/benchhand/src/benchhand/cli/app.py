@@ -77,6 +77,7 @@ def record_migrate(  # noqa: PLR0913  (each command takes --limit, FR-072)
         resume=resume,
         max_depth=values["assembly.max_depth"].value,
         quote_max_chars=values["record.quote_max_chars"].value,
+        yaml_max_bytes=values["record.yaml_max_bytes"].value,
     )
     _print_migration(result, diffs=not (apply or resume))
 

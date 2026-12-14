@@ -48,6 +48,7 @@ class Inputs:
 
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
