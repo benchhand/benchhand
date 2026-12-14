@@ -52,7 +52,9 @@ from benchhand_core.middleware import (
     logs_zone,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.record.store import byte_limit
 from benchhand_core.storage import UserFolders
+from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.flag_evaluation import FlagResolutionDetails
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
@@ -404,6 +406,36 @@ def test_a_body_factory_in_the_wiring_receives_the_run_s_inputs(
     assert inputs.flags is edge.flags
     assert (inputs.project_root, inputs.config_files) == (project.resolve(), edge.loaded.reads)
     assert CONFIG_TOOL in edge.registry.view(Surface.cli)
+
+
+@pytest.mark.parametrize("value", [2_097_152, 65_536], ids=["raised", "lowered"])
+def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
+    value: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """The project's ``[record] yaml_max_bytes`` reaches the edge's inputs, and the wiring puts it in force
+    around a built body called through the edge's chain, so a record read there applies it (bhn-kbhak)."""
+    project = _project(tmp_path / "project")
+    (project / "benchhand.toml").write_text(f"[record]\nyaml_max_bytes = {value}\n")
+    monkeypatch.chdir(tmp_path)
+    in_force: list[int] = []
+
+    def body(_call: CallState) -> Envelope:
+        in_force.append(byte_limit("design/product.yaml").value)
+        return Envelope(
+            status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+        )
+
+    edge = make_edge(
+        ["--project", "project"],
+        app=project_app,
+        bodies={CONFIG_TOOL: wiring.built_factory(lambda: body)},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    assert in_force == [value]
+    assert byte_limit("design/product.yaml").value == 1_048_576  # the default again outside the call
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(

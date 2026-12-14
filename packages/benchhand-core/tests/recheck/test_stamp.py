@@ -779,6 +779,67 @@ def test_a_file_past_the_file_bound_refuses_with_read_limit(
     assert "RECHECK_MAX_FILE_BYTES" in refusal.message
 
 
+_YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def test_a_staged_record_yaml_past_the_record_yaml_limit_refuses_with_read_limit_unread(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record YAML blobs are bounded by `record.yaml_max_bytes` at the Git read, as verify's are: the staged
+    product is neither fetched nor written to scratch (bead bhn-kbhak)."""
+    product = project / documents.PRODUCT.path
+    text = product.read_text()
+    product.write_text(text + "#" + "x" * (_YAML_LIMIT - len(text.encode()) - 1) + "\n")
+    _git(project, "add", documents.PRODUCT.path)
+    assert len(_index_bytes(project, documents.PRODUCT.path)) == _YAML_LIMIT + 1
+    fetched: list[str] = []
+    real_read = recheck_git.RecheckGit.read
+
+    def read(self: recheck_git.RecheckGit, file: recheck_git.TrackedFile, **bound: Any) -> object:
+        data = real_read(self, file, **bound)
+        if isinstance(data, bytes):
+            fetched.append(file.path)
+        return data
+
+    def materialise(_scratch: Path, _blobs: object) -> None:
+        pytest.fail("a blob was written to scratch")
+
+    monkeypatch.setattr(recheck_git.RecheckGit, "read", read)
+    monkeypatch.setattr(recheck_stamp, "_materialise", materialise)
+
+    refusal = _refused(project, READ_LIMIT)
+
+    assert "record.yaml_max_bytes" in refusal.message
+    assert documents.PRODUCT.path not in fetched
+
+
+def test_a_supporting_yaml_file_past_the_record_yaml_limit_is_stamped_and_hashed(project: Path) -> None:
+    """`record.yaml_max_bytes` bounds the YAML files the record loader parses. A supporting file the artifact
+    contract allows, such as a supplier export under `design/manufacturing/sources/`, is hashed and never parsed,
+    so it keeps the Git read's own bounds and doesn't block a stamp (bead bhn-kbhak)."""
+    export = f"{documents.MANUFACTURING_DIR}/sources/supplier-export.yaml"
+    (project / export).parent.mkdir(parents=True, exist_ok=True)
+    payload = b"quotes: [" + b"1, " * (_YAML_LIMIT // 3) + b"2]\n"
+    (project / export).write_bytes(payload)
+    _git(project, "add", export)
+    assert len(payload) > _YAML_LIMIT
+
+    written = _stamped(project)
+
+    assert written.manifest[export].sha256 == hashlib.sha256(payload).hexdigest()
+
+
+def test_a_record_document_past_the_record_yaml_limit_is_still_refused(project: Path) -> None:
+    """Each record document keeps the bound, as the loader's own read applies it."""
+    interfaces = project / documents.INTERFACES.path
+    interfaces.write_bytes(interfaces.read_bytes() + b"#" + b"x" * _YAML_LIMIT + b"\n")
+    _git(project, "add", documents.INTERFACES.path)
+
+    refusal = _refused(project, READ_LIMIT)
+
+    assert "record.yaml_max_bytes" in refusal.message
+
+
 def test_a_branch_switch_during_capture_refuses_with_snapshot_moved(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -961,6 +1022,7 @@ class _RunInputs:
 
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()

@@ -40,6 +40,13 @@ class RunInputs(Protocol):
         """Each configuration file the loader read, user file first, with the digest of the bytes it parsed."""
         ...
 
+    @property
+    def yaml_max_bytes(self) -> int | None:
+        """The record YAML file bound the run resolved, ``record.yaml_max_bytes`` from the user's file, the
+        project's file or ``--limit``; None for its registry default. The wiring puts it in force around each
+        built body."""
+        ...
+
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
         ...

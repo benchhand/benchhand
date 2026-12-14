@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
@@ -184,6 +185,20 @@ def _snapshot(root: Path, record: Record, version: str = VERSION) -> Record:
     with legacy_tree(ProjectLayout(root, legacy_record=True)) as tree:
         assert tree is not None
         return read_snapshot(tree, f"{version}/record", record)
+
+
+def test_a_snapshot_document_past_the_record_yaml_limit_is_refused_naming_it(migrated_v2: Path) -> None:
+    """A snapshot's YAML is read bounded by `record.yaml_max_bytes`, as the record store reads (bead bhn-kbhak)."""
+    interfaces = migrated_v2 / VERSION / "record/interfaces.yaml"
+    text = interfaces.read_bytes()
+    interfaces.write_bytes(text + b"#" + b"x" * (1_048_576 - len(text) - 1) + b"\n")
+    assert interfaces.stat().st_size == 1_048_577
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        _snapshot(migrated_v2, load_record(migrated_v2))
+
+    assert caught.value.path == "interfaces.yaml"
+    assert (caught.value.limit.name, caught.value.limit.value) == ("record.yaml_max_bytes", 1_048_576)
 
 
 def rebuilt_in_v3(migrated_v2: Path, tmp_path: Path) -> Path:

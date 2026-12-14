@@ -351,7 +351,7 @@ def test_a_product_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unrea
     product.write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert _codes(result.refusals) == ["record.unreadable"]
+    assert _codes(result.refusals) == ["record.too_large"]
     product.unlink()
     os.mkfifo(product)  # reading a FIFO with no writer would block
     assert _codes(migrate(root).refusals) == ["record.unreadable"]
@@ -362,9 +362,49 @@ def test_a_record_file_past_the_byte_cap_is_refused_unread_by_the_rewrite(tmp_pa
     (root / "hw" / "bom.csv").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert ("record.unreadable", "hw/bom.csv") in [
-        (finding.code, finding.path) for finding in result.refusals
+    assert ("record.too_large", "hw/bom.csv") in [(finding.code, finding.path) for finding in result.refusals]
+
+
+YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def _pad_past_the_yaml_limit(path: Path) -> None:
+    """Pad the file at `path` by a comment to one byte past `record.yaml_max_bytes`, under the 4 MiB cap."""
+    text = path.read_bytes()
+    path.write_bytes(text + b"#" + b"x" * (YAML_LIMIT - len(text) - 1) + b"\n")
+    assert path.stat().st_size == YAML_LIMIT + 1
+
+
+def test_the_yaml_limit_is_in_force_for_the_first_read_of_the_product_file(tmp_path: Path) -> None:
+    """hw/product.yaml is read bounded by `record.yaml_max_bytes` before its record version is known (bead
+    bhn-kbhak); the run's raised value reads it."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _pad_past_the_yaml_limit(root / "hw" / "product.yaml")
+
+    refused = migrate(root)
+    raised = migrate(root, yaml_max_bytes=2 * YAML_LIMIT)
+
+    assert (refused.status, refused.from_version) == (MigrationStatus.refused, None)
+    assert [(f.code, f.path, f.subject) for f in refused.refusals] == [
+        ("record.too_large", "hw/product.yaml", "record.yaml_max_bytes")
     ]
+    assert raised.from_version == 2
+    assert "record.too_large" not in _codes(raised.refusals)
+
+
+def test_the_validation_copy_reads_a_yaml_file_bounded_by_the_limit(tmp_path: Path) -> None:
+    """hw/assembly.yaml has no migrate rule, so only the validation copy reads it: bounded, so a file past
+    `record.yaml_max_bytes` is refused at hw/ before the copy is validated."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _pad_past_the_yaml_limit(root / "hw" / "assembly.yaml")
+
+    result = migrate(root)
+
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.path, f.subject) for f in result.refusals] == [
+        ("record.too_large", "hw/assembly.yaml", "record.yaml_max_bytes")
+    ]
+    assert migrate(root, yaml_max_bytes=2 * YAML_LIMIT).status == MigrationStatus.ready
 
 
 def test_a_record_without_hw_is_refused(tmp_path: Path) -> None:
