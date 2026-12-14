@@ -181,7 +181,7 @@ def test_a_step_that_doesnt_apply_is_left_out_of_the_list(
 
 @pytest.mark.xfail(
     reason=(
-        "STUB(bhn-bwia): no boundary on main plans a check run and reports a skipped step's reason; the list's "
+        "STUB(): no boundary on main plans a check run and reports a skipped step's reason; the list's "
         "result has no explanation for the fixed-joint case"
     ),
     strict=True,
