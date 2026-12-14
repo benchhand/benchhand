@@ -272,7 +272,7 @@ def test_a_seal_intent_of_another_label_asks_nothing_of_this_one(
 
 
 def seal_version_listing(
-    layout: ProjectLayout, store: FilesystemObjectStore, carried: list[dict[str, str]]
+    layout: ProjectLayout, store: FilesystemObjectStore, carried: list[dict[str, str]], *, claim: bool = True
 ) -> None:
     staged = assemble_bundle(
         layout,
@@ -283,6 +283,8 @@ def seal_version_listing(
         fields={"version": "v1", "build_digest": BUILD_DIGEST, "carried": carried},
     )
     publish_bundle(layout, staged)
+    if claim:
+        write_label_claim(layout, "v1")
 
 
 def test_a_check_the_version_manifest_lists_is_reported_when_its_folder_is_gone_with_no_seal_intent(
@@ -319,6 +321,98 @@ def test_a_version_manifest_that_lists_none_asks_nothing_and_a_check_added_later
     check = seal_check(layout, store)
     (check / "result.json").write_bytes(b"{}")
     assert found(layout) == [("version.file_changed", "error", f"{CHECK}/result.json")]
+
+
+def rewrite_carried(layout: ProjectLayout, carried: object) -> None:
+    manifest = layout.sealed_version("v1") / "manifest.json"
+    body = json.loads(manifest.read_text(encoding="utf-8"))
+    body["carried"] = carried
+    manifest.write_text(json.dumps(body, indent=1), encoding="utf-8")
+
+
+def test_a_manifest_rewritten_to_drop_a_carried_entry_never_passes(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}])
+    shutil.rmtree(seal_check(layout, store))
+    rewrite_carried(layout, [])
+
+    assert [code for code, _, _ in found(layout, version="v1")] == ["version.label_collision"]
+
+
+def test_a_list_the_sealed_digest_does_not_vouch_for_is_not_used(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}])
+    rewrite_carried(layout, [{"kind": "checks", "subject": "lamp"}, {"kind": "analysis", "subject": "ghost"}])
+
+    assert [code for code, _, _ in found(layout, version="v1")] == ["version.label_collision"]
+
+
+def test_a_list_with_no_claim_or_intent_to_vouch_for_it_is_not_used(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}], claim=False)
+
+    assert found(layout, version="v1") == []
+
+
+def test_a_list_the_seal_intent_digest_vouches_for_is_used_without_a_claim_file(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}], claim=False)
+    digest = hashlib.sha256((layout.sealed_version("v1") / "manifest.json").read_bytes()).hexdigest()
+    intent = write_intent(layout, [])
+    intent.write_text(intent.read_text(encoding="utf-8").replace("a" * 64, digest), encoding="utf-8")
+
+    assert found(layout, version="v1") == [("version.file_missing", "error", f"{CHECK}/manifest.json")]
+
+
+@pytest.mark.parametrize(
+    "carried",
+    [
+        [{"kind": "versions", "subject": "lamp"}],
+        [{"kind": "checks", "subject": ".."}],
+        [{"kind": "checks", "subject": "."}],
+        [{"kind": "checks", "subject": "lamp"}] * 2,
+    ],
+)
+def test_a_carried_list_that_breaks_the_published_schema_is_file_changed(
+    layout: ProjectLayout, store: FilesystemObjectStore, carried: list[dict[str, str]]
+) -> None:
+    # The claim is written over the manifest as it stands, so the digest vouches for the bytes with the bad list.
+    staged = assemble_bundle(
+        layout,
+        store,
+        path=V1,
+        kind=BundleKind.versions,
+        files={"record/product.yaml": b"id: lamp\n"},
+        fields={"version": "v1", "build_digest": BUILD_DIGEST, "carried": []},
+    )
+    publish_bundle(layout, staged)
+    rewrite_carried(layout, carried)
+    write_label_claim(layout, "v1")
+
+    assert found(layout, version="v1") == [("version.file_changed", "error", f"{V1}/manifest.json")]
+
+
+def test_a_carried_check_folder_linked_to_another_intact_one_fails(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version_listing(layout, store, [{"kind": "checks", "subject": "lamp"}])
+    other = seal_check(layout, store)
+    shutil.rmtree(other)
+    elsewhere = assemble_bundle(
+        layout,
+        store,
+        path=".benchhand/sealed/checks/v1/other",
+        kind=BundleKind.checks,
+        files={"result.json": b'{"ok": true}\n'},
+    )
+    linked = publish_bundle(layout, elsewhere)
+    other.symlink_to(linked)
+
+    assert found(layout, version="v1") == [("version.symlink", "error", CHECK)]
 
 
 def seal_legacy_check(root: Path, label: str = "v1", subject: str = "lamp") -> Path:

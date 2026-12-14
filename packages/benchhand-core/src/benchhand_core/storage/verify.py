@@ -19,6 +19,8 @@ and matched, and nothing stands in the folder that the manifest doesn't list. A 
   (FR-020).
 - `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted. A link is never
   followed, hashed or walked into.
+- `version.symlink` on the bundle itself: the bundle's path is, or goes through, a link, so it isn't followed or
+  verified.
 - `storage.path_refused`: the bundle resolves outside the project, or a listed key has an empty, `.` or `..` part.
 - `version.bytes_absent`: a listed binary (a key of the manifest's `binaries` outside `record/`, which is tracked
   under every storage choice) whose bytes the storage choice keeps out. Under `ignored` (or no choice) that is a
@@ -87,6 +89,17 @@ def _raise(error: OSError) -> None:
     raise error
 
 
+def _linked_root(root: Path, bundle: str) -> str | None:
+    """The first folder on the project-relative path `bundle`, itself included, that is a link, before the path is
+    resolved: a link to another bundle would otherwise verify that bundle in its place."""
+    parts = [part for part in bundle.split("/") if part not in ("", ".")]
+    for depth in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:depth])
+        if (root / prefix).is_symlink():
+            return prefix
+    return None
+
+
 @dataclass(frozen=True)
 class Verified:
     """What `verify_bundle_hashing` found, and each file it hashed, by project-relative path, with its sha256:
@@ -111,6 +124,15 @@ class _Verification:
         self._hashed: dict[str, str] = {}
 
     def run(self) -> Verified:
+        if (link := _linked_root(self._layout.root, self._bundle)) is not None:
+            self._add(
+                SYMLINK,
+                Severity.error,
+                "",
+                f"{escaped(link)} is a link on the path of the bundle, which is never followed.",
+                "Remove the link.",
+            )
+            return Verified(tuple(self._findings), self._hashed)
         manifest = self._manifest()
         if manifest is not None:
             with contextlib.suppress(OSError):

@@ -18,7 +18,12 @@ tuple means every file of every bundle of those versions was hashed and matched.
   `hw/` tree, so a bundle that resolves outside `hw/` is `storage.path_refused` and never verified;
 - each check the version's own manifest lists as carried (`carried`, FR-060), whether or not a folder stands there:
   a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, so a check folder removed
-  from a completed version is reported, and the report outlives the seal intent that cleanup removes;
+  from a completed version is reported, and the report outlives the seal intent that cleanup removes. The list is
+  used only from manifest bytes whose sha256 is the one a sealed claim file or a seal intent of the label names,
+  and the bytes hashed are the bytes parsed. A manifest of another digest, or a label with no claim file or intent,
+  gives no list: the digest mismatch is `version.label_collision`. A list that breaks the published schema
+  (`kind: "versions"`, a subject of `.` or `..`, a repeated check) is `version.file_changed` on `manifest.json`
+  and gives no list;
 - each carried check a seal intent lists for the label (`carried_inventory`, FR-060), whether or not a folder
   stands there: a folder that is gone or is a file is `version.file_missing` on its `manifest.json`, and an intent
   that can't be read is a `version.file_changed` finding, so a carried check never drops out of the verification;
@@ -32,28 +37,37 @@ Nothing is written.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import PurePosixPath
+from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.product_schema import SealedBinaries
+from benchhand_contracts.validation import violations
 
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.storage.bundles import read_manifest
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.carried_inventory import carried_bundles
-from benchhand_core.storage.labels import check_label_collisions, taken_labels
+from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.labels import check_label_collisions, claimed_manifest_digests, taken_labels
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
 from benchhand_core.storage.objects import escaped
 from benchhand_core.storage.verify import verify_bundle
 
 NOT_SEALED = "version.not_sealed"
+FILE_CHANGED = "version.file_changed"
 
 _SEALED_VERSIONS = ".benchhand/sealed/versions"
 _LEGACY_VERSIONS = "hw/versions"
 _LEGACY_CHECKS = "hw/checks"
+_CARRIED_SCHEMA = (
+    "https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json#/properties/carried"
+)
 
 
 def _not_sealed(version: str | None) -> Finding:
@@ -117,21 +131,61 @@ def _legacy_check_bundles(layout: ProjectLayout, label: str) -> tuple[list[str],
     return found, refused
 
 
-def _manifest_carried(layout: ProjectLayout, label: str) -> list[str]:
-    """The folders of the check bundles the sealed version `label` lists as carried in its manifest, none when it
-    lists none or its manifest can't be read (`verify_bundle` reports that on the version itself)."""
-    manifest = read_manifest(layout.sealed_version(label))
-    if manifest is None or manifest.carried is None:
-        return []
-    return [f".benchhand/sealed/{item.kind.value}/{label}/{item.subject}" for item in manifest.carried]
+def _invalid_list(label: str) -> Finding:
+    path = f"{_SEALED_VERSIONS}/{label}/{MANIFEST}"
+    return Finding.model_validate(
+        {
+            "code": FILE_CHANGED,
+            "severity": Severity.error,
+            "subject": f"{_SEALED_VERSIONS}/{label}",
+            "path": path,
+            "message": f"{MANIFEST} lists carried checks that break the bundle manifest contract, so none is used.",
+            "action": "Restore the bundle from a copy or a Git checkout.",
+        }
+    )
 
 
-def _label_bundles(layout: ProjectLayout, label: str, carried: list[str]) -> tuple[list[str], list[Finding]]:
+def _authentic_list(layout: ProjectLayout, label: str, sealed: frozenset[str]) -> Any:
+    """The `carried` value of the manifest of `label` when the bytes read hash to a digest in `sealed`, else None
+    (also where the bytes aren't a JSON object): the hashed bytes are the parsed bytes."""
+    try:
+        raw = read_regular(layout.sealed_version(label) / MANIFEST, MANIFEST_CAP)
+    except (OSError, ValueError):
+        return None
+    if hashlib.sha256(raw).hexdigest() not in sealed:
+        return None
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return None
+    return body.get("carried") if isinstance(body, dict) else None
+
+
+def _manifest_carried(
+    layout: ProjectLayout, label: str, sealed: frozenset[str]
+) -> tuple[list[str], list[Finding]]:
+    """The folders of the check bundles the version `label` lists as carried in its manifest, from the bytes that a
+    sealed claim or seal intent digest vouches for and the contract accepts; none when it lists none, or the
+    manifest isn't vouched for or can't be read (the collision check and `verify_bundle` report those), and the
+    finding of a list that breaks the contract."""
+    carried = _authentic_list(layout, label, sealed)
+    if carried is None:
+        return [], []
+    if violations(_CARRIED_SCHEMA, carried):
+        return [], [_invalid_list(label)]
+    return [f".benchhand/sealed/{item['kind']}/{label}/{item['subject']}" for item in carried], []
+
+
+def _label_bundles(
+    layout: ProjectLayout, label: str, carried: list[str], sealed: frozenset[str]
+) -> tuple[list[str], list[Finding]]:
     """Every bundle to verify for `label`: its version, the check bundles that stand, those its manifest or a seal
-    intent lists and, with `legacy_record`, the prototype's; with the findings of the legacy discovery."""
+    intent lists and, with `legacy_record`, the prototype's; with the findings of the legacy discovery and of a
+    manifest list that breaks the contract."""
     legacy, refused = _legacy_check_bundles(layout, label)
-    sealed = sorted({*_check_bundles(layout, label), *_manifest_carried(layout, label), *carried})
-    return [_version_path(layout, label), *sealed, *legacy], refused
+    listed, invalid = _manifest_carried(layout, label, sealed)
+    sealed_paths = sorted({*_check_bundles(layout, label), *listed, *carried})
+    return [_version_path(layout, label), *sealed_paths, *legacy], [*refused, *invalid]
 
 
 def _by_number(label: str) -> tuple[int, str]:
@@ -149,11 +203,13 @@ def verify_versions(
     if not labels:
         return (_not_sealed(version),)
     collided = check_label_collisions(layout)
-    expected, unlisted = carried_bundles(layout)
+    expected, intended, unlisted = carried_bundles(layout)
+    claimed = claimed_manifest_digests(layout)
     findings: list[Finding] = list(unlisted)
     for label in labels:
         findings.extend(finding for finding in collided if finding.subject == label)
-        bundles, refused = _label_bundles(layout, label, expected.get(label, []))
+        vouched = claimed.get(label, frozenset()) | intended.get(label, set())
+        bundles, refused = _label_bundles(layout, label, expected.get(label, []), vouched)
         findings.extend(refused)
         for bundle in bundles:
             findings.extend(verify_bundle(layout, bundle, sealed_binaries))
