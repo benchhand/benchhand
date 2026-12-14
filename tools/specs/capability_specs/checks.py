@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .specs import INDEX_FILE, PAGE_FILE, PHASE, REQUIREMENTS_HEADING, SPECS_DIR, Index, Sources, Spec
+from .specs import INDEX_FILE, PAGE_FILE, PHASE, REQUIREMENTS_HEADING, SPECKIT_DIR, SPECS_DIR, Index, Sources, Spec
 
 _SPAN = re.compile(r"`([^`\s]+)`")
 _POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
@@ -31,6 +31,7 @@ def check_specs(index: Index, specs: list[Spec], sources: Sources, repo_root: Pa
         *_files(index, specs, repo_root),
         *_references(specs, sources),
         *_coverage(index, specs, sources),
+        *_speckit(index, specs, sources, repo_root),
         *_block_ids(specs),
         *_dependencies(specs, sources),
         *_cycles(specs),
@@ -94,9 +95,38 @@ def _coverage(index: Index, specs: list[Spec], sources: Sources) -> Iterator[str
             yield f"{INDEX_FILE}: not_yet_specced names {capability}, which is not a Phase {PHASE} capability"
         elif capability in covered:
             yield f"{INDEX_FILE}: not_yet_specced names {capability}, which a spec covers"
+        elif capability in index.speckit:
+            yield f"{INDEX_FILE}: not_yet_specced names {capability}, which a SpecKit spec covers"
     for capability in sources.phase_capabilities():
-        if capability not in covered and capability not in index.not_yet_specced:
-            yield f"Phase {PHASE} capability {capability} has no spec and is not in {INDEX_FILE} not_yet_specced"
+        if capability not in covered and capability not in index.not_yet_specced and capability not in index.speckit:
+            yield (
+                f"Phase {PHASE} capability {capability} has no spec and is in neither {INDEX_FILE} "
+                "not_yet_specced nor its speckit"
+            )
+
+
+def _speckit(index: Index, specs: list[Spec], sources: Sources, repo_root: Path) -> Iterator[str]:
+    """Each speckit entry names a Phase 2 capability that no docs/specs spec covers, and a SpecKit spec that names it."""
+    covered = {capability for spec in specs for capability in spec.capabilities}
+    for capability, folder in index.speckit.items():
+        where = f"{INDEX_FILE}: speckit {capability}"
+        item = sources.capabilities.get(capability)
+        if item is None:
+            yield f"{where}: not a capability"
+        elif item.get("phase") != PHASE:
+            yield f"{where}: not a Phase {PHASE} capability"
+        elif capability in covered:
+            yield f"{where}: a spec of {SPECS_DIR}/ covers it; list it there only"
+        yield from _speckit_folder(where, capability, repo_root / SPECKIT_DIR / folder, f"{SPECKIT_DIR}/{folder}")
+
+
+def _speckit_folder(where: str, capability: str, folder: Path, name: str) -> Iterator[str]:
+    if not (folder / "spec.md").is_file():
+        yield f"{where}: {name}/spec.md doesn't exist"
+        return
+    named = re.compile(rf"(?<![\w-]){re.escape(capability)}(?![\w-])")
+    if not any(named.search(page.read_text(encoding="utf-8")) for page in sorted(folder.glob("*.md"))):
+        yield f"{where}: no page of {name}/ names the capability"
 
 
 def _block_ids(specs: list[Spec]) -> Iterator[str]:
