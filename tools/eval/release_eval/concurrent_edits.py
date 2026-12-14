@@ -55,6 +55,7 @@ SAVED_LINE = "# saved by the editor during the release eval (F8)\n"
 class Ordering(StrEnum):
     before = "before"
     during = "during"
+    recheck = "recheck"
     after = "after"
     random = "random"
 
