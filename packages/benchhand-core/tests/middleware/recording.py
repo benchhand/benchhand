@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 from benchhand_core.middleware import (
@@ -126,9 +127,9 @@ def spy_on_cut(log: Log, monkeypatch: pytest.MonkeyPatch) -> Log:
     """Make ``log`` record each call of the real cut as ``cut``, and return it."""
     real = bounding.bound
 
-    def recording_bound(result: Envelope, call_context: CallContext) -> Envelope:
+    def recording_bound(result: Envelope, call_context: CallContext, *rest: Any, **named: Any) -> Envelope:
         log.events.append("cut")
-        return real(result, call_context)
+        return real(result, call_context, *rest, **named)
 
     monkeypatch.setattr(bounding, "bound", recording_bound)
     return log
@@ -145,5 +146,5 @@ def spy_on_refresh(log: Log, monkeypatch: pytest.MonkeyPatch) -> Log:
         return real(result)
 
     monkeypatch.setattr(bounding, "refresh_guidance", recording_refresh)
-    monkeypatch.setattr(bounding, "bound", lambda result, call_context: result)
+    monkeypatch.setattr(bounding, "bound", lambda result, call_context, *rest, **named: result)
     return log

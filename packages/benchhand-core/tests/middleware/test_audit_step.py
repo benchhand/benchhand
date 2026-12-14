@@ -620,6 +620,8 @@ def test_the_audit_slot_is_keyword_only_so_the_positional_slots_keep_their_order
         ("arguments", True),
         ("cache", False),
         ("telemetry", False),
+        ("store", True),
+        ("result_bound", True),
     ]
 
 

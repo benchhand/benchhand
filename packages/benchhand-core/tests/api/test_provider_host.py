@@ -228,6 +228,37 @@ def test_connection_initialize_that_is_never_answered_ends_in_a_timeout_and_kill
     assert_group_killed(each)
 
 
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="the fill-input fault fills its own stdin through /proc/self/fd/0",
+)
+def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_the_initialize_timer_runs_out(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    stuck = tmp_path / "stuck"
+    each = session({"fault": "fill-input", "stuck": str(stuck), "with_child": True}, initialize_seconds=1.0)
+    raised: list[ProviderFailure] = []
+
+    def start() -> None:
+        try:
+            each.connection.start()
+        except ProviderFailure as failure:
+            raised.append(failure)
+
+    started = time.monotonic()
+    starter = threading.Thread(target=start, daemon=True)
+    starter.start()
+    starter.join(KILLED_SECONDS)
+    if starter.is_alive():
+        each.process.kill()  # free the `initialized` write, which nothing else ends
+        starter.join(KILLED_SECONDS)
+        pytest.fail("start() blocked on its `initialized` write past the initialize timer")
+    assert stuck.exists()  # the reply came: it was the write that blocked
+    assert [failure.code for failure in raised] == ["infra.provider.timeout"]
+    assert time.monotonic() - started < KILLED_SECONDS
+    assert_group_killed(each)
+
+
 def assert_ended_with(each: Session, schema_path: str | None = None) -> ProviderFailure:
     """The connection ended with a protocol violation: the group is gone and a later call gets the failure."""
     assert_group_killed(each)
@@ -2741,7 +2772,7 @@ def test_failure_a_call_on_a_closed_connection_is_an_outcome_and_not_an_exceptio
     assert outcome.failure.code == "infra.provider.exited"
 
 
-def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_an_in_flight_one_is_not(
+def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_the_one_in_flight_is_untouched(
     session: Callable[..., Session], release: Release, tmp_path: Path
 ) -> None:
     each = session(release.config(**limits(1)))
@@ -2749,7 +2780,7 @@ def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_a
     running_call = call_hook([each.connection], request_in(0, hold="h0"))
     waiting = call_hook([each.connection], request_in(1, hold="h1"))
     assert waiting.cancel()
-    assert not running_call.cancel()  # the provider has it: its cancel comes with the deadlines
+    assert cancels(each) == []  # nothing went to the provider for the waiting one
     cancelled = waiting.result(timeout=WAIT_SECONDS)
     assert (cancelled.coverage, cancelled.failure.code if cancelled.failure else None) == (
         "unknown",
@@ -2758,6 +2789,27 @@ def test_outcome_a_request_that_still_waits_is_cancelled_with_nothing_sent_and_a
     release.release("h0")
     assert running_call.result(timeout=WAIT_SECONDS).coverage == "pass"
     assert hook_out_dirs(each) == ["/project/out/0"]
+
+
+def test_outcome_cancelling_a_sent_request_cancels_it_at_the_provider_and_ends_it_cancelled_within_the_grace(
+    session: Callable[..., Session], release: Release, tmp_path: Path
+) -> None:
+    each = session(release.config())
+    each.connection.start()
+    pending = call_hook([each.connection], held_out_request(tmp_path, BUILD, on_cancel="cancelled"))
+    assert wait_until(lambda: "kernel/build" in each.methods())  # the request is on the wire
+    started = time.monotonic()
+    assert pending.cancel()
+    outcome = pending.result(timeout=GRACE - 1.0)
+    assert time.monotonic() - started < GRACE - 1.0  # the provider's answer, not the grace's end
+    assert (outcome.coverage, outcome.failure.code if outcome.failure else None) == (
+        "unknown",
+        "provider.request_cancelled",
+    )
+    assert cancels(each) == [2]  # initialize is 1, the hook 2
+    with pytest.raises(subprocess.TimeoutExpired):
+        each.process.wait(0.3)  # the provider answered in the grace and was not killed
+    assert not pending.cancel()  # the request is over
 
 
 def test_failure_every_host_diagnostic_and_provider_reason_derives_a_registered_finding_code() -> None:
@@ -2995,10 +3047,13 @@ def fake(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Fake]]:
             pids.known.append(int(each.child.read_text()))
 
 
-def assert_the_host_serves_another_provider(tmp_path: Path) -> None:
-    """SC-002: after the fault, a second provider starts and answers a call through the same host."""
+def assert_the_host_serves_another_provider(tmp_path: Path, *, deadlines: Deadlines | None = None) -> None:
+    """SC-002: after the fault, a second provider starts and answers a call through the same host, on the host's
+    scheduler when the fault ran on one."""
     (tmp_path / "second-project").mkdir()
-    second = start_provider(manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project")
+    second = start_provider(
+        manifest(), [*FAKE, "none"], project_root=tmp_path / "second-project", deadlines=deadlines
+    )
     assert isinstance(second, Connection), second
     try:
         result = second.call(build_request()).result(timeout=KILLED_SECONDS)
@@ -3085,7 +3140,7 @@ REACTIONS = {
         failed_start,
         "provider-timeout",
         "infra.provider.timeout",
-        "the provider didn't answer initialize in time",
+        "the provider didn't complete initialize in time",
         timer=1.0,
         options=lambda: {"initialize_seconds": 1.0},
     ),
@@ -3131,9 +3186,10 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
 ) -> None:
     reaction = REACTIONS[name]
     clock = Clock() if reaction.clocked else None
+    options = reaction.options()
     if clock is not None:
-        monkeypatch.setattr(Deadlines, "_shared", clock.deadlines)  # the host's scheduler, for both providers
-    each = fake(reaction.fault, at=reaction.at, child=True, **reaction.options())
+        options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
+    each = fake(reaction.fault, at=reaction.at, child=True, **options)
     each.clock = clock
     failure, elapsed = reaction.act(each)
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
@@ -3146,7 +3202,7 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
         assert failure.stderr_tail == reaction.stderr
-    assert_the_host_serves_another_provider(tmp_path)
+    assert_the_host_serves_another_provider(tmp_path, deadlines=None if clock is None else clock.deadlines)
 
 
 def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(
@@ -3175,10 +3231,6 @@ def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_
     assert_the_host_serves_another_provider(tmp_path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="STUB(bhn-a12i8): the host waits for a newline, EOF or the limit before it classifies a lone byte",
-)
 @pytest.mark.parametrize("at", ["initialize", "hook"])
 def test_fake_provider_one_invalid_header_byte_with_standard_output_left_open_is_a_protocol_violation(
     fake: Callable[..., Fake], at: str

@@ -646,7 +646,20 @@ def _rule(violation: ContractViolation, schema_id: str) -> str:
     return f"{schema_id}, {label}"
 
 
+WHERE_MAX_CHARS = 256
+"""The most characters of the place a result-invalid finding names, so that the finding has a largest size and the
+chain's reserve can hold it (research R17)."""
+RULE_MAX_CHARS = 320
+"""The most characters of the rule such a finding names."""
+_ELLIPSIS = "…"
+
+
+def _clipped(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - len(_ELLIPSIS)] + _ELLIPSIS
+
+
 def _dropped_warning(where: str, rule: str, step: str) -> Finding:
+    where, rule = _clipped(where, WHERE_MAX_CHARS), _clipped(rule, RULE_MAX_CHARS)
     message = (
         f"A finding the {step} step added breaks the output contract at {where} (rule {rule}), so it is "
         "dropped; the tool's status and payload stay."
@@ -655,6 +668,7 @@ def _dropped_warning(where: str, rule: str, step: str) -> Finding:
 
 
 def _result_invalid(where: str, rule: str, subject: str) -> Finding:
+    where, rule = _clipped(where, WHERE_MAX_CHARS), _clipped(rule, RULE_MAX_CHARS)
     message = (
         f"The tool's result breaks its output contract at {where} (rule {rule}). "
         "The tool ran; its result is an error and its payload is withheld."

@@ -41,11 +41,16 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   exits with status 5;
 - `fault` `deaf`: after `initialized` the provider never reads standard input again, so a large write to it
   blocks once the pipe is full;
+- `fault` `fill-input`: once it has read `initialize` the provider fills its own standard input pipe (Linux: through
+  `/proc/self/fd/0`), answers, creates the file `stuck` and never reads again, so the host's `initialized` blocks;
+- `hold_shutdown`: a name; `shutdown` is answered only once the file of that name is in the `release` folder, and
+  nothing else is read meanwhile, so the provider is still up while the host waits for the reply;
 - `fault` `ignore-shutdown`: `shutdown` is never answered and `exit` is ignored. The `shutdown`, `exit` and
   stdin-close behaviour is otherwise the protocol's: `shutdown` answers `null`, `exit` exits with status 0.
 
 A hook request's `input` may carry `before_result`, messages sent before its answer in which the string `"@id"` in
-a `params.id` is replaced by the request's id.
+a `params.id` is replaced by the request's id, and `truncate`: the provider writes the header of its answer and part
+of the body, and exits with status 6 inside the frame.
 """
 
 from __future__ import annotations
@@ -143,8 +148,25 @@ def hang() -> None:
         time.sleep(60)
 
 
+def fill_own_input() -> None:
+    """Fill the pipe on standard input to the last byte, through a write end of its own, so that every write of
+    the host's to it blocks."""
+    end = os.open("/proc/self/fd/0", os.O_WRONLY | os.O_NONBLOCK)
+    for size in (4096, 1):
+        try:
+            while True:
+                os.write(end, b"x" * size)
+        except BlockingIOError:
+            pass
+
+
 def on_initialize(message: dict[str, Any]) -> None:
     if FAULT == "hang":
+        hang()
+    if FAULT == "fill-input":
+        fill_own_input()
+        send({"jsonrpc": "2.0", "id": message["id"], "result": reply_result()})
+        Path(CONFIG["stuck"]).touch()
         hang()
     if FAULT == "exit":
         sys.stderr.write("boom\n")
@@ -186,6 +208,10 @@ def write_before_answer(message: dict[str, Any], given: dict[str, Any]) -> None:
 
 def on_hook(message: dict[str, Any]) -> None:
     given = message["params"].get("input", {})
+    if given.get("truncate"):
+        OUT.write(b'Content-Length: 100\r\n\r\n{"jsonrpc": ')
+        OUT.flush()
+        os._exit(6)
     write_before_answer(message, given)
     if FAULT == "stray-on-hook":
         OUT.write(b"x")
@@ -299,6 +325,14 @@ def on_other(message: dict[str, Any]) -> None:
         on_hook(message)
 
 
+def on_shutdown(message: dict[str, Any]) -> None:
+    if "hold_shutdown" in CONFIG:
+        while not (Path(CONFIG["release"]) / CONFIG["hold_shutdown"]).exists():
+            time.sleep(0.01)
+    if FAULT != "ignore-shutdown":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+
+
 def main() -> None:
     before_reading()
     stdin = sys.stdin.buffer
@@ -315,8 +349,7 @@ def main() -> None:
         elif method == "initialized":
             on_initialized()
         elif method == "shutdown":
-            if FAULT != "ignore-shutdown":
-                send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+            on_shutdown(message)
         elif method == "exit":
             if FAULT != "ignore-shutdown":
                 return

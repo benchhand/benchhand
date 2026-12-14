@@ -180,6 +180,14 @@ def bound(  # noqa: PLR0913 - the call's own facts, each keyword-only: store, to
     return result
 
 
+def saves(envelope: Envelope, context: CallContext, budget: int) -> bool:
+    """Whether ``bound`` cuts ``envelope`` to ``budget``, and so saves it whole: it comes through the MCP surface and,
+    refreshed, is over ``budget``. Raises ``ValueError`` when the builder refuses it, as ``bound`` does."""
+    if context.surface is not Surface.mcp:
+        return False
+    return len(serialise_whole(refresh_guidance(envelope))) > budget
+
+
 def tool_of(whole: Envelope) -> str | None:
     """The name of the tool whose result ``whole`` is, from its provenance stamp, or None when it has none."""
     name = getattr(whole.provenance, "tool", None)
