@@ -104,6 +104,20 @@ def test_an_instance_the_bridge_may_change_is_judged_as_the_engine_before_jsonsc
     assert found == _old_engine_messages(MANIFEST_ID, manifest)
 
 
+def test_an_instance_nested_past_the_depth_jsonschema_rs_reports_is_judged_by_the_engine_before_it() -> None:
+    """jsonschema-rs raises "Recursion limit reached" when it reports an error on a value nested about 300 deep,
+    which ``json`` and the engine before it judge (the F02 fuzz cell ``interfaces`` found it). The engine before
+    jsonschema-rs then judges it, so the error is the one it gave."""
+    schema = {"type": "object", "properties": {"id": {"type": "string"}}}
+    deep: Any = "x"
+    for _ in range(400):
+        deep = [deep]
+    expected = [error.message for error in Draft202012Validator(schema).iter_errors({"id": deep})]
+    assert len(expected) == 1
+    assert [error.message for error in ContractValidator(schema).iter_errors({"id": deep})] == expected
+    assert ContractValidator(schema).is_valid({"id": deep}) is False
+
+
 def test_a_dict_subclass_that_equals_anything_does_not_hide_a_key_that_is_not_a_string() -> None:
     """JSON text reads ``{1: "x"}`` back as ``{"1": "x"}``, which an always-true ``__eq__`` calls equal."""
     (refused,) = violations(MANIFEST_ID, _manifest(AlwaysEqualDict({1: "x"})))

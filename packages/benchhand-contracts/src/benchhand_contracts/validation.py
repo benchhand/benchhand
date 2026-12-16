@@ -323,7 +323,12 @@ class ContractValidator:
     def is_valid(self, instance: Any) -> bool:
         if self._engine is None or not _survives_the_bridge(instance):
             return self._legacy.is_valid(instance)
-        return self._engine.is_valid(instance)
+        try:
+            return self._engine.is_valid(instance)
+        except (
+            ValueError
+        ):  # jsonschema-rs nests less deep than the engine before it: judged as that engine judged it
+            return self._legacy.is_valid(instance)
 
     def iter_errors(self, instance: Any) -> Iterator[ValidationError]:
         """Every error, in the order ``jsonschema`` yields them."""
@@ -333,7 +338,10 @@ class ContractValidator:
         """``iter_errors`` for a caller that has already asked whether ``instance`` survives the bridge."""
         if self._engine is None or not survives_the_bridge:
             return self._legacy.iter_errors(instance)
-        found = list(self._engine.iter_errors(instance))
+        try:
+            found = list(self._engine.iter_errors(instance))
+        except ValueError:  # "Recursion limit reached": the engine before jsonschema-rs judges it, as it did
+            return self._legacy.iter_errors(instance)
         resolver = self._registry.resolver_with_root(Resource.from_contents(self.schema, DRAFT202012))
         return iter(ErrorTree(self.schema, resolver, instance, self._valid_under).build(found))
 
