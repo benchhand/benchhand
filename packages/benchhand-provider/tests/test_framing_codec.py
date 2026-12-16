@@ -9,9 +9,14 @@ decoder this module had before msgspec."""
 from __future__ import annotations
 
 import json
+import math
+import runpy
+import struct
+import sys
 import time
 from collections.abc import Callable
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
 import msgspec
@@ -50,6 +55,52 @@ def reference(body: bytes) -> tuple[str, Any]:
     except ValueError:  # a UnicodeDecodeError and a JSONDecodeError are ValueErrors
         return PARSE, None
     return ("ok", value) if framing.depth_of(value) <= framing.MAX_DEPTH else (FRAMING, None)
+
+
+def identical(left: object, right: object) -> bool:
+    """Whether ``left`` and ``right`` are the same value down to the types and the bits of every float.
+
+    ``==`` is not enough: ``1 == 1.0 == True`` and ``0.0 == -0.0``, while the protocol tells an integer id from a
+    float by type (section 1)."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, float):
+        return struct.pack(">d", left) == struct.pack(">d", right)  # type: ignore[arg-type]
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(identical(a, b) for a, b in zip(left, right, strict=True))  # type: ignore[arg-type]
+    if isinstance(left, dict):
+        return list(left) == list(right) and all(identical(left[key], right[key]) for key in left)  # type: ignore[call-overload]
+    return bool(left == right)
+
+
+def assert_identical(actual: object, expected: object, name: str = "") -> None:
+    assert identical(actual, expected), f"{name}: {actual!r} is not {expected!r}"
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (1, 1.0),
+        (1, True),
+        (1.0, True),
+        (0, False),
+        (0.0, -0.0),
+        ([0.0], [-0.0]),
+        ({"a": 1}, {"a": 1.0}),
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
+        (("ok", [1]), ("ok", [True])),
+        ([1], [1, 1]),
+    ],
+)
+def test_identical_tells_apart_what_equals_tells_together(left: object, right: object) -> None:
+    assert not identical(left, right)
+
+
+def test_identical_accepts_the_same_value_whatever_the_object() -> None:
+    assert identical(
+        ("ok", {"a": [1, 1.5, -0.0, True, None, "x"]}), ("ok", {"a": [1, 1.5, -0.0, True, None, "x"]})
+    )
+    assert identical(math.inf, float("inf"))
 
 
 def outcome(body: bytes) -> tuple[str, Any]:
@@ -120,6 +171,13 @@ HOSTILE: list[tuple[str, bytes, tuple[str, Any]]] = [
         b' \t\r\n{"a":[1.0,1e2,-0,null,true]}',
         ("ok", {"a": [1.0, 100.0, 0, None, True]}),
     ),
+    ("signed zeros", b"[-0.0,0.0,-0,0,-0e0,0e-5]", ("ok", [-0.0, 0.0, 0, 0, -0.0, 0.0])),
+    ("a signed zero as a value", b'{"a":-0.0}', ("ok", {"a": -0.0})),
+    ("an integer, a float and a boolean", b"[1,1.0,true,0,0.0,false]", ("ok", [1, 1.0, True, 0, 0.0, False])),
+    ("trailing whitespace", b'{"a":[1,2]} \t\r\n  ', ("ok", {"a": [1, 2]})),
+    ("trailing whitespace after a scalar", b"1 \n", ("ok", 1)),
+    ("trailing whitespace after a duplicate key", b'{"a":1,"a":2}\n ', (FRAMING, None)),
+    ("trailing whitespace after too deep a nesting", arrays(65) + b" \n", (FRAMING, None)),
     ("a vertical tab as whitespace", b"\x0b1", (PARSE, None)),
     ("a no-break space as whitespace", b"\xc2\xa01", (PARSE, None)),
 ]
@@ -129,8 +187,18 @@ HOSTILE: list[tuple[str, bytes, tuple[str, Any]]] = [
 def test_loads_strict_gives_what_json_gives_on_a_hostile_body(
     name: str, body: bytes, expected: tuple[str, Any]
 ) -> None:
-    assert reference(body) == expected, name
-    assert outcome(body) == expected, name
+    assert_identical(reference(body), expected, name)
+    assert_identical(outcome(body), expected, name)
+
+
+def test_a_nested_nan_meets_the_recursion_limit_where_it_did_before_msgspec() -> None:
+    """The fallback calls ``json.loads`` from the frame of ``loads_strict``. A frame more moves the cutoff, and
+    a body that was a ``parse-error`` reply becomes a framing exit. Python 3.11 counts the C scanner against
+    the limit, so only there must the sweep find the cutoff; test_python311 runs it in that interpreter."""
+    sweep = runpy.run_path(str(Path(__file__).with_name("recursion_cutoff.py")))["sweep"]
+    seen = sweep()
+    if sys.version_info[:2] == (3, 11):
+        assert {"parse-error reply", "framing exit"} <= seen
 
 
 def packaged_messages() -> list[Any]:
@@ -152,8 +220,9 @@ def test_msgspec_and_json_decode_every_packaged_protocol_message_identically(
 ) -> None:
     for message in packaged_messages():
         body = json.dumps(message, ensure_ascii=ascii_only, indent=indent).encode("utf-8")
-        assert msgspec.json.decode(body) == json.loads(body) == message
-        assert outcome(body) == ("ok", message)
+        assert_identical(msgspec.json.decode(body), message)
+        assert_identical(json.loads(body), message)
+        assert_identical(outcome(body), ("ok", message))
 
 
 def test_a_valid_body_is_decoded_by_msgspec_and_never_reaches_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,11 +231,10 @@ def test_a_valid_body_is_decoded_by_msgspec_and_never_reaches_json(monkeypatch: 
 
     monkeypatch.setattr(framing.json, "loads", refuse)
     body = b'{"jsonrpc":"2.0","id":1,"result":{"at":"12:30:00","n":[1,2.5,null],"t":"a:b"}}'
-    assert framing.loads_strict(body) == {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {"at": "12:30:00", "n": [1, 2.5, None], "t": "a:b"},
-    }
+    assert_identical(
+        framing.loads_strict(body),
+        {"jsonrpc": "2.0", "id": 1, "result": {"at": "12:30:00", "n": [1, 2.5, None], "t": "a:b"}},
+    )
 
 
 def test_a_duplicate_key_is_refused_with_its_name_whichever_decoder_found_it() -> None:
@@ -204,7 +272,7 @@ def mutated_bodies(draw: st.DrawFn) -> bytes:
 @settings(max_examples=400, deadline=None)
 @given(body=mutated_bodies())
 def test_loads_strict_agrees_with_json_on_generated_and_damaged_bodies(body: bytes) -> None:
-    assert outcome(body) == reference(body)
+    assert_identical(outcome(body), reference(body))
 
 
 @settings(max_examples=400, deadline=None)
@@ -217,7 +285,7 @@ def test_a_float_decodes_to_the_same_float_in_msgspec_and_json(
     digits: str, fraction: str, exponent: int
 ) -> None:
     body = f"[{digits.lstrip('0') or '0'}.{fraction}e{exponent}]".encode()
-    assert outcome(body) == reference(body)
+    assert_identical(outcome(body), reference(body))
 
 
 # What goes out stays the bytes json wrote: the bound `maxMessageBytes` is measured on them, and msgspec
@@ -280,4 +348,4 @@ def test_loads_strict_is_faster_than_json_on_a_megabyte_result() -> None:
 
 def test_the_large_body_decodes_the_same_through_both_decoders() -> None:
     body = large_body()
-    assert outcome(body) == reference(body)
+    assert_identical(outcome(body), reference(body))

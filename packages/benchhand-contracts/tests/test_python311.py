@@ -102,6 +102,9 @@ def test_benchhand_provider_installs_with_benchhand_contracts_and_imports_every_
     python = venv / "bin" / "python"
     run(UV, "pip", "install", "--quiet", "--python", python, *dist.glob("*.whl"))
     imported = set(run(python, "-c", IMPORT_SCRIPT, PACKAGE_DIR.parents[1]).split())
+    # The recursion limit cuts a deep body inside the fallback decoder only on 3.11, so the sweep runs there.
+    cutoff = run(python, PROVIDER_DIR / "tests" / "recursion_cutoff.py")
+    assert "recursion cutoff ok" in cutoff, cutoff
     expected = _module_names(SOURCE, "benchhand_contracts")
     expected |= _module_names(PROVIDER_DIR / "src" / "benchhand_provider", "benchhand_provider")
     assert imported == expected

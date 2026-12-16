@@ -201,7 +201,38 @@ def _nests_deeper_than_limit(outside: bytes) -> bool:
     return bool(brackets)
 
 
-def _loads_with_json(body: bytes) -> Any:
+_UNDECIDED = object()
+"""What ``_decoded_by_msgspec`` returns when only ``json`` can say what the body is."""
+
+
+def _decoded_by_msgspec(body: bytes) -> Any:
+    """The value of ``body``, or ``_UNDECIDED``. Raises FramingError for too deep a nesting.
+
+    Nesting and duplicate keys are judged on the body with its strings cut out, in C rather than in a walk of
+    the result: msgspec keeps the last of two equal keys, so a body whose objects have more members than the
+    parsed value has a duplicate. A body that is the parsed value written back has none."""
+    try:
+        value = msgspec.json.decode(body)
+    except (msgspec.MsgspecError, RecursionError):
+        return _UNDECIDED
+    outside = _outside_strings(body)
+    if _nests_deeper_than_limit(outside):
+        raise FramingError(f"nesting deeper than {MAX_DEPTH}")
+    written = msgspec.json.encode(value)
+    if written != body and outside.count(b":") != _outside_strings(written).count(b":"):
+        return _UNDECIDED
+    return value
+
+
+def loads_strict(body: bytes) -> Any:
+    """Parse one body. Raises ParseError, or FramingError for a duplicate key or too deep a nesting.
+
+    msgspec parses it. Whatever msgspec refuses, or the check can't clear, goes to ``json`` with the strict
+    hooks, which raises the exact error. ``json.loads`` is called from this frame, as it was before msgspec,
+    so the recursion limit cuts a deep body at the same place: a nested ``NaN`` is still a ParseError."""
+    value = _decoded_by_msgspec(body)
+    if value is not _UNDECIDED:
+        return value
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -216,26 +247,6 @@ def _loads_with_json(body: bytes) -> Any:
         raise ParseError(f"the body is not valid JSON: {exc}") from exc
     if depth_of(value) > MAX_DEPTH:
         raise FramingError(f"nesting deeper than {MAX_DEPTH}")
-    return value
-
-
-def loads_strict(body: bytes) -> Any:
-    """Parse one body. Raises ParseError, or FramingError for a duplicate key or too deep a nesting.
-
-    msgspec parses it. Nesting and duplicate keys are judged on the body with its strings cut out, in C
-    rather than in a walk of the result: msgspec keeps the last of two equal keys, so a body whose objects have
-    more members than the parsed value has a duplicate. A body that is the parsed value written back has none.
-    Whatever msgspec refuses, or the check can't clear, goes to ``json``, which raises the exact error."""
-    try:
-        value = msgspec.json.decode(body)
-    except (msgspec.MsgspecError, RecursionError):
-        return _loads_with_json(body)
-    outside = _outside_strings(body)
-    if _nests_deeper_than_limit(outside):
-        raise FramingError(f"nesting deeper than {MAX_DEPTH}")
-    written = msgspec.json.encode(value)
-    if written != body and outside.count(b":") != _outside_strings(written).count(b":"):
-        return _loads_with_json(body)
     return value
 
 
