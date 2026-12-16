@@ -5,22 +5,53 @@
 """Environment folders: the complete key, the marker check, prebuilt folders, the cache root and the built-in lock
 rule (spec 010 B8, FR-030, FR-034, FR-039; security review S4 and its analyze fix pass 2; task review T5 and T8).
 
-The folders here are real, with real marker files and pinned files; nothing is built, so no `uv` runs and no index
-is reached (the builder's tests are bead bhn-mol-psm3.2's). The reuse tests patch `subprocess.Popen` to fail, so a
-test that reached a build would fail."""
+The folders of the key and reuse tests are real, with real marker files and pinned files; nothing is built there, so
+no `uv` runs. They patch `subprocess.Popen` to fail, so a test that reached a build would fail. The build tests
+(bead bhn-mol-psm3.2) ask for the `wheels` fixture, which lifts that guard: they run the real `uv` offline,
+over wheels of synthetic packages in a folder of their own (`UV_OFFLINE`, `UV_FIND_LINKS`), and reach no index."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import logging
 import os
+import shutil
+import signal
 import subprocess
+import sys
+import threading
+import time
+import zipfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import benchhand_core.providers.builtin as builtin_package
+import benchhand_core.providers.environments.builder as builder_module
 import platformdirs
 import pytest
 from benchhand_contracts import ProviderManifest
+from benchhand_core.providers import (
+    Connection,
+    HookOutcome,
+    ManagedProvider,
+    ProviderFailure,
+    ProviderLease,
+    ProviderProcess,
+    failure_finding,
+)
+from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    BuiltEnvironment,
+    EnvironmentBuilder,
+    EnvironmentBuildFailure,
+)
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
     PinnedFileRef,
@@ -28,6 +59,7 @@ from benchhand_core.providers.environments.key import (
     pinned_files,
 )
 from benchhand_core.providers.environments.lock import lock_missing_for_builtin, parse_resolved_set
+from benchhand_core.providers.environments.runner import Bounds, ToolStopped, run_tool
 from benchhand_core.providers.environments.store import (
     MARKER_FILE,
     CacheDirRefused,
@@ -39,6 +71,8 @@ from benchhand_core.providers.environments.store import (
     write_marker,
 )
 from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
+from benchhand_core.providers.process import Cancellation
+from job_support import wait_until
 
 WHEEL_A = "a" * 64
 WHEEL_B = "b" * 64
@@ -97,7 +131,10 @@ def make_environment(folder: Path, key: EnvironmentKey, files: dict[str, bytes] 
 
 
 @pytest.fixture(autouse=True)
-def no_build(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_build(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if "wheels" in request.fixturenames:
+        return
+
     def refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("a process was started")
 
@@ -511,3 +548,692 @@ def test_key_builtin_lock_rule_accepts_a_uv_manifest_with_a_lock_and_a_system_ma
 ) -> None:
     assert not lock_missing_for_builtin(load(tmp_path, "locked", lock=True))
     assert not lock_missing_for_builtin(load(tmp_path, "system", kind="system"))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The build lifecycle (bead bhn-mol-psm3.2): real `uv`, offline, over wheels of synthetic packages.
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+BUILT_PROVIDER = FIXTURES / "built_provider.py"
+BUILD_IN_PROCESS = FIXTURES / "build_in_process.py"
+WAIT_SECONDS = 60.0
+NOISE = "START-MARKER\n" + "z" * 10000 + "\n" + "LONG-" + "y" * 1000 + "\nEND-MARKER\n"
+"""What the stand-in for `uv` writes to standard error: 11 KB, so the tail of 4 KiB cuts the start away."""
+OUTPUT_LABEL = "the build output ended with:\n"
+HOLDER = (
+    "import fcntl, os, sys\n"
+    "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n"
+    "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+    "print('locked', flush=True)\n"
+    "sys.stdin.read()\n"
+)
+"""Holds the flock of a build lock until its standard input ends: another server building the key."""
+
+
+def make_wheel(folder: Path, name: str, version: str) -> None:
+    """A wheel of a synthetic package whose module reports its version and whose console script `synth-tool` prints it, as `<name>-<version>-py3-none-any.whl`."""
+    dist = f"{name}-{version}.dist-info"
+    files = {
+        f"{name}/__init__.py": f"__version__ = '{version}'\n\n\ndef main():\n    print('{name} {version}')\n",
+        f"{dist}/entry_points.txt": f"[console_scripts]\nsynth-tool = {name}:main\n",
+        f"{dist}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+        f"{dist}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    record = ""
+    for member, text in files.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
+        record += f"{member},sha256={digest},{len(text.encode())}\n"
+    with zipfile.ZipFile(folder / f"{name}-{version}-py3-none-any.whl", "w") as archive:
+        for member, text in files.items():
+            archive.writestr(member, text)
+        archive.writestr(f"{dist}/RECORD", record + f"{dist}/RECORD,,\n")
+
+
+def wheel_sha(folder: Path, version: str) -> str:
+    return sha((folder / f"synthpkg-{version}-py3-none-any.whl").read_bytes())
+
+
+@pytest.fixture
+def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder with the wheel of `synthpkg` 1.0, which is `uv`'s only source: offline, no index, no config."""
+    folder = tmp_path / "wheels"
+    folder.mkdir()
+    make_wheel(folder, "synthpkg", "1.0")
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_FIND_LINKS", str(folder))
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
+    return folder
+
+
+@dataclass
+class FakeUv:
+    """The stand-in for `uv` (`fixtures/fake_uv.py`): its path, and what it saw."""
+
+    path: Path
+    log: Path
+    pids: Path
+    set: Callable[..., None]
+
+    def commands(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def processes(self) -> list[int]:
+        return [int(line) for line in self.pids.read_text().split()] if self.pids.exists() else []
+
+
+@pytest.fixture
+def fake_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheels: Path) -> FakeUv:
+    real = shutil.which("uv")
+    assert real is not None, "the build tests need uv"
+    script = tmp_path / "fake-uv"
+    script.write_text(f"#!{sys.executable}\n" + (FIXTURES / "fake_uv.py").read_text())
+    script.chmod(0o755)
+    log, pids = tmp_path / "uv-commands.log", tmp_path / "uv-pids.log"
+    monkeypatch.setenv("FAKE_UV_REAL", real)
+    monkeypatch.setenv("FAKE_UV_LOG", str(log))
+    monkeypatch.setenv("FAKE_UV_PIDS", str(pids))
+
+    def setter(**variables: str) -> None:
+        for name, value in variables.items():
+            monkeypatch.setenv(name, value)
+
+    return FakeUv(script, log, pids, setter)
+
+
+def builder_in(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> EnvironmentBuilder:
+    return EnvironmentBuilder(str(uv or shutil.which("uv")), tmp_path / "cache", **options)
+
+
+def request(*dependencies: str, provider: str = "synthetic", lock: str | None = None) -> BuildRequest:
+    return BuildRequest(provider, ">=3.12", dependencies, lock)
+
+
+def lock_for(wheels: Path, version: str) -> str:
+    """A lock of `synthpkg` at `version`, with its wheel's sha256, the folder as find-links and an index that is
+    never reached."""
+    return (
+        f"--index-url https://index.test/simple\n--find-links {wheels}\n"
+        f"synthpkg=={version} \\\n    --hash=sha256:{wheel_sha(wheels, version)}\n"
+    )
+
+
+def partial_folders(builder: EnvironmentBuilder) -> list[Path]:
+    return list(environments_folder(builder.cache).glob("*.partial-*"))
+
+
+def build_output_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """The host log's records of a build's output, each with its byte count as a field of its own."""
+    return [record for record in caplog.records if "build_output_bytes" in record.__dict__]
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def assert_no_build_process(fake: FakeUv) -> None:
+    assert fake.processes(), "the test never reached a build process"
+    assert wait_until(lambda: not any(alive(pid) for pid in fake.processes()), 15.0)
+
+
+def starter_in(environment: Path, declared: ProviderManifest, root: Path) -> Callable[..., Any]:
+    """Starts the synthetic provider under the environment's own Python."""
+
+    def start(deadlines: Deadlines, on_spawn: Callable[[Cancellation], None] | None = None) -> Any:
+        command = [str(environment / "bin" / "python"), str(BUILT_PROVIDER), "synthpkg"]
+        connection = Connection(
+            ProviderProcess(command, project_root=root, on_spawn=on_spawn),
+            declared,
+            project_root=root,
+            deadlines=deadlines,
+        )
+        try:
+            connection.start()
+        except ProviderFailure as failure:
+            connection.close()
+            return failure
+        return connection
+
+    return start
+
+
+def starter_building(
+    builder: EnvironmentBuilder, wanted: BuildRequest, declared: ProviderManifest, root: Path
+) -> Callable[..., Any]:
+    """Builds the provider's environment when its first lease starts it: the failure of the build is the start's."""
+
+    def start(deadlines: Deadlines, on_spawn: Callable[[Cancellation], None] | None = None) -> Any:
+        try:
+            built = builder.build(wanted)
+        except EnvironmentBuildFailure as failure:
+            return failure
+        return starter_in(built.path, declared, root)(deadlines, on_spawn)
+
+    return start
+
+
+def solve(lease: ProviderLease, root: Path) -> HookOutcome:
+    (root / "out").mkdir(exist_ok=True)
+    params = {"projectRoot": str(root), "outDir": str(root / "out"), "input": {}}
+    return lease.call("solver/solve", params).result(WAIT_SECONDS)
+
+
+def answer(built: BuiltEnvironment, tmp_path: Path, name: str) -> dict[str, Any]:
+    """What a synthetic hook of the provider `name` answers when it runs in the built environment."""
+    declared = load(tmp_path, name)
+    managed = ManagedProvider(declared, starter_in(built.path, declared, tmp_path))
+    try:
+        outcome = solve(managed.lease(), tmp_path)
+    finally:
+        managed.close()
+    assert outcome.coverage == "pass", outcome.reason
+    assert outcome.result is not None
+    return outcome.result["output"]
+
+
+def test_build_two_providers_with_conflicting_pins_answer_in_one_session_with_their_own_versions(
+    tmp_path: Path, wheels: Path
+) -> None:
+    make_wheel(wheels, "synthpkg", "2.0")
+    builder = builder_in(tmp_path)
+    first = builder.build(request("synthpkg==1.0"))
+    second = builder.build(request("synthpkg==2.0"))
+    assert first.key != second.key
+    managed = []
+    try:
+        for name, built in (("first", first), ("second", second)):
+            declared = load(tmp_path, name)
+            managed.append(ManagedProvider(declared, starter_in(built.path, declared, tmp_path)))
+        leases = [provider.lease() for provider in managed]
+        outputs = []
+        for lease in leases:
+            outcome = solve(lease, tmp_path)
+            assert outcome.result is not None
+            outputs.append(outcome.result["output"])
+    finally:
+        for provider in managed:
+            provider.close()
+    assert [output["version"] for output in outputs] == ["1.0", "2.0"]
+    assert [Path(output["prefix"]).resolve() for output in outputs] == [
+        first.path.resolve(),
+        second.path.resolve(),
+    ]
+
+
+def test_build_two_providers_with_equal_keys_cause_exactly_one_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_SLOW="venv", FAKE_UV_SLOW_SECONDS="1")
+    builder = builder_in(tmp_path, fake_uv.path)
+    declarations = [request("synthpkg==1.0", provider="one"), request("synthpkg>=1.0", provider="two")]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(builder.build, declarations))
+    assert results[0].key == results[1].key
+    assert sorted(result.built for result in results) == [False, True]
+    assert results[0].path == results[1].path == environments_folder(builder.cache) / results[0].key.digest
+    assert fake_uv.commands().count("venv") == 1
+    assert fake_uv.commands().count("pip sync") == 1
+
+
+def build_process(
+    tmp_path: Path, uv: Path, number: int, wanted: BuildRequest, go: Path
+) -> subprocess.Popen[str]:
+    config = {
+        "uv": str(uv),
+        "cache": str(tmp_path / "cache"),
+        "request": {
+            "provider": wanted.provider,
+            "requires_python": wanted.requires_python,
+            "dependencies": list(wanted.dependencies),
+            "lock": wanted.lock,
+        },
+        "ready": str(tmp_path / f"ready-{number}"),
+        "go": str(go),
+    }
+    return subprocess.Popen(
+        [sys.executable, str(BUILD_IN_PROCESS), json.dumps(config)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+
+def test_build_two_concurrent_builders_of_one_key_in_two_processes_build_once(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_SLOW="venv", FAKE_UV_SLOW_SECONDS="1")
+    go = tmp_path / "go"
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    children = [build_process(tmp_path, fake_uv.path, number, wanted, go) for number in (1, 2)]
+    try:
+        assert wait_until(lambda: all((tmp_path / f"ready-{n}").exists() for n in (1, 2)), 30.0)
+        go.touch()
+        results = [json.loads(child.communicate(timeout=WAIT_SECONDS)[0]) for child in children]
+    finally:
+        for child in children:
+            child.kill()
+    assert results[0]["key"] == results[1]["key"]
+    assert sorted(result["built"] for result in results) == [False, True]
+    assert fake_uv.commands().count("venv") == 1
+
+
+def test_build_a_killed_builds_partial_folder_is_removed_on_the_next_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="pip sync")
+    go = tmp_path / "go"
+    go.touch()
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    child = build_process(tmp_path, fake_uv.path, 1, wanted, go)
+    builder = builder_in(tmp_path, fake_uv.path)
+    try:
+        assert wait_until(lambda: "pip sync" in fake_uv.commands(), 30.0)
+        child.send_signal(signal.SIGKILL)
+        child.wait(WAIT_SECONDS)
+    finally:
+        child.kill()
+    leftovers = partial_folders(builder)
+    assert len(leftovers) == 1
+    assert_no_build_process(fake_uv)
+    fake_uv.set(FAKE_UV_HOLD="")
+    built = builder.build(wanted)
+    assert built.built
+    assert partial_folders(builder) == []
+    assert not leftovers[0].exists()
+    assert locate_environment(built.key, (), cache=builder.cache).found is not None
+
+
+def test_build_a_deleted_locked_environment_rebuilds_to_the_same_resolved_set_and_the_same_answer(
+    tmp_path: Path, wheels: Path
+) -> None:
+    builder = builder_in(tmp_path)
+    locked = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    first = builder.build(locked)
+    before = answer(first, tmp_path, "before")
+    shutil.rmtree(first.path)
+    make_wheel(wheels, "synthpkg", "2.0")  # a newer wheel is there, and the lock still says 1.0
+    second = builder.build(locked)
+    assert second.built
+    assert (second.key, second.path) == (first.key, first.path)
+    assert second.changed_from is None
+    assert answer(second, tmp_path, "after") == before
+    assert before["version"] == "1.0"
+
+
+def test_build_an_unlocked_provider_whose_find_links_gain_a_newer_wheel_rebuilds_to_a_new_key_the_host_reports(
+    tmp_path: Path, wheels: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    builder = builder_in(tmp_path)
+    unlocked = request("synthpkg")
+    first = builder.build(unlocked)
+    assert answer(first, tmp_path, "before")["version"] == "1.0"
+    make_wheel(wheels, "synthpkg", "2.0")
+    with caplog.at_level(logging.WARNING, logger="benchhand.providers"):
+        second = builder.build(unlocked)
+    assert second.key != first.key
+    assert second.built
+    assert second.changed_from == first.key
+    assert f"changed from {first.key} to {second.key}" in caplog.text
+    assert answer(second, tmp_path, "after")["version"] == "2.0"
+    assert first.path.is_dir()
+
+
+def test_build_an_unlocked_provider_that_resolves_the_same_set_keeps_its_key_and_builds_nothing(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    builder = builder_in(tmp_path, fake_uv.path)
+    first = builder.build(request("synthpkg"))
+    second = builder.build(request("synthpkg"))
+    assert (second.key, second.built, second.changed_from) == (first.key, False, None)
+    assert fake_uv.commands().count("venv") == 1
+
+
+def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknown_hooks_and_leaves_others_alone(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    make_wheel(wheels, "synthpkg", "2.0")
+    builder = builder_in(tmp_path, fake_uv.path)
+    root = tmp_path / "project"
+    root.mkdir()
+    healthy, failing = (
+        request("synthpkg==2.0", provider="healthy"),
+        request("synthpkg==1.0", provider="failing"),
+    )
+    managed = []
+    try:
+        for wanted in (healthy, failing):
+            declared = load(tmp_path, wanted.provider)
+            managed.append(ManagedProvider(declared, starter_building(builder, wanted, declared, root)))
+        assert solve(managed[0].lease(), root).coverage == "pass"  # its environment is built
+        fake_uv.set(FAKE_UV_FAIL="pip sync")
+        failed = solve(managed[1].lease(), root)
+        again = solve(managed[0].lease(), root)
+    finally:
+        for provider in managed:
+            provider.close()
+    assert failed.coverage == "unknown"
+    assert failed.reason
+    assert failed.failure is not None
+    assert (failed.failure.diagnostic, failed.failure.code) == (
+        "provider-environment-failed",
+        "infra.provider.environment_failed",
+    )
+    message = failure_finding(failed.failure, "failing", "solver", "solve").message
+    tail = message.split(OUTPUT_LABEL, 1)[1]
+    assert tail == NOISE[-4096:]
+    assert len(tail.encode()) == 4096
+    assert "START-MARKER" not in message
+    assert partial_folders(builder) == []
+    assert again.coverage == "pass"
+    assert again.result is not None
+    assert again.result["output"]["version"] == "2.0"
+
+
+def test_build_a_build_held_past_its_time_limit_fails_leaves_no_partial_folder_or_process_and_stops(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="pip sync")
+    builder = builder_in(tmp_path, fake_uv.path, build_timeout_s=3.0)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    failure = raised.value
+    assert (failure.diagnostic, failure.state) == ("provider-environment-failed", "stopped")
+    assert "time limit" in failure.message
+    assert partial_folders(builder) == []
+    assert [path.name for path in environments_folder(builder.cache).iterdir() if path.is_dir()] == []
+    assert_no_build_process(fake_uv)
+
+
+def test_build_a_lock_held_by_another_process_past_the_wait_limit_fails_builds_nothing_and_stops(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    builder = builder_in(tmp_path, fake_uv.path, lock_wait_s=1.0)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    built = builder.build(wanted)
+    shutil.rmtree(built.path)
+    commands = fake_uv.commands()
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(environments_folder(builder.cache) / f"{built.key}.lock")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "locked"
+        with pytest.raises(EnvironmentBuildFailure) as raised:
+            builder.build(wanted)
+        assert (raised.value.diagnostic, raised.value.state) == ("provider-environment-failed", "stopped")
+        assert "held its lock" in raised.value.message
+        assert partial_folders(builder) == []
+        assert fake_uv.commands()[len(commands) :].count("venv") == 0
+        assert not built.path.exists()
+    finally:
+        assert holder.stdin is not None
+        holder.stdin.close()
+        holder.wait(WAIT_SECONDS)
+    assert builder.build(wanted).built  # the key is free again
+
+
+def test_build_failure_output_reaches_the_finding_the_progress_line_and_the_host_log_as_written_and_cut(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_uv.set(FAKE_UV_FAIL="venv")
+    lines: list[str] = []
+    builder = builder_in(tmp_path, fake_uv.path)
+    with (
+        caplog.at_level(logging.WARNING, logger="benchhand.providers"),
+        pytest.raises(EnvironmentBuildFailure) as raised,
+    ):
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")), progress=lines.append)
+    failure = raised.value
+    assert failure.state == "finished"
+    assert failure.message.split(OUTPUT_LABEL, 1)[1] == NOISE[-4096:]
+    assert "END-MARKER" in lines
+    assert "LONG-" + "y" * 507 in lines  # a line is cut at the progress limit of 512 bytes, from its start
+    assert "z" * 512 in lines
+    assert max(len(line.encode()) for line in lines) == 512
+    records = build_output_records(caplog)
+    assert [record.__dict__["build_output_bytes"] for record in records] == [4096]
+    assert records[0].getMessage().endswith(NOISE[-4096:])
+
+
+def test_build_cancellation_stops_the_build_and_its_output_reaches_each_sink_as_written_and_cut(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_uv.set(FAKE_UV_NOISE="venv", FAKE_UV_HOLD="venv")
+    cancel = threading.Event()
+    lines: list[str] = []
+
+    def watch(line: str) -> None:
+        lines.append(line)
+        if line == "END-MARKER":
+            cancel.set()
+
+    builder = builder_in(tmp_path, fake_uv.path)
+    with (
+        caplog.at_level(logging.WARNING, logger="benchhand.providers"),
+        pytest.raises(EnvironmentBuildFailure) as raised,
+    ):
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")), progress=watch, cancel=cancel)
+    failure = raised.value
+    assert failure.state == "stopped"
+    assert "cancelled" in failure.message
+    assert failure.message.split(OUTPUT_LABEL, 1)[1] == NOISE[-4096:]
+    assert "LONG-" + "y" * 507 in lines
+    assert max(len(line.encode()) for line in lines) == 512
+    records = build_output_records(caplog)
+    assert [record.__dict__["build_output_bytes"] for record in records] == [4096]
+    assert records[0].getMessage().endswith(NOISE[-4096:])
+    assert partial_folders(builder) == []
+    assert_no_build_process(fake_uv)
+
+
+def supervisor_of(pid: int) -> int:
+    """The supervisor (`jobs/supervisor.py`) that runs the process `pid`: its parent."""
+    parent = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True)
+    return int(parent.stdout)
+
+
+def test_build_a_queued_waiter_does_not_sweep_a_partial_while_the_killed_builders_uv_still_runs(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="pip sync")
+    go = tmp_path / "go"
+    go.touch()
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    builder = builder_in(tmp_path, fake_uv.path)
+    children: list[subprocess.Popen[str]] = [build_process(tmp_path, fake_uv.path, 1, wanted, go)]
+    supervisor = None
+    try:
+        assert wait_until(lambda: "pip sync" in fake_uv.commands(), 30.0)
+        fake_uv.set(FAKE_UV_HOLD="")  # the waiter's own build runs to its end
+        children.append(build_process(tmp_path, fake_uv.path, 2, wanted, go))
+        assert wait_until(lambda: fake_uv.commands().count("python find") == 2, 30.0)
+        time.sleep(0.5)  # the waiter polls the lock
+        syncing = fake_uv.processes()[2]  # python find, venv, pip sync
+        supervisor = supervisor_of(syncing)
+        os.kill(supervisor, signal.SIGSTOP)  # its owner dies while the supervisor hasn't yet ended the group
+        children[0].send_signal(signal.SIGKILL)
+        children[0].wait(WAIT_SECONDS)
+        time.sleep(1.5)
+        assert alive(syncing)
+        assert len(partial_folders(builder)) == 1
+        assert fake_uv.commands().count("venv") == 1
+        assert children[1].poll() is None
+        os.kill(supervisor, signal.SIGCONT)
+        result = json.loads(children[1].communicate(timeout=WAIT_SECONDS)[0])
+    finally:
+        if supervisor is not None:
+            with suppress(ProcessLookupError):
+                os.kill(supervisor, signal.SIGCONT)
+        for child in children:
+            child.kill()
+    assert result["built"] is True
+    assert partial_folders(builder) == []
+    assert not alive(syncing)
+
+
+def test_build_a_reader_that_fails_to_start_ends_the_tools_group_and_removes_the_partial_folder(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="venv")
+    start = threading.Thread.start
+    started: list[threading.Thread] = []
+
+    def failing_start(thread: threading.Thread) -> None:
+        if thread.name == "build-output":
+            started.append(thread)
+            if len(started) == 5:  # python find and the probe have two readers each: this is the venv's first
+                assert wait_until(lambda: len(fake_uv.processes()) >= 2, 30.0)
+                raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    builder = builder_in(tmp_path, fake_uv.path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert raised.value.state == "finished"
+    assert "reader" in raised.value.message
+    assert partial_folders(builder) == []
+    assert_no_build_process(fake_uv)
+
+
+def test_build_a_console_script_of_the_environment_runs_from_its_published_folder(
+    tmp_path: Path, wheels: Path
+) -> None:
+    built = builder_in(tmp_path).build(request("synthpkg"))
+    ran = subprocess.run(
+        [str(built.path / "bin" / "synth-tool")],
+        capture_output=True,
+        text=True,
+        timeout=WAIT_SECONDS,
+        check=False,
+    )
+    assert (ran.returncode, ran.stdout.strip()) == (0, "synthpkg 1.0"), ran.stderr
+
+
+def test_build_a_cancel_that_arrives_after_the_resolution_never_returns_a_finished_folder(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = builder_in(tmp_path)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    assert builder.build(wanted).built
+    cancel = threading.Event()
+    resolve = EnvironmentBuilder._resolve
+
+    def resolve_then_cancel(*arguments: Any) -> Any:
+        plan = resolve(*arguments)
+        cancel.set()
+        return plan
+
+    monkeypatch.setattr(EnvironmentBuilder, "_resolve", resolve_then_cancel)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted, cancel=cancel)
+    assert raised.value.state == "stopped"
+    assert "cancelled" in raised.value.message
+
+
+@pytest.mark.parametrize("bound", ["cancel", "time limit"])
+def test_build_a_sync_that_ends_after_a_bound_passed_does_not_publish(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    cancel = threading.Event()
+    builder = builder_in(tmp_path, build_timeout_s=3.0)
+    write_marker_of_the_build = builder_module.write_marker
+
+    def late_marker(folder: Path, key: EnvironmentKey) -> None:
+        if bound == "cancel":
+            cancel.set()
+        else:
+            time.sleep(builder.build_timeout_s)
+        write_marker_of_the_build(folder, key)
+
+    monkeypatch.setattr(builder_module, "write_marker", late_marker)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")), cancel=cancel)
+    assert raised.value.state == "stopped"
+    assert bound in raised.value.message or bound == "cancel" and "cancelled" in raised.value.message
+    assert partial_folders(builder) == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.is_dir()] == []
+
+
+def test_build_a_tail_longer_than_4_kib_is_cut_to_4_kib(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_FAIL="venv")
+    builder = builder_in(tmp_path, fake_uv.path, tail_bytes=1_000_000)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert raised.value.message.split(OUTPUT_LABEL, 1)[1] == NOISE[-4096:]
+    assert (
+        len(EnvironmentBuildFailure("x", state="finished", output=NOISE.encode(), tail_bytes=10**6).message)
+        < 4400
+    )
+
+
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drained_it(tmp_path: Path) -> None:
+    script = (
+        "import sys, time\n"
+        "sys.stderr.write('first\\n'); sys.stderr.flush()\n"
+        "time.sleep(0.3)\n"
+        "sys.stderr.write('second\\n'); sys.stderr.flush()\n"
+        "time.sleep(60)\n"
+    )
+
+    def stall(line: str) -> None:
+        if line == "first":
+            time.sleep(3.0)  # the time limit passes and the group is killed while `second` waits unread
+
+    bounds = Bounds(time.monotonic() + 2.0, threading.Event())
+    with pytest.raises(ToolStopped) as stopped:
+        run_tool([sys.executable, "-c", script], cwd=tmp_path, bounds=bounds, tail_bytes=4096, progress=stall)
+    assert stopped.value.output == b"first\nsecond\n"
+
+
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_progress_keeps_each_line_as_written_and_the_last_one_without_a_newline(
+    tmp_path: Path,
+) -> None:
+    script = "import sys; sys.stderr.write('  indented  \\n\\ttabbed\\n\\nlast, unterminated')"
+    lines: list[str] = []
+    bounds = Bounds(time.monotonic() + WAIT_SECONDS, threading.Event())
+    code, output = run_tool(
+        [sys.executable, "-c", script], cwd=tmp_path, bounds=bounds, tail_bytes=4096, progress=lines.append
+    )
+    assert code == 0
+    assert lines == ["  indented  ", "\ttabbed", "last, unterminated"]
+    assert output == b"  indented  \n\ttabbed\n\nlast, unterminated"
+
+
+def test_build_changed_from_names_only_the_providers_own_earlier_key(tmp_path: Path, wheels: Path) -> None:
+    builder = builder_in(tmp_path)
+    first = builder.build(request("synthpkg", provider="one"))
+    make_wheel(wheels, "synthpkg", "2.0")
+    other = builder.build(request("synthpkg", provider="two"))
+    assert other.key != first.key
+    assert other.changed_from is None  # provider two never had the first key
+    again = builder.build(request("synthpkg", provider="one"))
+    assert (again.key, again.changed_from) == (other.key, first.key)
+
+
+def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    builder = builder_in(tmp_path, fake_uv.path)
+    first = builder.build(request("synthpkg"))
+    make_wheel(wheels, "synthpkg", "2.0")
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    with pytest.raises(EnvironmentBuildFailure):
+        builder.build(request("synthpkg"))
+    fake_uv.set(FAKE_UV_FAIL="")
+    third = builder.build(request("synthpkg"))
+    assert third.key != first.key
+    assert third.changed_from == first.key
