@@ -396,7 +396,7 @@ STEP AP242 stays the primary deliverable for every released version. Everything 
 
 | Output | What it holds | Baseline | Richer version |
 |---|---|---|---|
-| Part drawings (TechDraw, ported) | Views, dimensions, tolerances, sections with material hatch, detail views, centre marks, title block, plus surface finish symbols, weld symbols and notes | PDF and SVG sheets, and a text list of views, dimensions and symbols | none |
+| Part drawings (benchhand's own layer on build123d `drawing_view` and Typst, ADR-0029; TechDraw keeps only sections, details and `bind`) | Views, dimensions, tolerances, sections with material hatch, detail views, centre marks, title block, plus surface finish symbols, weld symbols and notes | PDF and SVG sheets, and a text list of views, dimensions and symbols | none |
 | Keynoted section details | In the style of FreeCAD's `ArchDetail.FCStd` example: a section through the assembly in which every region is hatched by material and labelled with a leader (part number, material, finish, sourcing group) | PNG and SVG, plus the keynote list as text | Viewer layer |
 | Assembly drawings (ported, extended) | Exploded view, balloons, parts list grouped by make, buy and existing, and one sheet per assembly step with the step's parts and fasteners | PDF and SVG, the parts list as CSV, the steps as text | Step-through in the viewer |
 | Labelled views | A render with numbered callouts and a legend, for the person and for the agent's own review | PNG and the legend as text | Interactive viewer: hover or click a part, switch groups (sourcing, subassembly, material) on and off, step through the assembly order |
@@ -661,7 +661,7 @@ The owner decided the questions of the CAD-libraries study on 2026-11-27. The [d
 
 **Providers.**
 - **The process boundary for GPL and AGPL tools (D-17).** Slicers, gmsh, CalculiX and the FCGear addon run only as separate processes or containers, never imported. A provider downloads the pinned upstream file and checks its sha256; benchhand never rehosts it. The owner signs off before a Dockerfile that fetches AGPL code ships.
-- **`solver-calculix` runs gmsh and CalculiX directly (D-18)**, as subprocesses, with its own deck writer and result parser. FreeCAD stays for drawings, and for assembly solve and motion.
+- **`solver-calculix` runs gmsh and CalculiX directly (D-18)**, as subprocesses, with its own deck writer and result parser. FreeCAD stays for assembly solve and motion. Part drawings move to benchhand's own layer on build123d `drawing_view` and Typst, and TechDraw keeps only sections, details and `bind` (D-18 as amended by [ADR-0029](adr/0029-own-drawing-layer.md)).
 - **`cad-app/unfold` (D-44)** unfolds sheet metal with the SheetMetal addon into a flat STEP, a DXF and a bend table. Sheet metal is a trial behind `process.sheet_forming.*`, with supplier K-factors per thickness from the capability profile (D-46).
 - **The `part-source` kind (D-20, D-44)** serves standards-parts data and part generators run out of process, such as FreeCAD Fasteners and FCGear. A generated STEP is frozen with its provenance. CC-BY-SA data ships as a separate package beside the MPL core. Its hooks are designed in Phase 4.
 - **FreeCAD addons and their lock (D-45, D-8).** `environment.freecad` gains `addons: [{url, commit}]` and a hashed lock of pure-Python dependencies; SheetMetal needs networkx. A generator on an addon's internal API is a trial, pinned by commit and checked by a geometry comparison test.
