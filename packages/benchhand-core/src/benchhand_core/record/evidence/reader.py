@@ -346,7 +346,11 @@ def _collect_bundle(
             _packet_invalid(bundle, "it has no result.json"), DigestRefusal.UNSEALED, f"{bundle}/result.json"
         )
         return
-    staged = _staged(source, bundle)
+    try:
+        staged = _staged(source, bundle)
+    except OSError:  # a manifest.json whose path is refused or can't be inspected is present, not absent
+        found.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
+        raise
     if staged is not None:
         found.refuse(_packet_invalid(bundle, staged), DigestRefusal.UNSEALED, f"{bundle}/result.json")
         return

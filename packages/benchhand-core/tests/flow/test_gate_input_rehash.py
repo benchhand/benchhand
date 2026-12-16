@@ -14,6 +14,7 @@ failure that removes the marker."""
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -174,21 +175,43 @@ def _bind_the_manifest_to_another_build(bundle: Path) -> None:
     manifest.write_text(json.dumps(data), encoding="utf-8")
 
 
+def _make_the_manifest_a_folder(bundle: Path) -> None:
+    manifest = bundle / "manifest.json"
+    manifest.unlink()
+    manifest.mkdir()
+
+
+def _make_the_manifest_a_pipe(bundle: Path) -> None:
+    manifest = bundle / "manifest.json"
+    manifest.unlink()
+    os.mkfifo(manifest)
+
+
 @pytest.mark.parametrize(
-    "damage",
+    ("damage", "code"),
     [
-        _delete_the_result,
-        _grow_the_result_past_the_text_cap,
-        _break_the_manifest,
-        _bind_the_manifest_to_another_build,
+        (_delete_the_result, "packet.invalid"),
+        (_grow_the_result_past_the_text_cap, "packet.invalid"),
+        (_break_the_manifest, "packet.invalid"),
+        (_bind_the_manifest_to_another_build, "packet.invalid"),
+        (_make_the_manifest_a_folder, "storage.path_refused"),
+        (_make_the_manifest_a_pipe, "storage.path_refused"),
     ],
-    ids=["result-deleted", "result-past-the-cap", "manifest-not-json", "manifest-of-another-build"],
+    ids=[
+        "result-deleted",
+        "result-past-the-cap",
+        "manifest-not-json",
+        "manifest-of-another-build",
+        "manifest-a-folder",
+        "manifest-a-pipe",
+    ],
 )
 def test_a_failing_full_check_whose_sealed_content_cant_be_confirmed_keeps_its_void_and_the_stage_blocker(
-    lamp_arm: Path, flow: LoadedFlow, damage: Callable[[Path], None]
+    lamp_arm: Path, flow: LoadedFlow, damage: Callable[[Path], None], code: str
 ) -> None:
     """A sealed full check bundle whose content can't be confirmed is stale, never absent, whatever the damage: it
-    neither restores the approval nor clears the stage-order blocker (review delta1 of bhn-8zr4a, P1)."""
+    neither restores the approval nor clears the stage-order blocker (review delta1 of bhn-8zr4a, P1). A manifest.json
+    that is no regular file, a folder or a pipe the walk refuses, is present too (review delta2, P1)."""
     sha = build(lamp_arm)
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
@@ -198,7 +221,7 @@ def test_a_failing_full_check_whose_sealed_content_cant_be_confirmed_keeps_its_v
 
     damage(lamp_arm / FULL)
 
-    assert _packet_codes(lamp_arm) == ["packet.invalid"]
+    assert _packet_codes(lamp_arm) == [code]
     assert _stale_bundles(lamp_arm) == [(FULL, BundleKind.full)]
     assert _layout_freeze_blocker(lamp_arm, flow) == blocked
 
