@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sys
 from typing import Any
 
@@ -53,7 +54,11 @@ def initialized() -> dict[str, Any]:
 
 def solved() -> dict[str, Any]:
     module = importlib.import_module(sys.argv[1])
-    output = {"version": module.__version__, "prefix": sys.prefix}
+    output = {
+        "version": module.__version__,
+        "prefix": sys.prefix,
+        "files": os.environ.get("BENCHHAND_PROVIDER_FILES"),
+    }
     return {"coverage": {"status": "pass"}, "artifacts": [], "output": output}
 
 
