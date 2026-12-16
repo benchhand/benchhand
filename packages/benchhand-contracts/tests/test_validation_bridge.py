@@ -419,16 +419,24 @@ def cold_packaged(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def test_two_first_calls_read_one_packaged_registry_and_report_where_a_keyword_failed(
-    cold_packaged: None,
+    cold_packaged: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Each thread's first ``violations`` makes its first read of the packaged contracts."""
+    read: list[Registry] = []
+    real = validation._registry
+
+    def recorded() -> Registry:
+        read.append(real())
+        return read[-1]
+
+    monkeypatch.setattr(validation, "_registry", recorded)
     barrier = threading.Barrier(2)
 
-    def first_call() -> tuple[Registry, list[str]]:
+    def first_call(_: int) -> list[str]:
         barrier.wait(timeout=10)
-        registry = validation._registry()
-        return registry, [violation.schema_path for violation in violations(MANIFEST_ID, _manifest("x"))]
+        return [violation.schema_path for violation in violations(MANIFEST_ID, _manifest("x"))]
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        (one, one_paths), (other, other_paths) = list(pool.map(lambda _: first_call(), range(2), timeout=30))
-    assert one is other
-    assert one_paths == other_paths == [f"{MANIFEST_ID}#/properties/timeouts/type"]
+        found = list(pool.map(first_call, range(2), timeout=30))
+    assert found == [[f"{MANIFEST_ID}#/properties/timeouts/type"]] * 2
+    assert all(registry is read[0] for registry in read)
