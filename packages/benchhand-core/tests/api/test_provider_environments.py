@@ -22,14 +22,17 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import benchhand_core.providers.builtin as builtin_package
+import benchhand_core.providers.environments.builder as builder_module
 import platformdirs
 import pytest
 from benchhand_contracts import ProviderManifest
@@ -56,6 +59,7 @@ from benchhand_core.providers.environments.key import (
     pinned_files,
 )
 from benchhand_core.providers.environments.lock import lock_missing_for_builtin, parse_resolved_set
+from benchhand_core.providers.environments.runner import Bounds, run_tool
 from benchhand_core.providers.environments.store import (
     MARKER_FILE,
     CacheDirRefused,
@@ -567,10 +571,11 @@ HOLDER = (
 
 
 def make_wheel(folder: Path, name: str, version: str) -> None:
-    """A wheel of a synthetic package whose module reports its version, as `<name>-<version>-py3-none-any.whl`."""
+    """A wheel of a synthetic package whose module reports its version and whose console script `synth-tool` prints it, as `<name>-<version>-py3-none-any.whl`."""
     dist = f"{name}-{version}.dist-info"
     files = {
-        f"{name}/__init__.py": f"__version__ = '{version}'\n",
+        f"{name}/__init__.py": f"__version__ = '{version}'\n\n\ndef main():\n    print('{name} {version}')\n",
+        f"{dist}/entry_points.txt": f"[console_scripts]\nsynth-tool = {name}:main\n",
         f"{dist}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
         f"{dist}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
     }
@@ -1028,3 +1033,206 @@ def test_build_cancellation_stops_the_build_and_its_output_reaches_each_sink_as_
     assert records[0].getMessage().endswith(NOISE[-4096:])
     assert partial_folders(builder) == []
     assert_no_build_process(fake_uv)
+
+
+def supervisor_of(pid: int) -> int:
+    """The supervisor (`jobs/supervisor.py`) that runs the process `pid`: its parent."""
+    parent = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True)
+    return int(parent.stdout)
+
+
+def test_build_a_queued_waiter_does_not_sweep_a_partial_while_the_killed_builders_uv_still_runs(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="pip sync")
+    go = tmp_path / "go"
+    go.touch()
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    builder = builder_in(tmp_path, fake_uv.path)
+    children: list[subprocess.Popen[str]] = [build_process(tmp_path, fake_uv.path, 1, wanted, go)]
+    supervisor = None
+    try:
+        assert wait_until(lambda: "pip sync" in fake_uv.commands(), 30.0)
+        fake_uv.set(FAKE_UV_HOLD="")  # the waiter's own build runs to its end
+        children.append(build_process(tmp_path, fake_uv.path, 2, wanted, go))
+        assert wait_until(lambda: fake_uv.commands().count("python find") == 2, 30.0)
+        time.sleep(0.5)  # the waiter polls the lock
+        syncing = fake_uv.processes()[2]  # python find, venv, pip sync
+        supervisor = supervisor_of(syncing)
+        os.kill(supervisor, signal.SIGSTOP)  # its owner dies while the supervisor hasn't yet ended the group
+        children[0].send_signal(signal.SIGKILL)
+        children[0].wait(WAIT_SECONDS)
+        time.sleep(1.5)
+        assert alive(syncing)
+        assert len(partial_folders(builder)) == 1
+        assert fake_uv.commands().count("venv") == 1
+        assert children[1].poll() is None
+        os.kill(supervisor, signal.SIGCONT)
+        result = json.loads(children[1].communicate(timeout=WAIT_SECONDS)[0])
+    finally:
+        if supervisor is not None:
+            with suppress(ProcessLookupError):
+                os.kill(supervisor, signal.SIGCONT)
+        for child in children:
+            child.kill()
+    assert result["built"] is True
+    assert partial_folders(builder) == []
+    assert not alive(syncing)
+
+
+def test_build_a_reader_that_fails_to_start_ends_the_tools_group_and_removes_the_partial_folder(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="venv")
+    start = threading.Thread.start
+    started: list[threading.Thread] = []
+
+    def failing_start(thread: threading.Thread) -> None:
+        if thread.name == "build-output":
+            started.append(thread)
+            if len(started) == 5:  # python find and the probe have two readers each: this is the venv's first
+                assert wait_until(lambda: len(fake_uv.processes()) >= 2, 30.0)
+                raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    builder = builder_in(tmp_path, fake_uv.path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert raised.value.state == "finished"
+    assert "reader" in raised.value.message
+    assert partial_folders(builder) == []
+    assert_no_build_process(fake_uv)
+
+
+def test_build_a_console_script_of_the_environment_runs_from_its_published_folder(
+    tmp_path: Path, wheels: Path
+) -> None:
+    built = builder_in(tmp_path).build(request("synthpkg"))
+    ran = subprocess.run(
+        [str(built.path / "bin" / "synth-tool")],
+        capture_output=True,
+        text=True,
+        timeout=WAIT_SECONDS,
+        check=False,
+    )
+    assert (ran.returncode, ran.stdout.strip()) == (0, "synthpkg 1.0"), ran.stderr
+
+
+def test_build_a_cancel_that_arrives_after_the_resolution_never_returns_a_finished_folder(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = builder_in(tmp_path)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"))
+    assert builder.build(wanted).built
+    cancel = threading.Event()
+    resolve = EnvironmentBuilder._resolve
+
+    def resolve_then_cancel(*arguments: Any) -> Any:
+        plan = resolve(*arguments)
+        cancel.set()
+        return plan
+
+    monkeypatch.setattr(EnvironmentBuilder, "_resolve", resolve_then_cancel)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted, cancel=cancel)
+    assert raised.value.state == "stopped"
+    assert "cancelled" in raised.value.message
+
+
+@pytest.mark.parametrize("bound", ["cancel", "time limit"])
+def test_build_a_sync_that_ends_after_a_bound_passed_does_not_publish(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    cancel = threading.Event()
+    builder = builder_in(tmp_path, build_timeout_s=3.0)
+    write_marker_of_the_build = builder_module.write_marker
+
+    def late_marker(folder: Path, key: EnvironmentKey) -> None:
+        if bound == "cancel":
+            cancel.set()
+        else:
+            time.sleep(builder.build_timeout_s)
+        write_marker_of_the_build(folder, key)
+
+    monkeypatch.setattr(builder_module, "write_marker", late_marker)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")), cancel=cancel)
+    assert raised.value.state == "stopped"
+    assert bound in raised.value.message or bound == "cancel" and "cancelled" in raised.value.message
+    assert partial_folders(builder) == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.is_dir()] == []
+
+
+def test_build_a_tail_longer_than_4_kib_is_cut_to_4_kib(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_FAIL="venv")
+    builder = builder_in(tmp_path, fake_uv.path, tail_bytes=1_000_000)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert raised.value.message.split(OUTPUT_LABEL, 1)[1] == NOISE[-4096:]
+    assert (
+        len(EnvironmentBuildFailure("x", state="finished", output=NOISE.encode(), tail_bytes=10**6).message)
+        < 4400
+    )
+
+
+def test_build_cancellation_takes_the_output_after_its_readers_have_drained_it(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_NOISE="venv", FAKE_UV_HOLD="venv")
+    cancel = threading.Event()
+
+    def cancel_and_stall(line: str) -> None:
+        if line == "START-MARKER":
+            cancel.set()
+            time.sleep(1.0)  # the rest of the output waits unread in the pipe while the group is killed
+
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder_in(tmp_path, fake_uv.path).build(
+            request("synthpkg", lock=lock_for(wheels, "1.0")), progress=cancel_and_stall, cancel=cancel
+        )
+    assert "cancelled" in raised.value.message
+    assert raised.value.message.split(OUTPUT_LABEL, 1)[1] == NOISE[-4096:]
+
+
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_progress_keeps_each_line_as_written_and_the_last_one_without_a_newline(
+    tmp_path: Path,
+) -> None:
+    script = "import sys; sys.stderr.write('  indented  \\n\\ttabbed\\n\\nlast, unterminated')"
+    lines: list[str] = []
+    bounds = Bounds(time.monotonic() + WAIT_SECONDS, threading.Event())
+    code, output = run_tool(
+        [sys.executable, "-c", script], cwd=tmp_path, bounds=bounds, tail_bytes=4096, progress=lines.append
+    )
+    assert code == 0
+    assert lines == ["  indented  ", "\ttabbed", "last, unterminated"]
+    assert output == b"  indented  \n\ttabbed\n\nlast, unterminated"
+
+
+def test_build_changed_from_names_only_the_providers_own_earlier_key(tmp_path: Path, wheels: Path) -> None:
+    builder = builder_in(tmp_path)
+    first = builder.build(request("synthpkg", provider="one"))
+    make_wheel(wheels, "synthpkg", "2.0")
+    other = builder.build(request("synthpkg", provider="two"))
+    assert other.key != first.key
+    assert other.changed_from is None  # provider two never had the first key
+    again = builder.build(request("synthpkg", provider="one"))
+    assert (again.key, again.changed_from) == (other.key, first.key)
+
+
+def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    builder = builder_in(tmp_path, fake_uv.path)
+    first = builder.build(request("synthpkg"))
+    make_wheel(wheels, "synthpkg", "2.0")
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    with pytest.raises(EnvironmentBuildFailure):
+        builder.build(request("synthpkg"))
+    fake_uv.set(FAKE_UV_FAIL="")
+    third = builder.build(request("synthpkg"))
+    assert third.key != first.key
+    assert third.changed_from == first.key

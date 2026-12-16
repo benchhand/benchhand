@@ -72,8 +72,11 @@ class SupervisedProcess:
         output: BoundedLog | None,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         on_spawn: Callable[[SupervisedProcess], None] | None = None,
+        held_fds: Sequence[int] = (),
     ) -> None:
         """The command's stdout and stderr go to `output` through the supervisor, or to pipes when it is None.
+        `held_fds` are open descriptors the supervisor and its anchor inherit, and the command does not: they stay
+        open until the group is gone, so a `flock` on one is released only then, even if this process is killed.
         `on_spawn` is given this process as soon as the supervisor runs, before it has reported that the command
         started, so a caller that gives up meanwhile can `kill()` it; only `kill()`, `terminate()` and `wait()`
         work until the constructor returns. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`, for example
@@ -116,7 +119,7 @@ class SupervisedProcess:
                 stdout=output.file if output else piped,
                 stderr=subprocess.STDOUT if output else piped,
                 bufsize=0,
-                pass_fds=(write_fd,),
+                pass_fds=(write_fd, *held_fds),
                 start_new_session=True,
             )
         except BaseException:

@@ -14,8 +14,11 @@ and its environment key, then builds the key's folder once:
 2. ``fcntl.flock`` on ``<cache>/envs/<key>.lock`` gives one build per key across threads and servers. A caller that
    waits for it then finds the finished folder and builds nothing. The holder removes the partial folders of a
    killed build of the key, whose lock was free, before it builds.
-3. ``uv venv`` and ``uv pip sync --require-hashes`` build ``<cache>/envs/<key>.partial-<random>``, the marker is
-   written last inside it, and one rename makes it ``<cache>/envs/<key>``. A folder is finished or absent.
+3. ``uv venv --relocatable`` and ``uv pip sync --require-hashes`` build ``<cache>/envs/<key>.partial-<random>``, the marker is
+   written last inside it, and one rename makes it ``<cache>/envs/<key>``. A folder is finished or absent. The
+   venv is relocatable, so the scripts that installs put in it still run from the folder the rename gives it. The
+   lock is held by the supervisor of each tool too, so it is released only once the tool's group is gone, even
+   if the builder is killed. Both bounds are checked when the lock is taken and again before the rename.
 
 A failed build is ``provider-environment-failed`` with the end of the build output, cut at the stderr tail's limit
 and held as written (FR-073): the provider's hooks are UNKNOWN through it, and no other provider is touched. A time
@@ -27,7 +30,8 @@ bounds the resolution and the build each, all the tools of a phase together. The
 
 A locked provider that is rebuilt after its folder was deleted gets the same key, because the key reads only the
 lock. An unlocked provider is resolved again on every call, so a rebuild may give another key: the result then
-carries ``changed_from``, the key this builder last gave the same declared inputs, and the host logs the change.
+carries ``changed_from``, the key this builder last returned for that provider's same declared inputs, and the host
+logs the change. Only a finished call is remembered, and one provider's history is never another's.
 
 Not here: pinned-file downloads (T021), and the checks of a lock's path and sha256 (T022). The caller reads the lock
 once, checks it and gives its text.
@@ -74,6 +78,8 @@ LOCK_WAIT_SECONDS = float(ENTRIES["providers.build_lock_wait_s"].default)
 TAIL_BYTES = int(ENTRIES["providers.stderr_tail_bytes"].default)
 DEFAULT_INDEX = "https://pypi.org/simple"
 """The index uv uses when nothing configures one: the effective default of a lock that names none (FR-030)."""
+MAX_TAIL_BYTES = sinks.LOG_BYTES
+"""The most of a build's output a failure carries, whatever tail a caller asks for."""
 PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
 PROBE = "import sys, sysconfig; print('.'.join(map(str, sys.version_info[:3])), sysconfig.get_platform())"
@@ -88,7 +94,7 @@ class EnvironmentBuildFailure(ProviderFailure):
     def __init__(
         self, message: str, *, state: WarmState, output: bytes = b"", tail_bytes: int = TAIL_BYTES
     ) -> None:
-        shown = sinks.stderr_tail(output, tail_bytes).decode("utf-8") if output else ""
+        shown = sinks.stderr_tail(output, _capped_tail(tail_bytes)).decode("utf-8") if output else ""
         text = f"{message}\nthe build output ended with:\n{shown}" if shown else message
         super().__init__(PROVIDER_ENVIRONMENT_FAILED, "infra.provider.environment_failed", text)
         self.state = state
@@ -100,6 +106,10 @@ class EnvironmentBuildFailure(ProviderFailure):
                 shown,
                 extra={"build_output_bytes": len(raw)},
             )
+
+
+def _capped_tail(tail_bytes: int) -> int:
+    return max(0, min(tail_bytes, MAX_TAIL_BYTES))
 
 
 @dataclass(frozen=True)
@@ -143,10 +153,17 @@ class _Call:
     tail_bytes: int
     phase_seconds: float
     due: float = 0.0
+    lock_fd: int | None = None
+    """The build lock's descriptor while it is held: each tool's supervisor keeps it open until its group is gone."""
 
     def begin(self) -> None:
         """Start a phase, the resolution or the build: its tools together get the time limit."""
         self.due = time.monotonic() + self.phase_seconds
+
+    def check(self) -> None:
+        """Raise ``ToolStopped`` when a bound has passed: the cancel, or the phase's time limit."""
+        if (reason := self.bounds().stop_reason()) is not None:
+            raise ToolStopped(reason, b"")
 
     def bounds(self) -> Bounds:
         return Bounds(self.due, self.cancel)
@@ -162,7 +179,10 @@ class EnvironmentBuilder:
     build_timeout_s: float = BUILD_TIMEOUT_SECONDS
     lock_wait_s: float = LOCK_WAIT_SECONDS
     tail_bytes: int = TAIL_BYTES
-    _last_keys: dict[tuple[str, tuple[str, ...]], EnvironmentKey] = field(default_factory=dict, repr=False)
+    _last_keys: dict[tuple[str, str, tuple[str, ...]], EnvironmentKey] = field(
+        default_factory=dict, repr=False
+    )
+    _history_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def build(
         self,
@@ -174,21 +194,24 @@ class EnvironmentBuilder:
         """The finished environment of ``request``, built when it isn't there. Raises ``EnvironmentBuildFailure``,
         which says the warm-up state it leaves."""
         call = _Call(
-            cancel or threading.Event(), self._capped(progress), self.tail_bytes, self.build_timeout_s
+            cancel or threading.Event(),
+            self._capped(progress),
+            _capped_tail(self.tail_bytes),
+            self.build_timeout_s,
         )
         envs = environments_folder(self.cache)
         envs.mkdir(parents=True, exist_ok=True)
         try:
             call.begin()
             plan = self._resolve(request, call, envs)
-            changed = self._note_key(request, plan.key)
-            with _build_lock(envs / f"{plan.key}.lock", self.lock_wait_s, call.cancel):
+            with _build_lock(envs / f"{plan.key}.lock", self.lock_wait_s, call.cancel) as held:
+                call.lock_fd = held
                 path, built = self._ensure(plan, call, envs)
         except ToolStopped as stopped:
             raise EnvironmentBuildFailure(
-                stopped.reason, state="stopped", output=stopped.output, tail_bytes=self.tail_bytes
+                stopped.reason, state="stopped", output=stopped.output, tail_bytes=call.tail_bytes
             ) from None
-        return BuiltEnvironment(plan.key, path, built, changed)
+        return BuiltEnvironment(plan.key, path, built, self._note_key(request, plan.key))
 
     @staticmethod
     def _capped(progress: ProgressCallback | None) -> ProgressCallback | None:
@@ -197,12 +220,14 @@ class EnvironmentBuilder:
         return lambda line: progress(sinks.cap(line, PROGRESS_BYTES))
 
     def _note_key(self, request: BuildRequest, key: EnvironmentKey) -> EnvironmentKey | None:
-        """Remember the key of an unlocked provider's declared inputs, and give the earlier one when it differs."""
+        """Remember the key this call returned for an unlocked provider's declared inputs, and give the one it
+        returned last time when that differs. The history is per provider and changes under a lock."""
         if request.lock is not None:
             return None
-        declared = (request.requires_python, request.dependencies)
-        earlier = self._last_keys.get(declared)
-        self._last_keys[declared] = key
+        declared = (request.provider, request.requires_python, request.dependencies)
+        with self._history_lock:
+            earlier = self._last_keys.get(declared)
+            self._last_keys[declared] = key
         if earlier is None or earlier == key:
             return None
         log.warning(
@@ -237,6 +262,7 @@ class EnvironmentBuilder:
                 bounds=call.bounds(),
                 tail_bytes=call.tail_bytes,
                 progress=call.progress if show else None,
+                held_fds=() if call.lock_fd is None else (call.lock_fd,),
             )
         except OSError as error:
             raise EnvironmentBuildFailure(f"can't run {command[0]!r}: {error}", state="finished") from None
@@ -278,6 +304,7 @@ class EnvironmentBuilder:
     def _ensure(self, plan: _Plan, call: _Call, envs: Path) -> tuple[Path, bool]:
         """Under the key's lock: the finished folder, found or built."""
         call.begin()
+        call.check()  # a cancelled build never answers, not even with a finished folder
         key = plan.key
         if (found := locate_environment(key, (), cache=self.cache).found) is not None:
             return found.path, False
@@ -286,6 +313,7 @@ class EnvironmentBuilder:
         partial = envs / f"{key}.partial-{os.urandom(4).hex()}"
         try:
             self._install(plan, partial, call, envs)
+            call.check()  # a sync that ended after a bound passed doesn't publish
             final = envs / key.digest
             _remove(final)  # a folder the marker check refused
             partial.rename(final)
@@ -295,7 +323,12 @@ class EnvironmentBuilder:
         return final, True
 
     def _install(self, plan: _Plan, partial: Path, call: _Call, envs: Path) -> None:
-        self._run([self.uv, "venv", "--python", plan.interpreter, str(partial)], call, envs, show=True)
+        self._run(
+            [self.uv, "venv", "--relocatable", "--python", plan.interpreter, str(partial)],
+            call,
+            envs,
+            show=True,
+        )
         with tempfile.TemporaryDirectory(prefix="benchhand-sync-") as scratch:
             pinned = Path(scratch, "requirements.txt")
             pinned.write_text(plan.text, encoding="utf-8")
@@ -313,28 +346,32 @@ def _remove(path: Path) -> None:
 
 
 @contextmanager
-def _build_lock(path: Path, wait_seconds: float, cancel: threading.Event):  # noqa: ANN202 - a generator context
-    """Hold ``flock`` on ``path``, waiting up to ``wait_seconds``. The wait ends at once on a cancel. A wait that
-    passes, or a cancel, is a failed build that leaves the state ``stopped``."""
+def _build_lock(  # noqa: ANN202 - a generator context
+    path: Path, wait_seconds: float, cancel: threading.Event
+):
+    """Hold ``flock`` on ``path``, waiting up to ``wait_seconds``, and give its descriptor. A cancel is checked
+    before each try, and the wait limit before each try after the first, so a cancelled caller never takes the lock
+    and one that waited too long doesn't either. Either is a failed build that leaves the state ``stopped``."""
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
         due = time.monotonic() + wait_seconds
+        first = True
         while True:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                pass
             if cancel.is_set():
                 raise EnvironmentBuildFailure(
                     "the build was cancelled while it waited for its lock", state="stopped"
                 )
-            if time.monotonic() >= due:
+            if not first and time.monotonic() >= due:
                 raise EnvironmentBuildFailure(
                     f"another build of this environment held its lock for more than {wait_seconds:g} s",
                     state="stopped",
                 )
-            time.sleep(POLL_SECONDS)
-        yield
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                first = False
+                time.sleep(POLL_SECONDS)
+        yield descriptor
     finally:
-        os.close(descriptor)  # closing releases the flock
+        os.close(descriptor)  # closing releases the flock, unless a supervisor still holds the description

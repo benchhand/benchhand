@@ -6,8 +6,8 @@
 
 A tool runs as an argument list under spec 004's supervisor, in its own group, with the server's environment as it
 stands (FR-076; ADR-0026). Its output is read on threads of their own and kept as the last bytes only. A time limit
-or a cancel kills the group: the kill waits on no output reader and on no progress callback, so a tool that floods
-its output or a callback that blocks can't hold the end of a build.
+or a cancel kills the group first, and only then waits, for a bounded time, for the output readers to drain what the
+tool wrote: a tool that floods its output or a callback that blocks can't hold the end of a build for long.
 """
 
 from __future__ import annotations
@@ -59,50 +59,85 @@ class _Tail:
     """The last ``limit`` bytes a tool wrote, whichever of its streams wrote them."""
 
     def __init__(self, limit: int) -> None:
-        self._limit = limit
+        self._limit = max(0, limit)
         self._data = b""
         self._lock = threading.Lock()
 
     def add(self, chunk: bytes) -> None:
         with self._lock:
-            self._data = (self._data + chunk)[-self._limit :]
+            data = self._data + chunk
+            self._data = data[max(0, len(data) - self._limit) :]
 
     def value(self) -> bytes:
         with self._lock:
             return self._data
 
 
+class _Lines:
+    """The lines of one stream as written, split on ``\\n``: whitespace kept, the last one without its newline too.
+    A line longer than ``READ_BYTES`` keeps its start."""
+
+    def __init__(self) -> None:
+        self._pending = b""
+
+    def feed(self, chunk: bytes) -> list[bytes]:
+        """The lines that ``chunk`` ends."""
+        *whole, last = chunk.split(b"\n")
+        done = []
+        for part in whole:
+            done.append((self._pending + part)[:READ_BYTES])
+            self._pending = b""
+        self._pending = (self._pending + last)[:READ_BYTES]
+        return done
+
+    def rest(self) -> list[bytes]:
+        """The line the stream ended in the middle of, if any."""
+        return [self._pending] if self._pending else []
+
+
+def _report(lines: list[bytes], progress: ProgressCallback | None) -> None:
+    if progress is not None:
+        for line in lines:
+            if line:
+                progress(line.decode("utf-8", "replace"))
+
+
 def _read(stream: IO[bytes], tail: _Tail, progress: ProgressCallback | None) -> None:
-    """Drain ``stream`` until it ends: each chunk goes to the tail, and each whole line to ``progress``."""
-    pending = b""
+    """Drain ``stream`` until it ends: each chunk goes to the tail, and each line, the last one too, to
+    ``progress``."""
+    lines = _Lines()
     try:
         while chunk := stream.read(READ_BYTES):
             tail.add(chunk)
-            lines = (pending + chunk).split(b"\n")
-            pending = lines[-1][-READ_BYTES:]
-            if progress is not None:
-                for line in lines[:-1]:
-                    if line.strip():
-                        progress(line.decode("utf-8", "replace").strip())
+            _report(lines.feed(chunk), progress)
     except (OSError, ValueError):
         return  # the pipe was closed under the reader, as a kill does
+    _report(lines.rest(), progress)
 
 
 def _start_readers(
-    process: SupervisedProcess, tail: _Tail, progress: ProgressCallback | None
-) -> list[threading.Thread]:
+    process: SupervisedProcess,
+    tail: _Tail,
+    progress: ProgressCallback | None,
+    readers: list[threading.Thread],
+) -> None:
+    """Start a reader for each of the tool's streams, adding each to ``readers`` as it starts, so a start that
+    fails leaves the ones already running for the caller to join."""
     streams = [stream for stream in (process.stdout, process.stderr) if stream is not None]
-    threads = [
-        threading.Thread(target=_read, args=(stream, tail, progress), daemon=True, name="build-output")
-        for stream in streams
-    ]
-    for thread in threads:
-        thread.start()
-    return threads
+    for stream in streams:
+        reader = threading.Thread(
+            target=_read, args=(stream, tail, progress), daemon=True, name="build-output"
+        )
+        try:
+            reader.start()
+        except RuntimeError as error:  # "can't start new thread"
+            raise OSError(f"can't start a reader of the tool's output: {error}") from None
+        readers.append(reader)
 
 
-def _await(process: SupervisedProcess, bounds: Bounds, tail: _Tail) -> int:
-    """The tool's exit status, or ``ToolStopped`` once the group is killed because a bound passed."""
+def _await(process: SupervisedProcess, bounds: Bounds) -> int:
+    """The tool's exit status, or ``ToolStopped`` once the group is killed because a bound passed. The output it
+    carries is empty: the caller reads it once the readers are done."""
     while True:
         try:
             return process.wait(POLL_SECONDS)
@@ -111,7 +146,14 @@ def _await(process: SupervisedProcess, bounds: Bounds, tail: _Tail) -> int:
             if reason is None:
                 continue
         process.kill()
-        raise ToolStopped(reason, tail.value())
+        raise ToolStopped(reason, b"")
+
+
+def _end(process: SupervisedProcess, readers: list[threading.Thread]) -> None:
+    """End the tool's group, which is a no-op once it has ended, and wait a bounded time for the readers."""
+    process.kill()
+    for reader in readers:
+        reader.join(READER_JOIN_SECONDS)
 
 
 def run_tool(  # noqa: PLR0913 - one tool's inputs, each keyword-only
@@ -121,19 +163,23 @@ def run_tool(  # noqa: PLR0913 - one tool's inputs, each keyword-only
     bounds: Bounds,
     tail_bytes: int,
     progress: ProgressCallback | None = None,
+    held_fds: Sequence[int] = (),
 ) -> tuple[int, bytes]:
     """Run ``command``, an argument list, to its end: its exit status and the last ``tail_bytes`` bytes of its
-    output. Raises ``ToolStopped`` after killing its group when ``bounds`` pass first, and ``OSError`` when it can't
-    be started."""
+    output. ``held_fds`` stay open in the supervisor until the tool's group is gone (``SupervisedProcess``).
+    Raises ``ToolStopped`` after killing its group when ``bounds`` pass first, with the output the readers drained
+    after the kill, and ``OSError`` when it can't be started."""
     if (reason := bounds.stop_reason()) is not None:
         raise ToolStopped(reason, b"")
-    process = SupervisedProcess(command, cwd=cwd, env=dict(os.environ), output=None)
+    process = SupervisedProcess(command, cwd=cwd, env=dict(os.environ), output=None, held_fds=held_fds)
     tail = _Tail(tail_bytes)
-    readers = _start_readers(process, tail, progress)
+    readers: list[threading.Thread] = []
     try:
-        code = _await(process, bounds, tail)
+        _start_readers(process, tail, progress, readers)
+        code = _await(process, bounds)
+    except ToolStopped as stopped:
+        _end(process, readers)
+        raise ToolStopped(stopped.reason, tail.value()) from None
     finally:
-        process.kill()  # a no-op once the tool has ended; ends the group on any other way out
-        for reader in readers:
-            reader.join(READER_JOIN_SECONDS)
+        _end(process, readers)  # the group of any other way out
     return code, tail.value()
