@@ -45,6 +45,8 @@ from release_eval.runner import ContainedRun
 
 AFTER_RETURN = "timer after return"
 """Where the worker reports a random save that its timer landed after the call returned (``debug_worker.py``)."""
+BEFORE_CALL = "timer before call"
+"""Where the worker reports a random save that its timer landed before the call started (``debug_worker.py``)."""
 JOIN_MARGIN_SECONDS = 5.0
 """How long past its call's bound a two-session example waits for a session's thread: the runner has already
 ended a call that overran, so a thread that is still there after this is a hung session."""
@@ -116,11 +118,11 @@ def edit_result(
         return OracleResult(
             OracleId.O4, Outcome.incomplete, "the editor's save or the call's end wasn't observed"
         )
-    if landed["at"] == AFTER_RETURN:
+    if landed["at"] in (AFTER_RETURN, BEFORE_CALL):
         return OracleResult(
             OracleId.O4,
             Outcome.incomplete,
-            "the editor's save landed after the call returned: nothing interleaved",
+            f"the editor's save landed outside the call ({landed['at']}): nothing interleaved",
         )
     conflict = any(code in conflict_codes for code in _codes(envelope))
     problem = save_problem(save, final, conflict)
