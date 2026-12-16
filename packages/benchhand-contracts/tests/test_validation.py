@@ -617,14 +617,14 @@ WALK_FINDS_NOTHING = {
 def test_an_instance_json_writes_and_reads_back_unchanged_has_nothing_for_the_walk_to_refuse(
     instance: Any,
 ) -> None:
-    assert validation._is_plain_json(instance) is True
+    assert validation._survives_the_bridge(instance) is True
     assert validation._boundary_violation(COMMON_ID, instance) is None
 
 
 @pytest.mark.parametrize("instance", NOT_PLAIN.values(), ids=NOT_PLAIN.keys())
 def test_an_instance_json_would_change_or_refuse_is_left_to_the_walk(instance: Any) -> None:
     """The quick check never passes what the walk refuses: for each of these it says no, and the walk refuses."""
-    assert validation._is_plain_json(instance) is False
+    assert validation._survives_the_bridge(instance) is False
     walked = validation._boundary_violation(COMMON_ID, instance)
     assert walked is not None
     assert walked.message in {validation.I_JSON_RULE, "NaN and Infinity are not JSON numbers"}
@@ -632,5 +632,5 @@ def test_an_instance_json_would_change_or_refuse_is_left_to_the_walk(instance: A
 
 @pytest.mark.parametrize("instance", WALK_FINDS_NOTHING.values(), ids=WALK_FINDS_NOTHING.keys())
 def test_an_instance_json_can_not_write_is_walked_and_accepted_when_it_is_json(instance: Any) -> None:
-    assert validation._is_plain_json(instance) is False
+    assert validation._survives_the_bridge(instance) is False
     assert validation._boundary_violation(COMMON_ID, instance) is None
