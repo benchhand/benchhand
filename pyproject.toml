@@ -17,6 +17,7 @@ dev = [
   "ruff>=0.15",
   "mypy>=1.18",
   "jsonschema>=4.23",
+  "regress>=2026.9", # tests/test_contracts.py compiles every pattern as ECMAScript
   "pyyaml>=6.0",
   "datamodel-code-generator==0.101.0",
   "pyright==1.1.414",
@@ -157,7 +158,6 @@ ignore_names = [
   "remove_by",           # a feature flag's removal date (benchhand/flags.py), for its owner and the cleanup chore
   "get_metadata",        # an OpenFeature provider method (benchhand/flag_provider.py), called by the SDK
   "evaluation_context",  # a parameter of the OpenFeature provider methods, which the file provider ignores
-  "evolve",              # ContractValidator's method (benchhand_contracts/validation.py), called by jsonschema
   "http_error_30[1378]", # urllib redirect handler methods (tools/pins/pins/download.py), called by name by urllib
   # The profile digest (benchhand_core/cel/profile.py); called by the profile generator once bhn-8un lands and by
   # the CEL host (spec 002 B3).

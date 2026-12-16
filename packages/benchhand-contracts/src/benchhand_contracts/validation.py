@@ -9,7 +9,9 @@ Schema ids are the ``$id`` of a contract, optionally with a JSON pointer fragmen
 
 The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an annotation in both,
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
-object key that holds a lone surrogate is never valid I-JSON.
+object key that holds a lone surrogate is never valid I-JSON. The Python engine is jsonschema-rs, whose regular
+expressions are Rust's, so a ``pattern`` stays in the portable dialect on which both engines agree
+(tests/test_contracts.py).
 
 A violation's ``pointer`` is the real location of the offending value. Its ``quote`` is the rejected value when
 that is a scalar, cut to ``QUOTE_MAX_CHARS``; an object or array is never quoted (spec 005, FR-082).
@@ -23,20 +25,21 @@ import math
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from functools import cache, lru_cache
+from functools import cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
-from urllib.parse import unquote, urldefrag
+from urllib.parse import quote, unquote, urldefrag
 
-import attrs
-import regress
-from jsonschema import Draft202012Validator, validators
+import jsonschema_rs
+from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
 from referencing._core import Resolver
 from referencing.exceptions import NoSuchResource, Unresolvable
+from referencing.jsonschema import DRAFT202012
 
+from ._rs_errors import ErrorTree
 from .models.config.benchhand_schema import RecordSettings
 
 SCHEMA_SUFFIX = ".schema.json"
@@ -158,7 +161,7 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
 
     A NaN or Infinity is the only violation reported, since the schema can't judge one. So is a string or an
     object key that holds a lone surrogate, whose rule is ``I_JSON_RULE``: I-JSON (RFC 7493) forbids one, RFC 8785
-    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one. A list or object that
+    can't write one, and no portable pattern can refuse one. A list or object that
     holds itself, as a recursive YAML alias builds one, is refused with the same rule at the container that
     repeats its ancestor, since no JSON text can write it. So is an object with a key that isn't a string, at the
     object, and any other container, such as a tuple or a set, at that container.
@@ -166,7 +169,7 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
     ``registry`` replaces the packaged contracts, for a caller that judges schemas it has just written, such as
     the contracts generator. Nothing is cached for it."""
     catalog = _default_catalog() if registry is None else _catalog_of(registry)
-    validator = _validator(schema_id) if registry is None else _validator_in(registry, schema_id)
+    validator = _validator(schema_id) if registry is None else _validator_in(registry, schema_id, catalog)
     boundary = _boundary_violation(schema_id, instance)
     if boundary is not None:
         return [boundary]
@@ -285,69 +288,106 @@ def _json_equal(one: Any, other: Any) -> bool:
     return type(one) is type(other) and one == other
 
 
-# A fixed bound, not a setting.
-PATTERN_CACHE_SIZE = 256
-"""How many compiled patterns stay cached across calls. The packaged contracts hold under a hundred, and an
-explicit registry's patterns can't pile up past the bound."""
+class ContractValidator:
+    """JSON Schema 2020-12 over jsonschema-rs, with the errors of ``jsonschema``.
+
+    ``registry`` holds the schemas that ``$ref`` names. ``format`` is an annotation and a ``pattern`` is an
+    ECMAScript regular expression in the portable dialect (no lookaround), which Rust's engine reads as ECMAScript
+    does and matches in linear time. Nothing is fetched.
+
+    jsonschema-rs reads NaN as null, Infinity as null and an object key that isn't a string as a string; ``violations``
+    refuses those and a lone surrogate first. A caller of the class itself does that too, or has no such value."""
+
+    check_schema = Draft202012Validator.check_schema
+
+    def __init__(
+        self, schema: Any, *, registry: Registry | None = None, catalog: _Catalog | None = None
+    ) -> None:
+        self.schema = schema
+        self._registry = Registry() if registry is None else registry
+        self._catalog = _catalog_of(self._registry) if catalog is None else catalog
+        self._engine = _engine(schema, self._registry, base_uri=None)
+
+    def is_valid(self, instance: Any) -> bool:
+        return self._engine.is_valid(instance)
+
+    def iter_errors(self, instance: Any) -> Iterator[ValidationError]:
+        """Every error, in the order ``jsonschema`` yields them."""
+        found = list(self._engine.iter_errors(instance))
+        resolver = self._registry.resolver_with_root(Resource.from_contents(self.schema, DRAFT202012))
+        yield from ErrorTree(self.schema, resolver, instance, self._valid_under).build(found)
+
+    def validate(self, instance: Any) -> None:
+        """Raise the first error, if any."""
+        for error in self.iter_errors(instance):
+            raise error
+
+    def _valid_under(self, subschema: Any, instance: Any) -> bool:
+        if isinstance(subschema, bool):
+            return subschema
+        location = self._catalog.locations().get(id(subschema), "")
+        return _engine(subschema, self._registry, base_uri=location.partition("#")[0] or None).is_valid(
+            instance
+        )
 
 
-@lru_cache(maxsize=PATTERN_CACHE_SIZE)
-def _ecmascript_regex(pattern: str) -> regress.Regex:
-    # Ajv compiles patterns with the "u" flag.
-    return regress.Regex(pattern, "u")
+def _engine(schema: Any, registry: Registry, *, base_uri: str | None) -> jsonschema_rs.Draft202012Validator:
+    return jsonschema_rs.Draft202012Validator(
+        schema,
+        registry=_engine_registry(registry),
+        base_uri=base_uri,
+        validate_formats=False,
+        pattern_options=jsonschema_rs.RegexOptions(),
+        offline=True,
+    )
 
 
-def _pattern(
-    validator: Any, pattern: str, instance: Any, _schema: dict[str, Any]
-) -> Iterator[ValidationError]:
-    # Python's re lets ``$`` match before a trailing newline, so "kernel\n" would match ^[a-z]+$.
-    if validator.is_type(instance, "string") and _ecmascript_regex(pattern).find(instance) is None:
-        yield ValidationError(f"{instance!r} does not match {pattern!r}")
+def _lacking_resource(_uri: str) -> Any:
+    """What jsonschema-rs reads for a resource that the registry lacks, which it looks for when it builds the
+    copy, whether or not an instance reaches the reference: a schema that refuses everything, so nothing is
+    accepted through a reference that points nowhere."""
+    return False
 
 
-def _pattern_properties(
-    validator: Any, patterns: dict[str, Any], instance: Any, _schema: dict[str, Any]
-) -> Iterator[ValidationError]:
-    if not validator.is_type(instance, "object"):
-        return
-    for pattern, subschema in patterns.items():
-        for name, value in instance.items():
-            if _ecmascript_regex(pattern).find(name) is not None:
-                yield from validator.descend(value, subschema, path=name, schema_path=pattern)
+_engine_registries: list[tuple[Registry, jsonschema_rs.Registry]] = []
+"""The jsonschema-rs copy of the last registry a validator was made for, by identity: a registry is copied once,
+however many schemas of it are validated, and a registry a caller replaces is copied again."""
 
 
-ContractValidator = validators.extend(
-    Draft202012Validator, {"pattern": _pattern, "patternProperties": _pattern_properties}
-)
-"""JSON Schema 2020-12 with ECMAScript regular expressions, as the TypeScript validators use."""
-
-
-def _evolve_keeping_the_class(self: Any, **changes: Any) -> Any:
-    """``evolve`` without the switch to the class that a subschema's ``$schema`` names. jsonschema picks the
-    class again at each subschema it descends into, so past a ``$ref`` to a contract's root, whose ``$schema``
-    is 2020-12, the stock validator would match patterns with Python's ``re`` and accept a final newline that
-    Ajv refuses. Every packaged contract is 2020-12, so the class stays."""
-    changes.setdefault("schema", self.schema)
-    for field in attrs.fields(type(self)):
-        if field.init and field.alias not in changes:
-            changes[field.alias] = getattr(self, field.name)
-    return type(self)(**changes)
-
-
-ContractValidator.evolve = _evolve_keeping_the_class
+def _engine_registry(registry: Registry) -> jsonschema_rs.Registry:
+    if _engine_registries and _engine_registries[0][0] is registry:
+        return _engine_registries[0][1]
+    copy_ = jsonschema_rs.Registry(
+        [(uri, registry.contents(uri)) for uri in registry],
+        draft=jsonschema_rs.Draft202012,
+        retriever=_lacking_resource,
+    )
+    _engine_registries[:] = [(registry, copy_)]
+    return copy_
 
 
 @cache
-def _validator(schema_id: str) -> Any:
-    return _validator_in(_registry(), schema_id)
+def _validator(schema_id: str) -> ContractValidator:
+    return _validator_in(_registry(), schema_id, _default_catalog())
 
 
-def _validator_in(registry: Registry, schema_id: str) -> Any:
+def _validator_in(registry: Registry, schema_id: str, catalog: _Catalog | None = None) -> ContractValidator:
     try:
         _look_up(registry.resolver(), schema_id)
     except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
-    return ContractValidator({"$ref": schema_id}, registry=registry)
+    return ContractValidator({"$ref": _folded(schema_id)}, registry=registry, catalog=catalog)
+
+
+URI_FRAGMENT_SAFE = "/%~$:@!&'()*+,;="
+"""The characters of a JSON pointer that stay as they are in a URI fragment, and ``%``, so an escape isn't escaped again."""
+
+
+def _folded(schema_id: str) -> str:
+    """``schema_id`` as its URL parser reads it, which is how ``referencing`` reads it and jsonschema-rs does not:
+    the spellings of a contract's root that ``root_schema_id`` lists all fold to its ``$id``."""
+    uri, fragment = urldefrag(schema_id)
+    return f"{uri}#{quote(fragment, safe=URI_FRAGMENT_SAFE)}" if fragment else uri
 
 
 def _children(visit: _Visit) -> Iterable[tuple[str | int, Any]]:
@@ -446,7 +486,7 @@ def _holds_surrogate(visit: _Visit) -> bool:
 
 def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
     """The path to the first string in ``value`` that holds a surrogate, or to the value under a key that does.
-    Python's json reads ``"\\ud800"`` into one, and regress, the pattern engine, can't take it."""
+    Python's json reads ``"\\ud800"`` into one, and the engine can't take it."""
     return _first(value, _holds_surrogate)
 
 
