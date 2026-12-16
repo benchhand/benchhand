@@ -765,7 +765,7 @@
 - id: S007-FR-039
   kind: cited
   test: packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anchor
-  bound_sha256: 85e7cf2493016fb7ff8735a5b46caceef634e4537db2dc4f76bb3920ff735ab2
+  bound_sha256: 528d554bde51189c6dfa931f3ee901e60db7d483c1895ad08c7e852d81c639af
 
 - id: S007-FR-040
   kind: cited

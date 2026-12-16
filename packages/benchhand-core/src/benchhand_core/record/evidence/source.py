@@ -73,6 +73,11 @@ class FileSource(FileReader, Protocol):
         enters the inventory; any other file streamed, with no size limit."""
         ...
 
+    def sha256(self, path: str, /) -> str:
+        """The sha256 of the regular file `path`, streamed with no size limit whatever its name: how packet
+        collection hashes a file a bundle manifest lists that it does not parse."""
+        ...
+
     def walk(
         self, folder: str, /, onerror: Callable[[str], None]
     ) -> Iterator[tuple[str, list[str], list[str]]]:
@@ -151,6 +156,12 @@ class WorkingTree:
         if target.name in TEXT_CAPPED:
             return hashlib.sha256(read_regular(target, MAX_TEXT_BYTES)).hexdigest()
         return sha256_regular(target)
+
+    def sha256(self, path: str) -> str:
+        path = self._placed(path)
+        if _sealed(path):
+            return self._hw().sha256(path)  # the legacy tree refuses a link on the path
+        return sha256_regular(inside(self.root, path))
 
     def kind(self, path: str) -> EntryKind | None:
         path = self._placed(path)
@@ -231,6 +242,9 @@ class FixedFiles:
     def inventory_sha256(self, path: str) -> str:
         if PurePosixPath(path).name in TEXT_CAPPED:  # nothing in it is a link
             return hashlib.sha256(self.read(path, MAX_TEXT_BYTES)).hexdigest()
+        return hashlib.sha256(self._file(path)).hexdigest()
+
+    def sha256(self, path: str) -> str:
         return hashlib.sha256(self._file(path)).hexdigest()
 
     def kind(self, path: str) -> EntryKind | None:
