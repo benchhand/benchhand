@@ -17,7 +17,7 @@ dev = [
   "ruff>=0.15",
   "mypy>=1.18",
   "jsonschema>=4.23",
-  "regress>=2026.9", # tests/test_contracts.py compiles every pattern as ECMAScript
+  "regress>=2026.9",                   # tests/test_contracts.py compiles every pattern as ECMAScript
   "pyyaml>=6.0",
   "datamodel-code-generator==0.101.0",
   "pyright==1.1.414",

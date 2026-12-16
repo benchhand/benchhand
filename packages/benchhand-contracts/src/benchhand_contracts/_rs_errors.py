@@ -30,7 +30,6 @@ import jsonschema_rs
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from referencing._core import Resolver
-from referencing.exceptions import Unresolvable
 
 Path = tuple[str | int, ...]
 ValidUnder = Callable[[Any, Any], bool]
@@ -78,7 +77,6 @@ class _Walk:
         self._steps = iter(instance_path)
         self._members: str | None = None
         self._owes_a_step = False
-        self._keyword: str | None = None
 
     def advance(self, element: str | int) -> None:
         self.holder = self.node
@@ -98,7 +96,6 @@ class _Walk:
         anchor = "if" if keyword in ("then", "else") and "if" in node else keyword
         self.rank.append(tuple(node).index(anchor))
         child = node[keyword]
-        self._keyword = keyword
         if keyword in _REFERENCES:
             resolved = self.resolver.lookup(child)
             self.node, self.resolver = resolved.contents, resolved.resolver
@@ -164,7 +161,7 @@ def locate(
         if not isinstance(walk.holder, dict):
             raise _Unwalkable
         return _Located(walk.holder, str(evaluation_path[-1]), tuple(walk.path), tuple(walk.rank))
-    except (_Unwalkable, LookupError, TypeError, ValueError, AttributeError, Unresolvable):
+    except (_Unwalkable, LookupError, TypeError, ValueError, AttributeError):
         path = tuple(element for element in evaluation_path if element not in _REFERENCES)
         keyword = evaluation_path[-1] if evaluation_path and names_a_keyword else None
         return _Located({}, None if keyword is None else str(keyword), path, _UNPLACED)
@@ -177,73 +174,65 @@ def value_at(instance: Any, path: Iterable[str | int]) -> Any:
     return instance
 
 
-def _repr(value: Any) -> str:
-    """``repr(value)``, which Python refuses for an integer with more digits than it converts."""
-    try:
-        return repr(value)
-    except ValueError:
-        return "<integer too large to print>"
-
-
 def _types(types: Any, value: Any) -> str:
     listed = [types] if isinstance(types, str) else types
-    return f"{_repr(value)} is not of type {', '.join(_repr(each) for each in listed)}"
+    return f"{repr(value)} is not of type {', '.join(repr(each) for each in listed)}"
 
 
 def _too_short(limit: Any, value: Any) -> str:
-    return f"{_repr(value)} {'should be non-empty' if limit == 1 else 'is too short'}"
+    return f"{repr(value)} {'should be non-empty' if limit == 1 else 'is too short'}"
 
 
 def _too_long(limit: Any, value: Any) -> str:
-    return f"{_repr(value)} {'is expected to be empty' if limit == 0 else 'is too long'}"
+    return f"{repr(value)} {'is expected to be empty' if limit == 0 else 'is too long'}"
 
 
 def _too_few_properties(limit: Any, value: Any) -> str:
-    return f"{_repr(value)} {'should be non-empty' if limit == 1 else 'does not have enough properties'}"
+    return f"{repr(value)} {'should be non-empty' if limit == 1 else 'does not have enough properties'}"
 
 
 def _too_many_properties(limit: Any, value: Any) -> str:
-    return f"{_repr(value)} {'is expected to be empty' if limit == 0 else 'has too many properties'}"
+    return f"{repr(value)} {'is expected to be empty' if limit == 0 else 'has too many properties'}"
 
 
 _MESSAGES: dict[str, Callable[[Any, Any], str]] = {
     "type": _types,
-    "enum": lambda options, value: f"{_repr(value)} is not one of {_repr(options)}",
-    "const": lambda expected, _value: f"{_repr(expected)} was expected",
-    "minimum": lambda limit, value: f"{_repr(value)} is less than the minimum of {_repr(limit)}",
-    "maximum": lambda limit, value: f"{_repr(value)} is greater than the maximum of {_repr(limit)}",
+    "enum": lambda options, value: f"{repr(value)} is not one of {repr(options)}",
+    "const": lambda expected, _value: f"{repr(expected)} was expected",
+    "minimum": lambda limit, value: f"{repr(value)} is less than the minimum of {repr(limit)}",
+    "maximum": lambda limit, value: f"{repr(value)} is greater than the maximum of {repr(limit)}",
     "exclusiveMinimum": lambda limit, value: (
-        f"{_repr(value)} is less than or equal to the minimum of {_repr(limit)}"
+        f"{repr(value)} is less than or equal to the minimum of {repr(limit)}"
     ),
     "exclusiveMaximum": lambda limit, value: (
-        f"{_repr(value)} is greater than or equal to the maximum of {_repr(limit)}"
+        f"{repr(value)} is greater than or equal to the maximum of {repr(limit)}"
     ),
-    "multipleOf": lambda divisor, value: f"{_repr(value)} is not a multiple of {divisor}",
+    "multipleOf": lambda divisor, value: f"{repr(value)} is not a multiple of {divisor}",
     "minLength": _too_short,
     "minItems": _too_short,
     "maxLength": _too_long,
     "maxItems": _too_long,
     "minProperties": _too_few_properties,
     "maxProperties": _too_many_properties,
-    "uniqueItems": lambda _unique, value: f"{_repr(value)} has non-unique elements",
-    "pattern": lambda pattern, value: f"{_repr(value)} does not match {_repr(pattern)}",
-    "not": lambda schema, value: f"{_repr(value)} should not be valid under {_repr(schema)}",
-    "anyOf": lambda _schemas, value: f"{_repr(value)} is not valid under any of the given schemas",
-    "oneOf": lambda _schemas, value: f"{_repr(value)} is not valid under any of the given schemas",
+    "uniqueItems": lambda _unique, value: f"{repr(value)} has non-unique elements",
+    "pattern": lambda pattern, value: f"{repr(value)} does not match {repr(pattern)}",
+    "not": lambda schema, value: f"{repr(value)} should not be valid under {repr(schema)}",
+    "anyOf": lambda _schemas, value: f"{repr(value)} is not valid under any of the given schemas",
+    "oneOf": lambda _schemas, value: f"{repr(value)} is not valid under any of the given schemas",
 }
 """Each keyword's message from the keyword's value in the schema and the value it judged, as ``jsonschema`` 4.26
 writes it."""
 
 
 def _extras(names: Sequence[Any]) -> tuple[str, str]:
-    return ", ".join(_repr(name) for name in names), "was" if len(names) == 1 else "were"
+    return ", ".join(repr(name) for name in names), "was" if len(names) == 1 else "were"
 
 
 def _additional_properties(schema: dict[str, Any], unexpected: Sequence[Any]) -> str:
     names = sorted(unexpected, key=str)
     if "patternProperties" in schema:
-        patterns = ", ".join(_repr(each) for each in sorted(schema["patternProperties"]))
-        listed = ", ".join(_repr(each) for each in names)
+        patterns = ", ".join(repr(each) for each in sorted(schema["patternProperties"]))
+        listed = ", ".join(repr(each) for each in names)
         return f"{listed} {'does' if len(names) == 1 else 'do'} not match any of the regexes: {patterns}"
     return "Additional properties are not allowed (%s %s unexpected)" % _extras(names)  # noqa: UP031
 
@@ -277,14 +266,14 @@ def _false_schema_places(
 
 
 def _depends(missing: Any, trigger: str) -> str:
-    return f"{_repr(missing)} is a dependency of {_repr(trigger)}"
+    return f"{repr(missing)} is a dependency of {repr(trigger)}"
 
 
 def _message(keyword: str, schema: dict[str, Any], value: Any, error: jsonschema_rs.ValidationError) -> str:
     """The message of ``error``, a failure of ``keyword`` in ``schema`` by ``value``."""
     data = error.kind.as_dict()
     if keyword == "required":
-        return f"{_repr(data['property'])} is a required property"
+        return f"{repr(data['property'])} is a required property"
     if keyword == "additionalProperties" and schema[keyword] is False:
         return _additional_properties(schema, data["unexpected"])
     write = _MESSAGES.get(keyword)
@@ -416,7 +405,7 @@ class ErrorTree:
         branches = schema["oneOf"]
         valid = [branch for branch in branches if self._valid_under(branch, value)]
         shown = [*valid[1:], *valid[:1]]
-        return f"{_repr(value)} is valid under each of {', '.join(_repr(branch) for branch in shown)}"
+        return f"{repr(value)} is valid under each of {', '.join(repr(branch) for branch in shown)}"
 
     def _contains(
         self, error: jsonschema_rs.ValidationError, located: _Located, value: Any
@@ -430,7 +419,7 @@ class ErrorTree:
         if matches > high:
             return f"Too many items match the given schema (expected at most {high})", "maxContains", path
         if matches < low and not matches:
-            return f"{_repr(value)} does not contain items matching the given schema", "contains", path
+            return f"{repr(value)} does not contain items matching the given schema", "contains", path
         if matches < low:
             message = (
                 f"Too few items match the given schema (expected at least {low} but only {matches} matched)"
