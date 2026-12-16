@@ -222,9 +222,8 @@ def unreadable_packaged_schemas(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     monkeypatch.setattr(validation, "_compiled", {})
 
 
-def test_an_explicit_registry_is_judged_without_the_packaged_schemas(
-    unreadable_packaged_schemas: None,
-) -> None:
+@pytest.mark.usefixtures("unreadable_packaged_schemas")
+def test_an_explicit_registry_is_judged_without_the_packaged_schemas() -> None:
     with pytest.raises(json.JSONDecodeError):
         validation._registry()
     registry = _integer_registry("independent")
@@ -325,8 +324,9 @@ class _SlowToInsert(dict[int, Any]):
         super().__setitem__(key, value)
 
 
+@pytest.mark.usefixtures("small_cache")
 def test_threads_that_miss_together_never_pass_the_bound_or_trip_on_an_eviction(
-    monkeypatch: pytest.MonkeyPatch, small_cache: None
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(validation, "_compiled", _SlowToInsert())
     _SlowCompiles(monkeypatch)
@@ -336,8 +336,9 @@ def test_threads_that_miss_together_never_pass_the_bound_or_trip_on_an_eviction(
     assert all(entry.registry is registry for entry, registry in zip(found, registries, strict=True))
 
 
+@pytest.mark.usefixtures("small_cache")
 def test_a_thread_that_misses_while_another_compiles_the_same_registry_does_not_wait_and_both_get_one_entry(
-    monkeypatch: pytest.MonkeyPatch, small_cache: None
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     release = threading.Event()
     compiles = _SlowCompiles(monkeypatch, hold_first=release)
@@ -351,8 +352,9 @@ def test_a_thread_that_misses_while_another_compiles_the_same_registry_does_not_
     assert compiles.calls[id(registry)] == 2
 
 
+@pytest.mark.usefixtures("small_cache")
 def test_a_thread_that_asks_for_a_schema_another_is_building_does_not_wait_and_both_get_one_validator(
-    monkeypatch: pytest.MonkeyPatch, small_cache: None
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry = _integer_registry("per-schema")
     compiled = validation._compiled_for(registry)
@@ -378,9 +380,8 @@ def test_a_thread_that_asks_for_a_schema_another_is_building_does_not_wait_and_b
 NESTED = "urn:benchhand:test:nested"
 
 
-def test_a_registry_whose_retrieve_validates_against_the_same_registry_does_not_deadlock(
-    small_cache: None,
-) -> None:
+@pytest.mark.usefixtures("small_cache")
+def test_a_registry_whose_retrieve_validates_against_the_same_registry_does_not_deadlock() -> None:
     """A registry with a ``retrieve`` is judged by the engine before jsonschema-rs, never by jsonschema-rs, and no
     lock is held while it resolves, so a retrieve that validates against its own registry returns."""
     nested: list[list[str]] = []
@@ -432,8 +433,9 @@ def cold_packaged(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     validation._validator.cache_clear()
 
 
+@pytest.mark.usefixtures("cold_packaged")
 def test_two_first_calls_read_one_packaged_registry_and_report_where_a_keyword_failed(
-    cold_packaged: None, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each thread's first ``violations`` makes its first read of the packaged contracts."""
     read: list[Registry] = []
