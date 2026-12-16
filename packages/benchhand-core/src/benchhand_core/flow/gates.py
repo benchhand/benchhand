@@ -52,8 +52,10 @@ from benchhand_core.record.model import Record
 
 __all__ = [
     "STAGES",
+    "STALE_FULL_CHECK",
     "DerivedGate",
     "Edge",
+    "StaleFullCheck",
     "decided_gates",
     "gate_states",
     "judged_on",
@@ -70,6 +72,15 @@ GateStateName = Literal["open", "provisional", "full_passed", "approved", "void"
 
 # A flow edge through a gate, as the stage values it moves from and to.
 Edge = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class StaleFullCheck:
+    """A version's full check bundle refused for files that no longer match its manifest. It never reads as
+    absent: it forms or keeps a pending VOID (ADR-0026, amendment of 2026-12-16)."""
+
+
+STALE_FULL_CHECK = StaleFullCheck()
 
 
 @dataclass(frozen=True)
@@ -130,8 +141,12 @@ def effective_gate_decisions(flow: LoadedFlow, record: Record) -> list[GateDecis
     return [front for front, superseded in counted_gate_decisions(flow, record) if not superseded]
 
 
-def _pending_void(version: str, full_checks: Mapping[str, FullCheckFacts], facts: FactReader) -> bool:
+def _pending_void(
+    version: str, full_checks: Mapping[str, FullCheckFacts | StaleFullCheck], facts: FactReader
+) -> bool:
     full = full_checks.get(version)
+    if isinstance(full, StaleFullCheck):
+        return True
     if full is not None and full.version == version and full.status is Outcome.fail:
         return True
     review = facts.light_reviews(version)
@@ -257,11 +272,13 @@ def decided_gates(
     flow: LoadedFlow,
     record: Record,
     cel: FlowCel,
-    full_checks: Mapping[str, FullCheckFacts],
+    full_checks: Mapping[str, FullCheckFacts | StaleFullCheck],
     facts: FactReader,
 ) -> tuple[DerivedGate, ...]:
     """Every gate of `flow`, in flow order, with the state `record`'s gate decisions and the pending VOIDs give: a
-    failing full check of a version (`full_checks`, by version) or a MAJOR finding of its light reviews (`facts`).
+    failing full check of a version (`full_checks`, by version), a full check refused there for files that no
+    longer match its manifest (`STALE_FULL_CHECK`), which never reads as absent, or a MAJOR finding of its light
+    reviews (`facts`).
     A provisional gate reads `provisional` here; `activation.gate_context` gives `full_passed`."""
     gates = _replay(flow, record, cel)
     for gate_id in list(gates):

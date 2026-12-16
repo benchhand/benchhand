@@ -427,6 +427,39 @@ def test_a_sealed_packet_whose_listed_binary_this_clone_lacks_still_counts(
     assert "packet.invalid" not in codes(result)
 
 
+def test_a_sealed_packet_whose_present_binary_was_edited_is_stale_and_never_collected(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """ADR-0026 (amendment of 2026-12-16), FR-039: only a listed binary the clone lacks is skipped; one that is
+    there is hashed like any other listed file."""
+    root, version_sha = built
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "shot.png").write_bytes(b"\x89PNG")
+    seal(bundle, version_manifest_sha256=version_sha, binaries=["shot.png"])
+    (bundle / "shot.png").write_bytes(b"\x89PNG edited")
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert [(f["code"], f["message"]) for f in result["findings"] if f["code"] == "packet.invalid"] == [
+        ("packet.invalid", "hw/checks/v1/cad: stale: shot.png changed after it was sealed")
+    ]
+
+
+def test_a_sealed_packet_with_a_sidecar_past_the_text_cap_still_counts(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """FR-039: only the manifest and the packet collection parses take the text cap; a listed sidecar, even one
+    named result.json, is streamed into its hash whatever its size."""
+    root, version_sha = built
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "evidence").mkdir()
+    (bundle / "evidence/result.json").write_bytes(b"x" * (5 * 1024 * 1024))
+    seal(bundle, version_manifest_sha256=version_sha)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "packet.invalid" not in codes(result)
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is None
+
+
 def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_nothing(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:

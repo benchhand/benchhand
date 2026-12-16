@@ -17,13 +17,16 @@ import json
 from pathlib import Path
 
 import pytest
+from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
+from benchhand_core.flow.facts import NoLateFacts
+from benchhand_core.flow.transition import stage_findings, unapproved_edges
 from benchhand_core.record.evidence.reader import read_built_version
 from record.evidence.conftest import build, seal
 
 from .test_approval_scope import _approve_intent
-from .test_transition import _at, _bundle, _decide, _gates, _packet, _record
+from .test_transition import _at, _bundle, _decide, _derive, _gates, _packet, _record
 from .test_transition import flow as flow  # noqa: F401 - the fixture
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
@@ -112,6 +115,33 @@ def test_a_failing_full_check_edited_to_pass_after_it_ran_is_refused_as_packet_i
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state != "full_passed"
+
+
+def _layout_freeze_blocker(root: Path, flow: LoadedFlow) -> tuple[str, str | None, list[tuple[str, str]]]:
+    """layout_freeze's state and decision, and the stage-order findings at `parts` on layout_freeze."""
+    gates = _derive(root, flow, NoLateFacts(), "v1").gates
+    gate = next(gate for gate in gates if gate.id == "layout_freeze")
+    found = stage_findings(unapproved_edges(flow, gates, Stage.parts))
+    return gate.state, gate.decision, [(f.code, f.subject) for f in found if f.subject == "layout_freeze"]
+
+
+def test_a_failing_full_check_edited_to_pass_at_an_approved_gate_keeps_its_void_and_the_stage_blocker(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """The refused packet never reads as absent: the edit neither restores the approval nor clears the
+    stage-order blocker the pending VOID raised (review r1 of bhn-8zr4a, P1)."""
+    sha = build(lamp_arm)
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    assert _layout_freeze_blocker(lamp_arm, flow) == ("approved", "DR-011", [])
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+    _rewrite_result(lamp_arm, FULL, "pass")
+
+    assert _packet_codes(lamp_arm) == ["packet.invalid"]
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
 
 
 @pytest.mark.xfail(strict=True, reason=NO_HOST_RECORD)

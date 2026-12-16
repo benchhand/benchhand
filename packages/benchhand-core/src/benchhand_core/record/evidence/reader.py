@@ -8,8 +8,9 @@ This is the only module of the evidence service with I/O, and it only reads. It 
 evidence.py `build_assessment` (skills/cad-record/scripts/evidence.py at release.toml reference_commit
 412b5d9, lines 1686-1715), `collect_packets` (1207-1228), `_bundle_problems` (1185-1204) and `built_version`
 (layout.py 942-957). It reads each manifest and cited file once, through the fixed read cap. Before a check
-bundle's packet counts, it re-hashes the result.json bytes it parsed, and every other file the bundle manifest lists
-but a binary, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026, amendment of 2026-12-16).
+bundle's packet counts, it re-hashes the result.json bytes it parsed, and streams every other file the bundle manifest
+lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
+amendment of 2026-12-16).
 The version folder itself is not re-hashed here: that is `version.verify`'s. The manifest digest an approval
 binds (#205) and the acceptance digest stay separate. Phase 2's snapshot, seal and verify service owns version
 directories; it can replace this reader without touching the rules.
@@ -205,25 +206,31 @@ def _result_bytes(tree: FileReader, bundle: str) -> tuple[bytes | None, str | No
         return None, f"cannot read result.json: {error}"
 
 
-def _unsealed_member(source: FileSource, bundle: str, manifest: _Manifest, result: bytes) -> str | None:
+def _unsealed_member(
+    source: FileSource, bundle: str, manifest: _Manifest, result: bytes, hashed: dict[str, FileState]
+) -> str | None:
     """Why a check bundle's files do not match its manifest, or None when they do (evidence.py:1185-1204): the
-    result.json bytes read for the packet must be the ones `files` lists, and every other listed file but a
-    binary (`binaries`, bytes a clone may lack, which no gate reads) must be there with its listed sha256. A
-    listed file that is no regular file or does not read raises its OSError; a refused path its
-    LegacyPathRefusedError."""
+    result.json bytes read for the packet must be the ones `files` lists, and every other listed file must be there
+    with its listed sha256, streamed whatever its size, but a binary (`binaries`) the clone lacks, which no gate
+    reads. Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
+    (FR-039). A listed file that does not read raises its OSError; a refused path its LegacyPathRefusedError."""
     files: dict[str, str] = manifest.data["files"]
+    hashed[f"{bundle}/result.json"] = FileState(sha256=hashlib.sha256(result).hexdigest())
     if "result.json" not in files:
         return f"stale: result.json is not listed in {MANIFEST}"
-    if hashlib.sha256(result).hexdigest() != files["result.json"]:
+    if hashed[f"{bundle}/result.json"].sha256 != files["result.json"]:
         return "stale: result.json changed after it was sealed"
     binaries = set(manifest.data.get("binaries") or ())
     for key, sha256 in sorted(files.items()):
-        if key == "result.json" or key in binaries:
+        if key == "result.json":
             continue
         try:
-            actual = source.inventory_sha256(f"{bundle}/{key}")
+            actual = source.sha256(f"{bundle}/{key}")
         except (FileNotFoundError, NotADirectoryError):
+            if key in binaries:
+                continue
             return f"stale: {key} is listed but missing"
+        hashed[f"{bundle}/{key}"] = FileState(sha256=actual)
         if actual != sha256:
             return f"stale: {key} changed after it was sealed"
     return None
@@ -291,6 +298,10 @@ class _Collection:
     refusals: list[DigestRefusal] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
     manifests: dict[str, FileState] = field(default_factory=dict)  # each bundle manifest collection read
+    # each file a bound bundle's manifest lists that collection hashed, result.json included
+    members: dict[str, FileState] = field(default_factory=dict)
+    # each bound bundle whose files no longer match its manifest: refused, and never read as having no packet
+    stale: list[str] = field(default_factory=list)
 
     def refuse(self, finding: Finding, kind: DigestRefusal, unread: str | None = None) -> None:
         self.findings.append(finding)
@@ -310,8 +321,9 @@ def _collect_bundle(
     if raw is None:
         found.refuse(_packet_invalid(bundle, str(problem)), DigestRefusal.MALFORMED, result)
         return
-    problem = _unsealed_member(source, bundle, manifest, raw)
+    problem = _unsealed_member(source, bundle, manifest, raw, found.members)
     if problem is not None:
+        found.stale.append(bundle)
         found.refuse(_packet_invalid(bundle, problem), DigestRefusal.UNSEALED, result)
         return
     data, problem = _parsed_packet(raw)
@@ -707,10 +719,10 @@ def _acceptance_files(
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
-    collection read is taken from that read, not opened again (FR-039)."""
+    collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039)."""
     sources, unsafe, unlisted = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
-    read = collected.manifests
+    read = {**collected.members, **collected.manifests}
     files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
@@ -838,6 +850,7 @@ def _built_version(
         packet_findings=tuple(collected.findings),
         unread_packets=tuple(collected.unread),
         bound_bundles=tuple(collected.bound),
+        stale_bundles=tuple(collected.stale),
         current_geometry=geometry,
         unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,

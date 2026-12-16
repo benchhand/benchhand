@@ -75,6 +75,9 @@ class BuiltVersion:
     # expected and outcomes), valid or not: the inventory holds them all (evidence.py:1207 collects them
     # before packet_problems refuses any)
     bound_bundles: tuple[str, ...] = ()
+    # every check bundle bound to this build whose files no longer match its manifest: refused as packet.invalid,
+    # and the gates read it as refused, never as a bundle with no packet (ADR-0026, amendment of 2026-12-16)
+    stale_bundles: tuple[str, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
     # a finding for each input beside the inventory that exists and does not read (a model source, a folder of
     # guideline sets): the assessment reports them, and no acceptance digest is formed beside them
