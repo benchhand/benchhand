@@ -1095,6 +1095,27 @@ def test_a_carried_check_cited_with_another_manifest_sha256_is_a_hash_mismatch(
     assert statuses(result)[ROUTE]["result"] == "pass"
 
 
+def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """A citation that still matches the manifest of a bundle the reader refused as stale credits nothing: the
+    ledger refuses it before crediting the row (review delta1 of bhn-8zr4a, P1)."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha)
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    assert statuses(run(root))[READBACK]["result"] == "pass"
+    result_json = root / citation["path"] / "result.json"
+    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "packet.invalid" in codes(result)
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert (finding["pointer"], citation["path"] in finding["message"]) == ("/entries/0", True)
+    assert result["acceptance"]["status"] == "refused"
+
+
 def captured_bundle(root: Path) -> dict[str, str]:
     """A sealed capture bundle of v1 that holds no packet, and the ledger's citation of it."""
     path = f"{SEALED_ROOT}/captures/v1/bench"

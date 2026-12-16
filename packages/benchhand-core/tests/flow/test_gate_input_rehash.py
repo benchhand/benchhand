@@ -14,6 +14,7 @@ failure that removes the marker."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,9 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.transition import stage_findings, unapproved_edges
+from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from record.evidence.conftest import build, seal
 
 from .test_approval_scope import _approve_intent
@@ -48,6 +51,11 @@ SNAPSHOT_UNHASHED = (
 def _packet_codes(root: Path) -> list[str]:
     built = read_built_version(root, _record(root), "v1", shipped_guidelines=None, legacy_record=True)
     return [finding.code for finding in built.packet_findings]
+
+
+def _stale_bundles(root: Path) -> list[tuple[str, BundleKind]]:
+    built = read_built_version(root, _record(root), "v1", shipped_guidelines=None, legacy_record=True)
+    return [(stale.path, stale.kind) for stale in built.stale_bundles]
 
 
 def _rewrite_result(root: Path, bundle: str, result: str) -> None:
@@ -78,9 +86,11 @@ def test_a_hand_written_full_check_with_no_seal_is_refused_as_packet_invalid(
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
-def test_a_full_check_sealed_for_an_earlier_build_of_the_version_is_refused_as_packet_invalid(
+def test_a_full_check_sealed_for_an_earlier_build_of_the_version_is_stale_and_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
+    """A bundle under hw/checks/<V> with a manifest of another build can't be confirmed for this one: it is stale,
+    never absent (review delta1 of bhn-8zr4a)."""
     earlier = build(lamp_arm)
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), earlier)
@@ -89,10 +99,10 @@ def test_a_full_check_sealed_for_an_earlier_build_of_the_version_is_refused_as_p
     assert build(lamp_arm) != earlier  # v1 built again: the old check result is reused, not re-run
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
-    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"
 
 
-def test_a_full_check_whose_manifest_was_resealed_by_hand_for_another_build_is_refused_as_packet_invalid(
+def test_a_full_check_whose_manifest_was_resealed_by_hand_for_another_build_is_stale_and_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
     build(lamp_arm)
@@ -100,7 +110,7 @@ def test_a_full_check_whose_manifest_was_resealed_by_hand_for_another_build_is_r
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), "0" * 64)
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
-    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"
 
 
 def test_a_failing_full_check_edited_to_pass_after_it_ran_is_refused_as_packet_invalid(
@@ -142,6 +152,125 @@ def test_a_failing_full_check_edited_to_pass_at_an_approved_gate_keeps_its_void_
 
     assert _packet_codes(lamp_arm) == ["packet.invalid"]
     assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+
+def _delete_the_result(bundle: Path) -> None:
+    (bundle / "result.json").unlink()
+
+
+def _grow_the_result_past_the_text_cap(bundle: Path) -> None:
+    result = bundle / "result.json"
+    result.write_bytes(result.read_bytes() + b" " * MAX_TEXT_BYTES)
+
+
+def _break_the_manifest(bundle: Path) -> None:
+    (bundle / "manifest.json").write_text("{not json", encoding="utf-8")
+
+
+def _bind_the_manifest_to_another_build(bundle: Path) -> None:
+    manifest = bundle / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["version_manifest_sha256"] = "0" * 64
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _delete_the_result,
+        _grow_the_result_past_the_text_cap,
+        _break_the_manifest,
+        _bind_the_manifest_to_another_build,
+    ],
+    ids=["result-deleted", "result-past-the-cap", "manifest-not-json", "manifest-of-another-build"],
+)
+def test_a_failing_full_check_whose_sealed_content_cant_be_confirmed_keeps_its_void_and_the_stage_blocker(
+    lamp_arm: Path, flow: LoadedFlow, damage: Callable[[Path], None]
+) -> None:
+    """A sealed full check bundle whose content can't be confirmed is stale, never absent, whatever the damage: it
+    neither restores the approval nor clears the stage-order blocker (review delta1 of bhn-8zr4a, P1)."""
+    sha = build(lamp_arm)
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "fail"), sha)
+    blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+    damage(lamp_arm / FULL)
+
+    assert _packet_codes(lamp_arm) == ["packet.invalid"]
+    assert _stale_bundles(lamp_arm) == [(FULL, BundleKind.full)]
+    assert _layout_freeze_blocker(lamp_arm, flow) == blocked
+
+
+def test_a_stale_fast_check_keeps_a_provisional_gate_from_full_passed(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """A stale fast check is refused, and the replay reads it: a passing full check alone no longer promotes the
+    gate on that version (review delta1 of bhn-8zr4a, P1)."""
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
+
+    _rewrite_result(lamp_arm, CAD, "fail")
+
+    assert _packet_codes(lamp_arm) == ["packet.invalid"]
+    assert _stale_bundles(lamp_arm) == [(CAD, BundleKind.fast)]
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+def test_a_stale_partial_check_keeps_a_provisional_gate_from_full_passed(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """A bundle whose name is no check id is a partial check; stale, it reads as the fast one does."""
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "LMP-0001", _packet(_record(lamp_arm), "pass"), sha)
+
+    _rewrite_result(lamp_arm, "hw/checks/v1/LMP-0001", "fail")
+
+    assert _packet_codes(lamp_arm) == ["packet.invalid"]
+    assert _stale_bundles(lamp_arm) == [("hw/checks/v1/LMP-0001", BundleKind.partial)]
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+def test_an_approval_on_a_version_with_a_stale_fast_check_is_a_pending_void(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """Any stale bundle voids an approval on its version, a staged gate's included (review delta1 of bhn-8zr4a)."""
+    sha = build(lamp_arm)
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    assert _layout_freeze_blocker(lamp_arm, flow) == ("approved", "DR-011", [])
+
+    _rewrite_result(lamp_arm, CAD, "fail")
+
+    assert _layout_freeze_blocker(lamp_arm, flow) == (
+        "void",
+        None,
+        [("flow.stage.unapproved", "layout_freeze")],
+    )
+
+
+def test_a_release_approval_on_a_version_with_a_stale_bundle_is_a_pending_void(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """A single-human approval, with no staged gate on its version and no evidence digest to check, is disqualified
+    in the replay once a bundle of its version is stale (review delta1 of bhn-8zr4a, P1)."""
+    sha = build(lamp_arm)
+    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    _decide(lamp_arm, 11, "release", "approved")
+    release = _gates(lamp_arm, flow, None, "v1")["release"]
+    assert (release.state, release.decision, release.approved) == ("approved", "DR-011", True)
+
+    _rewrite_result(lamp_arm, CAD, "fail")
+
+    release = _gates(lamp_arm, flow, None, "v1")["release"]
+    assert (release.state, release.decision, release.approved) == ("void", None, False)
 
 
 @pytest.mark.xfail(strict=True, reason=NO_HOST_RECORD)
