@@ -1158,9 +1158,9 @@ def test_the_framing_and_the_validator_load_without_the_rest_of_the_runtime() ->
     assert modules.isdisjoint(rest)
 
 
-def test_the_only_runtime_dependency_is_benchhand_contracts() -> None:
+def test_the_only_runtime_dependencies_are_benchhand_contracts_and_the_json_codec() -> None:
     project = tomllib.loads((PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["dependencies"] == ["benchhand-contracts"]
+    assert project["dependencies"] == ["benchhand-contracts", "msgspec>=0.23"]
     assert project["requires-python"] == ">=3.11"
 
 
