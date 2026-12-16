@@ -11,7 +11,9 @@ The rules here refuse a drawing that would be invalid GD&T (ISO 1101, ISO 5459):
   `gdt.py`), reimplemented here;
 - a datum label in a frame is declared in datum_features;
 - a dimension that locates a position-toleranced feature from a datum of its frame is a theoretically exact
-  (basic) dimension, drawn boxed, and so carries no tolerance of its own.
+  (basic) dimension, drawn boxed, and so carries no tolerance of its own;
+- a position frame needs its feature's theoretically exact location fully defined by those basic dimensions: an
+  axis across both directions square to it, a plane along its normal.
 Material-condition modifiers (MMC, LMC) have no field in the record yet (docs/design/drawing-layer.md).
 """
 
@@ -26,7 +28,8 @@ from benchhand_contracts.models.record.drawing_schema import (
     TextureRequirement,
 )
 
-from drawing_layer.bracket import AxisFeature, Feature, PlaneFeature
+from drawing_layer.bracket import AxisFeature, Feature, PlaneFeature, Vector
+from drawing_layer.findings import DrawingRefused, Finding
 
 FORM = {"flatness", "cylindricity"}
 LOCATION = {"position"}
@@ -171,10 +174,76 @@ def _dimension(dimension: DimensionRequest, features, frames, declared) -> Dimen
     )
 
 
+def _cross(a: Vector, b: Vector) -> Vector:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _free_part(normal: Vector, feature: Feature) -> Vector:
+    """The part of a datum plane's normal along which the feature's location can vary: square to an axis, or along
+    a plane's normal."""
+    if isinstance(feature, AxisFeature):
+        d, along = feature.direction, _dot(normal, feature.direction)
+        return (normal[0] - along * d[0], normal[1] - along * d[1], normal[2] - along * d[2])
+    m, across = feature.normal, _dot(normal, feature.normal)
+    return (across * m[0], across * m[1], across * m[2])
+
+
+def _datum_normals(
+    frame: ToleranceFrame,
+    dimensions: tuple[Dimension, ...],
+    features: dict[str, Feature],
+    declared: dict[str, str],
+) -> list[Vector]:
+    """The normal of each datum plane of the frame that a basic dimension locates the frame's feature from."""
+    datum_features = {declared[label] for label in frame.datums}
+    normals = []
+    for dimension in dimensions:
+        if not dimension.basic or frame.feature not in dimension.features:
+            continue
+        for name in dimension.features:
+            datum = features[name]
+            if name in datum_features and isinstance(datum, PlaneFeature):
+                normals.append(datum.normal)
+    return normals
+
+
+def _location_findings(
+    frame: ToleranceFrame,
+    dimensions: tuple[Dimension, ...],
+    features: dict[str, Feature],
+    declared: dict[str, str],
+) -> list[Finding]:
+    """ISO 1101: a position tolerance zone sits at the feature's theoretically exact location, so basic dimensions
+    from the frame's datums must fix every direction the feature can move in."""
+    feature = features[frame.feature]
+    located = [_free_part(n, feature) for n in _datum_normals(frame, dimensions, features, declared)]
+    if isinstance(feature, AxisFeature):
+        defined = any(sum(c * c for c in _cross(a, b)) > 1e-12 for a in located for b in located)
+    else:
+        defined = any(sum(c * c for c in v) > 1e-12 for v in located)
+    if defined:
+        return []
+    message = (
+        f"tolerance {frame.id}: basic dimensions from its datums do not fully define {frame.feature}'s "
+        "theoretically exact location"
+    )
+    return [Finding("frame.location_undefined", message)]
+
+
 def annotations_from_record(drawing: PartDrawing, features: dict[str, Feature]) -> Annotations:
+    """The annotation model. A position frame whose feature's exact location is not fully defined by basic
+    dimensions is refused with DrawingRefused, which names the finding code."""
     declared = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     frames = tuple(_frame(t, declared) for t in drawing.geometric_tolerances or ())
     dimensions = tuple(_dimension(d, features, frames, declared) for d in drawing.dimensions or ())
+    findings = [
+        f
+        for frame in frames
+        if frame.characteristic in LOCATION
+        for f in _location_findings(frame, dimensions, features, declared)
+    ]
+    if findings:
+        raise DrawingRefused(findings)
     texture = None
     surface = drawing.surface_texture
     if isinstance(surface, TextureRequirement):

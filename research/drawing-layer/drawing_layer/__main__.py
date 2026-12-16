@@ -17,7 +17,7 @@ from pathlib import Path
 
 from drawing_layer.compose import Inputs
 from drawing_layer.findings import DrawingRefused
-from drawing_layer.render import load_decisions, load_record, render
+from drawing_layer.render import fixture_basis, load_decisions, load_record, render
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -27,7 +27,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", default="v1")
     parser.add_argument("--draft-date", default="2026-12-16")
     args = parser.parse_args(argv)
-    inputs = Inputs(load_record(), load_decisions(args.decisions), args.version, args.draft_date)
+    inputs = Inputs(
+        load_record(), load_decisions(args.decisions), args.version, fixture_basis(), args.draft_date
+    )
     try:
         files = render(args.out, inputs)
     except DrawingRefused as refused:

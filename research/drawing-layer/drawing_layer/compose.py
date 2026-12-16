@@ -14,7 +14,6 @@ import build123d as bd
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_contracts.models.record.drawing_schema import ProductDrawing
 from benchhand_contracts.models.record.part_schema import Part
-from benchhand_contracts.models.record.product_schema import Identity
 
 from drawing_layer import bracket
 from drawing_layer.annotations import Annotations, Texture, annotations_from_record, named_features
@@ -64,7 +63,6 @@ class Record:
     """The record documents a part drawing reads, each validated by its generated contract model."""
 
     part: Part
-    identity: Identity
     general_tolerance: str
     product_drawing: ProductDrawing
 
@@ -208,6 +206,9 @@ class Inputs:
     record: Record
     decisions: list[GateDecision]
     version: str
+    basis: (
+        str  # the sha256 of the sealed version's issue basis; only a decision that commits it backs APPROVED
+    )
     draft_date: str  # the date a draft states; an approved sheet states its decision's date
 
 
@@ -215,10 +216,8 @@ def _furniture(inputs: Inputs, size: str, scale_text: str, annotations: Annotati
     width, height = SHEETS[size]
     frame, furniture = _border(width, height)
     record = inputs.record
-    gate = gate_state(inputs.decisions, inputs.version)
-    fields = title_block_fields(
-        record.part, record.identity, record.general_tolerance, gate, inputs.draft_date
-    )
+    gate = gate_state(inputs.decisions, inputs.version, inputs.basis)
+    fields = title_block_fields(record.part, record.general_tolerance, gate, inputs.draft_date)
     fields.append(Field("scale", "Scale", scale_text))
     block, cells, title_prims = _title_block(frame, fields, record.product_drawing.projection.value)
     area = Box(frame.x0 + AREA_MARGIN, frame.y0 + AREA_MARGIN, frame.x1 - AREA_MARGIN, block.y0 - AREA_MARGIN)

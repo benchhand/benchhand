@@ -24,7 +24,6 @@ import yaml
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_contracts.models.record.drawing_schema import ProductDrawing
 from benchhand_contracts.models.record.part_schema import Part
-from benchhand_contracts.models.record.product_schema import Identity
 
 from drawing_layer import bracket
 from drawing_layer.checks import check_sheet
@@ -44,10 +43,15 @@ def load_record(folder: Path = FIXTURES) -> Record:
     product = yaml.safe_load((folder / "product.yaml").read_text())
     return Record(
         part,
-        Identity.model_validate(product.get("identity", {})),
         str(product["general_tolerance"]),
         ProductDrawing.model_validate(product["drawing"]),
     )
+
+
+def fixture_basis(folder: Path = FIXTURES) -> str:
+    """The stand-in for the sealed version's issue basis: the spike reads no sealed version, so it is the sha256 of
+    the fixture part record."""
+    return hashlib.sha256((folder / "part.yaml").read_bytes()).hexdigest()
 
 
 def load_decisions(path: Path | None) -> list[GateDecision]:

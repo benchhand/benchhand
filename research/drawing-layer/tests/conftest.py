@@ -7,10 +7,11 @@ from __future__ import annotations
 import pytest
 from drawing_layer import bracket
 from drawing_layer.compose import Inputs, Record, compose
-from drawing_layer.render import FIXTURES, load_decisions, load_record
+from drawing_layer.render import FIXTURES, fixture_basis, load_decisions, load_record
 from drawing_layer.sheet import Sheet
 
 DRAFT_DATE = "2026-12-16"
+BASIS = fixture_basis()
 
 
 @pytest.fixture(scope="session")
@@ -30,4 +31,4 @@ def issue_decisions():
 
 @pytest.fixture(scope="session")
 def draft_sheet(solid, record) -> Sheet:
-    return compose(Inputs(record, [], "v1", DRAFT_DATE), solid)
+    return compose(Inputs(record, [], "v1", BASIS, DRAFT_DATE), solid)

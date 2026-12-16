@@ -109,6 +109,24 @@ def segment_hits_box(segment: Segment, box: Box) -> bool:
     return True
 
 
+def distance_to_box(point: Point, box: Box) -> float:
+    return math.hypot(
+        max(box.x0 - point.x, 0.0, point.x - box.x1), max(box.y0 - point.y, 0.0, point.y - box.y1)
+    )
+
+
+def segment_box_distance(segment: Segment, box: Box) -> float:
+    """The least distance between the segment and the box; 0 when they meet."""
+    if segment_hits_box(segment, box):
+        return 0.0
+    corners = [Point(box.x0, box.y0), Point(box.x1, box.y0), Point(box.x0, box.y1), Point(box.x1, box.y1)]
+    return min(
+        distance_to_box(segment.a, box),
+        distance_to_box(segment.b, box),
+        *(distance_to_segment(c, segment) for c in corners),
+    )
+
+
 def distance_to_segment(point: Point, segment: Segment) -> float:
     along = segment.b - segment.a
     size = along.x * along.x + along.y * along.y

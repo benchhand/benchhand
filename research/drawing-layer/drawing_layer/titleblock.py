@@ -4,9 +4,14 @@
 
 """The ISO 7200 title block fields, from the record and the gate state.
 
-The document status, the approval person and the date of issue come from gate decisions only. APPROVED needs an
-approved gate decision that commits the issue of this very version, approved by a named person; anything less is
-DRAFT, and a field set otherwise is refused. A field that is absent from the record, or that reads as a
+The document status, the approval person and the date of issue come from gate decisions only. APPROVED needs the
+effective issue commitment of this very version: an approved gate decision that commits the issue of that version,
+approved by a named person, whose `commits.basis` is the sealed version's exact basis (contracts/record/decision.tsp,
+`commits`). Anything less is DRAFT, and a field set otherwise is refused.
+
+No record field states the ISO 7200 legal owner: `identity.licensor` only names who grants the licence
+(contracts/record/product.tsp, `identity`). The legal owner is left blank, which a DRAFT may show and an APPROVED
+sheet may not. A field that is absent from the record, or that reads as a
 placeholder, is refused too: the record never holds a placeholder (spec 005, FR-023 to FR-026), and neither may the
 sheet. build123d-techdraw seeds APPROVED and project defaults into a new sheet (spike bhn-x2k3s, defect e); this
 check is what that defect needs.
@@ -19,7 +24,6 @@ from dataclasses import dataclass
 
 from benchhand_contracts.models.record.decision_schema import Channel, CommitmentKind, GateDecision, Status
 from benchhand_contracts.models.record.part_schema import Part
-from benchhand_contracts.models.record.product_schema import Identity
 
 from drawing_layer.findings import Finding
 
@@ -27,6 +31,7 @@ APPROVED, DRAFT, NOT_APPROVED = "APPROVED", "DRAFT", "NOT APPROVED"
 CREATOR = "benchhand"
 DOCUMENT_TYPES = {"detail": "Detail drawing"}
 GATE_FIELDS = ("document_status", "approval_person", "date_of_issue")
+UNKNOWN_LEGAL_OWNER = ""  # no record field names the legal owner yet
 PLACEHOLDER = re.compile(
     r"^\s*$|^(tbd|tba|todo|xxx+|n/?a|\?+|-+|\u2014|none|null|unknown|review|placeholder|sample|"
     r"mechanical project|your company|company name|drawn by|title)$|\b(tbd|todo|lorem ipsum)\b|^review:",
@@ -54,8 +59,9 @@ class GateState:
         return APPROVED if self.issue else DRAFT
 
 
-def _backs_issue(decision: GateDecision, version: str) -> bool:
-    """Compared by value, so a decision built without validation is judged the same way."""
+def _commits_issue(decision: GateDecision, version: str) -> bool:
+    """An owner's issue commitment on `version`: approved, by a named person. Compared by value, so a decision built
+    without validation is judged the same way."""
     approval, commits = decision.approval, decision.commits
     return (
         Status(decision.status) == Status.approved
@@ -68,22 +74,23 @@ def _backs_issue(decision: GateDecision, version: str) -> bool:
     )
 
 
-def gate_state(decisions: list[GateDecision], version: str) -> GateState:
-    """The latest effective approved issue decision on `version` with a named, human approver."""
+def gate_state(decisions: list[GateDecision], version: str, basis: str) -> GateState:
+    """The effective issue commitment on `version`, the latest one no decision supersedes, backs the issue only when
+    it commits the sealed version's exact `basis`."""
     superseded = {old for d in decisions for old in d.supersedes or ()}
-    backing = [d for d in decisions if d.id not in superseded and _backs_issue(d, version)]
-    return GateState(version, max(backing, key=lambda d: (d.date, d.id)) if backing else None)
+    commitments = [d for d in decisions if d.id not in superseded and _commits_issue(d, version)]
+    effective = max(commitments, key=lambda d: (d.date, d.id)) if commitments else None
+    backed = effective is not None and effective.commits is not None and effective.commits.basis == basis
+    return GateState(version, effective if backed else None)
 
 
-def title_block_fields(
-    part: Part, identity: Identity, general_tolerance: str, gate: GateState, draft_date: str
-):
+def title_block_fields(part: Part, general_tolerance: str, gate: GateState, draft_date: str):
     """The fields in their order on the sheet. scale and sheet size are filled in by the layout."""
     issue = gate.issue
     approver = issue.approval.by if issue and issue.approval else NOT_APPROVED
     drawing_type = part.drawing.type.value if part.drawing else ""
     return [
-        Field("legal_owner", "Legal owner", identity.licensor or ""),
+        Field("legal_owner", "Legal owner", UNKNOWN_LEGAL_OWNER),
         Field("creator", "Created by", CREATOR),
         Field("approval_person", "Approved by", approver or ""),
         Field("document_type", "Document type", DOCUMENT_TYPES.get(drawing_type, "")),
@@ -117,13 +124,23 @@ def _gate_findings(values: dict[str, str], gate: GateState, draft_date: str) -> 
     return findings
 
 
+def _field_findings(field: Field, status: str | None) -> list[Finding]:
+    if field.key == "legal_owner" and field.value == UNKNOWN_LEGAL_OWNER:
+        if status != APPROVED:
+            return []
+        message = (
+            "legal_owner is blank: no record field names the legal owner, and an approved sheet needs one"
+        )
+        return [Finding("title.legal_owner", message)]
+    if PLACEHOLDER.search(field.value):
+        return [Finding("title.placeholder", f"{field.key} reads {field.value!r}, a placeholder")]
+    if field.key not in GATE_FIELDS and APPROVAL_WORDS.search(field.value):
+        message = f"{field.key} reads {field.value!r}: only the gate state states an approval"
+        return [Finding("title.unbacked", message)]
+    return []
+
+
 def check_title_block(fields: list[Field], gate: GateState, draft_date: str) -> list[Finding]:
-    findings: list[Finding] = []
     values = {f.key: f.value for f in fields}
-    for field in fields:
-        if PLACEHOLDER.search(field.value):
-            findings.append(Finding("title.placeholder", f"{field.key} reads {field.value!r}, a placeholder"))
-        elif field.key not in GATE_FIELDS and APPROVAL_WORDS.search(field.value):
-            message = f"{field.key} reads {field.value!r}: only the gate state states an approval"
-            findings.append(Finding("title.unbacked", message))
+    findings = [f for field in fields for f in _field_findings(field, values.get("document_status"))]
     return findings + _gate_findings(values, gate, draft_date)

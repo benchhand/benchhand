@@ -14,18 +14,20 @@ from __future__ import annotations
 
 from drawing_layer.findings import Finding
 from drawing_layer.geometry import (
+    EPSILON_MM,
+    Box,
     Point,
     Segment,
     collinear_overlap,
     distance_to_segment,
-    segment_hits_box,
+    segment_box_distance,
     segments_cross,
 )
 from drawing_layer.layout import EXTENSION_GAP_MM, EXTENSION_OVERSHOOT_MM
 from drawing_layer.primitives import Line, PlacedDimension, PlacedFrame, Primitive, Rect, Text
 from drawing_layer.sheet import Sheet
-from drawing_layer.titleblock import check_title_block
-from drawing_layer.views import View
+from drawing_layer.titleblock import Field, check_title_block
+from drawing_layer.views import HIDDEN_MM, VISIBLE_MM, View
 
 ON_GEOMETRY_MM = 0.01  # the sampled edges are within 0.005 mm of the exact curve
 EXTENSION_TOLERANCE_MM = 0.1  # "about 1 mm" and "about 2 mm" are held to 0.1 mm
@@ -46,18 +48,40 @@ def _geometry(sheet: Sheet) -> list[Segment]:
     return [s for view in sheet.views.values() for s in (*view.visible, *view.hidden)]
 
 
-def _box_findings(solids: list[Text | Rect], geometry: list[Segment], lines: list[Line]) -> list[Finding]:
+def _painted_box(solid: Text | Rect) -> Box:
+    """What the solid covers on paper: a text's box, or a rectangle's box with half its stroke outside it."""
+    return solid.box if isinstance(solid, Text) else solid.box.grown(solid.width / 2)
+
+
+def _strokes(sheet: Sheet) -> list[tuple[Segment, float]]:
+    """The view geometry as painted: each edge's centreline with its ISO 128-20 line width."""
+    return [
+        (s, width)
+        for view in sheet.views.values()
+        for edges, width in ((view.visible, VISIBLE_MM), (view.hidden, HIDDEN_MM))
+        for s in edges
+    ]
+
+
+def _covers(segment: Segment, width: float, box: Box) -> bool:
+    """Whether a stroke of `width` along `segment` paints into the box by more than the touching allowance."""
+    return segment_box_distance(segment, box) < width / 2 - EPSILON_MM
+
+
+def _box_findings(
+    solids: list[Text | Rect], strokes: list[tuple[Segment, float]], lines: list[Line]
+) -> list[Finding]:
     findings = []
     for index, first in enumerate(solids):
-        inner = first.box.shrunk()
+        painted = _painted_box(first)
         for second in solids[index + 1 :]:
-            if first.owner != second.owner and inner.overlaps(second.box.shrunk()):
+            if first.owner != second.owner and painted.shrunk().overlaps(_painted_box(second).shrunk()):
                 findings.append(Finding("overlap.annotation", f"{_name(first)} overlaps {_name(second)}"))
-        if any(segment_hits_box(s, inner) for s in geometry):
+        if any(_covers(s, width, painted) for s, width in strokes):
             findings.append(Finding("overlap.geometry", f"{_name(first)} lies over the view geometry"))
         for crossing in lines:
             same_frame = isinstance(first, Rect) and crossing.owner == first.owner
-            if not same_frame and segment_hits_box(crossing.segment, inner):
+            if not same_frame and _covers(crossing.segment, crossing.width, painted):
                 message = f"{_name(first)} is crossed by the {crossing.role} line of {crossing.owner}"
                 findings.append(Finding("overlap.line", message))
     return findings
@@ -87,7 +111,7 @@ def lint_overlaps(sheet: Sheet) -> list[Finding]:
     the geometry; anything outside the frame or on the title block; views on one another."""
     geometry = _geometry(sheet)
     lines = [p for p in sheet.annotations if isinstance(p, Line) and p.role != "symbol"]
-    findings = _box_findings(_solid(sheet.annotations), geometry, lines)
+    findings = _box_findings(_solid(sheet.annotations), _strokes(sheet), lines)
     for dimension_line in (p for p in lines if p.role == "dimension"):
         if any(segments_cross(dimension_line.segment, s) for s in geometry):
             findings.append(
@@ -115,12 +139,27 @@ def _on_view(point: Point, radius: float, view: View) -> bool:
     )
 
 
+def _meets(extension: Segment, dimension_line: Segment) -> bool:
+    """Whether the extension line's run crosses the painted dimension line, not only the line that it lies on.
+    The overshoot check holds the extension line's end beyond that crossing, so the two segments intersect."""
+    u = _unit(extension)
+    crossing = extension.a + u.scaled(_dot(dimension_line.a - extension.a, u))
+    return distance_to_segment(crossing, dimension_line) <= ON_GEOMETRY_MM
+
+
 def _extension_findings(dimension: PlacedDimension, view: View) -> list[Finding]:
     assert dimension.dimension_line is not None
     along = _unit(dimension.dimension_line.segment)
     level = dimension.dimension_line.segment.a
     findings = []
     for fp, extension in zip(dimension.feature_points, dimension.extension_lines, strict=True):
+        if not _meets(extension.segment, dimension.dimension_line.segment):
+            findings.append(
+                Finding(
+                    "extension.off_dimension",
+                    f"dimension {dimension.id}: an extension line misses the dimension line",
+                )
+            )
         u = _unit(extension.segment)
         name = f"dimension {dimension.id}"
         offset = extension.segment.a - fp.point
@@ -165,12 +204,45 @@ def check_extension_lines(sheet: Sheet) -> list[Finding]:
     return findings
 
 
+def _painted_frame(painted: list[Primitive], frame_id: str) -> Box | None:
+    return next(
+        (p.box for p in painted if isinstance(p, Rect) and p.role == "frame" and p.owner == frame_id), None
+    )
+
+
+def _value_box(painted: list[Primitive], owner: str) -> Box | None:
+    return next(
+        (p.box for p in painted if isinstance(p, Text) and p.role == "value" and p.owner == owner), None
+    )
+
+
+def _leaders(painted: list[Primitive], owner: str) -> list[Segment]:
+    return [p.segment for p in painted if isinstance(p, Line) and p.role == "leader" and p.owner == owner]
+
+
+def _shoulder_beneath(painted: list[Primitive], size_id: str, frame: Box) -> bool:
+    """A painted horizontal leader of the size dimension, below the frame and as wide as it."""
+    return any(
+        abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM
+        and s.a.y >= frame.y1
+        and min(s.a.x, s.b.x) <= frame.x0
+        and max(s.a.x, s.b.x) >= frame.x1
+        for s in _leaders(painted, size_id)
+    )
+
+
 def _size_frame_findings(
-    frame: PlacedFrame, dimensions: dict[str, PlacedDimension], stack_top: float
+    frame: PlacedFrame, size: PlacedDimension | None, painted: list[Primitive], stack_top: float
 ) -> list[Finding]:
-    size = dimensions.get(frame.attached_to or "")
     name = f"tolerance {frame.id}"
-    if size is None or size.operation != "diameter" or size.features != (frame.feature,):
+    box = _painted_frame(painted, frame.id)
+    value = _value_box(painted, size.id) if size else None
+    if (
+        size is None
+        or size.operation != "diameter"
+        or size.features != (frame.feature,)
+        or not (box and value)
+    ):
         return [
             Finding(
                 "frame.detached",
@@ -178,26 +250,27 @@ def _size_frame_findings(
             )
         ]
     findings = []
-    if not 0 <= frame.box.y0 - stack_top <= FRAME_STACK_GAP_MM or abs(frame.box.x0 - size.text.box.x0) > 0.5:
+    if not 0 <= box.y0 - stack_top <= FRAME_STACK_GAP_MM or abs(box.x0 - value.x0) > 0.5:
         findings.append(
             Finding("frame.detached", f"{name}: the frame is not directly beneath {size.id}'s value")
         )
-    if size.shoulder is None or size.shoulder.segment.a.y < frame.box.y1:
+    if not _shoulder_beneath(painted, size.id, box):
         findings.append(
             Finding("frame.detached", f"{name}: {size.id}'s leader does not run beneath the frame")
         )
-    if frame.leader is not None:
+    if _leaders(painted, frame.id):
         findings.append(
             Finding("frame.leader", f"{name}: the frame has its own leader; ISO 1101 joins it to {size.id}")
         )
     return findings
 
 
-def _surface_frame_findings(frame: PlacedFrame, view: View) -> list[Finding]:
+def _surface_frame_findings(frame: PlacedFrame, view: View, painted: list[Primitive]) -> list[Finding]:
     name = f"tolerance {frame.id}"
-    if frame.attached_to is not None or frame.leader is None:
+    leaders = _leaders(painted, frame.id)
+    if frame.attached_to is not None or len(leaders) != 1:
         return [Finding("frame.leader", f"{name}: a frame on a surface needs its own leader to the surface")]
-    tip = frame.leader.segment.b
+    tip = leaders[0].b
     inside = any((tip - centre).length() < r - ON_GEOMETRY_MM for centre, r in view.circles)
     if not _on_view(tip, 0, view) or inside:
         return [Finding("frame.leader_target", f"{name}: the leader does not end on the surface's edge")]
@@ -206,26 +279,34 @@ def _surface_frame_findings(frame: PlacedFrame, view: View) -> list[Finding]:
 
 def check_frame_attachment(sheet: Sheet) -> list[Finding]:
     """ISO 1101: a frame on a feature of size sits beneath that feature's size dimension; a frame on a surface ends
-    its leader on the surface's outline, never inside a hole (spike bhn-x2k3s, defect d)."""
+    its leader on the surface's outline, never inside a hole (spike bhn-x2k3s, defect d). The placed records say
+    which frame goes with which dimension; where each one is comes from the painted primitives."""
     dimensions = {d.id: d for d in sheet.dimensions}
+    painted = sheet.annotations
+    boxes = {f.id: _painted_frame(painted, f.id) for f in sheet.frames}
     findings: list[Finding] = []
     stacks: dict[str, float] = {}
-    for frame in sorted(sheet.frames, key=lambda f: (f.attached_to or "", f.box.y0)):
-        if frame.of_size:
-            size = dimensions.get(frame.attached_to or "")
-            top = stacks.get(frame.attached_to or "", size.text.box.y1 if size else 0.0)
-            findings += _size_frame_findings(frame, dimensions, top)
-            stacks[frame.attached_to or ""] = frame.box.y1
-        else:
-            findings += _surface_frame_findings(frame, sheet.views[frame.view])
+    for frame in sorted(sheet.frames, key=lambda f: (f.attached_to or "", (boxes[f.id] or f.box).y0)):
+        if not frame.of_size:
+            findings += _surface_frame_findings(frame, sheet.views[frame.view], painted)
+            continue
+        key = frame.attached_to or ""
+        value = _value_box(painted, key)
+        top = stacks.get(key, value.y1 if value else 0.0)
+        findings += _size_frame_findings(frame, dimensions.get(key), painted, top)
+        stacks[key] = (boxes[frame.id] or frame.box).y1
     return findings
 
 
 def check_title(sheet: Sheet) -> list[Finding]:
-    """No placeholder, no approval the gate state doesn't back, and every value inside its cell."""
-    findings = check_title_block(sheet.fields, sheet.gate, sheet.draft_date)
+    """No placeholder, no approval the gate state doesn't back, and every value inside its cell, read from the
+    painted title block texts."""
+    painted = {p.owner: p for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
+    fields = [Field(f.key, f.label, painted[f.key].text if f.key in painted else "") for f in sheet.fields]
+    findings = check_title_block(fields, sheet.gate, sheet.draft_date)
     for cell in sheet.cells:
-        if cell.value is not None and not cell.box.shrunk(0.5).contains(cell.value.box):
+        value = painted.get(cell.key)
+        if value is not None and not cell.box.shrunk(0.5).contains(value.box):
             findings.append(Finding("title.overflow", f"{cell.key} does not fit its cell"))
     return findings
 

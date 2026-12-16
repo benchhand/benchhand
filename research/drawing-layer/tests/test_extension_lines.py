@@ -13,6 +13,7 @@ import dataclasses
 
 from drawing_layer.checks import check_extension_lines
 from drawing_layer.geometry import Point, Segment
+from drawing_layer.primitives import FeaturePoint
 
 
 def _dot(a: Point, b: Point) -> float:
@@ -87,6 +88,7 @@ def test_an_extension_line_in_empty_space_is_detached_from_its_feature(draft_she
         _with_extension(draft_sheet, "height", 1, Segment(line.a + away, line.b + away))
     )
     assert [(f.code, f.message) for f in findings] == [
+        ("extension.off_dimension", "dimension height: an extension line misses the dimension line"),
         ("extension.detached", "dimension height: an extension line does not start at its feature"),
     ]
 
@@ -99,3 +101,27 @@ def test_an_extension_line_on_the_part_outline_is_refused(draft_sheet):
     findings = check_extension_lines(_with_extension(draft_sheet, "height", 0, inward))
     assert {f.code for f in findings} == {"extension.on_outline", "extension.overshoot"}
     assert "dimension height: an extension line lies on the part outline" in {f.message for f in findings}
+
+
+def test_an_extension_line_that_misses_the_finite_dimension_line_is_refused(draft_sheet):
+    """The dimension runs (0,0)-(5,0). The witness from the feature at (10,10), drawn (10,9)-(10,-2), has the 1 mm
+    gap and the 2 mm overshoot against the dimension line's supporting line, but never meets the dimension line."""
+    view = dataclasses.replace(draft_sheet.views["front"], visible=(Segment(Point(0, 10), Point(10, 10)),))
+    good, length = Segment(Point(0, 9), Point(0, -2)), draft_sheet.dimensions[0]
+    dimension = dataclasses.replace(
+        length,
+        id="witness",
+        view="front",
+        feature_points=(FeaturePoint(Point(0, 10), 0.0), FeaturePoint(Point(10, 10), 0.0)),
+        extension_lines=tuple(
+            dataclasses.replace(length.extension_lines[0], segment=s)
+            for s in (good, Segment(Point(10, 9), Point(10, -2)))
+        ),
+        dimension_line=dataclasses.replace(length.dimension_line, segment=Segment(Point(0, 0), Point(5, 0))),
+    )
+    tampered = copy.copy(draft_sheet)
+    tampered.views = {"front": view}
+    tampered.dimensions = [dimension]
+    assert [(f.code, f.message) for f in check_extension_lines(tampered)] == [
+        ("extension.off_dimension", "dimension witness: an extension line misses the dimension line"),
+    ]

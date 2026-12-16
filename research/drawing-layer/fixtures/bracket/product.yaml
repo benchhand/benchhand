@@ -1,11 +1,9 @@
 # The blocks of design/product.yaml that a part drawing reads:
-# the identity (D-36), the general tolerance and the drawing
-# defaults. Each block is validated by its generated model.
+# the general tolerance and the drawing defaults. The drawing
+# block is validated by its generated model. No block names the
+# ISO 7200 legal owner: identity.licensor only names who grants
+# the licence.
 ---
-identity:
-  title: Study bracket
-  maker: Example Workshop
-  licensor: Example Workshop
 general_tolerance: ISO 2768-m
 drawing:
   definition: model_and_drawing
