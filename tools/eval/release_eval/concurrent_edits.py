@@ -159,16 +159,25 @@ def call_window(
 ) -> float:
     """The seconds the shortest of ``WINDOW_CALLS`` calls of ``seed``'s tool takes on the seed; the first is
     usually the slowest, as it loads the tool. Each runs on a fresh copy, with a save after it, which changes nothing
-    of the call."""
+    of the call. A call is timed by the ``call_seconds`` its reply reports, the worker's own time for it: the round
+    trip also holds the harness's sampling of the reply (``SAMPLE_SECONDS``), which can be several times the call.
+    A caller whose reply reports none is timed by its round trip."""
     durations = []
     for _ in range(WINDOW_CALLS):
         save = fresh_save(copies, seed.save_path)
         request = {"path": save.path, "text": save.saved.decode(), "ordering": "after", "delay": 0.0}
         started = time.monotonic()
-        caller.call_saving(copies.work, seed.tool, json.dumps(seed.arguments), request, deadline_seconds)
-        durations.append(time.monotonic() - started)
+        reply = caller.call_saving(
+            copies.work, seed.tool, json.dumps(seed.arguments), request, deadline_seconds
+        )
+        durations.append(_call_seconds(reply, time.monotonic() - started))
     copies.reset()
     return min(durations)
+
+
+def _call_seconds(reply: WorkerReply, round_trip: float) -> float:
+    reported = (reply.message or {}).get("call_seconds")
+    return reported if isinstance(reported, float) else round_trip
 
 
 def read_final(copies: ProjectCopies, save: EditorSave) -> bytes | None:

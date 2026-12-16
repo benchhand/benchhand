@@ -25,7 +25,8 @@ A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "
 when it writes nothing; ``recheck``, just before a write session's re-check of the files it read, the last point
 at which a changed file is refused; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
 ``stage`` the save is also staged in Git, so it changes what a tool that reads the index sees. The reply then holds
-``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote. A
+``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote, and
+``"call_seconds"``, how long the call itself took in the worker. A
 random save that the timer lands after the call returned is ``"timer after return"``: it interleaved with nothing.
 
 An uncaught exception ends the worker with its traceback on stderr, which O1 reads, and the harness starts a fresh
@@ -41,6 +42,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -177,7 +179,9 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
     hook = (lambda: editor_save("write")) if ordering == "during" else (lambda: None)
     recheck = (lambda: editor_save("recheck")) if ordering == "recheck" else (lambda: None)
     with _watched_writes(project, landed["written"], hook), _before_recheck(recheck):
+        started = time.monotonic()
         envelope = call()
+        call_seconds = time.monotonic() - started
     with lock:
         returned.set()
     if ordering in ("during", "recheck"):
@@ -186,7 +190,7 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
         timer.join()
     if ordering == "after":
         editor_save("after")
-    return {"envelope": envelope, "save": landed}
+    return {"envelope": envelope, "save": landed, "call_seconds": call_seconds}
 
 
 def main() -> None:
