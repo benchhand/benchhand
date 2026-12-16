@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import threading
-from functools import cache
 from pathlib import Path
 from typing import Any, get_args
 
@@ -1150,8 +1149,7 @@ def test_generation_validates_fresh_schemas_without_the_packaged_ones(
     (packaged / "schemas").mkdir(parents=True)
     (packaged / "schemas" / "broken.schema.json").write_text("{ not json")
     monkeypatch.setattr(validation, "files", lambda _package: packaged)
-    monkeypatch.setattr(validation, "_registry", cache(validation._registry.__wrapped__))
-    monkeypatch.setattr(validation, "_packaged_registry", None, raising=False)
+    monkeypatch.setattr(validation, "_packaged_catalog", None)
     monkeypatch.setattr(validation, "_compiled", {})
     generate(tmp_path / "tree", contracts_dir)
     assert drift(tmp_path / "tree", contracts_dir) == []

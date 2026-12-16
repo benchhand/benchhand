@@ -159,12 +159,10 @@ def synthetic(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[dict[str, A
         registry = packaged.with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
         monkeypatch.setattr(validation, "_registry", lambda: registry)
         validation._validator.cache_clear()
-        validation._schema_locations.cache_clear()
         return SYNTHETIC
 
     yield register
     validation._validator.cache_clear()
-    validation._schema_locations.cache_clear()
 
 
 def _found(schema_id: str, instance: Any) -> list[tuple[str, str]]:

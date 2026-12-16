@@ -202,10 +202,6 @@ class _Catalog:
     locations: Callable[[], dict[int, str]]
 
 
-def _default_catalog() -> _Catalog:
-    return _Catalog(_registry(), _schema_locations)
-
-
 def _catalog_of(registry: Registry) -> _Catalog:
     return _Catalog(registry, cache(lambda: _index_registry(registry)))
 
@@ -404,15 +400,17 @@ class _Compiled:
     catalog: _Catalog
     engine_registry: jsonschema_rs.Registry | None
     validators: dict[str, ContractValidator] = field(default_factory=dict)
-    building: threading.Lock = field(default_factory=threading.Lock)
 
     def validator(self, schema_id: str) -> ContractValidator:
-        """The validator of ``schema_id``, built once even when threads ask for it together."""
-        with self.building:
+        """The validator of ``schema_id``, built with no lock held. Threads that miss together may each build
+        one; the first kept is the one every caller gets."""
+        with _compiled_lock:
             found = self.validators.get(schema_id)
-            if found is None:
-                found = self.validators[schema_id] = _validator_in(self.registry, schema_id)
+        if found is not None:
             return found
+        made = _validator_in(self.registry, schema_id)
+        with _compiled_lock:
+            return self.validators.setdefault(schema_id, made)
 
 
 # A fixed bound, not a setting.
@@ -424,21 +422,26 @@ _compiled: dict[int, _Compiled] = {}
 """By ``id`` of the registry, which the entry holds, so the id stays the registry's. The oldest goes first."""
 
 _compiled_lock = threading.Lock()
-"""Held for every read and change of ``_compiled`` and ``_building``, and never while a registry is compiled."""
-
-_building: dict[int, threading.Lock] = {}
-"""The lock of each registry being compiled, so threads that miss on the same one compile it once."""
+"""Held for every read and change of ``_compiled`` and of an entry's ``validators``, and never while a registry or
+a schema is resolved, retrieved or compiled: a registry's ``retrieve`` may itself validate against that registry."""
 
 
 def _compiled_for(registry: Registry) -> _Compiled:
-    key = id(registry)
+    """The entry of ``registry``, compiled with no lock held. Threads that miss together may each compile one; the
+    first kept is the one every caller gets, and the others are dropped."""
+    with _compiled_lock:
+        found = _kept(registry)
+    if found is not None:
+        return found
+    made = _Compiled(registry, _catalog_for(registry), _rust_copy(registry))
     with _compiled_lock:
         found = _kept(registry)
         if found is not None:
             return found
-        building = _building.setdefault(key, threading.Lock())
-    with building:
-        return _compile_once(registry, building)
+        while len(_compiled) >= COMPILED_REGISTRIES:
+            del _compiled[next(iter(_compiled))]
+        _compiled[id(registry)] = made
+    return made
 
 
 def _kept(registry: Registry) -> _Compiled | None:
@@ -447,30 +450,11 @@ def _kept(registry: Registry) -> _Compiled | None:
     return found if found is not None and found.registry is registry else None
 
 
-def _compile_once(registry: Registry, building: threading.Lock) -> _Compiled:
-    """Compile ``registry`` unless the thread that held ``building`` before did; the caller holds it."""
-    key = id(registry)
-    try:
-        with _compiled_lock:
-            found = _kept(registry)
-        if found is not None:
-            return found
-        made = _Compiled(registry, _catalog_for(registry), _rust_copy(registry))
-        with _compiled_lock:
-            if len(_compiled) >= COMPILED_REGISTRIES:
-                _compiled.pop(next(iter(_compiled)), None)
-            _compiled[key] = made
-        return made
-    finally:
-        with _compiled_lock:
-            if _building.get(key) is building:
-                del _building[key]
-
-
 def _catalog_for(registry: Registry) -> _Catalog:
     """The catalog of ``registry``, read from ``registry`` alone: the packaged contracts are never loaded for the
     sake of an explicit registry, so one that is missing or malformed can't stop it being judged."""
-    return _default_catalog() if registry is _packaged_registry else _catalog_of(registry)
+    packaged = _packaged_catalog
+    return packaged if packaged is not None and registry is packaged.registry else _catalog_of(registry)
 
 
 @cache
@@ -666,20 +650,39 @@ def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     return [(resolved.contents, resolved.resolver)]
 
 
-_packaged_registry: Registry | None = None
-"""The registry ``_registry`` made, once it has: a registry that isn't it needs no packaged schema."""
+_packaged_catalog: _Catalog | None = None
+"""The packaged contracts and the index of their subschemas, made together once by ``_packaged``, so every
+validator of a packaged contract reports against the index of the registry it was built on."""
+
+_packaged_lock = threading.Lock()
+"""Held while ``_packaged`` reads the packaged contracts, so threads that ask together get the same catalog."""
 
 
-@cache
 def _registry() -> Registry:
-    global _packaged_registry  # noqa: PLW0603 -- set the one time the registry is made
+    return _packaged().registry
+
+
+def _packaged() -> _Catalog:
+    global _packaged_catalog  # noqa: PLW0603 -- set the one time the packaged contracts are read
+    found = _packaged_catalog
+    if found is not None:
+        return found
+    with _packaged_lock:
+        if _packaged_catalog is None:
+            registry = _load_registry()
+            locations = _index_registry(registry)
+            _packaged_catalog = _Catalog(registry, lambda: locations)
+        return _packaged_catalog
+
+
+def _load_registry() -> Registry:
+    """The packaged contracts, read afresh."""
     root = files("benchhand_contracts") / "schemas"
     resources = []
     for path in _schema_files(root):
         contents = json.loads(path.read_text(encoding="utf-8"))
         resources.append((contents["$id"], Resource.from_contents(contents)))
-    _packaged_registry = Registry().with_resources(resources)
-    return _packaged_registry
+    return Registry().with_resources(resources)
 
 
 def _schema_files(directory: Traversable) -> Iterable[Traversable]:
@@ -765,13 +768,8 @@ def _keyword_location(error: ValidationError, catalog: _Catalog) -> str:
     return location + json_pointer([error.validator])
 
 
-@cache
-def _schema_locations() -> dict[int, str]:
-    """``id()`` of every subschema of the packaged contracts -> its ``$id#pointer``."""
-    return _index_registry(_registry())
-
-
 def _index_registry(registry: Registry) -> dict[int, str]:
+    """``id()`` of every subschema of ``registry`` -> its ``$id#pointer``."""
     locations: dict[int, str] = {}
     for uri in registry:
         _index_schema(registry.contents(uri), f"{uri}#", locations)

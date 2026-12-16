@@ -20,9 +20,8 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -205,8 +204,7 @@ def unreadable_packaged_schemas(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     schemas.mkdir()
     (schemas / "broken.schema.json").write_text("{ not json")
     monkeypatch.setattr(validation, "files", lambda _package: tmp_path)
-    monkeypatch.setattr(validation, "_registry", cache(validation._registry.__wrapped__))
-    monkeypatch.setattr(validation, "_packaged_registry", None, raising=False)
+    monkeypatch.setattr(validation, "_packaged_catalog", None)
     monkeypatch.setattr(validation, "_compiled", {})
 
 
@@ -222,30 +220,31 @@ def test_an_explicit_registry_is_judged_without_the_packaged_schemas(
     assert isinstance(ContractValidator({"type": "integer"}, registry=registry), ContractValidator)
 
 
-class _CountingCompiles:
-    """``_rust_copy`` as it was, counting the calls for each registry, and optionally slowed or held."""
+class _SlowCompiles:
+    """``_rust_copy`` as it was, slowed to widen the window in which a second thread misses too, and optionally
+    holding its first call until released."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, hold: threading.Event | None = None) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, hold_first: threading.Event | None = None) -> None:
         self.calls: Counter[int] = Counter()
         self.entered = threading.Event()
-        self._hold = hold
+        self._hold_first = hold_first
         self._real = validation._rust_copy
         monkeypatch.setattr(validation, "_rust_copy", self)
 
     def __call__(self, registry: Registry) -> jsonschema_rs.Registry | None:
         self.calls[id(registry)] += 1
+        first = not self.entered.is_set()
         self.entered.set()
-        if self._hold is not None:
-            assert self._hold.wait(timeout=10)
+        if first and self._hold_first is not None:
+            assert self._hold_first.wait(timeout=10)
         else:
-            time.sleep(0.005)  # widen the window in which a second thread misses too
+            time.sleep(0.005)
         return self._real(registry)
 
 
 @pytest.fixture
 def small_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(validation, "_compiled", {})
-    monkeypatch.setattr(validation, "_building", {}, raising=False)
     monkeypatch.setattr(validation, "COMPILED_REGISTRIES", 4)
 
 
@@ -261,18 +260,46 @@ def _look_up_together(registries: list[Registry]) -> list[validation._Compiled]:
         return [future.result(timeout=30) for future in futures]  # raises what a thread raised
 
 
-def test_threads_that_miss_together_compile_each_registry_once(
-    monkeypatch: pytest.MonkeyPatch, small_cache: None
+INTEGER_REFUSAL = ["'x' is not of type 'integer'"]
+
+
+def _verdicts(registries: list[Registry]) -> list[tuple[list[str], list[str]]]:
+    return [
+        (
+            [violation.message for violation in violations(_uri(registry), 5, registry=registry)],
+            [violation.message for violation in violations(_uri(registry), "x", registry=registry)],
+        )
+        for registry in registries
+    ]
+
+
+def _uri(registry: Registry) -> str:
+    (uri,) = registry
+    return uri
+
+
+def test_threads_that_judge_together_each_get_the_verdict_and_keep_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(validation, "COMPILED_REGISTRIES", 256)
-    counting = _CountingCompiles(monkeypatch)
+    monkeypatch.setattr(validation, "_compiled", {})
+    _SlowCompiles(monkeypatch)
+    threads = 16
     shared = _integer_registry("shared")
-    registries = [shared] * 8 + [_integer_registry(f"own-{n}") for n in range(8)]
-    found = _look_up_together(registries)
-    assert {id(entry) for entry in found[:8]} == {id(found[0])}
-    assert counting.calls[id(shared)] == 1
-    assert all(count == 1 for count in counting.calls.values())
-    assert len(validation._compiled) == 9
+    own = [_integer_registry(f"own-{n}") for n in range(validation.COMPILED_REGISTRIES + 44)]
+    batches = [[shared, *own[index::threads]] for index in range(threads)]
+    barrier = threading.Barrier(threads)
+
+    def judge(batch: list[Registry]) -> list[tuple[list[str], list[str]]]:
+        barrier.wait(timeout=10)
+        return _verdicts(batch)
+
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        futures = [pool.submit(judge, batch) for batch in batches]
+        found = [future.result(timeout=60) for future in futures]  # raises what a thread raised
+    assert all(verdict == ([], INTEGER_REFUSAL) for verdicts in found for verdict in verdicts)
+    assert sum(len(verdicts) for verdicts in found) == len(own) + threads
+    assert validation.COMPILED_REGISTRIES == 256
+    assert len(validation._compiled) <= validation.COMPILED_REGISTRIES
 
 
 class _SlowToInsert(dict[int, Any]):
@@ -288,52 +315,120 @@ def test_threads_that_miss_together_never_pass_the_bound_or_trip_on_an_eviction(
     monkeypatch: pytest.MonkeyPatch, small_cache: None
 ) -> None:
     monkeypatch.setattr(validation, "_compiled", _SlowToInsert())
-    _CountingCompiles(monkeypatch)
+    _SlowCompiles(monkeypatch)
     registries = [_integer_registry(f"own-{n}") for n in range(16)] + [_integer_registry("shared")] * 8
-    _look_up_together(registries)
+    found = _look_up_together(registries)
     assert len(validation._compiled) <= 4
+    assert all(entry.registry is registry for entry, registry in zip(found, registries, strict=True))
 
 
-def test_a_thread_that_misses_while_another_compiles_the_same_registry_waits_for_it(
+def test_a_thread_that_misses_while_another_compiles_the_same_registry_does_not_wait_and_both_get_one_entry(
     monkeypatch: pytest.MonkeyPatch, small_cache: None
 ) -> None:
     release = threading.Event()
-    counting = _CountingCompiles(monkeypatch, hold=release)
+    compiles = _SlowCompiles(monkeypatch, hold_first=release)
     registry = _integer_registry("held")
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(validation._compiled_for, registry)
-        assert counting.entered.wait(timeout=10)
-        second = pool.submit(validation._compiled_for, registry)
-        with pytest.raises(FutureTimeout):
-            second.result(timeout=0.3)  # it waits; it doesn't compile too
+        assert compiles.entered.wait(timeout=10)
+        second = pool.submit(validation._compiled_for, registry).result(timeout=10)  # no lock is held for it
         release.set()
-        assert first.result(timeout=10) is second.result(timeout=10)
-    assert counting.calls[id(registry)] == 1
+        assert first.result(timeout=10) is second  # the later build is dropped for the one kept
+    assert compiles.calls[id(registry)] == 2
 
 
-def test_threads_that_ask_for_the_same_schema_of_a_registry_build_its_validator_once(
+def test_a_thread_that_asks_for_a_schema_another_is_building_does_not_wait_and_both_get_one_validator(
     monkeypatch: pytest.MonkeyPatch, small_cache: None
 ) -> None:
     registry = _integer_registry("per-schema")
     compiled = validation._compiled_for(registry)
     release = threading.Event()
     entered = threading.Event()
-    built: list[str] = []
     real = validation._validator_in
 
-    def held(found_registry: Registry, schema_id: str) -> ContractValidator:
-        built.append(schema_id)
-        entered.set()
-        assert release.wait(timeout=10)
+    def holds_the_first(found_registry: Registry, schema_id: str) -> ContractValidator:
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(timeout=10)
         return real(found_registry, schema_id)
 
-    monkeypatch.setattr(validation, "_validator_in", held)
+    monkeypatch.setattr(validation, "_validator_in", holds_the_first)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(compiled.validator, "urn:benchhand:test:per-schema")
         assert entered.wait(timeout=10)
-        second = pool.submit(compiled.validator, "urn:benchhand:test:per-schema")
-        with pytest.raises(FutureTimeout):
-            second.result(timeout=0.3)
+        second = pool.submit(compiled.validator, "urn:benchhand:test:per-schema").result(timeout=10)
         release.set()
-        assert first.result(timeout=10) is second.result(timeout=10)
-    assert built == ["urn:benchhand:test:per-schema"]
+        assert first.result(timeout=10) is second
+
+
+NESTED = "urn:benchhand:test:nested"
+
+
+def test_a_registry_whose_retrieve_validates_against_the_same_registry_does_not_deadlock(
+    small_cache: None,
+) -> None:
+    """A registry with a ``retrieve`` is judged by the engine before jsonschema-rs, never by jsonschema-rs, and no
+    lock is held while it resolves, so a retrieve that validates against its own registry returns."""
+    nested: list[list[str]] = []
+
+    def retrieve(uri: str) -> Resource:
+        nested.append(
+            [violation.message for violation in violations(f"{NESTED}:known", "x", registry=registry)]
+        )
+        return DRAFT202012.create_resource({"$id": uri, "type": "integer"})
+
+    known = DRAFT202012.create_resource({"$id": f"{NESTED}:known", "type": "integer"})
+    registry = Registry(retrieve=retrieve).with_resource(f"{NESTED}:known", known)
+    found: list[list[str]] = []
+    judge = threading.Thread(
+        target=lambda: found.append(
+            [violation.message for violation in violations(f"{NESTED}:fetched", "x", registry=registry)]
+        ),
+        daemon=True,  # a deadlocked judge can't keep the test run alive
+    )
+    judge.start()
+    judge.join(timeout=10)
+    assert not judge.is_alive(), "validation inside a registry's retrieve deadlocked"
+    assert found == [INTEGER_REFUSAL]
+    assert nested and all(messages == INTEGER_REFUSAL for messages in nested)
+    assert validation._compiled_for(registry).engine_registry is None  # the Rust path is never reached
+
+
+@pytest.fixture
+def cold_packaged(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The packaged contracts not read yet, and their reader slowed so that two first calls overlap in it unless
+    they are serialised."""
+    monkeypatch.setattr(validation, "_packaged_catalog", None)
+    monkeypatch.setattr(validation, "_compiled", {})
+    validation._validator.cache_clear()
+    real = validation.files
+    entered = threading.Semaphore(0)
+    readers = Counter[str]()
+
+    def overlapping(package: str) -> Any:
+        readers["entered"] += 1
+        entered.release()
+        if readers["entered"] == 1:
+            entered.acquire()
+            entered.acquire(timeout=0.5)  # a second reader, if one can get in alongside this one
+        return real(package)
+
+    monkeypatch.setattr(validation, "files", overlapping)
+    yield
+    validation._validator.cache_clear()
+
+
+def test_two_first_calls_read_one_packaged_registry_and_report_where_a_keyword_failed(
+    cold_packaged: None,
+) -> None:
+    barrier = threading.Barrier(2)
+
+    def first_call() -> tuple[Registry, list[str]]:
+        barrier.wait(timeout=10)
+        registry = validation._registry()
+        return registry, [violation.schema_path for violation in violations(MANIFEST_ID, _manifest("x"))]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        (one, one_paths), (other, other_paths) = list(pool.map(lambda _: first_call(), range(2), timeout=30))
+    assert one is other
+    assert one_paths == other_paths == [f"{MANIFEST_ID}#/properties/timeouts/type"]
