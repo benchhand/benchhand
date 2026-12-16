@@ -110,7 +110,7 @@ The lint compares painted extents: a text's box, a frame's box with half its str
 - such a frame with a painted leader of its own (`frame.leader`);
 - a frame on a surface whose leader ends off the surface's edge or inside a hole (`frame.leader_target`).
 
-**The title-block check** reads the painted title block texts, not the field list. It refuses:
+**The title-block check** reads the texts as painted in the title block. It refuses:
 
 - a blank value, or one of the placeholder words and template defaults it lists, such as MECHANICAL PROJECT (`title.placeholder`). The legal owner is the one field a draft may leave blank;
 - an APPROVED sheet with a blank legal owner (`title.legal_owner`);
