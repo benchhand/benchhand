@@ -7,7 +7,7 @@ rule (spec 010 B8, FR-030, FR-034, FR-039; security review S4 and its analyze fi
 
 The folders of the key and reuse tests are real, with real marker files and pinned files; nothing is built there, so
 no `uv` runs. They patch `subprocess.Popen` to fail, so a test that reached a build would fail. The build tests
-(bead bhn-mol-psm3.2) ask for the `real_builds` fixture, which lifts that guard: they run the real `uv` offline,
+(bead bhn-mol-psm3.2) ask for the `wheels` fixture, which lifts that guard: they run the real `uv` offline,
 over wheels of synthetic packages in a folder of their own (`UV_OFFLINE`, `UV_FIND_LINKS`), and reach no index."""
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def make_environment(folder: Path, key: EnvironmentKey, files: dict[str, bytes] 
 
 @pytest.fixture(autouse=True)
 def no_build(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if "real_builds" in request.fixturenames:
+    if "wheels" in request.fixturenames:
         return
 
     def refuse(*args: object, **kwargs: object) -> None:
@@ -589,12 +589,7 @@ def wheel_sha(folder: Path, version: str) -> str:
 
 
 @pytest.fixture
-def real_builds() -> None:
-    """Asked for by the build tests: `no_build` then lets them run `uv`."""
-
-
-@pytest.fixture
-def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_builds: None) -> Path:
+def wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A folder with the wheel of `synthpkg` 1.0, which is `uv`'s only source: offline, no index, no config."""
     folder = tmp_path / "wheels"
     folder.mkdir()
