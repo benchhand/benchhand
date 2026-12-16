@@ -78,7 +78,7 @@ def test_benchhand_contracts_declares_the_python_floor_of_benchhand_provider() -
     provider = tomllib.loads((PROVIDER_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert contracts["requires-python"] == ">=3.11"
     assert provider["requires-python"] == ">=3.11"
-    assert provider["dependencies"] == ["benchhand-contracts"]
+    assert provider["dependencies"] == ["benchhand-contracts", "msgspec>=0.23"]
 
 
 @pytest.mark.wheel
