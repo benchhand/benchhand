@@ -14,13 +14,11 @@ depend on the hash seed.
 from __future__ import annotations
 
 import copy
-import gc
 import json
 import subprocess
 import sys
 import threading
 import time
-import weakref
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -171,37 +169,15 @@ def test_the_validator_of_a_registry_is_compiled_once(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.usefixtures("small_cache")
-def test_registries_with_the_same_contents_share_one_compiled_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Core makes a fresh registry of each tool's output schema for each project, so a long-lived worker that
-    serves many projects compiles each schema once, not once per project (F8 fuzz run, PR #554 fix round 4)."""
-    compiles = _SlowCompiles(monkeypatch)
-    first, second = _integer_registry("same"), _integer_registry("same")
-    assert first is not second
-    assert _verdicts([first, second]) == [([], INTEGER_REFUSAL)] * 2
-    assert validation._compiled_for(first) is validation._compiled_for(second)
-    assert sum(compiles.calls.values()) == 1
-    assert len(validation._compiled) == 1
-
-
-@pytest.mark.usefixtures("small_cache")
-def test_registries_with_different_contents_do_not_share_a_compiled_entry() -> None:
-    integer = _integer_registry("differs")
-    uri = _uri(integer)
-    string = Registry().with_resource(uri, DRAFT202012.create_resource({"$id": uri, "type": "string"}))
-    assert validation._compiled_for(integer) is not validation._compiled_for(string)
-    assert [violation.message for violation in violations(uri, "x", registry=integer)] == INTEGER_REFUSAL
-    assert violations(uri, "x", registry=string) == []
-
-
-@pytest.mark.usefixtures("small_cache")
-def test_a_registry_that_shares_an_entry_is_not_kept_alive_by_it() -> None:
-    validation._compiled_for(_integer_registry("kept"))
-    later = _integer_registry("kept")
-    assert violations(_uri(later), 5, registry=later) == []
-    gone = weakref.ref(later)
-    del later
-    gc.collect()
-    assert gone() is None
+def test_an_entry_under_the_id_of_another_registry_is_never_returned_for_it() -> None:
+    """An id is reused once its object is gone, so an entry is found by the registry object it holds, not its id."""
+    integer, string = _integer_registry("reused"), _string_registry("reused")
+    validation._compiled[id(string)] = validation._compiled_for(integer)
+    assert validation._compiled_for(string).registry is string
+    assert violations(_uri(string), "x", registry=string) == []
+    assert [violation.message for violation in violations(_uri(integer), "x", registry=integer)] == [
+        "'x' is not of type 'integer'"
+    ]
 
 
 SEED_SCRIPT = """
@@ -245,6 +221,11 @@ def test_the_first_error_among_the_extra_members_of_an_object_is_the_same_under_
 def _integer_registry(name: str) -> Registry:
     uri = f"urn:benchhand:test:{name}"
     return Registry().with_resource(uri, DRAFT202012.create_resource({"$id": uri, "type": "integer"}))
+
+
+def _string_registry(name: str) -> Registry:
+    uri = f"urn:benchhand:test:{name}"
+    return Registry().with_resource(uri, DRAFT202012.create_resource({"$id": uri, "type": "string"}))
 
 
 @pytest.fixture
@@ -347,15 +328,15 @@ def test_threads_that_judge_together_each_get_the_verdict_and_keep_the_bound(
         found = [future.result(timeout=60) for future in futures]  # raises what a thread raised
     assert all(verdict == ([], INTEGER_REFUSAL) for verdicts in found for verdict in verdicts)
     assert sum(len(verdicts) for verdicts in found) == len(own) + threads
-    assert validation.COMPILED_REGISTRIES == 256
+    assert validation.COMPILED_REGISTRIES == 64
     assert len(validation._compiled) <= validation.COMPILED_REGISTRIES
 
 
-class _SlowToInsert(dict[str, Any]):
+class _SlowToInsert(dict[int, Any]):
     """A cache that is slow to take an entry, which holds open the gap between a thread's check of the bound and
     its insert, so that a thread without the lock passes the bound."""
 
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: int, value: Any) -> None:
         time.sleep(0.01)
         super().__setitem__(key, value)
 
