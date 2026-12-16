@@ -258,6 +258,24 @@ def _triggers(schema: dict[str, Any], value: Any, missing: Any) -> list[str]:
     ]
 
 
+def _false_schema_places(
+    instance_path: list[str | int], evaluation_path: list[str | int]
+) -> tuple[list[str | int], list[str | int]]:
+    """The instance path and evaluation path of a false schema as ``jsonschema`` gives them. ``jsonschema`` yields
+    the error from ``descend`` before ``descend`` adds the member to either path, so the error stays at the
+    schema that holds the false one: the object, not the property that a false ``properties`` entry judged."""
+    if len(evaluation_path) < 2:
+        return instance_path, evaluation_path
+    holder = evaluation_path[-2]
+    if holder in ("properties", "patternProperties", "prefixItems"):
+        return instance_path[:-1], evaluation_path[:-1]
+    if holder in ("allOf", "anyOf", "oneOf"):
+        return instance_path, evaluation_path[:-1]
+    if evaluation_path[-1] in ("items", "additionalProperties"):
+        return instance_path[:-1], evaluation_path
+    return instance_path, evaluation_path
+
+
 def _depends(missing: Any, trigger: str) -> str:
     return f"{_repr(missing)} is a dependency of {_repr(trigger)}"
 
@@ -310,14 +328,17 @@ class ErrorTree:
             nested = error.kind.as_dict()["error"]
             return self._convert(nested, parent, instance_path=list(error.instance_path), key=nested.instance)
         path = list(error.instance_path if instance_path is None else instance_path)
+        value = key if key is not None else value_at(self._instance, path)
+        evaluation = list(error.evaluation_path)
+        if kind == "FalseSchema":
+            path, evaluation = _false_schema_places(path, evaluation)
         located = locate(
             self._scene,
             path,
-            list(error.evaluation_path),
+            evaluation,
             names_a_keyword=kind != "FalseSchema",
             key=key,
         )
-        value = key if key is not None else value_at(self._instance, path)
         where = (located, value, path)
         if located.keyword == "dependentRequired":
             missing = error.kind.as_dict()["property"]

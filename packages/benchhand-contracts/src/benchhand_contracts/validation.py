@@ -490,9 +490,26 @@ def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
     return _first(value, _holds_surrogate)
 
 
+def _is_plain_json(value: Any) -> bool:
+    """Whether ``value`` is what JSON text writes and reads back unchanged. Only then does the walk for the first
+    value no schema judges find nothing, and in C: ``json`` refuses NaN and infinity, a lone surrogate (when the
+    text is encoded), a container that holds itself and anything but a str, number, bool, None, list or dict; and
+    the read-back differs from ``value`` at a tuple, which JSON reads as a list, and at a key that isn't a str,
+    which JSON writes as one. A false answer only sends ``value`` to the walk, which also gives the path (a value
+    nested deeper than ``json`` recurses is such a case)."""
+    try:
+        text = json.dumps(value, allow_nan=False, ensure_ascii=False)
+        text.encode("utf-8")
+        return bool(json.loads(text) == value)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        return False
+
+
 def _boundary_violation(schema_id: str, instance: Any) -> ContractViolation | None:
     """The one violation of a value no schema keyword judges, which the schema must never see: a NaN or
     Infinity, a string or key that holds a lone surrogate, or a container that isn't JSON. It quotes nothing."""
+    if _is_plain_json(instance):
+        return None
     try:
         parts = _non_finite_number(instance)
         if parts is not None:
