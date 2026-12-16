@@ -8,6 +8,11 @@ Both sides use this module: the provider runtime reads the host's frames with it
 reads the provider's frames with it (research R4). It imports nothing else of the runtime, so the core can
 import it on its own.
 
+Incoming bodies are decoded with msgspec, which is faster than ``json``; whatever it refuses, and every body
+whose duplicate keys it can't rule out, goes to ``json`` with the strict hooks, which decides. Outgoing bodies
+stay on ``json.dumps``: msgspec writes non-ASCII text, exponents (``1e22``) and non-finite numbers differently,
+and ``maxMessageBytes`` is measured on the bytes.
+
 Every number here is fixed by protocol section 1. None is a setting: the runtime runs in the provider's
 process and can't read the core's limit registry.
 """
@@ -15,8 +20,11 @@ process and can't read the core's limit registry.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable
 from typing import IO, Any
+
+import msgspec
 
 MAX_SAFE_INT = 2**53 - 1
 """The largest integer a message may carry, either sign (section 1, Integers)."""
@@ -172,8 +180,28 @@ def depth_of(value: Any) -> int:
     return deepest
 
 
-def loads_strict(body: bytes) -> Any:
-    """Parse one body. Raises ParseError, or FramingError for a duplicate key or too deep a nesting."""
+_STRING_LITERALS = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
+_BRACKETS = bytes.maketrans(b"{}", b"[]")
+_NOT_BRACKETS = bytes(b for b in range(256) if b not in b"[]{}")
+
+
+def _outside_strings(body: bytes) -> bytes:
+    """The valid JSON ``body`` with everything inside its strings cut out."""
+    if b"\\" not in body:
+        return b"".join(body.split(b'"')[::2])  # no escaped quote: the strings are the odd pieces
+    return _STRING_LITERALS.sub(b"", body)
+
+
+def _nests_deeper_than_limit(outside: bytes) -> bool:
+    """Whether the brackets of ``outside``, the JSON with its strings cut out, nest deeper than MAX_DEPTH. Each
+    round cuts every empty container, so the rounds it takes are the depth."""
+    brackets = outside.translate(_BRACKETS, _NOT_BRACKETS)
+    for _ in range(MAX_DEPTH):
+        brackets = brackets.replace(b"[]", b"")
+    return bool(brackets)
+
+
+def _loads_with_json(body: bytes) -> Any:
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -188,6 +216,26 @@ def loads_strict(body: bytes) -> Any:
         raise ParseError(f"the body is not valid JSON: {exc}") from exc
     if depth_of(value) > MAX_DEPTH:
         raise FramingError(f"nesting deeper than {MAX_DEPTH}")
+    return value
+
+
+def loads_strict(body: bytes) -> Any:
+    """Parse one body. Raises ParseError, or FramingError for a duplicate key or too deep a nesting.
+
+    msgspec parses it. Nesting and duplicate keys are judged on the body with its strings cut out, in C
+    rather than in a walk of the result: msgspec keeps the last of two equal keys, so a body whose objects have
+    more members than the parsed value has a duplicate. A body that is the parsed value written back has none.
+    Whatever msgspec refuses, or the check can't clear, goes to ``json``, which raises the exact error."""
+    try:
+        value = msgspec.json.decode(body)
+    except (msgspec.MsgspecError, RecursionError):
+        return _loads_with_json(body)
+    outside = _outside_strings(body)
+    if _nests_deeper_than_limit(outside):
+        raise FramingError(f"nesting deeper than {MAX_DEPTH}")
+    written = msgspec.json.encode(value)
+    if written != body and outside.count(b":") != _outside_strings(written).count(b":"):
+        return _loads_with_json(body)
     return value
 
 
