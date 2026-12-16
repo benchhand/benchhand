@@ -59,7 +59,7 @@ from benchhand_core.providers.environments.key import (
     pinned_files,
 )
 from benchhand_core.providers.environments.lock import lock_missing_for_builtin, parse_resolved_set
-from benchhand_core.providers.environments.runner import Bounds, run_tool
+from benchhand_core.providers.environments.runner import Bounds, ToolStopped, run_tool
 from benchhand_core.providers.environments.store import (
     MARKER_FILE,
     CacheDirRefused,
@@ -1178,23 +1178,24 @@ def test_build_a_tail_longer_than_4_kib_is_cut_to_4_kib(
     )
 
 
-def test_build_cancellation_takes_the_output_after_its_readers_have_drained_it(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv
-) -> None:
-    fake_uv.set(FAKE_UV_NOISE="venv", FAKE_UV_HOLD="venv")
-    cancel = threading.Event()
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drained_it(tmp_path: Path) -> None:
+    script = (
+        "import sys, time\n"
+        "sys.stderr.write('first\\n'); sys.stderr.flush()\n"
+        "time.sleep(0.3)\n"
+        "sys.stderr.write('second\\n'); sys.stderr.flush()\n"
+        "time.sleep(60)\n"
+    )
 
-    def cancel_and_stall(line: str) -> None:
-        if line == "START-MARKER":
-            cancel.set()
-            time.sleep(1.0)  # the rest of the output waits unread in the pipe while the group is killed
+    def stall(line: str) -> None:
+        if line == "first":
+            time.sleep(3.0)  # the time limit passes and the group is killed while `second` waits unread
 
-    with pytest.raises(EnvironmentBuildFailure) as raised:
-        builder_in(tmp_path, fake_uv.path).build(
-            request("synthpkg", lock=lock_for(wheels, "1.0")), progress=cancel_and_stall, cancel=cancel
-        )
-    assert "cancelled" in raised.value.message
-    assert raised.value.message.split(OUTPUT_LABEL, 1)[1] == NOISE[-4096:]
+    bounds = Bounds(time.monotonic() + 2.0, threading.Event())
+    with pytest.raises(ToolStopped) as stopped:
+        run_tool([sys.executable, "-c", script], cwd=tmp_path, bounds=bounds, tail_bytes=4096, progress=stall)
+    assert stopped.value.output == b"first\nsecond\n"
 
 
 @pytest.mark.usefixtures("wheels")  # lets the test start a process
