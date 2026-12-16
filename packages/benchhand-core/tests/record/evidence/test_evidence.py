@@ -365,6 +365,68 @@ def test_a_packet_bound_to_another_build_counts_as_nothing(
     assert any("bound to another build" in f["message"] for f in result["findings"])
 
 
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("changed", "stale: note.txt changed after it was sealed"),
+        ("missing", "stale: note.txt is listed but missing"),
+    ],
+)
+def test_a_sealed_packet_with_a_changed_or_missing_member_is_stale_and_never_collected(
+    built: tuple[Path, str], write_packet: WritePacket, change: str, reason: str
+) -> None:
+    """test_evidence.py:603 (evidence.py:1185-1204), audit bhn-wg954 G1: each file the bundle manifest lists is
+    re-hashed when the packet is read."""
+    root, version_sha = built
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "note.txt").write_text("sealed\n", encoding="utf-8")
+    seal(bundle, version_manifest_sha256=version_sha)
+    if change == "changed":
+        (bundle / "note.txt").write_text("edited\n", encoding="utf-8")
+    else:
+        (bundle / "note.txt").unlink()
+    built_version = read_built_version(
+        root, load_record(root), "v1", shipped_guidelines=None, legacy_record=True
+    )
+    assert built_version.packets == ()
+    assert [(f.code, f.path, f.message) for f in built_version.packet_findings] == [
+        ("packet.invalid", "hw/checks/v1/cad/result.json", f"hw/checks/v1/cad: {reason}")
+    ]
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is DigestRefusal.UNSEALED
+
+
+def test_a_sealed_packet_whose_manifest_does_not_list_its_result_is_never_collected(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """Audit bhn-wg954 G1: a result.json its manifest doesn't list is not sealed, so it counts for nothing."""
+    root, version_sha = built
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    manifest = bundle / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["files"] = {}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert [(f["code"], f["message"]) for f in result["findings"] if f["code"] == "packet.invalid"] == [
+        ("packet.invalid", "hw/checks/v1/cad: stale: result.json is not listed in manifest.json")
+    ]
+
+
+def test_a_sealed_packet_whose_listed_binary_this_clone_lacks_still_counts(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """A key of the manifest's `binaries` is bytes a clone may lack, which no gate reads: its absence leaves the
+    packet counted, as `version.verify` reports it not assessed rather than changed."""
+    root, version_sha = built
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "shot.png").write_bytes(b"\x89PNG")
+    seal(bundle, version_manifest_sha256=version_sha, binaries=["shot.png"])
+    (bundle / "shot.png").unlink()
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "packet.invalid" not in codes(result)
+
+
 def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_nothing(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:

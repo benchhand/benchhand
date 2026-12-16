@@ -31,10 +31,6 @@ FULL = "hw/checks/v1/full"
 CAD = "hw/checks/v1/cad"
 SNAPSHOT_REQUIREMENTS = "hw/versions/v1/record/requirements.yaml"
 
-NO_REHASH = (
-    "gap: the evidence reader reads a bundle's result.json without re-hashing it against manifest.json `files` "
-    "(record/evidence/reader.py `_manifest`), so an edit after the check ran still counts"
-)
 NO_HOST_RECORD = (
     "gap: a check bundle counts when its own manifest binds it to the version; no host-written record "
     "(the version manifest's `carried` list, or the job that ran the check) is consulted, so a hand-written, "
@@ -104,7 +100,6 @@ def test_a_full_check_whose_manifest_was_resealed_by_hand_for_another_build_is_r
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
-@pytest.mark.xfail(strict=True, reason=NO_REHASH)
 def test_a_failing_full_check_edited_to_pass_after_it_ran_is_refused_as_packet_invalid(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
@@ -176,7 +171,6 @@ def test_a_version_manifest_edited_after_the_approval_is_refused_as_evidence_cha
     assert _binding_codes(lamp_arm) == (BindingState.changed, False, ["approval.evidence_changed"])
 
 
-@pytest.mark.xfail(strict=True, reason=NO_REHASH)
 def test_a_check_result_edited_after_the_approval_is_refused_as_evidence_changed(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
