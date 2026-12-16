@@ -84,7 +84,9 @@ PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
 PROBE = "import sys, sysconfig; print('.'.join(map(str, sys.version_info[:3])), sysconfig.get_platform())"
 
-WarmState = Literal["finished", "stopped"]
+WarmState = Literal["missing", "running", "stopped", "finished"]
+"""An environment's warm-up state, spec 009's four values (FR-036, critique C5). A failed build leaves ``stopped`` or
+``finished``."""
 
 
 class EnvironmentBuildFailure(ProviderFailure):
@@ -97,7 +99,7 @@ class EnvironmentBuildFailure(ProviderFailure):
         shown = sinks.stderr_tail(output, _capped_tail(tail_bytes)).decode("utf-8") if output else ""
         text = f"{message}\nthe build output ended with:\n{shown}" if shown else message
         super().__init__(PROVIDER_ENVIRONMENT_FAILED, "infra.provider.environment_failed", text)
-        self.state = state
+        self.state: WarmState = state
         if shown:
             raw = shown.encode("utf-8")
             log.warning(
@@ -135,9 +137,11 @@ class BuiltEnvironment:
 
 
 @dataclass(frozen=True)
-class _Plan:
-    """What a build installs: the key, the resolved set as the text ``uv pip sync`` reads, and the interpreter."""
+class ResolvedBuild:
+    """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, and the
+    interpreter. ``build_resolved`` builds it."""
 
+    request: BuildRequest
     key: EnvironmentKey
     text: str
     interpreter: str
@@ -193,6 +197,53 @@ class EnvironmentBuilder:
     ) -> BuiltEnvironment:
         """The finished environment of ``request``, built when it isn't there. Raises ``EnvironmentBuildFailure``,
         which says the warm-up state it leaves."""
+        resolved = self.resolve(request, progress=progress, cancel=cancel)
+        return self.build_resolved(resolved, progress=progress, cancel=cancel)
+
+    def resolve(
+        self,
+        request: BuildRequest,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel: threading.Event | None = None,
+    ) -> ResolvedBuild:
+        """The key of ``request`` and what its build installs, under the time limit: it builds nothing. Raises
+        ``EnvironmentBuildFailure``."""
+        call, envs = self._begin(progress, cancel)
+        try:
+            return self._resolve(request, call, envs)
+        except ToolStopped as stopped:
+            raise _stopped(stopped, call) from None
+
+    def build_resolved(
+        self,
+        resolved: ResolvedBuild,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel: threading.Event | None = None,
+    ) -> BuiltEnvironment:
+        """The finished environment of ``resolved``, built under the key's lock when it isn't there. Raises
+        ``EnvironmentBuildFailure``."""
+        call, envs = self._begin(progress, cancel)
+        try:
+            with _build_lock(envs / f"{resolved.key}.lock", self.lock_wait_s, call.cancel) as held:
+                call.lock_fd = held
+                path, built = self._ensure(resolved, call, envs)
+        except ToolStopped as stopped:
+            raise _stopped(stopped, call) from None
+        return BuiltEnvironment(resolved.key, path, built, self._note_key(resolved.request, resolved.key))
+
+    def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
+        """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
+        nothing."""
+        ready = locate_environment(resolved.key, (), cache=self.cache).found
+        if ready is None:
+            return None
+        return BuiltEnvironment(
+            resolved.key, ready.path, False, self._note_key(resolved.request, resolved.key)
+        )
+
+    def _begin(self, progress: ProgressCallback | None, cancel: threading.Event | None) -> tuple[_Call, Path]:
         call = _Call(
             cancel or threading.Event(),
             self._capped(progress),
@@ -201,17 +252,8 @@ class EnvironmentBuilder:
         )
         envs = environments_folder(self.cache)
         envs.mkdir(parents=True, exist_ok=True)
-        try:
-            call.begin()
-            plan = self._resolve(request, call, envs)
-            with _build_lock(envs / f"{plan.key}.lock", self.lock_wait_s, call.cancel) as held:
-                call.lock_fd = held
-                path, built = self._ensure(plan, call, envs)
-        except ToolStopped as stopped:
-            raise EnvironmentBuildFailure(
-                stopped.reason, state="stopped", output=stopped.output, tail_bytes=call.tail_bytes
-            ) from None
-        return BuiltEnvironment(plan.key, path, built, self._note_key(request, plan.key))
+        call.begin()
+        return call, envs
 
     @staticmethod
     def _capped(progress: ProgressCallback | None) -> ProgressCallback | None:
@@ -239,7 +281,7 @@ class EnvironmentBuilder:
         )
         return earlier
 
-    def _resolve(self, request: BuildRequest, call: _Call, envs: Path) -> _Plan:
+    def _resolve(self, request: BuildRequest, call: _Call, envs: Path) -> ResolvedBuild:
         """The key, the resolved set and the interpreter of ``request``."""
         interpreter = self._interpreter(request.requires_python, call, envs)
         version, platform = self._probe(interpreter, call, envs)
@@ -251,7 +293,7 @@ class EnvironmentBuilder:
             raise EnvironmentBuildFailure(
                 f"the resolved set can't be keyed: {error}", state="finished"
             ) from None
-        return _Plan(key, text, interpreter)
+        return ResolvedBuild(request, key, text, interpreter)
 
     def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
         """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""
@@ -301,7 +343,7 @@ class EnvironmentBuilder:
             self._run(command, call, envs, show=True)
             return resolved.read_text(encoding="utf-8")
 
-    def _ensure(self, plan: _Plan, call: _Call, envs: Path) -> tuple[Path, bool]:
+    def _ensure(self, plan: ResolvedBuild, call: _Call, envs: Path) -> tuple[Path, bool]:
         """Under the key's lock: the finished folder, found or built."""
         call.begin()
         call.check()  # a cancelled build never answers, not even with a finished folder
@@ -322,7 +364,7 @@ class EnvironmentBuilder:
             raise
         return final, True
 
-    def _install(self, plan: _Plan, partial: Path, call: _Call, envs: Path) -> None:
+    def _install(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:
         self._run(
             [self.uv, "venv", "--relocatable", "--python", plan.interpreter, str(partial)],
             call,
@@ -335,6 +377,12 @@ class EnvironmentBuilder:
             command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
             self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
         write_marker(partial, plan.key)  # last: a folder without it isn't finished
+
+
+def _stopped(stopped: ToolStopped, call: _Call) -> EnvironmentBuildFailure:
+    return EnvironmentBuildFailure(
+        stopped.reason, state="stopped", output=stopped.output, tail_bytes=call.tail_bytes
+    )
 
 
 def _remove(path: Path) -> None:
