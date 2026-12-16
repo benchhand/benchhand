@@ -14,15 +14,16 @@ validate.py at release.toml reference_commit 412b5d9, lines 871-898). The digest
 - a changed digest;
 - a cited file that is missing, which the finding names by its project path (FR-040);
 - a check bundle of the frozen version that packet collection refuses, for a missing result or manifest, a manifest
-  that does not read, another build, a result that does not parse, is no packet or breaks its contract;
+  that does not read, another build, a listed file that no longer matches the manifest, a result that does not
+  parse, is no packet or breaks its contract;
 - a checks folder, or its hw/checks parent, that is no directory, or a sources folder that does not read;
 - a ledger entry citing a bundle manifest by a sha256 the manifest does not read as;
 - an inventory that cannot form;
 - a manifest or packet that does not parse or is nested too deep;
 - a frozen version that is not built.
 
-A bundle's seal is not re-hashed here: that is `version.verify`'s, and the digest still shows a change to a cited
-file or manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
+The version folder's seal is not re-hashed here: that is `version.verify`'s, and the digest still shows a change to a
+cited file or manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
 changed-digest finding: a digest over a partial record proves nothing either way. The prototype skips a frozen
 version that is not built, since its check_flow reports one; nothing here does, so it is a finding. A finding quotes
 no digest, version or error text (FR-040).
