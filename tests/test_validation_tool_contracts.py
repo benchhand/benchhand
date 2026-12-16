@@ -26,7 +26,6 @@ from benchhand_core.middleware.descriptors import (
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.checks import check_registry
 from capability_catalogue.cli import CATALOGUE_FILE
-from jsonschema.protocols import Validator
 from referencing import Registry
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
@@ -92,7 +91,7 @@ def _published_version(contract: str) -> str:
     return json.loads((PACKAGE / "schemas" / path).read_text())["x-version"]
 
 
-def _bundle(name: str, side: str) -> Validator:
+def _bundle(name: str, side: str) -> ContractValidator:
     """A validator for the tool's bundled ``input`` or ``output`` schema alone, as a host reads it."""
     bundle = json.loads((TOOLS / f"{name}.{side}.schema.json").read_text())
     return ContractValidator(bundle, registry=Registry())

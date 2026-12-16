@@ -31,7 +31,6 @@ from contracts_gen.sources import (
     load_contracts,
 )
 from contracts_gen.tools import ToolRegistryError, write_tool_registry
-from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 needs_tsp = pytest.mark.skipif(
@@ -173,11 +172,11 @@ def bundles(tmp_path: Path) -> dict[str, Any]:
     return {path.name: json.loads(path.read_text()) for path in tmp_path.iterdir()}
 
 
-def _unbundled(schema_id: str) -> Validator:
+def _unbundled(schema_id: str) -> ContractValidator:
     return ContractValidator({"$ref": schema_id}, registry=contract_registry(_contracts()))
 
 
-def _bundled(bundle: dict[str, Any]) -> Validator:
+def _bundled(bundle: dict[str, Any]) -> ContractValidator:
     """A validator for ``bundle`` alone: any $ref out of it would fail to resolve."""
     return ContractValidator(bundle, registry=Registry())
 

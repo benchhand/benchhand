@@ -5,7 +5,14 @@ license = "MPL-2.0"
 license-files = ["LICENSE"]
 description = "Models and validators generated from benchhand's JSON Schema contracts. Never hand-edited."
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2.9", "jsonschema>=4.23", "referencing>=0.35", "regress>=2026.9", "attrs>=22.2"]
+dependencies = [
+  "pydantic>=2.9",
+  "jsonschema>=4.23",
+  "referencing>=0.35",
+  "jsonschema-rs>=0.66,<0.67",
+  "regress>=2026.9",
+  "attrs>=22.2",
+]
 
 [build-system]
 requires = ["hatchling>=1.27"]
