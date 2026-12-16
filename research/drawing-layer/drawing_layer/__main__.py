@@ -5,8 +5,8 @@
 """python -m drawing_layer OUT [--decisions FILE] [--version V] [--draft-date YYYY-MM-DD]
 
 Renders the study bracket into the new folder OUT and prints the sha256 of each file. With no decisions the sheet
-is a DRAFT; fixtures/bracket/issue-decisions.yaml approves the issue of v1. A refusal prints its findings and
-exits 1.
+is a DRAFT. fixtures/bracket/issue-decisions.yaml approves the issue of v1, but the record names no legal owner, so
+that APPROVED sheet is refused. A refusal prints its findings and exits 1.
 """
 
 from __future__ import annotations

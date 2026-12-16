@@ -8,7 +8,7 @@ decision is [ADR-0029](../../docs/adr/0029-own-drawing-layer.md).
 
 ```sh
 uv run python -m drawing_layer /tmp/sheet
-uv run python -m drawing_layer /tmp/approved --decisions fixtures/bracket/issue-decisions.yaml
+uv run python -m drawing_layer /tmp/approved --decisions fixtures/bracket/issue-decisions.yaml  # refused: no legal owner
 uv run pytest
 ```
 
