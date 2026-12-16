@@ -20,10 +20,12 @@ that is a scalar, cut to ``QUOTE_MAX_CHARS``; an object or array is never quoted
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import re
 import threading
+import weakref
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import cache
@@ -169,8 +171,8 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
     object, and any other container, such as a tuple or a set, at that container.
 
     ``registry`` replaces the packaged contracts, for a caller that judges schemas it has just written, such as
-    the contracts generator. The validators made for it are kept by the registry object, so a caller that judges
-    many instances passes the same one each time.
+    the contracts generator. The validators made for it are kept by its contents, so a caller that judges many
+    instances, or makes a fresh registry of the same schemas, compiles them once.
 
     jsonschema-rs judges an instance only when it reads it as Python does (``_survives_the_bridge``) and a
     registry only when the Rust copy resolves it as the registry does; the engine before it judges the rest."""
@@ -311,8 +313,8 @@ class ContractValidator:
 
     def __init__(self, schema: Any, *, registry: Registry | None = None) -> None:
         self.schema = schema
-        self._registry = Registry() if registry is None else registry
-        compiled = _compiled_for(self._registry)
+        compiled = _compiled_for(Registry() if registry is None else registry)
+        self._registry = compiled.registry  # the same contents as ``registry``, which ``_catalog`` indexes
         self._catalog = compiled.catalog
         self._engine_registry = compiled.engine_registry
         self._engine = (
@@ -401,8 +403,10 @@ def _rust_copy(registry: Registry) -> jsonschema_rs.Registry | None:
 
 @dataclass
 class _Compiled:
-    """What is made once for a registry: its catalog, its jsonschema-rs copy (None when it can't be judged by
-    that engine) and a validator, with its compiled schema, for each schema id that was judged against it."""
+    """What is made once for a registry's contents: its catalog, its jsonschema-rs copy (None when it can't be
+    judged by that engine) and a validator, with its compiled schema, for each schema id that was judged against
+    it. Every registry with the same contents shares it, and is judged through ``registry``, the one it was made
+    for, so each error's subschema is one that ``catalog`` indexes."""
 
     registry: Registry
     catalog: _Catalog
@@ -423,39 +427,78 @@ class _Compiled:
 
 # A fixed bound, not a setting.
 COMPILED_REGISTRIES = 256
-"""How many registries keep their compiled validators: the packaged contracts and each tool's output schema, which
-core judges every result against. An explicit registry that a caller makes anew each time can't pile up past it."""
+"""How many compiled entries are kept: one for the packaged contracts and one for each distinct tool output schema,
+which core judges every result against. Registries with the same contents share one entry
+(``_content_key``), so each project's fresh registry of the same output schema adds none, and an explicit registry
+that a caller makes anew with new contents each time can't pile up past the bound."""
 
-_compiled: dict[int, _Compiled] = {}
-"""By ``id`` of the registry, which the entry holds, so the id stays the registry's. The oldest goes first."""
+_compiled: dict[str, _Compiled] = {}
+"""By the content key of the registry the entry was compiled for. The oldest goes first."""
+
+REGISTRY_KEYS = 4096
+"""How many registry objects remember their content key, so that it is computed once per registry and not once per
+validation. Each holds a weak reference to its registry, never the registry itself. The oldest goes first."""
+
+_registry_keys: dict[int, tuple[weakref.ref[Registry], str]] = {}
+"""By ``id`` of the registry: a weak reference to it, which tells a live registry from a later one with its id,
+and its content key."""
 
 _compiled_lock = threading.Lock()
-"""Held for every read and change of ``_compiled`` and of an entry's ``validators``, and never while a registry or
-a schema is resolved, retrieved or compiled: a registry's ``retrieve`` may itself validate against that registry."""
+"""Held for every read and change of ``_compiled``, ``_registry_keys`` and an entry's ``validators``, and never
+while a registry or a schema is resolved, retrieved, keyed or compiled: a registry's ``retrieve`` may itself
+validate against that registry."""
 
 
 def _compiled_for(registry: Registry) -> _Compiled:
-    """The entry of ``registry``, compiled with no lock held. Threads that miss together may each compile one; the
-    first kept is the one every caller gets, and the others are dropped."""
+    """The entry of ``registry``'s contents, compiled with no lock held. Threads that miss together may each
+    compile one; the first kept is the one every caller gets, and the others are dropped."""
+    key = _key_of(registry)
     with _compiled_lock:
-        found = _kept(registry)
+        found = _compiled.get(key)
     if found is not None:
         return found
     made = _Compiled(registry, _catalog_for(registry), _rust_copy(registry))
     with _compiled_lock:
-        found = _kept(registry)
+        found = _compiled.get(key)
         if found is not None:
             return found
         while len(_compiled) >= COMPILED_REGISTRIES:
             del _compiled[next(iter(_compiled))]
-        _compiled[id(registry)] = made
+        _compiled[key] = made
     return made
 
 
-def _kept(registry: Registry) -> _Compiled | None:
-    """The entry of ``registry``; the caller holds ``_compiled_lock``."""
-    found = _compiled.get(id(registry))
-    return found if found is not None and found.registry is registry else None
+def _key_of(registry: Registry) -> str:
+    """The content key of ``registry``, computed with no lock held the first time this registry object asks."""
+    with _compiled_lock:
+        known = _registry_keys.get(id(registry))
+    if known is not None and known[0]() is registry:
+        return known[1]
+    key = _content_key(registry)
+    with _compiled_lock:
+        while len(_registry_keys) >= REGISTRY_KEYS:
+            del _registry_keys[next(iter(_registry_keys))]
+        _registry_keys[id(registry)] = (weakref.ref(registry), key)
+    return key
+
+
+def _content_key(registry: Registry) -> str:
+    """The SHA-256 of ``registry``'s resources as canonical JSON: each URI with its specification and contents.
+    Registries that hold the same schemas judge alike, so they share one compiled entry. A registry with a
+    ``retrieve`` function, or with contents that JSON can't write, gets a key of its own: its ``id``, which stays
+    its own while its entry holds it."""
+    own = f"registry:{id(registry)}"
+    if registry._retrieve is not _NO_RETRIEVE:  # noqa: SLF001
+        return own
+    resources = [
+        [uri, registry[uri]._specification.name, registry.contents(uri)]  # noqa: SLF001
+        for uri in sorted(registry)
+    ]
+    try:
+        text = json.dumps(resources, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return own
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _catalog_for(registry: Registry) -> _Catalog:

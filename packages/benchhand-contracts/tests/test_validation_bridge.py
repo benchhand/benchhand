@@ -14,11 +14,13 @@ depend on the hash seed.
 from __future__ import annotations
 
 import copy
+import gc
 import json
 import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -168,6 +170,40 @@ def test_the_validator_of_a_registry_is_compiled_once(monkeypatch: pytest.Monkey
     assert isinstance(ContractValidator({"type": "integer"}, registry=registry), ContractValidator)
 
 
+@pytest.mark.usefixtures("small_cache")
+def test_registries_with_the_same_contents_share_one_compiled_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Core makes a fresh registry of each tool's output schema for each project, so a long-lived worker that
+    serves many projects compiles each schema once, not once per project (F8 fuzz run, PR #554 fix round 4)."""
+    compiles = _SlowCompiles(monkeypatch)
+    first, second = _integer_registry("same"), _integer_registry("same")
+    assert first is not second
+    assert _verdicts([first, second]) == [([], INTEGER_REFUSAL)] * 2
+    assert validation._compiled_for(first) is validation._compiled_for(second)
+    assert sum(compiles.calls.values()) == 1
+    assert len(validation._compiled) == 1
+
+
+@pytest.mark.usefixtures("small_cache")
+def test_registries_with_different_contents_do_not_share_a_compiled_entry() -> None:
+    integer = _integer_registry("differs")
+    uri = _uri(integer)
+    string = Registry().with_resource(uri, DRAFT202012.create_resource({"$id": uri, "type": "string"}))
+    assert validation._compiled_for(integer) is not validation._compiled_for(string)
+    assert [violation.message for violation in violations(uri, "x", registry=integer)] == INTEGER_REFUSAL
+    assert violations(uri, "x", registry=string) == []
+
+
+@pytest.mark.usefixtures("small_cache")
+def test_a_registry_that_shares_an_entry_is_not_kept_alive_by_it() -> None:
+    validation._compiled_for(_integer_registry("kept"))
+    later = _integer_registry("kept")
+    assert violations(_uri(later), 5, registry=later) == []
+    gone = weakref.ref(later)
+    del later
+    gc.collect()
+    assert gone() is None
+
+
 SEED_SCRIPT = """
 import json, sys
 from benchhand_contracts import violations
@@ -315,11 +351,11 @@ def test_threads_that_judge_together_each_get_the_verdict_and_keep_the_bound(
     assert len(validation._compiled) <= validation.COMPILED_REGISTRIES
 
 
-class _SlowToInsert(dict[int, Any]):
+class _SlowToInsert(dict[str, Any]):
     """A cache that is slow to take an entry, which holds open the gap between a thread's check of the bound and
     its insert, so that a thread without the lock passes the bound."""
 
-    def __setitem__(self, key: int, value: Any) -> None:
+    def __setitem__(self, key: str, value: Any) -> None:
         time.sleep(0.01)
         super().__setitem__(key, value)
 
