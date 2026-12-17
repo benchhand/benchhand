@@ -67,7 +67,7 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
     ResolvedBuild,
 )
-from benchhand_core.providers.environments.downloads import DownloadFailed, download_pinned
+from benchhand_core.providers.environments.downloads import DownloadFailed, _proxy_for, download_pinned
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
     PinnedFileRef,
@@ -2354,11 +2354,18 @@ def no_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class ConnectProxy:
-    """A loopback HTTP proxy that answers CONNECT: it logs each target and the headers, answers ``status`` and, on a
-    200, tunnels the bytes both ways to the target."""
+    """A loopback HTTP proxy that answers CONNECT: it logs each target and the headers, answers ``status`` (or the
+    raw ``answer`` bytes) and, on a 200, tunnels the bytes both ways to the target. With ``stall``, it sends only
+    ``answer`` and holds the connection open until it closes."""
 
-    def __init__(self, status: str = "200 Connection established") -> None:
+    def __init__(
+        self, status: str = "200 Connection established", *, answer: bytes | None = None, stall: bool = False
+    ) -> None:
         self.status = status
+        self.answer = answer
+        self.stall = stall
+        self.answered = threading.Event()
+        self.release = threading.Event()
         self.targets: list[str] = []
         self.headers: list[dict[str, str]] = []
         owner = self
@@ -2386,8 +2393,11 @@ class ConnectProxy:
             headers[name.strip()] = value.strip()
         self.targets.append(request_line[1])
         self.headers.append(headers)
-        client.sendall(f"HTTP/1.1 {self.status}\r\n\r\n".encode())
-        if not self.status.startswith("200"):
+        client.sendall(self.answer if self.answer is not None else f"HTTP/1.1 {self.status}\r\n\r\n".encode())
+        if self.stall:
+            self.answered.set()
+            self.release.wait(60)
+        if self.stall or self.answer is not None or not self.status.startswith("200"):
             return
         host, _, port = request_line[1].rpartition(":")
         with socket.create_connection((host, int(port))) as target, selectors.DefaultSelector() as selector:
@@ -2401,6 +2411,7 @@ class ConnectProxy:
                     key.data.sendall(data)
 
     def close(self) -> None:
+        self.release.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(10)
@@ -3045,74 +3056,158 @@ def test_pinned_file_redirect_opens_its_own_connect_to_the_proxy(
     assert (tmp_path / "ccx.bin").read_bytes() == UPSTREAM
 
 
-def test_pinned_file_download_refused_by_the_proxy_fails_without_a_file_or_the_proxy_credentials(
+def download_through(
+    proxy_url: str, folder: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("https_proxy", proxy_url)
+    download_pinned(
+        files_server.pin("ccx.bin", UPSTREAM),
+        folder,
+        timeout_s=10.0,
+        max_bytes=1000,
+        cancel=threading.Event(),
+    )
+
+
+def chain_text(error: BaseException) -> str:
+    """The text of ``error``, its cause and its context, each with its own cause and context."""
+    texts: list[str] = []
+    pending: list[BaseException | None] = [error]
+    while pending:
+        if (current := pending.pop()) is not None:
+            texts.append(f"{current!r} {current}")
+            pending += [current.__cause__, current.__context__]
+    return "\n".join(texts)
+
+
+def test_pinned_file_download_refused_by_the_proxy_reports_only_the_status_code(
     tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    proxy = ConnectProxy(status="403 Forbidden")
+    proxy = ConnectProxy(status="407 SYNTHREASON Proxy Authentication Required")
     try:
-        monkeypatch.setenv("https_proxy", f"http://user:secret@127.0.0.1:{proxy.port}")
         with pytest.raises(DownloadFailed) as raised:
+            download_through(f"http://127.0.0.1:{proxy.port}", tmp_path, files_server, monkeypatch)
+    finally:
+        proxy.close()
+    assert str(raised.value) == "the proxy refused the tunnel (407)"
+    assert "SYNTHREASON" not in chain_text(raised.value)
+    assert files_server.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_download_whose_proxy_answers_a_malformed_status_line_reports_no_part_of_it(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proxy = ConnectProxy(answer=b"SYNTHMARK this is not http\r\n\r\n")
+    try:
+        with pytest.raises(DownloadFailed) as raised:
+            download_through(f"http://127.0.0.1:{proxy.port}", tmp_path, files_server, monkeypatch)
+    finally:
+        proxy.close()
+    assert str(raised.value) == "the proxy's answer to the tunnel request isn't an HTTP response"
+    assert "SYNTHMARK" not in chain_text(raised.value)
+    assert files_server.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["https://127.0.0.1:3128", "socks5://127.0.0.1:1080", "http://127.0.0.1:0", "http://127.0.0.1:99999"],
+)
+def test_pinned_file_download_through_a_proxy_that_is_not_a_valid_http_url_fails_closed(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    with pytest.raises(DownloadFailed) as raised:
+        download_through(value, tmp_path, files_server, monkeypatch)
+    assert str(raised.value) == "the proxy in https_proxy is not a valid http:// URL"
+    assert files_server.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_download_through_a_malformed_proxy_url_never_shows_its_password(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The unescaped "#" ends the authority at "user:SYNTHPASSWORD", so the port is "SYNTHPASSWORD".
+    with pytest.raises(DownloadFailed) as raised:
+        download_through("http://user:SYNTHPASSWORD#rest@127.0.0.1:3128", tmp_path, files_server, monkeypatch)
+    assert str(raised.value) == "the proxy in https_proxy is not a valid http:// URL"
+    assert "SYNTHPASSWORD" not in chain_text(raised.value)
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_proxy_repr_shows_neither_the_credentials_nor_the_header_that_holds_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("https_proxy", "http://user:SYNTHPASSWORD@127.0.0.1:3128")
+    proxy = _proxy_for("example.org", 443)
+    assert proxy is not None
+    encoded = base64.b64encode(b"user:SYNTHPASSWORD").decode()
+    assert repr(proxy) == "_Proxy(host='127.0.0.1', port=3128)"
+    assert encoded not in repr(proxy)
+
+
+def test_pinned_file_no_proxy_entry_with_a_port_covers_only_that_port_of_the_destination(
+    tmp_path: Path, files_server: PinnedServer, connect_proxy: ConnectProxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port = files_server.server.server_address[1]
+    files_server.serve("ccx.bin", UPSTREAM)
+    monkeypatch.setenv("no_proxy", "127.0.0.1:9")  # another port: the proxy is used
+    (tmp_path / "other").mkdir()
+    download_through(f"http://127.0.0.1:{connect_proxy.port}", tmp_path / "other", files_server, monkeypatch)
+    assert connect_proxy.targets == [f"127.0.0.1:{port}"]
+    monkeypatch.setenv("no_proxy", f"127.0.0.1:{port}")  # this port: the proxy is skipped
+    (tmp_path / "same").mkdir()
+    download_through(f"http://127.0.0.1:{connect_proxy.port}", tmp_path / "same", files_server, monkeypatch)
+    assert connect_proxy.targets == [f"127.0.0.1:{port}"]
+    assert files_server.requests == ["/ccx.bin", "/ccx.bin"]
+
+
+def test_pinned_file_no_proxy_matches_a_bracketed_ipv6_address_with_or_without_its_brackets_and_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:3128")
+    covered: list[bool] = []
+    for host, entry in [
+        ("::1", "[::1]"),
+        ("::1", "::1"),
+        ("[::1]", "::1"),
+        ("::1", "[::1]:8443"),
+        ("::1", "[::1]:9"),
+        ("::1", "example.org"),
+    ]:
+        monkeypatch.setenv("no_proxy", entry)
+        covered.append(_proxy_for(host, 8443) is None)
+    assert covered == [True, True, True, True, False, False]
+
+
+@pytest.mark.parametrize("what", ["deadline", "cancel"])
+def test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_status_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    proxy = ConnectProxy(answer=b"HTTP/1.1 20", stall=True)
+    cancel = threading.Event()
+    threading.Thread(
+        target=lambda: (proxy.answered.wait(60), what == "cancel" and cancel.set()), daemon=True
+    ).start()
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy.port}")
+    pinned = PinnedFile(name="px.bin", url="https://127.0.0.1:9/px.bin", sha256=sha(UPSTREAM))
+    started = time.monotonic()
+    try:
+        with pytest.raises(ToolStopped) as raised:
             download_pinned(
-                files_server.pin("ccx.bin", UPSTREAM),
-                tmp_path,
-                timeout_s=10.0,
-                max_bytes=1000,
-                cancel=threading.Event(),
+                pinned, tmp_path, timeout_s=1.5 if what == "deadline" else 10.0, max_bytes=1000, cancel=cancel
             )
     finally:
         proxy.close()
-    assert str(raised.value) == "the download of ccx.bin failed: Tunnel connection failed: 403 Forbidden"
-    assert files_server.requests == []
-    assert list(tmp_path.iterdir()) == []
-
-
-@pytest.mark.parametrize("value", ["https://127.0.0.1:3128", "socks5://127.0.0.1:1080"])
-def test_pinned_file_download_through_a_proxy_that_is_not_http_fails_closed_without_the_value(
-    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch, value: str
-) -> None:
-    monkeypatch.setenv("https_proxy", value)
-    with pytest.raises(DownloadFailed) as raised:
-        download_pinned(
-            files_server.pin("ccx.bin", UPSTREAM),
-            tmp_path,
-            timeout_s=10.0,
-            max_bytes=1000,
-            cancel=threading.Event(),
-        )
-    assert str(raised.value) == "the download of ccx.bin failed: https_proxy doesn't name an http:// proxy"
-    assert files_server.requests == []
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_pinned_file_download_ends_at_its_time_limit_while_the_proxy_never_answers_the_connect(
-    tmp_path: Path, silent_server: tuple[int, threading.Event], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    port, accepted = silent_server
-    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{port}")
-    pinned = PinnedFile(name="px.bin", url="https://127.0.0.1:9/px.bin", sha256=sha(UPSTREAM))
-    started = time.monotonic()
-    with pytest.raises(ToolStopped) as raised:
-        download_pinned(pinned, tmp_path, timeout_s=1.5, max_bytes=1000, cancel=threading.Event())
     assert time.monotonic() - started < 5
-    assert accepted.is_set()
-    assert raised.value.reason == "the download of px.bin passed its time limit"
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_pinned_file_download_ends_at_a_cancel_while_the_proxy_never_answers_the_connect(
-    tmp_path: Path, silent_server: tuple[int, threading.Event], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    port, accepted = silent_server
-    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{port}")
-    pinned = PinnedFile(name="px.bin", url="https://127.0.0.1:9/px.bin", sha256=sha(UPSTREAM))
-    cancel = threading.Event()
-    threading.Thread(target=lambda: (accepted.wait(60), cancel.set()), daemon=True).start()
-    started = time.monotonic()
-    with pytest.raises(ToolStopped) as raised:
-        download_pinned(pinned, tmp_path, timeout_s=10.0, max_bytes=1000, cancel=cancel)
-    assert time.monotonic() - started < 5
-    assert accepted.is_set()
-    assert raised.value.reason == "the download of px.bin was cancelled"
+    assert proxy.answered.is_set()
+    assert raised.value.reason == (
+        "the download of px.bin passed its time limit"
+        if what == "deadline"
+        else "the download of px.bin was cancelled"
+    )
     assert list(tmp_path.iterdir()) == []
 
 

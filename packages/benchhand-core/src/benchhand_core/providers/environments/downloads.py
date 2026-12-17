@@ -42,7 +42,7 @@ import threading
 import time
 import urllib.request
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, unquote, urljoin, urlsplit
@@ -61,6 +61,7 @@ MAX_REDIRECTS = 5
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 USER_AGENT = "benchhand"
 _DIGITS = re.compile(r"[0-9]+")
+_REFUSED = re.compile(r"Tunnel connection failed: ([0-9]{3})")  # the text of ``http.client``'s refusal
 
 
 class DownloadFailed(Exception):
@@ -163,8 +164,8 @@ def _follow(url: str, partial: Path, stop: _Stop, max_bytes: int) -> str:
 
 def _get(parts: SplitResult, stop: _Stop) -> tuple[http.client.HTTPSConnection, http.client.HTTPResponse]:
     """The answer to a GET of ``parts``, on a connection of its own."""
-    host = parts.hostname or ""
-    connection = _Connection(host, parts.port or 443, stop, _proxy_for(host, stop.name))
+    host, port = parts.hostname or "", parts.port or 443
+    connection = _Connection(host, port, stop, _proxy_for(host, port))
     try:
         target = f"{parts.path or '/'}?{parts.query}" if parts.query else parts.path or "/"
         connection.request("GET", target, headers={"User-Agent": USER_AGENT})
@@ -223,30 +224,76 @@ def _describe(error: BaseException) -> str:
 
 @dataclass(frozen=True)
 class _Proxy:
-    """The ``http://`` proxy a download's CONNECT goes to, and the headers of that CONNECT."""
+    """The ``http://`` proxy a download's CONNECT goes to, and the headers of that CONNECT. The headers can hold the
+    proxy's credentials, so they stay out of the ``repr``."""
 
     host: str
     port: int
-    headers: dict[str, str]
+    headers: dict[str, str] = field(repr=False)
 
 
-def _proxy_for(host: str, name: str) -> _Proxy | None:
-    """The proxy ``https_proxy`` names for ``host``, or None when none is set or ``no_proxy`` covers ``host``.
+BAD_PROXY = "the proxy in https_proxy is not a valid http:// URL"
 
-    The system's proxy settings aren't read, only the environment's. A value that isn't an ``http://`` URL fails
-    the download; the failure never quotes the value, which may carry credentials."""
+
+def _proxy_for(host: str, port: int) -> _Proxy | None:
+    """The proxy ``https_proxy`` names for ``host:port``, or None when none is set or ``no_proxy`` covers it.
+
+    The system's proxy settings aren't read, only the environment's. A value that isn't a valid ``http://`` URL
+    fails the download with a fixed message, raised outside the parser's handler so that neither the message nor the
+    exception's context carries the value, which may hold credentials."""
     proxies = urllib.request.getproxies_environment()
     value = proxies.get("https")
-    if not value or urllib.request.proxy_bypass_environment(host, proxies):  # pyright: ignore[reportAttributeAccessIssue]
+    if not value or _bypasses(host, port, proxies.get("no", "")):
         return None
+    try:
+        proxy = _parse_proxy(value)
+    except ValueError:
+        proxy = None
+    if proxy is None:
+        raise DownloadFailed(BAD_PROXY)
+    return proxy
+
+
+def _parse_proxy(value: str) -> _Proxy | None:
+    """The proxy ``value`` names, or None when it isn't an ``http://`` URL with a host and a port above 0. A bad
+    port raises ``ValueError``, whose text quotes the value."""
     parts = urlsplit(value if "://" in value else f"http://{value}")
-    if parts.scheme != "http" or not parts.hostname:
-        raise DownloadFailed(f"the download of {name} failed: https_proxy doesn't name an http:// proxy")
+    port = 80 if parts.port is None else parts.port
+    if parts.scheme != "http" or not parts.hostname or port == 0:
+        return None
     headers: dict[str, str] = {}
     if parts.username is not None:
         login = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
         headers["Proxy-Authorization"] = "Basic " + base64.b64encode(login.encode()).decode("ascii")
-    return _Proxy(parts.hostname, parts.port or 80, headers)
+    return _Proxy(parts.hostname, port, headers)
+
+
+def _bypasses(host: str, port: int, no_proxy: str) -> bool:
+    """Whether ``no_proxy`` (comma-separated entries) covers ``host:port``: ``*``, the host itself or one of its
+    parent domains. An entry with ``:port`` covers only that port of the destination. Brackets around an IPv6
+    address are ignored on both sides."""
+    host = host.strip("[]").lower()
+    for entry in no_proxy.lower().split(","):
+        name, entry_port = _split_entry(entry.strip())
+        if name == "*" or (name and entry_port in (None, str(port)) and _within(host, name)):
+            return True
+    return False
+
+
+def _split_entry(entry: str) -> tuple[str, str | None]:
+    """A ``no_proxy`` entry as its name, brackets removed, and its port if it has one. A bare IPv6 address has none."""
+    if entry.startswith("["):
+        name, _, rest = entry[1:].partition("]")
+        return name, rest[1:] if rest.startswith(":") else None
+    if entry.count(":") == 1:
+        name, _, entry_port = entry.partition(":")
+        return name, entry_port
+    return entry, None
+
+
+def _within(host: str, name: str) -> bool:
+    name = name.lstrip(".")
+    return host == name or host.endswith(f".{name}")
 
 
 class _Connection(http.client.HTTPSConnection):
@@ -273,12 +320,30 @@ class _Connection(http.client.HTTPSConnection):
             self.sock.settimeout(self._stop.step())
         super().send(data)
 
+    def _open_tunnel(self) -> None:
+        """Run the CONNECT exchange. A refusal, or an answer that isn't HTTP, fails with the status code only, never
+        the proxy's reason phrase or status line. Other errors, a stop among them, are raised as they are.
+
+        The exchange is ``http.client``'s private ``_tunnel``, relied on as it is in Python 3.12 and later: it sends
+        through ``send`` and reads through ``response_class``, so the download's bounds apply to it."""
+        failure: DownloadFailed | None = None
+        try:
+            self._tunnel()  # pyright: ignore[reportAttributeAccessIssue]
+        except OSError as error:
+            if not (refused := _REFUSED.match(str(error))):
+                raise
+            failure = DownloadFailed(f"the proxy refused the tunnel ({refused[1]})")
+        except http.client.HTTPException:
+            failure = DownloadFailed("the proxy's answer to the tunnel request isn't an HTTP response")
+        if failure is not None:
+            raise failure  # raised outside the handler, so no context keeps the proxy's words
+
     def connect(self) -> None:
         raw = _connect(self.host, self.port, self._stop)
         try:
             if self._through:
                 self.sock = raw
-                self._tunnel()  # pyright: ignore[reportAttributeAccessIssue] - http.client's CONNECT exchange
+                self._open_tunnel()
             tls = self._tls.wrap_socket(
                 raw, server_hostname=self._through or self.host, do_handshake_on_connect=False
             )
