@@ -1048,14 +1048,16 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
 # Carried check results (spec 007 FR-034 to FR-036)
 
 
-def carried_check(root: Path, version_sha: str) -> dict[str, str]:
+def carried_check(root: Path, version_sha: str, producer: str = "TST producer 1.0") -> dict[str, str]:
     """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path
     below SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/). Returns the ledger's citation of it:
     the sealed path and the sha256 of the bundle's manifest (FR-034)."""
     path = f"{SEALED_ROOT}/checks/v1/route"
     bundle = root / path
     bundle.mkdir(parents=True)
-    (bundle / "result.json").write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    (bundle / "result.json").write_text(
+        json.dumps(packet(root, {ROUTE: "pass"}, producer=producer), indent=1), encoding="utf-8"
+    )
     return {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
 
 
@@ -1275,18 +1277,18 @@ def test_a_staged_check_result_cited_in_prose_earns_no_credit(built: tuple[Path,
     assert result["acceptance"]["status"] == "refused"
 
 
-def test_a_carried_check_whose_checker_code_changed_but_inputs_did_not_is_not_stale(
-    built: tuple[Path, str],
+@pytest.mark.parametrize("producer", ["TST producer 1.0", "TST producer 2.0"])
+def test_a_carried_check_is_current_whichever_checker_version_produced_it(
+    built: tuple[Path, str], producer: str
 ) -> None:
-    """FR-036: staleness comes from the input fingerprints alone. The checker's code is no input, so the same
-    citation reads current after the module that ran the check changes."""
+    """FR-036: staleness comes from the input fingerprints alone. A packet names its checker only by the
+    `producer` label, so a checker that changed version is a carried packet with another label over the same
+    inputs: it reads current, with the same reason, under either label."""
     root, version_sha = built
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
-    before = statuses(run(root))[READBACK]
-    checker = root / "design/parts/LMP-0001/checker.py"
-    checker.write_text("# the checker that ran the route check, edited\n", encoding="utf-8")
+    citation = carried_check(root, version_sha, producer=producer)
+    write_ledger(root, carried_entry(root, version_sha, citation))
     after = statuses(run(root))[READBACK]
-    assert (before["result"], after["result"]) == ("pass", "pass")
+    assert after["result"] == "pass"
     assert after["reasons"] == ["EV-001 cad_valid pass"]
 
 
