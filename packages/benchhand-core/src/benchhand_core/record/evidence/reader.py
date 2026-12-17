@@ -83,6 +83,7 @@ from benchhand_core.record.evidence.guideline_files import (
 )
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
+from benchhand_core.record.evidence.ledger import entry_citations
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
 from benchhand_core.record.evidence.source import (
@@ -259,9 +260,10 @@ def _unsealed_member(
 ) -> str | None:
     """Why a check bundle's files do not match its manifest, or None when they do (evidence.py:1185-1204): the
     result.json bytes read for the packet must be the ones `files` lists, and every other listed file must be there
-    with its listed sha256, streamed whatever its size, but a binary (`binaries`) the clone lacks, which no gate
-    reads. Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
-    (FR-039). A listed file that does not read raises its OSError; a refused path its LegacyPathRefusedError."""
+    with its listed sha256, streamed whatever its size, and no link or other spelling (`_unsealed_spelling`, checked
+    first), but a binary (`binaries`) the clone lacks, which no gate reads. Each hash is recorded in `hashed`, so the
+    inventory and the ledger citations hash no listed file again (FR-039). A listed file that does not read raises
+    its OSError; a refused path its LegacyPathRefusedError."""
     files: dict[str, str] = manifest.data["files"]
     hashed[f"{bundle}/result.json"] = FileState(sha256=hashlib.sha256(result).hexdigest())
     if "result.json" not in files:
@@ -272,6 +274,8 @@ def _unsealed_member(
     for key, sha256 in sorted(files.items()):
         if key == "result.json":
             continue
+        if (linked := _unsealed_spelling(source, [f"{bundle}/{key}"])) is not None:
+            return linked  # before the absent-binary exemption: a dangling link is no absent file
         try:
             actual = source.sha256(f"{bundle}/{key}")
         except (FileNotFoundError, NotADirectoryError):
@@ -282,6 +286,14 @@ def _unsealed_member(
         if actual != sha256:
             return f"stale: {key} changed after it was sealed"
     return None
+
+
+def _unsealed_spelling(source: FileSource, paths: list[str]) -> str | None:
+    """Why a sealed check bundle is stale, as sealing writes only regular files by their own names: the first of
+    `paths` that goes through a link or is named by another spelling (`FileSource.unstored`), or None."""
+    return next(
+        (f"stale: {path} {why}" for path in paths if (why := source.unstored(path)) is not None), None
+    )
 
 
 def _parsed_packet(raw: bytes) -> tuple[Any, str | None]:
@@ -399,7 +411,8 @@ def _collect_sealed(
     source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
     """Collect the sealed bundle `bundle`, one holding a manifest.json: stale unless its manifest reads, binds it to
-    this build and every file it lists matches, and its result.json parses."""
+    this build and every file it lists matches, nothing in it is a link or named by another spelling, and its
+    result.json parses."""
     result = f"{bundle}/result.json"
     manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
     if manifest is None:
@@ -412,7 +425,9 @@ def _collect_sealed(
     if raw is None:
         found.refuse_stale(bundle, str(problem), DigestRefusal.MALFORMED, result)
         return
-    problem = _unsealed_member(source, bundle, manifest, raw, found.members)
+    problem = _unsealed_spelling(source, [bundle, f"{bundle}/{MANIFEST}", result]) or _unsealed_member(
+        source, bundle, manifest, raw, found.members
+    )
     if problem is not None:
         found.refuse_stale(bundle, problem, DigestRefusal.UNSEALED, result)
         return
@@ -991,6 +1006,13 @@ def version_digest_from(source: FileSource, record: Record, version: str) -> Ver
         return VersionDigest(refusal=DigestRefusal.MALFORMED)
 
 
+def _unstored_citations(source: FileSource, record: RecordView) -> dict[str, str]:
+    """Why each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    spelling than its own does (`FileSource.unstored`)."""
+    cited = {path for entry in record.evidence for paths in entry_citations(entry) for path in paths}
+    return {path: why for path in sorted(cited) if (why := source.unstored(path)) is not None}
+
+
 def _built_version(
     source: FileSource,
     record: Record,
@@ -1031,6 +1053,7 @@ def _built_version(
         unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,
         path_verdicts=verdicts,
+        unstored_citations=_unstored_citations(source, view(record)),
         guidelines=guidelines,
         guideline_catalog_missing=catalog_missing,
         catalog_missing_subjects=affected,
