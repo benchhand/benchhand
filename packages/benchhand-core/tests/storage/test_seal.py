@@ -37,7 +37,7 @@ from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
-from benchhand_core.storage.state import StateUnavailable, storage_registry
+from benchhand_core.storage.state import _SIDECAR_SUFFIXES, StateUnavailable, storage_registry
 from benchhand_core.storage.verify import verify_bundle
 from benchhand_core.storage.version_verify import verify_versions
 
@@ -1229,13 +1229,12 @@ CONTENDER_POLLED_SECONDS = 0.4
 """Most of the 0.5 s lock wait `seal_in_process.py` gives the contender: it polled the flock while the holder held."""
 WINNER_WARNINGS = frozenset({"ignores.restored", "storage.durability_unconfirmed"})
 """What a winner may also report: each managed file restored at the first seal, and a folder sync that failed."""
-STATE_FILES = ("state.sqlite", "state.sqlite-wal", "state.sqlite-shm")
+STATE_FILES = ("state.sqlite", *("state.sqlite" + suffix for suffix in _SIDECAR_SUFFIXES))
 
 
 @contextlib.contextmanager
 def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[dict[str, subprocess.Popen[bytes]]]:
-    """The holder and the contender, two processes of `seal_in_process.py` on `layout`; on leaving, each one started
-    is killed, then reaped within `REAP_SECONDS`."""
+    """The holder and the contender, two processes of `seal_in_process.py` on `layout`, stopped on leaving."""
     children: dict[str, subprocess.Popen[bytes]] = {}
     try:
         for name in (HOLDER, CONTENDER):
@@ -1249,10 +1248,21 @@ def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[dict[str, subproce
             children[name] = subprocess.Popen([sys.executable, str(SEAL_IN_PROCESS), json.dumps(config)])
         yield children
     finally:
-        for child in children.values():
-            child.kill()
-        for child in children.values():
+        _stop(children)
+
+
+def _stop(children: dict[str, subprocess.Popen[bytes]]) -> None:
+    """Kill every child started, then reap each within `REAP_SECONDS`; any left unreaped fails the test after the
+    last wait. A child already reaped is left as it is."""
+    for child in children.values():
+        child.kill()
+    unreaped: list[str] = []
+    for name, child in children.items():
+        try:
             child.wait(timeout=REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            unreaped.append(name)
+    assert unreaped == [], f"not reaped within {REAP_SECONDS} s: {unreaped}"
 
 
 def _wait_for(marker: Path, child: subprocess.Popen[bytes], name: str, number: int) -> None:
@@ -1300,18 +1310,26 @@ def _codes(winner: dict[str, Any]) -> list[str]:
 
 
 @contextlib.contextmanager
-def _state_database_unavailable(layout: ProjectLayout) -> Iterator[None]:
+def _state_database_unavailable(
+    layout: ProjectLayout, children: dict[str, subprocess.Popen[bytes]]
+) -> Iterator[None]:
     """`state.sqlite` and its sidecars moved aside and a folder at its path, so that no process can open the
-    database, whoever it runs as; the opening is checked to say so. Each file goes back on leaving."""
+    database, whoever it runs as; the opening is checked to say so. On leaving, each file moved goes back; on a
+    failure the `children` are stopped first, so that none sees the database come back."""
     aside = layout.machine / "state-aside"
     aside.mkdir()
-    moved = [name for name in STATE_FILES if (layout.machine / name).exists()]
+    moved: list[str] = []
     try:
-        for name in moved:
-            (layout.machine / name).rename(aside / name)
+        for name in STATE_FILES:
+            if (layout.machine / name).exists():
+                (layout.machine / name).rename(aside / name)
+                moved.append(name)
         layout.state_database.mkdir()
         assert isinstance(storage_registry().open(layout).state, StateUnavailable)
         yield
+    except BaseException:
+        _stop(children)
+        raise
     finally:
         if layout.state_database.is_dir():
             layout.state_database.rmdir()
@@ -1373,7 +1391,7 @@ def test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavai
             digest = _build(layout, f"job-{number}", minute=number, result=False)
             _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
 
-            with _state_database_unavailable(layout):
+            with _state_database_unavailable(layout, children):
                 winner, contender = _race(folder, children, number)
 
             _assert_refused_busy_while_held(contender)
