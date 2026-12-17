@@ -36,8 +36,9 @@ logs the change. Only a finished call is remembered, and one provider's history 
 Pinned files (FR-071, T021): after the install and before the marker, each file of the request is downloaded into
 ``<partial>/files/<name>`` and kept only when its sha256 matches (``downloads.py``). The key covers the files' names
 and digests, and each download has the registry's ``providers.download_timeout_s`` and ``providers.download_max_bytes``.
-A download that fails, mismatches or passes the byte cap is a failed build; one that passes its time limit or is
-cancelled leaves the state ``stopped``.
+Each download ends by the earlier of its own time limit and the build's. A manifest whose file names differ only
+in case fails before anything is built. A download that fails or mismatches is a failed build; one past the byte cap
+or the time limit, or cancelled, leaves the state ``stopped`` (FR-075).
 
 Not here: the checks of a lock's path and sha256 (T022). The caller reads the lock
 once, checks it and gives its text.
@@ -63,7 +64,7 @@ from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
-from benchhand_core.providers.environments.downloads import DownloadFailed, download_pinned
+from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
 from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef, environment_key
 from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import (
@@ -263,6 +264,7 @@ class EnvironmentBuilder:
 
     def _resolve(self, request: BuildRequest, call: _Call, envs: Path) -> _Plan:
         """The key, the resolved set and the interpreter of ``request``."""
+        _refuse_aliases(request.files)
         interpreter = self._interpreter(request.requires_python, call, envs)
         version, platform = self._probe(interpreter, call, envs)
         text = request.lock if request.lock is not None else self._compile(request, interpreter, call, envs)
@@ -360,8 +362,8 @@ class EnvironmentBuilder:
         write_marker(partial, plan.key)  # last: a folder without it isn't finished
 
     def _download(self, plan: _Plan, partial: Path, call: _Call) -> None:
-        """Each pinned file into the folder's ``files``, kept only on a sha256 match. Each download has its own time
-        limit; a cancel or a passed limit raises ``ToolStopped``."""
+        """Each pinned file into the folder's ``files``, kept only on a sha256 match. Each download ends by the
+        earlier of its own time limit and the build's; a cancel or a passed limit raises ``ToolStopped``."""
         if not plan.files:
             return
         folder = partial / FILES_FOLDER
@@ -375,9 +377,24 @@ class EnvironmentBuilder:
                     timeout_s=self.download_timeout_s,
                     max_bytes=self.download_max_bytes,
                     cancel=call.cancel,
+                    build_due=call.due,
                 )
             except DownloadFailed as failure:
-                raise EnvironmentBuildFailure(str(failure), state="finished") from None
+                state: WarmState = "stopped" if isinstance(failure, DownloadOverCap) else "finished"
+                raise EnvironmentBuildFailure(str(failure), state=state) from None
+
+
+def _refuse_aliases(files: tuple[PinnedFile, ...]) -> None:
+    """Fail a manifest with two file names that are one name when case is ignored: on a case-insensitive file
+    system, one would land on the other."""
+    seen: dict[str, str] = {}
+    for pinned in files:
+        if (other := seen.get(pinned.name.casefold())) is not None:
+            raise EnvironmentBuildFailure(
+                f"the pinned files {other} and {pinned.name} have the same name when case is ignored",
+                state="finished",
+            )
+        seen[pinned.name.casefold()] = pinned.name
 
 
 def _remove(path: Path) -> None:
