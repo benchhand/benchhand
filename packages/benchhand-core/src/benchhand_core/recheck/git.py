@@ -109,11 +109,13 @@ class _Refused(Exception):
 
 @dataclass(frozen=True)
 class TrackedFile:
-    """A record file of a snapshot: its path below the project folder, the Git blob id and the listed size."""
+    """A record file of a snapshot: its path below the project folder, the Git blob id, the listed size and the
+    tree entry's mode (``100644`` for a regular file, ``120000`` for a symlink)."""
 
     path: str
     blob: str
     size: int
+    mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -202,8 +204,9 @@ class RecheckGit:
         return result.output
 
     def file_at(self, commit: str, path: str) -> TrackedFile | None | GitRefusal:
-        """The blob of the file ``path`` in ``commit``'s tree, which is read with ``read``; None when that tree has
-        no such file. Verify reads the baseline commit's product record this way."""
+        """The blob of the file ``path`` in ``commit``'s tree, or in the tree ``commit`` names, which is read with
+        ``read``; None when that tree has no such file. Verify reads the baseline commit's product record, and the
+        judged tree's sealed version manifest, this way."""
         try:
             files = self._tracked_files(commit, path)
         except _Refused as refused:
@@ -348,10 +351,12 @@ def _is_blob(entry: bytes) -> bool:
 def _tracked_file(entry: bytes) -> TrackedFile:
     """A ``git ls-tree -r -l -z`` entry: ``<mode> blob <id> <size>`` and a tab before the path."""
     fields, _, path = entry.partition(b"\t")
-    _, _, blob, size = fields.split()
+    mode, _, blob, size = fields.split()
     if not size.isdigit():  # a blob a partial clone doesn't have is listed with size "-" or "BAD"
         raise _unresolved()
-    return TrackedFile(path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size))
+    return TrackedFile(
+        path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size), mode.decode("ascii")
+    )
 
 
 def _check_sizes(files: tuple[TrackedFile, ...]) -> None:
