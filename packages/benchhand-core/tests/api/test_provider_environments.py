@@ -1706,6 +1706,31 @@ def test_warm_up_closed_at_the_servers_exit_stops_its_build_and_leaves_no_partia
     assert partial_folders(builder) == []
 
 
+def test_warm_up_closed_at_the_servers_exit_fails_a_lease_that_waits_on_a_queued_build_at_once(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["alpha"] = threading.Event()  # never set: only the close's cancel lets the build go
+    requests = {"alpha": locked(wheels, "1.0", "alpha"), "bravo": locked(wheels, "1.1", "bravo")}
+    warmer = warmers(builder, requests, pool_size=1)
+    with ThreadPoolExecutor(2) as leases:
+        holding = leases.submit(warmer.environment, requests["alpha"])
+        builder.wait_started(1)
+        queued = leases.submit(warmer.environment, requests["bravo"])
+        assert wait_until(lambda: len(warmer.queued()) == 1, WAIT_SECONDS)
+        warmer.close()
+        for lease in (holding, queued):
+            with pytest.raises(EnvironmentBuildFailure) as stopped:
+                lease.result(WAIT_SECONDS)
+            assert (stopped.value.code, stopped.value.state) == (
+                "infra.provider.environment_failed",
+                "stopped",
+            )
+    assert builder.started == ["alpha"]
+    assert warmer.state("bravo").warm_up == "stopped"
+    assert partial_folders(builder) == []
+
+
 def test_warm_up_start_while_one_runs_reuses_it_and_says_so(
     tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
 ) -> None:
