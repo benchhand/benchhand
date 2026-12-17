@@ -331,3 +331,23 @@ def test_a_listed_part_replaced_by_a_link_to_identical_bytes_refuses_the_version
         f"{rel} is a symbolic link, which a sealed version never holds",
         sha,
     )
+
+
+def test_a_listed_export_outside_the_snapshot_replaced_by_a_link_to_identical_bytes_refuses_the_version(
+    lamp_arm: Path,
+) -> None:
+    """The link lies under build/, outside record/, and its target holds the sealed bytes, so its hash matches: a
+    seal writes regular files only, anywhere in the version folder."""
+    sha = _with_a_binary(lamp_arm)
+    step = lamp_arm / VERSION / STEP
+    copy = lamp_arm / "hw/step-copy.step"
+    shutil.copyfile(step, copy)
+    step.unlink()
+    step.symlink_to(copy)
+
+    assert _refusal(lamp_arm) == (
+        "version.file_changed",
+        f"{VERSION}/{STEP}",
+        f"{VERSION}/{STEP} is a symbolic link, which a sealed version never holds",
+        sha,
+    )

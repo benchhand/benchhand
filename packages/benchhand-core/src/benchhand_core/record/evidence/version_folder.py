@@ -143,7 +143,8 @@ class _Check:
 
     def walk(self, listed: Collection[str]) -> None:
         """Refuse any link in the version folder, the folder itself included, before anything is followed: a seal
-        writes regular files only. Refuse too a snapshot file the manifest doesn't list, unless it is junk."""
+        writes regular files only. Refuse too a snapshot file the manifest doesn't list, unless it is junk. A junk
+        folder isn't entered, so a link inside one is not seen, an accepted gap: every reader skips junk."""
         if self.source.is_symlink(self.folder):
             raise VersionFolderMismatchError(self.folder, LINKED)
         unreadable: list[str] = []
