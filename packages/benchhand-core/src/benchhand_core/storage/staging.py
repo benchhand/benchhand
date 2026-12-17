@@ -178,7 +178,10 @@ class BuildWriter:
                     "the disk is full, so no build.json was written",
                     "free disk space and run the build again",
                 ) from error
-            if gone and isinstance(error, FileNotFoundError) and not self.folder.is_dir():
+            missing = (
+                isinstance(error, FileNotFoundError) or error.errno == errno.ENOENT
+            )  # a PublishedSyncError too
+            if gone and missing and not self.folder.is_dir():
                 raise self._gone() from error
             raise
 
