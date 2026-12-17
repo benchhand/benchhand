@@ -11,10 +11,12 @@ import copy
 import dataclasses
 import hashlib
 
+import yaml
 from conftest import BASIS
 from drawing_layer.checks import check_title
 from drawing_layer.compose import Inputs, compose
 from drawing_layer.primitives import Text
+from drawing_layer.render import FIXTURES, load_record
 from drawing_layer.titleblock import gate_state
 
 
@@ -42,7 +44,7 @@ def _with_painted(sheet, key: str, value: str):
 
 def test_without_an_issue_decision_the_sheet_is_a_draft(draft_sheet):
     assert _fields(draft_sheet) == {
-        "legal_owner": "",
+        "legal_owner": "Bracket Works B.V.",
         "creator": "benchhand",
         "approval_person": "NOT APPROVED",
         "document_type": "Detail drawing",
@@ -61,37 +63,56 @@ def test_without_an_issue_decision_the_sheet_is_a_draft(draft_sheet):
     assert check_title(draft_sheet) == []
 
 
-def test_an_approved_issue_of_this_version_backs_approved_but_the_unknown_legal_owner_refuses_it(
+def test_an_approved_issue_of_this_version_backs_approved_with_the_records_legal_owner(
     solid, record, issue_decisions
 ):
-    """No record field names the ISO 7200 legal owner (identity.licensor only grants the licence), so the legal owner
-    stays blank, which a draft may show and an approved sheet may not."""
     sheet = compose(Inputs(record, issue_decisions, "v1", BASIS, "2026-12-20"), solid)
     painted = {
-        key: _painted_value(sheet, key) for key in ("document_status", "approval_person", "date_of_issue")
+        key: _painted_value(sheet, key)
+        for key in ("legal_owner", "document_status", "approval_person", "date_of_issue")
     }
     assert painted == {
+        "legal_owner": "Bracket Works B.V.",
         "document_status": "APPROVED",
         "approval_person": "A. Owner",
         "date_of_issue": "2026-12-16",
     }
-    assert _painted_value(sheet, "legal_owner") == ""
-    assert [(f.code, f.message) for f in check_title(sheet)] == [
+    assert check_title(sheet) == []
+
+
+def test_a_record_without_identity_legal_owner_gives_a_blank_draft_and_refuses_approved(
+    solid, record, issue_decisions
+):
+    ownerless = dataclasses.replace(record, legal_owner=None)
+    draft = compose(Inputs(ownerless, [], "v1", BASIS, "2026-12-16"), solid)
+    assert _painted_value(draft, "legal_owner") == ""
+    assert check_title(draft) == []
+    approved = compose(Inputs(ownerless, issue_decisions, "v1", BASIS, "2026-12-20"), solid)
+    assert _painted_value(approved, "document_status") == "APPROVED"
+    assert [(f.code, f.message) for f in check_title(approved)] == [
         (
             "title.legal_owner",
-            "legal_owner is blank: no record field names the legal owner, and an approved sheet needs one",
+            "legal_owner is blank: the record has no identity.legal_owner, and an approved sheet needs one",
         ),
     ]
+
+
+def test_load_record_reads_identity_legal_owner_and_none_when_the_block_is_absent(tmp_path):
+    assert load_record().legal_owner == "Bracket Works B.V."
+    (tmp_path / "part.yaml").write_bytes((FIXTURES / "part.yaml").read_bytes())
+    product = yaml.safe_load((FIXTURES / "product.yaml").read_text())
+    del product["identity"]
+    (tmp_path / "product.yaml").write_text(yaml.safe_dump(product))
+    assert load_record(tmp_path).legal_owner is None
+    product["identity"] = {"title": "Bracket"}
+    (tmp_path / "product.yaml").write_text(yaml.safe_dump(product))
+    assert load_record(tmp_path).legal_owner is None
 
 
 def test_a_painted_approved_without_a_backing_decision_is_refused(draft_sheet):
     tampered = _with_painted(draft_sheet, "document_status", "APPROVED")
     assert _fields(tampered)["document_status"] == "DRAFT"  # the side record still says DRAFT
     assert [(f.code, f.message) for f in check_title(tampered)] == [
-        (
-            "title.legal_owner",
-            "legal_owner is blank: no record field names the legal owner, and an approved sheet needs one",
-        ),
         ("title.unbacked", "document_status reads 'APPROVED'; the gate state of v1 backs 'DRAFT'"),
     ]
 

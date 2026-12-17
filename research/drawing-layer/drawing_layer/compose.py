@@ -63,6 +63,7 @@ class Record:
     """The record documents a part drawing reads, each validated by its generated contract model."""
 
     part: Part
+    legal_owner: str | None  # identity.legal_owner; None when the record leaves it out
     general_tolerance: str
     product_drawing: ProductDrawing
 
@@ -217,7 +218,9 @@ def _furniture(inputs: Inputs, size: str, scale_text: str, annotations: Annotati
     frame, furniture = _border(width, height)
     record = inputs.record
     gate = gate_state(inputs.decisions, inputs.version, inputs.basis)
-    fields = title_block_fields(record.part, record.general_tolerance, gate, inputs.draft_date)
+    fields = title_block_fields(
+        record.part, record.legal_owner, record.general_tolerance, gate, inputs.draft_date
+    )
     fields.append(Field("scale", "Scale", scale_text))
     block, cells, title_prims = _title_block(frame, fields, record.product_drawing.projection.value)
     area = Box(frame.x0 + AREA_MARGIN, frame.y0 + AREA_MARGIN, frame.x1 - AREA_MARGIN, block.y0 - AREA_MARGIN)
