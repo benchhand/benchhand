@@ -420,7 +420,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.
 - **SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.
 - **SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.
-- **SC-006**: A cold start that builds several environments takes at most the time of the slowest single build plus 20%.
+- **SC-006**: A cold start that builds several environments has two measures: the first response time, and the warm-up completion time. Warm-up completion takes at most the time of the slowest single build plus 20%, with both measured under the same offline fixture conditions.
 - **SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.
 - **SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.
 - **SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.

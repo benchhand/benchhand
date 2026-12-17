@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -98,6 +98,7 @@ from benchhand_core.flow.gates import STAGES, DerivedGate, judged_on
 from benchhand_core.flow.item_states import Selector, item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
+from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
@@ -357,17 +358,25 @@ def _closed(gate: DerivedGate, edge: FlowEdge) -> bool:
     return judged_on(gate, named).approved
 
 
-def unapproved_edges(flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stage) -> tuple[FlowEdge, ...]:
+def unapproved_edges(
+    flow: LoadedFlow, gates: Sequence[DerivedGate], stage: Stage, traced: Collection[tuple[str, str]] = ()
+) -> tuple[FlowEdge, ...]:
     """The gated edges the stage `stage` stands past, in stage order, whose gate no decision closes: the state a hand
     edit of `flow.stage` leaves (FR-018). A gate on more than one edge is closed by a decision that names any one of
-    them, so the edge the record didn't take needs none; it is reported once, by its first edge."""
+    them, so the edge the record didn't take needs none; it is reported once, by its first edge. `traced` holds the
+    (from, to) edge each migrated gate approval's trace names (spec 012, FR-053): for this order check only, a trace
+    closes the gate of the very edge it names (lead ruling 2026-12-17, FR-039)."""
     by_id = {gate.id: gate for gate in gates}
     behind = [
         edge
         for edge in flow.flow.edges
         if edge.gate is not None and STAGES.index(edge.to) <= STAGES.index(stage)
     ]
-    closed = {edge.gate for edge in behind if _closed(by_id[edge.gate or ""], edge)}
+    closed = {
+        edge.gate
+        for edge in behind
+        if _closed(by_id[edge.gate or ""], edge) or (edge.from_.value, edge.to.value) in traced
+    }
     behind.sort(key=lambda edge: STAGES.index(edge.to))
     first: dict[str, FlowEdge] = {}
     for edge in behind:
@@ -391,12 +400,24 @@ def stage_findings(edges: Sequence[FlowEdge]) -> tuple[Finding, ...]:
     )
 
 
+def _traced_edges(record: Record) -> frozenset[tuple[str, str]]:
+    """The (from, to) edge each migrated gate approval of `record` names in its trace, which only `record migrate`
+    writes (FR-053). An approval the trace doesn't find, such as a proposed or rejected one, gives none."""
+    return frozenset(
+        (front.migrated_gate.from_.value, front.migrated_gate.to.value)
+        for front in migrated_gate_approvals(record.decisions)
+        if front.migrated_gate is not None
+    )
+
+
 def _check_order(call: TransitionState) -> FlowResult | None:
     """Refuse a transition from a stage that stands past an unapproved gate, reporting each such gate and naming the
-    first one's step (FR-018). Nothing prevents the hand edit itself."""
-    assert call.context is not None
+    first one's step (FR-018). Nothing prevents the hand edit itself. A migrated gate approval passes the gate its
+    trace names here and nowhere else: it still covers no items and stays unconfirmed (spec 012, FR-039, FR-041)."""
+    assert call.context is not None and call.record is not None
     stage = _stage(call)
-    behind = unapproved_edges(call.flow, call.context.gates, stage) if stage else ()
+    traced = _traced_edges(call.record)
+    behind = unapproved_edges(call.flow, call.context.gates, stage, traced) if stage else ()
     if not behind:
         return None
     first = behind[0]
