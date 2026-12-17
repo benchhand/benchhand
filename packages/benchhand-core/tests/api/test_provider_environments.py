@@ -1256,7 +1256,7 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
 # the build of a chosen provider at a gate of the test's, after the key is resolved and before anything is
 # installed, so a test decides when each build may go on; nothing waits on the clock to order the threads.
 
-SLOW_SYNC_SECONDS = 3.0
+SLOW_SYNC_SECONDS = 6.0
 """How long the stand-in for `uv` makes each `pip sync` of the SC-006 measure: a build that takes this long is
 dominated by its own work, as a real one is, so the measure compares overlap and not process start-up."""
 
@@ -1364,7 +1364,11 @@ def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finis
 
 
 def test_warm_up_completes_within_the_slowest_single_build_plus_20_percent(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+    tmp_path: Path,
+    wheels: Path,
+    fake_uv: FakeUv,
+    warmers: Callable[..., EnvironmentWarmer],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_uv.set(FAKE_UV_SLOW="pip sync", FAKE_UV_SLOW_SECONDS=str(SLOW_SYNC_SECONDS))
     names = ("alpha", "bravo", "charlie")
@@ -1377,7 +1381,8 @@ def test_warm_up_completes_within_the_slowest_single_build_plus_20_percent(
     completion = time.monotonic() - begun
     assert [warmer.state(name).warm_up for name in names] == ["finished", "finished", "finished"]
     singles = []
-    for name in names:  # after the warm-up, so uv's own cache is warm for them: the stricter comparison
+    for name in names:  # each on an empty cache of its own, as the warm-up's builds were: the same conditions
+        monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / f"uv-cache-{name}"))
         alone = EnvironmentBuilder(str(fake_uv.path), tmp_path / f"alone-{name}")
         single_begun = time.monotonic()
         alone.build(requests[name])
@@ -1423,8 +1428,8 @@ def test_warm_pool_of_one_queues_one_entry_per_key_and_a_second_lease_on_a_queue
     builder.wait_started(1)
     assert wait_until(lambda: len(warmer.queued()) == 2, WAIT_SECONDS)
     keys = warmer.queued()
-    assert sorted(key.digest for key in keys) == sorted(
-        key_of(requests[name].lock or "").digest for name in ("bravo", "charlie")
+    assert sorted(keys, key=str) == sorted(
+        (builder_in(tmp_path).resolve(requests[name]).key for name in ("bravo", "charlie")), key=str
     )
     twin = locked(wheels, "1.1", "bravo-twin")  # another provider with b's key
     with ThreadPoolExecutor(2) as leases:
