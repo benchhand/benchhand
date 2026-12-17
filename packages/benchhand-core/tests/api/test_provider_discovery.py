@@ -1324,7 +1324,7 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
         assert wait_until(lambda process=process: group_gone(process.pid), WAIT_SECONDS)
 
 
-def test_host_close_that_a_successful_replys_callback_runs_doesnt_wait_and_leaves_no_process(
+def test_host_close_that_the_callback_of_a_successful_reply_runs_doesnt_wait_and_leaves_no_process(
     tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
