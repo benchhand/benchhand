@@ -121,6 +121,36 @@ def test_a_sealed_version_manifest_removed_from_the_index_is_refused_as_stamp_st
     assert _outcome(sealed) == ("fail", [STAMP_STALE])
 
 
+def _as_symlink(root: Path) -> None:
+    """Re-enter the sealed manifest's own blob in the index under the symlink mode, which changes nothing else."""
+    blob = git(root, "rev-parse", f":{_SEALED_MANIFEST}")
+    git(root, "update-index", "--cacheinfo", f"120000,{blob},{_SEALED_MANIFEST}")
+
+
+def test_a_sealed_version_manifest_staged_as_a_symlink_to_the_same_blob_is_refused_as_not_a_regular_file(
+    sealed: Path,
+) -> None:
+    _as_symlink(sealed)
+
+    verdict = _verdict(sealed)
+    assert [finding.code for finding in verdict.findings] == [STAMP_STALE]
+    assert [finding.path for finding in verdict.findings] == [_SEALED_MANIFEST]
+    assert "isn't a regular file" in verdict.findings[0].message
+
+
+def test_a_sealed_version_manifest_committed_as_a_symlink_to_the_same_blob_fails_the_committed_verify(
+    sealed: Path,
+) -> None:
+    git(sealed, "commit", "-q", "-m", "the record at intent, v1 built")
+    assert _outcome_in(sealed, RecheckMode.committed) == ("pass", [])
+    _as_symlink(sealed)
+    git(sealed, "commit", "-q", "-m", "v1's manifest made a symlink")
+
+    verdict = _verdict(sealed, RecheckMode.committed)
+    assert [finding.code for finding in verdict.findings] == [STAMP_STALE]
+    assert "isn't a regular file" in verdict.findings[0].message
+
+
 def test_a_sealed_version_manifest_edited_and_committed_after_the_stamp_fails_the_committed_verify(
     sealed: Path,
 ) -> None:

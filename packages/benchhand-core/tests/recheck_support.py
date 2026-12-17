@@ -63,22 +63,26 @@ def init(root: Path, object_format: str | None = None) -> bool:
     return made.returncode == 0
 
 
+# The sealed manifest.json of v1 that the verify project commits, as fixed bytes: an assessment's version digest
+# defaults to their sha256, so the stamp binds the version verify finds in the tree.
+V1_MANIFEST = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
+V1_MANIFEST_PATH = "hw/versions/v1/manifest.json"
+
+
 def fixture_assessment(**changes: Any) -> EvidenceAssessment:
-    """The published example assessment of v1, one due obligation at stage layout passing, with ``changes``."""
+    """The published example assessment of v1, one due obligation at stage layout passing, with the digest of
+    the v1 manifest and with ``changes``."""
     schema = files("benchhand_contracts") / "schemas" / "record" / "evidence-assessment.schema.json"
     wire = copy.deepcopy(json.loads(schema.read_text())["examples"][0])
     status = changes.pop("status", {})
     wire["statuses"][0].update(status)
     wire["statuses"][0]["obligation"].update(changes.pop("obligation", {}))
+    wire["manifest_sha256"] = hashlib.sha256(V1_MANIFEST).hexdigest()
     wire.update(changes)
     return EvidenceAssessment.model_validate(wire)
 
 
-# The sealed manifest.json of v1 that the verify project commits, as fixed bytes: the approved assessment's version
-# digest is their sha256, so the stamp binds the version verify finds in the tree.
-V1_MANIFEST = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
-V1_MANIFEST_PATH = "hw/versions/v1/manifest.json"
-APPROVED = fixture_assessment(manifest_sha256=hashlib.sha256(V1_MANIFEST).hexdigest())
+APPROVED = fixture_assessment()
 
 
 def digest(assessment: EvidenceAssessment) -> str:

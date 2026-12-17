@@ -100,6 +100,7 @@ _ORDER = {stage: position for position, stage in enumerate(Stage)}
 _LAST_STAGE = list(Stage)[-1]
 _STAGE_NAMES = frozenset(stage.value for stage in Stage)
 _RERUN = "Run the recheck again, then stamp it with recheck.stamp"
+_REGULAR_FILE_MODES = frozenset({"100644", "100755"})
 
 
 class _Stop(Exception):
@@ -355,6 +356,11 @@ def _version_stale(git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp) -> 
     file = None if snapshot.tree is None else git.file_at(snapshot.tree, path)
     if isinstance(file, GitRefusal):
         raise _Stop(file.finding())
+    if file is not None and file.mode not in _REGULAR_FILE_MODES:
+        message = (
+            f"the sealed {stamp.version} manifest in the judged tree isn't a regular file (mode {file.mode})"
+        )
+        return _finding(STAMP_STALE, message, path=path, action=_RERUN)
     if file is not None and hashlib.sha256(_read(git, file)).hexdigest() == stamp.manifest_sha256:
         return None
     message = (
