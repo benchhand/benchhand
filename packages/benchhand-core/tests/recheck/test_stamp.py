@@ -20,7 +20,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -599,31 +599,38 @@ def test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor
     assert (sealed_project / STAMP_PATH).read_bytes() == first
 
 
+def _other_metadata(manifest: bytes) -> bytes:
+    """The version manifest with its file inventory as sealed and only its metadata changed: its parts."""
+    return json.dumps({**json.loads(manifest), "parts": {}}, sort_keys=True).encode()
+
+
 @pytest.mark.parametrize(
     ("path", "staged", "subject"),
     [
-        pytest.param(_SEALED_MANIFEST, b"{", "assessment", id="a manifest that does not read"),
+        pytest.param(_SEALED_MANIFEST, lambda _: b"{", "assessment", id="a manifest that does not read"),
         pytest.param(
             _SEALED_MANIFEST,
-            b'{"files": {}, "parts": {}, "version": "v1"}',
+            _other_metadata,
             "evidence_sha256",
             id="a manifest other than the one the decision approved",
         ),
         pytest.param(
             _SEALED_PRODUCT,
-            b"an edit after the build\n",
-            "evidence_sha256",
+            lambda _: b"an edit after the build\n",
+            "assessment",
             id="a sealed file that fails its seal",
         ),
     ],
 )
 def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet(
-    sealed_project: Path, path: str, staged: bytes, subject: str
+    sealed_project: Path, path: str, staged: Callable[[bytes], bytes], subject: str
 ) -> None:
-    """The stamp written before stays as it is."""
+    """The stamp written before stays as it is. A manifest whose file inventory still matches the folder but isn't
+    the approved one refuses at the approval's binding; a sealed file that fails its seal refuses as the version
+    folder is re-hashed, before the assessment is formed (ADR-0026, amendment of 2026-12-16)."""
     _default_stamp(sealed_project)
     first = (sealed_project / STAMP_PATH).read_bytes()
-    (sealed_project / path).write_bytes(staged)
+    (sealed_project / path).write_bytes(staged((sealed_project / path).read_bytes()))
     _git(sealed_project, "add", path)
 
     refusal = _default_stamp(sealed_project)

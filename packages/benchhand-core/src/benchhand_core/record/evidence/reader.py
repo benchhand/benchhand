@@ -11,7 +11,10 @@ evidence.py `build_assessment` (skills/cad-record/scripts/evidence.py at release
 bundle's packet counts, it re-hashes the result.json bytes it parsed, and streams every other file the bundle manifest
 lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
 amendment of 2026-12-16).
-The version folder itself is not re-hashed here: that is `version.verify`'s. The manifest digest an approval
+`sealed_folder` re-hashes the version folder against its manifest (`version_folder.verified_snapshot`), and the
+record snapshot is parsed from the bytes it hashed. A folder that doesn't match refuses the version as changed
+(`BuiltVersionChangedError`), which no consumer reads as not built (audit G3).
+`version.verify` also checks every check bundle's unlisted files and links. The manifest digest an approval
 binds (#205) and the acceptance digest stay separate. Phase 2's snapshot, seal and verify service owns version
 directories; it can replace this reader without touching the rules.
 
@@ -38,6 +41,7 @@ from typing import Any
 
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.flow.activation_schema import CheckId
+from benchhand_contracts.models.record.common_schema import Version
 from pydantic import ValidationError
 
 from benchhand_core.record import contracts, documents
@@ -79,14 +83,23 @@ from benchhand_core.record.evidence.guideline_files import (
 )
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
+from benchhand_core.record.evidence.ledger import entry_citations
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
 from benchhand_core.record.evidence.source import (
+    TEXT_CAPPED,
     UNLISTED,
     FileReader,
     FileSource,
+    FixedFiles,
     SealedNotReadError,
     WorkingTree,
+)
+from benchhand_core.record.evidence.version_folder import (
+    VerifiedFolder,
+    VersionFolderMismatchError,
+    refuse_links,
+    verified_snapshot,
 )
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
@@ -113,6 +126,7 @@ from benchhand_core.storage.legacy import (
     LegacyTree,
     legacy_tree,
 )
+from benchhand_core.storage.verify import FILE_CHANGED
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
 
@@ -132,6 +146,20 @@ class BuiltVersionRefusedError(BuiltVersionError):
     def __init__(self, where: str, refused: LegacyPathRefusedError) -> None:
         finding = refused.finding
         super().__init__(finding.path or where, finding.message)
+
+
+class BuiltVersionChangedError(BuiltVersionError):
+    """A built version whose folder doesn't match its manifest: a listed file is missing (a binary the clone lacks
+    aside), doesn't read or differs, or a file stands in the record snapshot that the manifest doesn't list. Nothing
+    of the version is read, and it is never read as not built: each of its check bundles is stale (ADR-0026,
+    amendment of 2026-12-16). `manifest_sha256` is None when the folder or its manifest is a link, so the manifest
+    was never read."""
+
+    code = FILE_CHANGED
+
+    def __init__(self, where: str, message: str, manifest_sha256: str | None) -> None:
+        super().__init__(where, message)
+        self.manifest_sha256 = manifest_sha256
 
 
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
@@ -232,9 +260,10 @@ def _unsealed_member(
 ) -> str | None:
     """Why a check bundle's files do not match its manifest, or None when they do (evidence.py:1185-1204): the
     result.json bytes read for the packet must be the ones `files` lists, and every other listed file must be there
-    with its listed sha256, streamed whatever its size, but a binary (`binaries`) the clone lacks, which no gate
-    reads. Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
-    (FR-039). A listed file that does not read raises its OSError; a refused path its LegacyPathRefusedError."""
+    with its listed sha256, streamed whatever its size, and no link or other spelling (`_unsealed_spelling`, checked
+    first), but a binary (`binaries`) the clone lacks, which no gate reads. Each hash is recorded in `hashed`, so the
+    inventory and the ledger citations hash no listed file again (FR-039). A listed file that does not read raises
+    its OSError; a refused path its LegacyPathRefusedError."""
     files: dict[str, str] = manifest.data["files"]
     hashed[f"{bundle}/result.json"] = FileState(sha256=hashlib.sha256(result).hexdigest())
     if "result.json" not in files:
@@ -245,6 +274,8 @@ def _unsealed_member(
     for key, sha256 in sorted(files.items()):
         if key == "result.json":
             continue
+        if (linked := _unsealed_spelling(source, [f"{bundle}/{key}"])) is not None:
+            return linked  # before the absent-binary exemption: a dangling link is no absent file
         try:
             actual = source.sha256(f"{bundle}/{key}")
         except (FileNotFoundError, NotADirectoryError):
@@ -255,6 +286,14 @@ def _unsealed_member(
         if actual != sha256:
             return f"stale: {key} changed after it was sealed"
     return None
+
+
+def _unsealed_spelling(source: FileSource, paths: list[str]) -> str | None:
+    """Why a sealed check bundle is stale, as sealing writes only regular files by their own names: the first of
+    `paths` that goes through a link or is named by another spelling (`FileSource.unstored`), or None."""
+    return next(
+        (f"stale: {path} {why}" for path in paths if (why := source.unstored(path)) is not None), None
+    )
 
 
 def _parsed_packet(raw: bytes) -> tuple[Any, str | None]:
@@ -372,7 +411,8 @@ def _collect_sealed(
     source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
     """Collect the sealed bundle `bundle`, one holding a manifest.json: stale unless its manifest reads, binds it to
-    this build and every file it lists matches, and its result.json parses."""
+    this build and every file it lists matches, nothing in it is a link or named by another spelling, and its
+    result.json parses."""
     result = f"{bundle}/result.json"
     manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
     if manifest is None:
@@ -385,7 +425,9 @@ def _collect_sealed(
     if raw is None:
         found.refuse_stale(bundle, str(problem), DigestRefusal.MALFORMED, result)
         return
-    problem = _unsealed_member(source, bundle, manifest, raw, found.members)
+    problem = _unsealed_spelling(source, [bundle, f"{bundle}/{MANIFEST}", result]) or _unsealed_member(
+        source, bundle, manifest, raw, found.members
+    )
     if problem is not None:
         found.refuse_stale(bundle, problem, DigestRefusal.UNSEALED, result)
         return
@@ -761,12 +803,60 @@ def _legacy(tree: LegacyTree | None, version: str) -> LegacyTree:
     return tree
 
 
-def sealed_manifest(tree: FileReader, version: str) -> _Manifest:
-    """The manifest.json of built `version`, read once. BuiltVersionError when it is not built or its manifest
-    does not read; BuiltVersionRefusedError when the walk refuses its path."""
+@dataclass(frozen=True)
+class SealedFolder:
+    """Built `version`'s folder as `sealed_folder` re-hashed it once: its manifest, and its record snapshot as the
+    bytes that were hashed, which each read of the snapshot parses (ADR-0026, amendment of 2026-12-16), and the
+    sha256 of each listed file that matched, which the acceptance inventory takes. A caller that reads the version
+    more than once in one call passes it on, so the folder is hashed once."""
+
+    version: str
+    manifest: _Manifest
+    snapshot: FixedFiles
+    hashes: Mapping[str, str]
+
+
+def confirm_version_folder(
+    source: FileSource, folder: str, data: Mapping[str, Any], manifest_sha256: str
+) -> VerifiedFolder:
+    """`verified_snapshot` of the version folder `folder`; BuiltVersionChangedError when it doesn't match the
+    manifest whose bytes hash to `manifest_sha256`."""
+    try:
+        return verified_snapshot(source, folder, data)
+    except VersionFolderMismatchError as found:
+        raise BuiltVersionChangedError(found.path, str(found), manifest_sha256) from None
+
+
+def refuse_linked_version(source: FileSource, folder: str) -> None:
+    """Refuse the version folder `folder` or its manifest.json as a link before either is probed or read (ADR-0026,
+    amendment of 2026-12-16): BuiltVersionChangedError with no manifest digest, since the manifest isn't read."""
+    try:
+        refuse_links(source, (folder, f"{folder}/{MANIFEST}"))
+    except VersionFolderMismatchError as found:
+        raise BuiltVersionChangedError(found.path, str(found), None) from None
+
+
+def is_version_label(version: str) -> bool:
+    """Whether `version` is a version label (record/common `version`), which a path may be built from."""
+    try:
+        Version.model_validate(version)
+    except ValidationError:
+        return False
+    return True
+
+
+def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
+    """The manifest.json of built `version`, read once, with the version folder re-hashed against it
+    (`verified_snapshot`). BuiltVersionError when `version` is no version label, checked before any path is built
+    from it, when it is not built or its manifest does not read;
+    BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder or its manifest
+    is a link (`refuse_linked_version`, before the manifest is probed) or the folder doesn't match it."""
+    if not is_version_label(version):
+        raise BuiltVersionError(f"{SEALED_ROOT}/versions", f"{version!r} is not a version label")
     rel = f"{SEALED_ROOT}/versions/{version}"
     where = f"{rel}/{MANIFEST}"
     try:
+        refuse_linked_version(tree, rel)
         if tree.kind(where) != "file":
             raise BuiltVersionError(where, f"{version} is not a built version")
         manifest, problem = _manifest(tree, rel)
@@ -778,7 +868,27 @@ def sealed_manifest(tree: FileReader, version: str) -> _Manifest:
         ) from None
     if manifest is None:
         raise BuiltVersionError(where, f"{version}: {problem}; build a new version")
-    return manifest
+    verified = confirm_version_folder(tree, rel, manifest.data, manifest.sha256)
+    return SealedFolder(version, manifest, verified.snapshot, verified.hashes)
+
+
+type VersionRef = str | SealedFolder
+"""A built version by its label, or as the folder another read of the same call already checked (`sealed_folder`),
+so a call that reads one version more than once hashes its folder once."""
+
+
+def label_of(version: VersionRef) -> str:
+    """The label of `version`."""
+    return version.version if isinstance(version, SealedFolder) else version
+
+
+def checked_folder(source: FileSource, version: VersionRef) -> SealedFolder:
+    """The checked folder of `version`: as passed, or re-hashed now (`sealed_folder`)."""
+    return version if isinstance(version, SealedFolder) else sealed_folder(source, version)
+
+
+def _uncapped(path: str) -> bool:
+    return PurePosixPath(path).name not in TEXT_CAPPED
 
 
 def _acceptance_files(
@@ -787,13 +897,17 @@ def _acceptance_files(
     collected: _Collection,
     *,
     strict: bool = False,
+    sealed: SealedFolder,
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
-    collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039)."""
+    collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039), and so
+    is a file of the version folder the seal check hashed (`sealed.hashes`), unless its name is read through the
+    text cap."""
     sources, unsafe, unlisted = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
-    read = {**collected.members, **collected.manifests}
+    hashed = {path: FileState(sha256=sha) for path, sha in sealed.hashes.items() if _uncapped(path)}
+    read = {**hashed, **collected.members, **collected.manifests}
     files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
@@ -819,18 +933,19 @@ def _checks_refused(tree: FileReader, version: str) -> bool:
 
 
 def _version_digest(
-    source: FileSource, record: RecordView, version: str, *, from_legacy: bool = False
+    source: FileSource, record: RecordView, version: VersionRef, *, from_legacy: bool = False
 ) -> VersionDigest:
     """Fails closed wherever the assessment's reading drops or skips an input: a check bundle collection refuses,
     a checks folder that is no directory, an unreadable sources folder (OSError) and an inventory path that does
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
     check bundle doesn't stop the other citations being read. Each file is read once; packet collection re-hashes a
-    check bundle's listed files, and the version folder is not re-hashed."""
-    manifest = sealed_manifest(source, version)
+    check bundle's listed files, and `sealed_folder` the version folder, unless the caller passed it checked."""
+    checked = checked_folder(source, version)
+    manifest, version = checked.manifest, checked.version
     if _checks_refused(source, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, version, manifest.sha256)
-    files = _acceptance_files(source, record, collected, strict=True)
+    files = _acceptance_files(source, record, collected, strict=True, sealed=checked)
     found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
     place = documents.legacy if from_legacy else str
     missing = tuple(sorted(place(path) for path, state in files.items() if state.problem == MISSING))
@@ -856,7 +971,7 @@ def _working_tree(
 
 
 def version_digest(
-    root: Path, record: Record, version: str, *, legacy_record: bool = False, from_legacy: bool = False
+    root: Path, record: Record, version: VersionRef, *, legacy_record: bool = False, from_legacy: bool = False
 ) -> VersionDigest:
     """`version_digest_from` the working tree at `root`. The sealed history under hw/ is read only with
     `legacy_record`. With `from_legacy`, the record is the prototype's under hw/ with no design/: its files are
@@ -864,7 +979,9 @@ def version_digest(
     BuiltVersionError as read_built_version."""
     refuse_too_large(as_json(record.assembly))
     try:
-        with _working_tree(root, version, legacy_record=legacy_record, from_legacy=from_legacy) as files:
+        with _working_tree(
+            root, label_of(version), legacy_record=legacy_record, from_legacy=from_legacy
+        ) as files:
             return _version_digest(files, view(record), version, from_legacy=from_legacy)
     except OSError:
         return VersionDigest(refusal=DigestRefusal.UNFORMED)
@@ -889,18 +1006,26 @@ def version_digest_from(source: FileSource, record: Record, version: str) -> Ver
         return VersionDigest(refusal=DigestRefusal.MALFORMED)
 
 
+def _unstored_citations(source: FileSource, record: RecordView) -> dict[str, str]:
+    """Why each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    spelling than its own does (`FileSource.unstored`)."""
+    cited = {path for entry in record.evidence for paths in entry_citations(entry) for path in paths}
+    return {path: why for path in sorted(cited) if (why := source.unstored(path)) is not None}
+
+
 def _built_version(
     source: FileSource,
     record: Record,
-    version: str,
+    version: VersionRef,
     shipped_guidelines: ShippedGuidelines | None,
     *,
     from_legacy: bool = False,
 ) -> BuiltVersion:
-    manifest = sealed_manifest(source, version)
+    checked = checked_folder(source, version)
+    manifest, version = checked.manifest, checked.version
     geometry, unread_models = _geometry(source)
     collected = _collect(source, version, manifest.sha256)
-    files = _acceptance_files(source, view(record), collected)
+    files = _acceptance_files(source, view(record), collected, sealed=checked)
     verdicts = source.verdicts(ledger_queries(view(record)))
     layers: list[Layer | ShippedGuidelines] = [
         Layer(Path(documents.GUIDELINES_DIR), documents.GUIDELINES_DIR, tree=source)
@@ -909,10 +1034,12 @@ def _built_version(
     guidelines = discover_guidelines(layers)
     snapshot = f"{SEALED_ROOT}/versions/{version}/record"
     snapshot_guidelines = Path(snapshot) / documents.GUIDELINES_DIR.removeprefix(f"{documents.DESIGN}/")
-    built_guidelines = discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=source)])
+    built_guidelines = discover_guidelines([Layer(snapshot_guidelines, copies=True, tree=checked.snapshot)])
     sides = _Sides(version_geometry(manifest.data), geometry, built_guidelines, guidelines, files)
-    catalog_missing = holds_shipped_copies(snapshot_guidelines, source) and not guidelines.has_shipped
-    staleness, affected = _staleness(source, snapshot, record, sides, catalog_missing)
+    catalog_missing = (
+        holds_shipped_copies(snapshot_guidelines, checked.snapshot) and not guidelines.has_shipped
+    )
+    staleness, affected = _staleness(checked.snapshot, snapshot, record, sides, catalog_missing)
     return BuiltVersion(
         label=version,
         manifest_sha256=manifest.sha256,
@@ -926,6 +1053,7 @@ def _built_version(
         unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,
         path_verdicts=verdicts,
+        unstored_citations=_unstored_citations(source, view(record)),
         guidelines=guidelines,
         guideline_catalog_missing=catalog_missing,
         catalog_missing_subjects=affected,
@@ -934,15 +1062,32 @@ def _built_version(
 
 
 def _read_built(
-    files: WorkingTree, record: Record, version: str, shipped_guidelines: Path | None, *, from_legacy: bool
+    files: WorkingTree,
+    record: Record,
+    version: VersionRef,
+    shipped_guidelines: Path | None,
+    *,
+    from_legacy: bool,
 ) -> BuiltVersion:
     refuse_too_large(as_json(record.assembly))
     shipped = load_shipped(shipped_guidelines) if shipped_guidelines is not None else None
     return _built_version(files, record, version, shipped, from_legacy=from_legacy)
 
 
+def read_sealed_folder(root: Path, version: str, *, legacy_record: bool = False) -> SealedFolder:
+    """`sealed_folder` of built `version` in the working tree at `root`, for a call that reads the version more than
+    once to pass on (`VersionRef`). BuiltVersionError as read_built_version."""
+    with _working_tree(root, version, legacy_record=legacy_record) as files:
+        return sealed_folder(files, version)
+
+
 def read_built_version(
-    root: Path, record: Record, version: str, *, shipped_guidelines: Path | None, legacy_record: bool = False
+    root: Path,
+    record: Record,
+    version: VersionRef,
+    *,
+    shipped_guidelines: Path | None,
+    legacy_record: bool = False,
 ) -> BuiltVersion:
     """`read_built_version_from` the working tree at `root`, the current record's project, whose sealed history
     lies under hw/ and is read only with `legacy_record`, the record-migration flag the edge decided: with it
@@ -952,7 +1097,7 @@ def read_built_version(
     reads the project's sets only. TODO: the shipped sets become a benchhand package asset when the guideline
     catalog is ported (docs/design-plan.md, open items); until then the caller names the directory."""
     refuse_too_large(as_json(record.assembly))
-    with _working_tree(root, version, legacy_record=legacy_record) as files:
+    with _working_tree(root, label_of(version), legacy_record=legacy_record) as files:
         return _read_built(files, record, version, shipped_guidelines, from_legacy=False)
 
 
