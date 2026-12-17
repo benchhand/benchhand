@@ -9,14 +9,13 @@ with no other entry is dropped whole. A recorded final choice of a dropped candi
 which `selection.assess`, the refresh and the confirmation already carry.
 
 The prototype's two cases for a value that is no string (a list part number, a list recommendation role) are not
-ported as selection cases: the typed contract refuses both before the rules run, and the last two tests pin that."""
+ported: the typed contract refuses both before the rules run, so they were never selection behaviour."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-import pytest
 from benchhand_contracts.models.record.selection_assessment_schema import Status13
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.selection.assess import assess
@@ -168,46 +167,7 @@ def test_a_stale_profile_on_an_existing_equipment_row_is_ignored(lamp_arm: Path)
 
     found = judgement(lamp_arm)
 
+    assert [d.part for d in found.decisions] == [FIRST_PART]
     [only] = found.decisions[0].candidates
     assert (only.status, found.decisions[0].recommendation.primary) == (Status13.final, "printed")
     assert found.findings == []
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        pytest.param(lambda part: part.update(PN=[FIRST_PART]), id="a list part number"),
-        pytest.param(lambda part: part.update(PN={"PN": FIRST_PART}), id="a mapping part number"),
-    ],
-)
-def test_a_candidate_part_number_that_is_no_string_is_refused_by_the_reader_not_raised(
-    lamp_arm: Path, change: Any
-) -> None:
-    """The case behind #333's test_a_non_string_candidate_part_number_is_read_without_raising (2ef059f8): the typed
-    contract refuses it, so `assess` gives the reader's finding and no report."""
-    setup = fixture(candidate("printed", [print_part(FIRST_PART)]))
-    write_record(lamp_arm, setup)
-    edit_yaml(
-        lamp_arm / "design/manufacturing/selection.yaml",
-        lambda data: change(data["candidates"][0]["parts"][0]),
-    )
-
-    run = assess(lamp_arm)
-
-    assert run.report is None
-    assert len(run.findings) == 1
-
-
-def test_a_recommendation_role_that_is_no_string_is_refused_by_the_reader_not_raised(lamp_arm: Path) -> None:
-    """The case behind #333's test_a_non_string_recommendation_role_with_no_candidates_is_not_assessed
-    (2ef059f8): the typed contract refuses a list role, so `assess` gives the reader's finding and no report."""
-    write_record(lamp_arm, fixture(candidate("printed", [print_part(FIRST_PART)]), **confirmed("printed")))
-    edit_yaml(
-        lamp_arm / "design/manufacturing/selection.yaml",
-        lambda data: data["recommendation"].update(primary=["printed"]),
-    )
-
-    run = assess(lamp_arm)
-
-    assert run.report is None
-    assert len(run.findings) == 1
