@@ -2394,7 +2394,16 @@ def test_artifact_a_nul_in_the_path_is_refused_with_output_invalid_and_the_call_
 
 
 UNFOLD = ("cad-app", "unfold")
-UNFOLD_INPUT = {"step": "/project/LMP-0007.step", "kFactor": 0.44, "dxf": "/project/out/LMP-0007.dxf"}
+UNFOLD_INPUT = {"step": "/project/LMP-0007.step", "kFactor": 0.44}  # `dxf` is under each call's outDir
+DXF_TEXT = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n"
+FLAT_STEP_TEXT = "ISO-10303-21;\nEND-ISO-10303-21;\n"
+DXF_WRITTEN = {  # the provider writes the DXF the input names and lists it with its role
+    "setup": [write("@out/LMP-0007.dxf", DXF_TEXT)],
+    "artifacts": [listing("@out/LMP-0007.dxf", DXF_TEXT.encode(), role="dxf", mediaType="image/vnd.dxf")],
+}
+FLAT_STEP_LISTING = listing(
+    "@out/LMP-0007-flat.step", FLAT_STEP_TEXT.encode(), role="flat-step", mediaType="model/step"
+)
 L_BRACKET_BEND = {
     "kind": "bend",
     "direction": "up",
@@ -2415,17 +2424,32 @@ L_BRACKET_FLAT = {  # the trial's L-bracket at K 0.44, which SheetMetal unfolds 
 SHARP_BEND_WARNING = {"code": "SHARP_BEND_ASSUMED_RADIUS", "message": "a sharp bend was given radius 0.5"}
 
 
+def unfold_config(config: dict[str, Any]) -> dict[str, Any]:
+    """The synthetic provider's config for an unfold call: it declares the hook, writes the DXF and lists it,
+    with `config`'s `setup` and `result` keys in place of the defaults."""
+    result = {"artifacts": DXF_WRITTEN["artifacts"]} | config.get("result", {})
+    return (
+        {"reply": {"hooks": [{"kind": "cad-app", "id": "unfold"}]}, "setup": DXF_WRITTEN["setup"]}
+        | config
+        | {"result": result}
+    )
+
+
+def unfold_params(out: Path, **input_fields: Any) -> dict[str, Any]:
+    given = UNFOLD_INPUT | {"dxf": str(out / "LMP-0007.dxf")} | input_fields
+    return {"projectRoot": str(out.parent), "outDir": str(out), "input": given}
+
+
 def unfold_call(
     session: Callable[..., Session], tmp_path: Path, config: dict[str, Any], **input_fields: Any
 ) -> tuple[HookOutcome, Session]:
     """One `cad-app/unfold` call through `call_hook` against a synthetic provider that declares it."""
     out = tmp_path / "out"
     out.mkdir(exist_ok=True)
-    reply = {"reply": {"hooks": [{"kind": "cad-app", "id": "unfold"}]}}
-    each = session(reply | config, manifest(UNFOLD))
+    each = session(unfold_config(config), manifest(UNFOLD))
     each.connection.start()
-    params = {"projectRoot": str(tmp_path), "outDir": str(out), "input": UNFOLD_INPUT | input_fields}
-    return call_hook([each.connection], HookRequest(*UNFOLD, params)).result(timeout=KILLED_SECONDS), each
+    request = HookRequest(*UNFOLD, unfold_params(out, **input_fields))
+    return call_hook([each.connection], request).result(timeout=KILLED_SECONDS), each
 
 
 def test_unfold_a_pass_with_its_flat_pattern_is_handed_over(
@@ -2436,6 +2460,103 @@ def test_unfold_a_pass_with_its_flat_pattern_is_handed_over(
     assert outcome.coverage == "pass"
     assert outcome.result is not None
     assert outcome.result["output"] == L_BRACKET_FLAT
+    assert [(each.name, each.role, each.data) for each in outcome.artifacts] == [
+        ("LMP-0007.dxf", "dxf", DXF_TEXT.encode())
+    ]
+
+
+def test_unfold_a_pass_with_its_dxf_and_requested_flat_step_is_handed_over(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {
+        "setup": [*DXF_WRITTEN["setup"], write("@out/LMP-0007-flat.step", FLAT_STEP_TEXT)],
+        "result": {"output": L_BRACKET_FLAT, "artifacts": [*DXF_WRITTEN["artifacts"], FLAT_STEP_LISTING]},
+    }
+    outcome, _ = unfold_call(session, tmp_path, config, flatStep=str(tmp_path / "out" / "LMP-0007-flat.step"))
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(each.name, each.role) for each in outcome.artifacts] == [
+        ("LMP-0007.dxf", "dxf"),
+        ("LMP-0007-flat.step", "flat-step"),
+    ]
+
+
+def test_unfold_a_pass_without_its_dxf_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    config = {"setup": [], "result": {"output": L_BRACKET_FLAT, "artifacts": []}}
+    outcome, _ = unfold_call(session, tmp_path, config)
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass lacks the artifacts its input names: dxf LMP-0007.dxf"
+    )
+
+
+def test_unfold_a_pass_whose_dxf_is_listed_under_another_role_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    as_report = listing("@out/LMP-0007.dxf", DXF_TEXT.encode(), role="report")
+    outcome, _ = unfold_call(
+        session, tmp_path, {"result": {"output": L_BRACKET_FLAT, "artifacts": [as_report]}}
+    )
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass lacks the artifacts its input names: dxf LMP-0007.dxf"
+    )
+
+
+def test_unfold_a_pass_without_its_requested_flat_step_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    flat_step = str(tmp_path / "out" / "LMP-0007-flat.step")
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}}, flatStep=flat_step)
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass lacks the artifacts its input names: flat-step LMP-0007-flat.step"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "place"),
+    [
+        ("dxf", "/project/out/LMP-0007.dxf"),  # another folder
+        ("dxf", "@out/../LMP-0007.dxf"),  # a `..` part
+        ("flatStep", "@out"),  # outDir itself
+    ],
+)
+def test_unfold_an_input_destination_outside_its_out_dir_is_refused_before_it_is_sent(
+    session: Callable[..., Session], tmp_path: Path, field: str, place: str
+) -> None:
+    destination = place.replace("@out", str(tmp_path / "out"))
+    outcome, each = unfold_call(
+        session, tmp_path, {"result": {"output": L_BRACKET_FLAT}}, **{field: destination}
+    )
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.invalid_params"
+    assert outcome.failure.pointer == f"/input/{field}"
+    assert outcome.failure.message == (
+        f"the cad-app/unfold input {field} {destination} is not a plain path beneath the request's outDir"
+    )
+    assert outcome.coverage == "unknown"
+    assert "cad-app/unfold" not in each.methods()
+
+
+def test_call_a_changed_out_dir_after_the_call_is_sent_changes_nothing_that_is_verified(
+    session: Callable[..., Session], tmp_path: Path, release: Release
+) -> None:
+    out, elsewhere = tmp_path / "out", tmp_path / "elsewhere"
+    out.mkdir()
+    elsewhere.mkdir()
+    config = release.config(
+        setup=[write("@out/a.bin", "data")], result={"artifacts": [listing("@out/a.bin", b"data")]}
+    )
+    each = session(config)
+    each.connection.start()
+    params = {"projectRoot": str(tmp_path), "outDir": str(out), "input": {"hold": "h"}}
+    pending = call_hook([each.connection], HookRequest("kernel", "build", params))
+    params["outDir"] = str(elsewhere)  # the caller's dict, changed once the call is sent
+    release.release("h")
+    outcome = pending.result(timeout=KILLED_SECONDS)
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(each.name, each.data) for each in outcome.artifacts] == [("a.bin", b"data")]
 
 
 def test_unfold_a_pass_without_output_is_refused_with_output_invalid(

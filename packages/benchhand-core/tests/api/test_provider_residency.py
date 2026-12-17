@@ -13,6 +13,7 @@ host starts has its own log, child file and `die` file, so a test crashes one pr
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -50,14 +51,16 @@ CLOSE_BOUND_SECONDS = 5.0  # for a close that cancels a stuck start: far below t
 CODE_DIGEST = "ab" * 32
 
 
-def manifest(*, resident: bool, timeouts: dict[str, int] | None = None) -> ProviderManifest:
+def manifest(
+    *, resident: bool, timeouts: dict[str, int] | None = None, hook: tuple[str, str] = ("kernel", "build")
+) -> ProviderManifest:
     return ProviderManifest.model_validate(
         {
             "name": "synthetic",
             "version": "1.0.0",
             "protocol": {"min": 1, "max": 1},
-            "kinds": ["kernel"],
-            "hooks": [{"kind": "kernel", "id": "build"}],
+            "kinds": [hook[0]],
+            "hooks": [{"kind": hook[0], "id": hook[1]}],
             "resident": resident,
             "command": ["python", "synthetic_provider.py"],
             "environment": {"kind": "system"},
@@ -163,9 +166,13 @@ def starter_for(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Starter]]:
     made: list[tuple[Starter, ManagedProvider]] = []
 
     def make(
-        *, resident: bool, timeouts: dict[str, int] | None = None, **config: Any
+        *,
+        resident: bool,
+        timeouts: dict[str, int] | None = None,
+        hook: tuple[str, str] = ("kernel", "build"),
+        **config: Any,
     ) -> tuple[Starter, ManagedProvider]:
-        declared = manifest(resident=resident, timeouts=timeouts)
+        declared = manifest(resident=resident, timeouts=timeouts, hook=hook)
         folder = tmp_path / f"provider-{len(made)}"
         folder.mkdir()
         starter = Starter(folder, declared, pids, **config)
@@ -1009,3 +1016,84 @@ def test_residency_a_call_on_a_running_provider_gives_warm_true_with_no_reason(
     envelope = build_envelope(ResultParts(status=EnvelopeStatus.ok, provider_uses=call.uses))
     assert envelope.warm is True
     assert envelope.warm_reason is None
+
+
+# ---- CAD-libraries D-44 as amended 2026-12-16: a leased cad-app/unfold call gets the host's unfold checks
+
+UNFOLD = ("cad-app", "unfold")
+DXF_DATA = b"0\nEOF\n"
+UNFOLD_OUTPUT = {
+    "thickness": 2.0,
+    "flatSize": {"x": 66.523893, "y": 20.0},
+    "flatArea": 1302.203535,
+    "bends": [],
+    "warnings": [],
+}
+
+
+def dxf_listing(role: str) -> dict[str, Any]:
+    return {
+        "path": "@out/LMP-0007.dxf",
+        "mediaType": "image/vnd.dxf",
+        "role": role,
+        "bytes": len(DXF_DATA),
+        "sha256": hashlib.sha256(DXF_DATA).hexdigest(),
+    }
+
+
+def unfold_on_lease(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], out: Path, dxf: Path, artifacts: list[Any]
+) -> Any:
+    """One cad-app/unfold call through a lease, whose provider writes the DXF and lists `artifacts`."""
+    out.mkdir()
+    _, managed = starter_for(
+        resident=True,
+        hook=UNFOLD,
+        reply={"hooks": [{"kind": "cad-app", "id": "unfold"}]},
+        setup=[{"op": "write", "path": "@out/LMP-0007.dxf", "text": DXF_DATA.decode()}],
+        result={"output": UNFOLD_OUTPUT, "artifacts": artifacts},
+    )
+    lease = managed.lease()
+    given = {"step": "/project/LMP-0007.step", "kFactor": 0.44, "dxf": str(dxf)}
+    params = {"projectRoot": str(out.parent), "outDir": str(out), "input": given}
+    try:
+        return lease.call("cad-app/unfold", params).result(WAIT_SECONDS)
+    finally:
+        lease.release()
+
+
+def test_residency_a_leased_unfold_pass_with_its_dxf_is_handed_over(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    outcome = unfold_on_lease(starter_for, out, out / "LMP-0007.dxf", [dxf_listing("dxf")])
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(each.name, each.role, each.data) for each in outcome.artifacts] == [
+        ("LMP-0007.dxf", "dxf", DXF_DATA)
+    ]
+
+
+def test_residency_a_leased_unfold_pass_without_its_dxf_role_is_refused_with_output_invalid(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    outcome = unfold_on_lease(starter_for, out, out / "LMP-0007.dxf", [dxf_listing("report")])
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.output_invalid"
+    assert (
+        outcome.failure.message
+        == "a cad-app/unfold pass lacks the artifacts its input names: dxf LMP-0007.dxf"
+    )
+    assert outcome.coverage == "unknown"
+    assert outcome.artifacts == ()
+
+
+def test_residency_a_leased_unfold_dxf_outside_its_out_dir_is_refused_before_it_is_sent(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    outcome = unfold_on_lease(starter_for, tmp_path / "out", tmp_path / "LMP-0007.dxf", [dxf_listing("dxf")])
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.invalid_params"
+    assert outcome.failure.pointer == "/input/dxf"
+    assert outcome.coverage == "unknown"

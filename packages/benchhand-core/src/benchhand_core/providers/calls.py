@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +32,13 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.jobs.identity import Unsupported, require_posix
 from benchhand_core.providers import sinks, unfold
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
-from benchhand_core.providers.connection import Connection, HookRequest, McpLogSink, ProgressCallback
+from benchhand_core.providers.connection import (
+    Connection,
+    HookRequest,
+    McpLogSink,
+    ProgressCallback,
+    snapshot_params,
+)
 from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.diagnostics import (
     CONTAINER_FIX,
@@ -99,13 +105,14 @@ def platform_refusal() -> ProviderFailure | None:
 def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
     host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one. A hook whose bodies the
-    host checks (`unfold.py`) has its output checked too."""
+    host checks (`unfold.py`) has its output checked too. `request` is the one sent: its params are the snapshot
+    `send_hook` took, so a change the caller makes after the call changes nothing that is verified."""
     out_dir = request.params.get("outDir")
     try:
         if not isinstance(out_dir, str):
             raise host_failure(PROVIDER_OUTPUT_INVALID, "the request has no outDir to verify artifacts under")
         artifacts = verify_artifacts(out_dir, result["artifacts"])
-        result = unfold.checked_result(request.kind, request.hook_id, result)
+        result = unfold.checked_result(request, result, artifacts)
     except ProviderFailure as failure:
         return failed(failure)
     coverage = result["coverage"]
@@ -207,11 +214,13 @@ def send_hook(
     connection: Connection, request: HookRequest, progress: ProgressCallback | None
 ) -> Future[HookOutcome]:
     """`connection.call` with the host's outcome as the future's value. Raises a `ProviderFailure`, with nothing
-    sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`)."""
-    refusal = unfold.input_refusal(request.kind, request.hook_id, request.params)
+    sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`). One snapshot
+    of the params is what is checked, what is sent and what the result's artifacts are verified against."""
+    sent = replace(request, params=snapshot_params(request.params))
+    refusal = unfold.input_refusal(sent)
     if refusal is not None:
         raise refusal
-    return connection.call(request, progress=progress, on_result=lambda result: outcome_of(result, request))
+    return connection.call(sent, progress=progress, on_result=lambda result: outcome_of(result, sent))
 
 
 def _send(connection: Connection, request: HookRequest, progress: ProgressCallback | None) -> PendingCall:

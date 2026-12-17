@@ -81,12 +81,12 @@ Its lane reports aren't in this repository. This record keeps only what a decisi
 Made:
 
 - **`cad-app/unfold`** (D-44). The provider protocol gains the method, with `CadAppUnfoldParams` and `CadAppUnfoldResult`, as protocol 1.1.0. Like the other hooks, its params and result are the shared base shapes until Phase 4 designs them.
-- **`cad-app/unfold` bodies** (D-44 as amended 2026-12-16). Protocol 1.3.0 publishes `CadAppUnfoldInput` and `CadAppUnfoldOutput`. The input names the folded STEP, the `kFactor`, the DXF path and an optional flat STEP path. The output gives the thickness, the flat size and area, the bend table and flatmat's warnings, each number rounded to 6 decimal places. The params and result stay the shared base shapes. The host checks both bodies, and refuses a `pass` without an output or with warnings.
+- **`cad-app/unfold` bodies** (D-44 as amended 2026-12-16). Protocol 1.3.0 publishes `CadAppUnfoldInput` and `CadAppUnfoldOutput`. The input names the folded STEP, the `kFactor`, the DXF path and an optional flat STEP path. The output gives the thickness, the flat size and area, the bend table and flatmat's warnings, each number rounded to 6 decimal places. The params and result stay the shared base shapes. The host checks both bodies, and refuses a `pass` without an output, with warnings, or without a verified artifact for the DXF and any flat STEP its input names. No provider implements the hook yet.
+- **`environment.freecad` addons and the Python lock** (D-45, D-8). Manifest schema 1.1.0 gives `environment.freecad` its `addons` (each a URL and a full commit id) and an optional `lock`: a requirements file in the provider package, with a hash for every package, and the sha256 of its bytes. Since D-45 was amended on 2026-12-16, the pins are for addons such as Fasteners and FCGear. SheetMetal and networkx no longer need them.
 
 Deferred, each listed in the capability catalogue as `planned`, with the plan's [CAD-libraries decisions](../design-plan.md#cad-libraries-decisions-2026-11-27) as its source:
 
 - **The `part-source` kind** (D-20, D-44). The kind needs its hooks, and no source names them yet. A kind without hooks can't pass the manifest agreement rule.
-- **`environment.freecad` addons and the Python lock** (D-45). The `addons` shape is decided, but the lock's shape (a path, a file list or a hash domain) isn't. The change lands as one minor version once it is.
 - **`F3-envelope` and `F3-as-bought`** (D-5), with the dimension source, are part of the Phase 2 record additions and the fidelity rule list. No published contract has a fidelity level yet.
 - **`source.kind: supplier`** (D-25). No published contract has calibration source kinds yet.
 - **Product identity fields** (D-36). The field names still need choosing, for example whether "manufacturer or author" is one field or two.

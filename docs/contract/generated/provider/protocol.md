@@ -668,7 +668,7 @@ Type: [`HookResultBase`](#hookresultbase)
 
 What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part for flatmat to unfold
 (CAD-libraries D-44, amended 2026-12-16). The host checks `input` against this definition before it sends
-the request.
+the request, and refuses a `dxf` or `flatStep` that isn't a plain path beneath the request's `outDir`.
 
 Type: object
 
@@ -773,9 +773,10 @@ Example:
 
 What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so
 floating-point noise doesn't change the record. The host checks `output` against this definition, and holds
-two rules the schema can't, because they join `coverage` and `output`: a `pass` has an `output`, and a
-`pass` has no warnings. A part flatmat refuses, such as one that isn't sheet metal, is a `fail` with no
-`output`.
+three rules the schema can't, because they join `coverage` with `output` and the artifacts: a `pass` has an
+`output`, a `pass` has no warnings, and a `pass` lists a verified artifact at the input's `dxf` with role
+`dxf`, and at its `flatStep`, when given, with role `flat-step`. A part flatmat refuses, such as one that
+isn't sheet metal, is a `fail` with no `output`.
 
 Type: object
 
