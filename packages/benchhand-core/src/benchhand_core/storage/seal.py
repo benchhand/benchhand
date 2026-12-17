@@ -131,8 +131,9 @@ class SealOutcome:
     """A published version: its label, its project-relative folder, its version digest, the build digest it sealed,
     the managed files restored (project-relative), the record files read for provenance (project-relative), the
     staged checks carried and those not carried (FR-057), the job ids of the staged builds removed, the bytes that
-    staging still holds, and the warnings (`ignores.restored`, `storage.durability_unconfirmed`,
-    `storage.cleanup_failed`, a collection failure)."""
+    staging still holds when the seal knows them (None: no size is recorded yet, and FR-064 forbids walking staging),
+    and the findings (`ignores.restored`, `storage.durability_unconfirmed`, `storage.cleanup_failed`,
+    `storage.build_kept`, `objects.collection_failed`, `objects.collection_deferred`)."""
 
     version: str
     path: str
@@ -143,7 +144,7 @@ class SealOutcome:
     carried: tuple[CarriedEntry, ...]
     not_carried: tuple[NotCarriedEntry, ...]
     staging_removed: tuple[str, ...]
-    staging_retained_bytes: int
+    staging_retained_bytes: int | None
     findings: tuple[Finding, ...]
 
 
@@ -503,12 +504,13 @@ def _complete(
 
 
 def _once(findings: tuple[Finding, ...]) -> tuple[Finding, ...]:
-    """Each finding once by code, subject and path: the collection opens the state database again, and a database
-    that the seal already found unavailable is reported once."""
-    seen: set[tuple[str, str | None, str | None]] = set()
+    """Each finding once, dropping only an exact repeat of code, subject, path and message: the collection opens the
+    state database again, and a database that the seal already found unavailable, for the same reason, is reported
+    once."""
+    seen: set[tuple[str, str | None, str | None, str]] = set()
     kept: list[Finding] = []
     for finding in findings:
-        key = (finding.code, finding.subject, finding.path)
+        key = (finding.code, finding.subject, finding.path, finding.message)
         if key not in seen:
             seen.add(key)
             kept.append(finding)

@@ -28,6 +28,7 @@ from unittest import mock
 
 import pytest
 import yaml
+from benchhand_contracts import Finding
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.storage import bundles, cleanup, seal, staged_results, staging
@@ -1221,10 +1222,6 @@ def test_carry_refuses_a_result_whose_sealed_manifest_would_pass_the_reader_cap_
     assert _versions(layout) == []
 
 
-def _staging_bytes(layout: ProjectLayout) -> int:
-    return sum(path.stat().st_size for path in layout.staging.rglob("*") if path.is_file())
-
-
 def _outcome_codes(outcome: SealOutcome) -> list[str]:
     return [finding.code for finding in outcome.findings]
 
@@ -1323,14 +1320,52 @@ def test_cleanup_reports_a_state_database_the_seal_found_unavailable_once(layout
     ]
 
 
-def test_cleanup_reports_the_bytes_left_under_staging(layout: ProjectLayout) -> None:
-    """FR-064: `staging_retained_bytes` is what staging still holds."""
+def test_cleanup_leaves_out_the_bytes_left_under_staging_since_it_knows_no_size(
+    layout: ProjectLayout,
+) -> None:
+    """FR-064: the seal reports the bytes staging holds only from sizes it knows, and never walks staging; no
+    build records a size yet, so it reports none, with a later build left in staging."""
     _build(layout, "job-1", minute=1)
 
     outcome = _seal_with_a_build_completing_after_the_claim(layout)
 
-    assert outcome.staging_retained_bytes == _staging_bytes(layout)
-    assert outcome.staging_retained_bytes > 0
+    assert outcome.staging_retained_bytes is None
+    assert [path.name for path in layout.staging.iterdir()] == ["job-3"]
+
+
+def test_cleanup_keeps_an_interrupted_earlier_seal_build_with_its_intent_and_taken_results(
+    layout: ProjectLayout,
+) -> None:
+    """FR-060: a seal interrupted after its claim and before its carried check is published leaves its build for
+    recovery; the next seal keeps it, and names it."""
+    first = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, first, "LMP-0001")
+    with mock.patch.object(seal.carry, "publish_carried", side_effect=OSError(errno.EIO, "I/O error")):
+        interrupted = _refused(seal.seal(layout))
+    assert [f.code for f in interrupted.findings] == ["version.seal_incomplete"]
+    layout.seal_intent("job-1").write_bytes(b"{}")  # the intent that step 8 (bead bhn-mol-9jv.3) will write
+    second = _build(layout, "job-2", minute=2, result=False)
+    _check(layout, second, "LMP-0001", job_id="job-2")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert (outcome.version, outcome.staging_removed) == ("v2", ("job-2",))
+    assert layout.seal_intent("job-1").read_bytes() == b"{}"
+    assert sorted(path.name for path in layout.taken_results("job-1").rglob("*")) == [
+        "LMP-0001",
+        "checks",
+        "manifest.json",
+        "result.json",
+    ]
+    assert [
+        (f.code, f.severity.value, f.message) for f in outcome.findings if f.code == "storage.build_kept"
+    ] == [
+        (
+            "storage.build_kept",
+            "info",
+            "Kept for the recovery of an interrupted seal, with its intent or taken results: job-1.",
+        )
+    ]
 
 
 def test_cleanup_removes_a_later_build_that_a_label_claim_names(layout: ProjectLayout) -> None:
@@ -1426,6 +1461,87 @@ def test_cleanup_runs_the_collection_which_removes_an_old_orphan_and_keeps_what_
     assert _objects_index(layout) == [STL_SHA]
 
 
+def _old_orphan(layout: ProjectLayout) -> str:
+    """An object that no manifest names, two days old: one the collection removes."""
+    orphan = layout.root.parent / "orphan.bin"
+    orphan.write_bytes(b"orphan")
+    orphan_sha = FilesystemObjectStore(layout).put(orphan)
+    two_days_ago = datetime.now(UTC).timestamp() - 2 * 24 * 60 * 60
+    os.utime(layout.object_file(orphan_sha), (two_days_ago, two_days_ago))
+    return orphan_sha
+
+
+def test_cleanup_defers_the_collection_while_a_running_build_holds_a_copy_of_an_old_orphan(
+    layout: ProjectLayout,
+) -> None:
+    """FR-068: a running build that copied an object, where the file system can't link, names it in no manifest
+    yet; the seal doesn't collect, so the object stays for the build's own seal."""
+    orphan_sha = _old_orphan(layout)
+    running = BuildWriter.start(layout, "job-0")
+    with mock.patch.object(staging.os, "link", side_effect=OSError(errno.EXDEV, "Cross-device link")):
+        running.link_binary(orphan_sha, "parts/LMP-0001.stl")
+    two_days_ago = datetime.now(UTC).timestamp() - 2 * 24 * 60 * 60
+    os.utime(layout.object_file(orphan_sha), (two_days_ago, two_days_ago))
+    assert os.lstat(layout.object_file(orphan_sha)).st_nlink == 1
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert layout.object_file(orphan_sha).is_file()
+    assert [
+        (f.code, f.severity.value, f.message) for f in outcome.findings if f.code.startswith("objects.")
+    ] == [
+        (
+            "objects.collection_deferred",
+            "info",
+            "Garbage collection deferred: a job is running (job-0).",
+        )
+    ]
+
+
+def test_cleanup_reports_an_index_refresh_failure_as_a_collection_warning_and_the_seal_succeeds(
+    layout: ProjectLayout,
+) -> None:
+    """FR-068: the collection removed an object and then couldn't rewrite `objects_index`; that is a warning."""
+    orphan_sha = _old_orphan(layout)
+    _build(layout, "job-1")
+
+    with mock.patch(
+        "benchhand_core.storage.collection._write_index",
+        side_effect=sqlite3.OperationalError("disk I/O error"),
+    ):
+        outcome = _sealed(seal.seal(layout))
+
+    assert not layout.object_file(orphan_sha).exists()
+    assert [
+        (f.code, f.severity.value, f.message) for f in outcome.findings if f.code.startswith("objects.")
+    ] == [
+        (
+            "objects.collection_failed",
+            "warning",
+            "Garbage collection couldn't refresh objects_index (OperationalError); it lists what it listed before.",
+        )
+    ]
+    assert outcome.staging_removed == ("job-1",)
+
+
+def test_seal_findings_keep_two_of_one_code_and_path_whose_messages_differ() -> None:
+    """Only an exact repeat is dropped: the same code, subject and path with another message is another failure."""
+    locked, timed_out, again = (
+        Finding.model_validate(
+            {
+                "code": "state.unavailable",
+                "severity": "info",
+                "path": ".benchhand/state.sqlite",
+                "message": message,
+            }
+        )
+        for message in ("the database is locked", "the integrity check timed out", "the database is locked")
+    )
+
+    assert seal._once((locked, timed_out, again)) == (locked, timed_out)
+
+
 def test_cleanup_reports_a_collection_failure_as_a_warning_and_the_seal_succeeds(
     layout: ProjectLayout,
 ) -> None:
@@ -1435,7 +1551,7 @@ def test_cleanup_reports_a_collection_failure_as_a_warning_and_the_seal_succeeds
     with mock.patch.object(cleanup, "collect", side_effect=OSError(errno.EIO, "I/O error")):
         outcome = _sealed(seal.seal(layout))
 
-    assert _warnings(outcome) == [("storage.write_failed", "warning")]
+    assert _warnings(outcome) == [("objects.collection_failed", "warning")]
     assert outcome.staging_removed == ("job-1",)
     assert not layout.staged_build("job-1").exists()
 
@@ -1458,7 +1574,10 @@ def test_cleanup_reports_a_staging_failure_as_its_own_warning_apart_from_a_colle
     ):
         outcome = _sealed(seal.seal(layout))
 
-    assert _warnings(outcome) == [("storage.cleanup_failed", "warning"), ("storage.write_failed", "warning")]
+    assert _warnings(outcome) == [
+        ("storage.cleanup_failed", "warning"),
+        ("objects.collection_failed", "warning"),
+    ]
     assert outcome.staging_removed == ()
     assert layout.staged_build("job-1").is_dir()
     assert [path.name for path in layout.sealed_version("v1").iterdir() if path.name == "manifest.json"] == [

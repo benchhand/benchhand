@@ -8,19 +8,25 @@ research R6; ADR-0026).
 After the version is published and its carried checks are sealed, `clean_staging` removes the sealed staged build
 and every completed staged build at or before it in the order `(completed_at, job_id)`, with their results, and
 every completed staged build that a label claim names. A later build and every build without `build.json`, a
-running job's folder, stay. The sealed build goes last: its intent `seal.json` is removed first, once the claim and
+running job's folder, stay. So does another build that holds an intent `seal.json` or a `results.taken/`: it is
+an interrupted seal's, kept for recovery (bead bhn-mol-9jv.3), and named in the info finding `storage.build_kept`.
+The sealed build goes last: its intent `seal.json` is removed first, once the claim and
 each carried bundle, with their folders, are on the disk, and then its folder. A folder is renamed to
 `.removing-<job-id>/` before its files go, so a removal that stops half way never leaves a build that reads as
 complete; spec 004's start removes what is left.
 
-A cleanup failure is the warning `storage.cleanup_failed`, and a collection failure is a warning of its own; neither
-fails the seal. `collect_garbage` runs `storage.collection.collect` under the seal's project lock, which is held
-until it returns.
+A cleanup failure is the warning `storage.cleanup_failed`, and a collection failure is the warning
+`objects.collection_failed`; neither fails the seal. `collect_garbage` runs `storage.collection.collect` under the
+seal's project lock, which is held until it returns. While a job's folder in staging has no `build.json`, the job
+may hold a copy of an object that no manifest names yet, so the seal doesn't collect at all and reports the info
+finding `objects.collection_deferred`; the library entry point `collect` doesn't defer.
+
+The seal knows no size of what staging keeps, and FR-064 forbids walking staging to count it, so `retained_bytes`
+is None.
 """
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import os
 import shutil
@@ -33,29 +39,44 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.atomic import sync_file, sync_folder
 from benchhand_core.storage.bundles import MANIFEST
-from benchhand_core.storage.collection import collect
+from benchhand_core.storage.collection import COLLECTION_FAILED, collect
 from benchhand_core.storage.labels import claimed_build_digests
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
-from benchhand_core.storage.staging import CompletedBuild, staged_builds_in_order
+from benchhand_core.storage.staging import CompletedBuild, is_complete, staged_builds_in_order
 
 CLEANUP_FAILED = "storage.cleanup_failed"
-COLLECTION_FAILED = "storage.write_failed"
+BUILD_KEPT = "storage.build_kept"
+COLLECTION_DEFERRED = "objects.collection_deferred"
 
 
 @dataclass(frozen=True)
 class Cleanup:
     """The job ids of the staged builds removed, in the order `(completed_at, job_id)`, the bytes that staging still
-    holds and the warnings."""
+    holds when the seal knows them (it never does yet: FR-064), and the findings."""
 
     removed: tuple[str, ...]
-    retained_bytes: int
+    retained_bytes: int | None
     findings: tuple[Finding, ...]
 
 
 def _warning(code: str, subject: str, message: str, action: str) -> Finding:
     return Finding.model_validate(
         {"code": code, "severity": Severity.warning, "subject": subject, "message": message, "action": action}
+    )
+
+
+def _info(code: str, subject: str, message: str) -> Finding:
+    return Finding.model_validate(
+        {"code": code, "severity": Severity.info, "subject": subject, "message": message}
+    )
+
+
+def _kept_for_recovery(kept: Sequence[str]) -> Finding:
+    return _info(
+        BUILD_KEPT,
+        "staging",
+        f"Kept for the recovery of an interrupted seal, with its intent or taken results: {', '.join(kept)}.",
     )
 
 
@@ -83,8 +104,16 @@ def _make_durable(claim: Path, bundles: Sequence[Path]) -> None:
         sync_folder(bundle.parent)
 
 
-def _doomed(layout: ProjectLayout, sealed: CompletedBuild) -> list[CompletedBuild]:
-    """The builds to remove, the sealed one last: those at or before it in the order, and those a claim names."""
+def _interrupted(layout: ProjectLayout, build: CompletedBuild) -> bool:
+    """Whether `build` holds an intent or taken results: an interrupted seal's, which its recovery needs."""
+    return os.path.lexists(layout.seal_intent(build.job_id)) or os.path.lexists(
+        layout.taken_results(build.job_id)
+    )
+
+
+def _doomed(layout: ProjectLayout, sealed: CompletedBuild) -> tuple[list[CompletedBuild], list[str]]:
+    """The builds to remove, the sealed one last: those at or before it in the order, and those a claim names; and
+    the job ids of those kept because an interrupted seal left its intent or taken results in them."""
     ordered = staged_builds_in_order(layout)
     claimed = claimed_build_digests(layout)
     position = next((index for index, build in enumerate(ordered) if build.job_id == sealed.job_id), -1)
@@ -93,7 +122,8 @@ def _doomed(layout: ProjectLayout, sealed: CompletedBuild) -> list[CompletedBuil
         for index, build in enumerate(ordered)
         if build.job_id != sealed.job_id and (index <= position or build.digest in claimed)
     ]
-    return [*others, sealed]
+    kept = [build.job_id for build in others if _interrupted(layout, build)]
+    return [build for build in others if build.job_id not in kept] + [sealed], kept
 
 
 def _remove(layout: ProjectLayout, build: CompletedBuild) -> None:
@@ -112,16 +142,6 @@ def _remove(layout: ProjectLayout, build: CompletedBuild) -> None:
     shutil.rmtree(removing)
 
 
-def _bytes_held(layout: ProjectLayout) -> int:
-    """The bytes of the files below `staging/`; a link counts as itself, and a file that vanishes counts nothing."""
-    total = 0
-    for folder, _names, files in os.walk(layout.staging):
-        for name in files:
-            with contextlib.suppress(OSError):
-                total += os.lstat(Path(folder, name)).st_size
-    return total
-
-
 def clean_staging(
     layout: ProjectLayout, sealed: CompletedBuild, claim: Path, bundles: Sequence[Path]
 ) -> Cleanup:
@@ -129,23 +149,53 @@ def clean_staging(
     file and `bundles` the carried bundle folders, synced before any intent goes. A failure is the warning
     `storage.cleanup_failed`; the builds removed before it stay removed."""
     removed: list[str] = []
-    findings: tuple[Finding, ...] = ()
+    findings: list[Finding] = []
     doomed: list[CompletedBuild] = []
     try:
         _make_durable(claim, bundles)
-        doomed = _doomed(layout, sealed)
+        doomed, kept = _doomed(layout, sealed)
+        if kept:
+            findings.append(_kept_for_recovery(kept))
         for build in doomed:
             _remove(layout, build)
             removed.append(build.job_id)
     except OSError as error:
         left = [build.job_id for build in doomed if build.job_id not in removed]
-        findings = (_cleanup_failed(left, error),)
-    return Cleanup(tuple(removed), _bytes_held(layout), findings)
+        findings.append(_cleanup_failed(left, error))
+    return Cleanup(tuple(removed), None, tuple(findings))
+
+
+def _running_jobs(layout: ProjectLayout) -> list[str]:
+    """The job ids of the folders in staging that hold no `build.json` of their own: running jobs, or jobs that
+    stopped before they completed."""
+    try:
+        entries = sorted(os.scandir(layout.staging), key=lambda entry: entry.name)
+    except FileNotFoundError:
+        return []
+    running = []
+    for entry in entries:
+        try:
+            layout.staged_build(entry.name)
+        except ValueError:
+            continue
+        if entry.is_dir(follow_symlinks=False) and not is_complete(layout, entry.name):
+            running.append(entry.name)
+    return running
 
 
 def collect_garbage(layout: ProjectLayout, lock: ProjectLock) -> tuple[Finding, ...]:
-    """Run the garbage collection under the seal's `lock`. Its findings, and a failure of it, are warnings."""
+    """Run the garbage collection under the seal's `lock`, unless a job in staging is running. Its findings, and a
+    failure of it, are warnings; a deferral is an info finding."""
     try:
+        running = _running_jobs(layout)
+        if running:
+            return (
+                _info(
+                    COLLECTION_DEFERRED,
+                    "collection",
+                    f"Garbage collection deferred: a job is running ({', '.join(running)}).",
+                ),
+            )
         result = collect(layout, lock)
     except OSError as error:
         return (

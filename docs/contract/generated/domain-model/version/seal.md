@@ -52,7 +52,7 @@ The version a seal published, with each staged check it carried and each it didn
 | `not_carried` | `not_carried_entry[]` | yes | Each staged check the seal didn't carry, with its reason; empty when it carried them all |
 | `managed_files_restored` | `managed_file = .benchhand/.gitignore\|.benchhand/.gitattributes[]` | yes | Each managed file the seal restored to its managed content; empty when both were already managed |
 | `staging_removed` | `JobId[]` | yes | The job ids of the staged builds the cleanup removed |
-| `staging_retained_bytes` | `integer` | yes | The bytes that staging still holds after the cleanup |
+| `staging_retained_bytes` | `integer` | no | The bytes that staging still holds after the cleanup, from sizes the seal already knows; absent when it knows none, since the seal never walks staging to count them (spec 003, FR-064) |
 | `recovered` | `recovered_seal` | no | The interrupted seal this seal completed first; absent when there was none |
 
 ### `carried_entry`
