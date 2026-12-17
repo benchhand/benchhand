@@ -220,7 +220,7 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
         "DR-001",
         "v1",
     )
-    assert wire["manifest_sha256"] == "a" * 64
+    assert wire["manifest_sha256"] == "759ad3cc219f1dc44435e2e13506b3727a25b9bfa50c235c430dde684602a740"
     assert wire["expected_sha256"] == "b" * 64
     assert wire["assessment_sha256"] == _digest(APPROVED)
     assert sorted(wire["manifest"]) == _staged_paths(project)
@@ -492,7 +492,16 @@ def test_a_packet_whose_manifest_hash_isnt_the_approved_one_refuses(project: Pat
 
 
 def test_a_packet_whose_manifest_hash_is_the_approved_one_stamps(project: Path) -> None:
-    save_decision(project, _decision("DR-002", approval={**_APPROVAL, "manifest_sha256": "a" * 64}))
+    save_decision(
+        project,
+        _decision(
+            "DR-002",
+            approval={
+                **_APPROVAL,
+                "manifest_sha256": "759ad3cc219f1dc44435e2e13506b3727a25b9bfa50c235c430dde684602a740",
+            },
+        ),
+    )
     _git(project, "add", documents.DESIGN)
 
     assert _stamped(project).decision == "DR-002"
