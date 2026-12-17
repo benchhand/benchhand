@@ -44,7 +44,9 @@ The bead's one-liner counts only findings whose code starts with `assembly` or `
 
 ```python
 fs = validate(Path(root), legacy_record=True)
-asm = [f.code for f in fs if f.severity is Severity.error and f.code.split(".")[0] in ("assembly", "existing")]
+asm = [
+    f.code for f in fs if f.severity is Severity.error and f.code.split(".")[0] in ("assembly", "existing")
+]
 doc = [f.code for f in fs if str(f.path or "").endswith("assembly.yaml") and f.code != "decision.reference"]
 print("assembly_errors", len(asm), "assembly_document_findings", len(doc))
 sys.exit(1 if asm or doc else 0)
@@ -324,9 +326,9 @@ Spec 006 delivers Phase 2 only. `bhn-inqx` hands each export, check, BOM, releas
 
 | Owner | Epic | Requirements handed off |
 | --- | --- | --- |
-| Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) | FR-034 to FR-047; FR-052's file half; SC-002 to SC-005; SC-009's file half; FR-013's node and FR-036's keys in the files; FR-055's refusal before provider dispatch (no provider call, no file) |
-| Checks, spec 31 | `bhn-bqja` | FR-010's and FR-012's check halves, the stowed-kit skip with its collision, sweep and access checks kept; FR-006's range ends; FR-026's advisory row and measurement; FR-030's pairs; FR-042's composed placement; FR-048's scene input; FR-049's producer; FR-053's resolution; FR-054's bounding box with no path or approach offset |
-| BOM and release packaging, spec 36 | `bhn-b4an` | FR-039's kit section; FR-048's product input; FR-050 with its read-back reconciliation (S1: absent, mismatched, missing, extra and duplicate identities, context, tooling or scene-only content); the customer-furnished table; `mates_with` |
+| Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) | FR-034 to FR-047, and SC-002 to SC-005. The file halves of FR-052 and SC-009. FR-013's node and FR-036's keys in the files. FR-055's refusal before provider dispatch, with no provider call and no file. |
+| Checks, spec 31 | `bhn-bqja` | The check halves of FR-010 and FR-012: the stowed-kit skip, keeping its collision, sweep and access checks. FR-006's range ends. FR-026's advisory row and measurement. FR-030's pairs and FR-042's composed placement. FR-048's scene input and FR-049's producer. FR-053's resolution. FR-054's bounding box, with no path or approach offset. |
+| BOM and release packaging, spec 36 | `bhn-b4an` | FR-039's kit section and FR-048's product input. FR-050, with its read-back reconciliation (S1). S1 covers identities that are absent, mismatched, missing, extra or duplicated, and context, tooling or scene-only content. The customer-furnished table. `mates_with`. |
 | Product documentation, spec 37 | `bhn-svnu` (bead `bhn-974`) | FR-027's document freshness (C6); the build guide's `instructions`, `bench` and `hold` steps; phantom lines |
 | Viewer, spec 39 | `bhn-u6x1` | FR-043's finding links; FR-051's categories and filters; FR-052's isolation |
 | Specs 29, 36, 37 and 39 | each of the above | FR-056 (S3): markup, link, credential and host-path text kept inert |
