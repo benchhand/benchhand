@@ -22,8 +22,9 @@ validate.py at release.toml reference_commit 412b5d9, lines 871-898). The digest
 - a manifest or packet that does not parse or is nested too deep;
 - a frozen version that is not built.
 
-The version folder's seal is not re-hashed here: that is `version.verify`'s, and the digest still shows a change to a
-cited file or manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
+The reader re-hashes the version folder against its manifest before it forms the digest: a frozen version whose folder
+doesn't match reads as a frozen version that is not built, and the digest still shows a change to a cited file or
+manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
 changed-digest finding: a digest over a partial record proves nothing either way. The prototype skips a frozen
 version that is not built, since its check_flow reports one; nothing here does, so it is a finding. A finding quotes
 no digest, version or error text (FR-040).

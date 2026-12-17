@@ -45,6 +45,7 @@ from benchhand_core.record.impact.sides import NoSide, Side, version_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.storage.bundles import read_manifest
 from benchhand_core.storage.inside import inside, sha256_regular
+from benchhand_core.storage.verify import FILE_CHANGED
 
 __all__ = ["ABSENT", "Key", "Sealed", "record_values", "sealed_snapshot", "unsealed_items"]
 
@@ -119,6 +120,9 @@ def _seal_problem(root: Path, side: Side) -> str | None:
 def _no_side(version: str, side: NoSide) -> str:
     if side.refused:
         return f"{version} is no sealed version whose manifest reads, so it holds no sealed record snapshot"
+    unsealed = next((found.message for found in side.findings if found.code == FILE_CHANGED), None)
+    if unsealed is not None:  # the reader re-hashed the version folder against its manifest
+        return f"the seal of {version} doesn't check, so its record snapshot isn't used: {unsealed}"
     named = next((found.message for found in side.findings if found.message), None)
     return f"the sealed record snapshot of {version} doesn't read: {named or 'no reason is given'}"
 

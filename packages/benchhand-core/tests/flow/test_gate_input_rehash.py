@@ -43,10 +43,6 @@ NO_HOST_RECORD = (
     "(the version manifest's `carried` list, or the job that ran the check) is consulted, so a hand-written, "
     "self-sealed result counts"
 )
-SNAPSHOT_UNHASHED = (
-    "gap: the acceptance digest covers bundle manifests and cited files, not the sealed snapshot's files, and no "
-    "reader re-hashes hw/versions/<V>/ against its manifest at gate time (version.verify alone does)"
-)
 
 
 def _packet_codes(root: Path) -> list[str]:
@@ -363,7 +359,6 @@ def test_a_check_result_edited_after_the_approval_is_refused_as_evidence_changed
     assert _binding_codes(lamp_arm) == (BindingState.changed, False, ["approval.evidence_changed"])
 
 
-@pytest.mark.xfail(strict=True, reason=SNAPSHOT_UNHASHED)
 def test_a_sealed_snapshot_file_edited_after_the_approval_is_refused_as_evidence_changed(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
@@ -372,3 +367,37 @@ def test_a_sealed_snapshot_file_edited_after_the_approval_is_refused_as_evidence
     _flip_a_byte(lamp_arm / SNAPSHOT_REQUIREMENTS)
 
     assert _binding_codes(lamp_arm) == (BindingState.changed, False, ["approval.evidence_changed"])
+
+
+def test_an_approval_on_a_version_whose_snapshot_was_edited_is_a_pending_void(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """A version whose folder doesn't match its manifest never reads as not built: each of its check bundles is
+    stale, so an approval on it is voided and the stage-order blocker stands (audit G3, bhn-2djw3)."""
+    sha = build(lamp_arm)
+    _at(lamp_arm, "parts")
+    _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
+    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    assert _layout_freeze_blocker(lamp_arm, flow) == ("approved", "DR-011", [])
+
+    _flip_a_byte(lamp_arm / SNAPSHOT_REQUIREMENTS)
+
+    assert _layout_freeze_blocker(lamp_arm, flow) == (
+        "void",
+        None,
+        [("flow.stage.unapproved", "layout_freeze")],
+    )
+
+
+def test_a_passing_full_check_on_a_version_whose_snapshot_was_edited_is_a_pending_void(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """The full check is bound to a version whose content no longer matches it: stale, never full_passed."""
+    sha = build(lamp_arm)
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
+
+    _flip_a_byte(lamp_arm / SNAPSHOT_REQUIREMENTS)
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"

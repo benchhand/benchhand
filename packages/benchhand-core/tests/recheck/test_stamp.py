@@ -591,27 +591,22 @@ def test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor
 
 
 @pytest.mark.parametrize(
-    ("path", "staged", "subject"),
+    ("path", "staged"),
     [
-        pytest.param(_SEALED_MANIFEST, b"{", "assessment", id="a manifest that does not read"),
+        pytest.param(_SEALED_MANIFEST, b"{", id="a manifest that does not read"),
         pytest.param(
             _SEALED_MANIFEST,
             b'{"files": {}, "parts": {}, "version": "v1"}',
-            "evidence_sha256",
             id="a manifest other than the one the decision approved",
         ),
-        pytest.param(
-            _SEALED_PRODUCT,
-            b"an edit after the build\n",
-            "evidence_sha256",
-            id="a sealed file that fails its seal",
-        ),
+        pytest.param(_SEALED_PRODUCT, b"an edit after the build\n", id="a sealed file that fails its seal"),
     ],
 )
 def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet(
-    sealed_project: Path, path: str, staged: bytes, subject: str
+    sealed_project: Path, path: str, staged: bytes
 ) -> None:
-    """The stamp written before stays as it is."""
+    """The stamp written before stays as it is. The version folder is re-hashed against its manifest before the
+    assessment is formed, so each refuses as unformed (ADR-0026, amendment of 2026-12-16)."""
     _default_stamp(sealed_project)
     first = (sealed_project / STAMP_PATH).read_bytes()
     (sealed_project / path).write_bytes(staged)
@@ -620,7 +615,7 @@ def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_
     refusal = _default_stamp(sealed_project)
 
     assert isinstance(refusal, Finding), refusal
-    assert (refusal.code, refusal.subject) == ("recheck.packet_refused", subject)
+    assert (refusal.code, refusal.subject) == ("recheck.packet_refused", "assessment")
     assert (sealed_project / STAMP_PATH).read_bytes() == first
 
 

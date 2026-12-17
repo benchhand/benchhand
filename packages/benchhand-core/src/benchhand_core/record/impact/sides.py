@@ -65,7 +65,7 @@ from benchhand_core.storage.bundles import MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.labels import check_label_collisions
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
+from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
 
 VERSION_UNKNOWN = "impact.version_unknown"
 UNREADABLE = "record.unreadable"
@@ -483,8 +483,8 @@ def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | N
     )
 
 
-def _legacy_manifest(tree: LegacyTree, version: str) -> tuple[str, Mapping[str, Any]]:
-    found = sealed_manifest(tree, version)
+def _legacy_manifest(files: WorkingTree, version: str) -> tuple[str, Mapping[str, Any]]:
+    found = sealed_manifest(files, version)
     return found.sha256, found.data
 
 
@@ -502,7 +502,7 @@ def _legacy_side(root: Path, current: Record, version: str) -> Side | NoSide:
         def read() -> Side | NoSide:
             if files.kind(f"{sealed}/{MANIFEST}") != "file":
                 return _version_unknown(version)
-            return _snapshot_side(files, sealed, _legacy_manifest(tree, version), current)
+            return _snapshot_side(files, sealed, _legacy_manifest(files, version), current)
 
         return _guarded(sealed, read)
 

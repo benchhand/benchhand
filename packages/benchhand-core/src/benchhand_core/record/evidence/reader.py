@@ -11,7 +11,10 @@ evidence.py `build_assessment` (skills/cad-record/scripts/evidence.py at release
 bundle's packet counts, it re-hashes the result.json bytes it parsed, and streams every other file the bundle manifest
 lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
 amendment of 2026-12-16).
-The version folder itself is not re-hashed here: that is `version.verify`'s. The manifest digest an approval
+`sealed_manifest` re-hashes the version folder against its manifest the same way: a listed file missing (but a
+binary the clone lacks), unreadable or changed, or a file in the record snapshot that the manifest doesn't list,
+refuses the version as changed (`BuiltVersionChangedError`), which no consumer reads as not built (audit G3).
+`version.verify` also checks every check bundle's unlisted files and links. The manifest digest an approval
 binds (#205) and the acceptance digest stay separate. Phase 2's snapshot, seal and verify service owns version
 directories; it can replace this reader without touching the rules.
 
@@ -91,6 +94,7 @@ from benchhand_core.record.evidence.source import (
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.record.ignore import is_junk
 from benchhand_core.record.migrate.sealed import (
     UpgradeError,
     snapshot_is_source_form,
@@ -113,6 +117,7 @@ from benchhand_core.storage.legacy import (
     LegacyTree,
     legacy_tree,
 )
+from benchhand_core.storage.verify import FILE_CHANGED, LFS_POINTER_CAP, is_lfs_pointer_to
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
 
@@ -132,6 +137,19 @@ class BuiltVersionRefusedError(BuiltVersionError):
     def __init__(self, where: str, refused: LegacyPathRefusedError) -> None:
         finding = refused.finding
         super().__init__(finding.path or where, finding.message)
+
+
+class BuiltVersionChangedError(BuiltVersionError):
+    """A built version whose folder doesn't match its manifest: a listed file is missing (a binary the clone lacks
+    aside), doesn't read or differs, or a file stands in the record snapshot that the manifest doesn't list. Nothing
+    of the version is read, and it is never read as not built: each of its check bundles is stale (ADR-0026,
+    amendment of 2026-12-16)."""
+
+    code = FILE_CHANGED
+
+    def __init__(self, where: str, message: str, manifest_sha256: str) -> None:
+        super().__init__(where, message)
+        self.manifest_sha256 = manifest_sha256
 
 
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
@@ -752,9 +770,75 @@ def _legacy(tree: LegacyTree | None, version: str) -> LegacyTree:
     return tree
 
 
-def sealed_manifest(tree: FileReader, version: str) -> _Manifest:
-    """The manifest.json of built `version`, read once. BuiltVersionError when it is not built or its manifest
-    does not read; BuiltVersionRefusedError when the walk refuses its path."""
+def _pointer_to(source: FileSource, path: str, sha256: str) -> bool:
+    """Whether the file `path` is a well-formed LFS pointer whose oid is `sha256`: a binary whose bytes the clone
+    lacks, as `version.bytes_absent` reads one."""
+    try:
+        return is_lfs_pointer_to(source.read(path, LFS_POINTER_CAP), sha256)
+    except OSError:
+        return False
+
+
+def _listed_problem(
+    source: FileSource, folder: str, key: str, sha256: str, *, binary: bool
+) -> tuple[str, str] | None:
+    """(the path, why) the file `key`, listed in the manifest of the version folder `folder`, doesn't confirm it, or
+    None when it does: it isn't a plain path below the folder, is missing, doesn't read or its sha256 differs. A
+    listed binary the clone lacks, absent or an LFS pointer to its sha256, is not assessed: no gate reads one."""
+    if "\\" in key or key.startswith("/") or posixpath.normpath(key) != key:
+        return f"{folder}/{MANIFEST}", f"lists {key!r}, which isn't a plain path below the version"
+    path = f"{folder}/{key}"
+    try:
+        actual = source.sha256(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None if binary else (path, "is listed but missing")
+    except OSError as error:  # a refused path, or no regular file
+        return path, f"does not read: {error}"
+    if actual == sha256 or (binary and _pointer_to(source, path, sha256)):
+        return None
+    return path, "changed after it was sealed"
+
+
+def _unlisted_snapshot_file(source: FileSource, folder: str, listed: set[str]) -> tuple[str, str] | None:
+    """(the path, why) the record snapshot of the version folder `folder` holds what its manifest doesn't list, or
+    None: a file that isn't OS or tool junk and isn't listed, which the snapshot reader would read, or a folder that
+    doesn't list."""
+    snapshot = f"{folder}/record"
+    unreadable: list[str] = []
+    try:
+        for rel, folders, names in source.walk(snapshot, unreadable.append):
+            below = PurePosixPath(rel.removeprefix(f"{folder}/"))
+            folders[:] = [name for name in folders if not is_junk(below / name)]
+            for name in names:
+                if (below / name).as_posix() not in listed and not is_junk(below / name):
+                    return f"{rel}/{name}", f"isn't listed in the version's {MANIFEST}"
+    except PathOutsideRootError:
+        return snapshot, "resolves outside the project"
+    return (unreadable[0], UNLISTED) if unreadable else None
+
+
+def _confirm_sealed(source: FileSource, folder: str, manifest: _Manifest) -> None:
+    """Re-hash the version folder `folder` against its manifest (ADR-0026, amendment of 2026-12-16): every listed
+    file, and no unlisted file in the record snapshot. BuiltVersionChangedError, naming the first problem, when it
+    doesn't match."""
+    files: dict[str, str] = manifest.data["files"]
+    binaries = {key for key in manifest.data.get("binaries") or () if not key.startswith("record/")}
+    problems = (
+        _listed_problem(source, folder, key, sha256, binary=key in binaries)
+        for key, sha256 in sorted(files.items())
+    )
+    found = next((problem for problem in problems if problem is not None), None)
+    found = found or _unlisted_snapshot_file(source, folder, set(files))
+    if found is not None:
+        path, why = found
+        raise BuiltVersionChangedError(path, f"{path} {why}", manifest.sha256)
+
+
+def sealed_manifest(tree: FileSource, version: str) -> _Manifest:
+    """The manifest.json of built `version`, read once, with the version folder re-hashed against it
+    (`_confirm_sealed`). BuiltVersionError when it is not built or its manifest does not read;
+    BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder doesn't match
+    it."""
     rel = f"{SEALED_ROOT}/versions/{version}"
     where = f"{rel}/{MANIFEST}"
     try:
@@ -769,6 +853,7 @@ def sealed_manifest(tree: FileReader, version: str) -> _Manifest:
         ) from None
     if manifest is None:
         raise BuiltVersionError(where, f"{version}: {problem}; build a new version")
+    _confirm_sealed(tree, rel, manifest)
     return manifest
 
 
@@ -816,7 +901,7 @@ def _version_digest(
     a checks folder that is no directory, an unreadable sources folder (OSError) and an inventory path that does
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
     check bundle doesn't stop the other citations being read. Each file is read once; packet collection re-hashes a
-    check bundle's listed files, and the version folder is not re-hashed."""
+    check bundle's listed files, and `sealed_manifest` the version folder."""
     manifest = sealed_manifest(source, version)
     if _checks_refused(source, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)

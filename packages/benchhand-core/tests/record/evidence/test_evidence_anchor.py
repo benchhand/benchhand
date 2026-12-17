@@ -21,11 +21,10 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.built import NotComputed
 from benchhand_core.record.evidence.digest import acceptance_digest, inventory_paths
 from benchhand_core.record.evidence.path_judge import GitView, PathJudge
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
-from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.reader import BuiltVersionChangedError, read_built_version
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
@@ -339,20 +338,22 @@ def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_dige
 
 
 def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tmp_path: Path) -> None:
-    """A version's record/ is a link out of the project: the walk refuses it (storage.path_refused), its
-    staleness is not computed, with the refusal as the reason, and nothing below it is read."""
+    """A version's record/ is a link out of the project: the walk refuses each file the manifest lists below it, so
+    the seal re-hash refuses the version as changed, and nothing below it is read (ADR-0026, amendment of
+    2026-12-16)."""
     write_case(lamp_arm, built_as=3)
     snapshot = lamp_arm / "hw" / "versions" / "v1" / "record"
     outside = tmp_path / "outside-record"
     shutil.move(snapshot, outside)
     snapshot.symlink_to(outside, target_is_directory=True)
     record = load_record(lamp_arm)
-    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert built.staleness == NotComputed(
-        "the record snapshot hw/versions/v1/record is refused: storage.path_refused"
+    with pytest.raises(BuiltVersionChangedError) as refused:
+        read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert (refused.value.code, refused.value.path) == (
+        "version.file_changed",
+        "hw/versions/v1/record/assembly.yaml",
     )
-    codes = [f.code for f in assess(record, built, date(2026, 6, 1)).findings]
-    assert "evidence.staleness_not_computed" in codes
+    assert refused.value.message.startswith("hw/versions/v1/record/assembly.yaml does not read: ")
 
 
 def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed(
