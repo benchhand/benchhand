@@ -305,7 +305,8 @@ def test_migrate_writes_each_commitment_basis_from_its_gate_decision_scope(
 
 # Each fact the provider can't supply, by the preview section it leaves not available. A sealed basis that names
 # one file twice isn't a basis (each item once), so it is not available either, and nor is a gate decision's scope
-# that names a candidate by an id no basis item takes (`scope`, the scope of an added approach approval).
+# that names a candidate by an id no basis item takes (`scope`, the scope of an added approach approval). The
+# scope gives a valid basis item first, so a migration that skips the bad item and keeps the rest would pass.
 UNAVAILABLE = {
     "no snapshot": ("commitments", {"snapshot": None}),
     "no sealed files": ("commitments", {"sealed": None}),
@@ -314,7 +315,12 @@ UNAVAILABLE = {
         "commitments",
         {
             "scope": ApprovalScope(
-                items=[ApprovedItem(kind=ApprovedItemKind.scores, id="C-A", fingerprint="b" * 64)]
+                items=[
+                    ApprovedItem(
+                        kind=ApprovedItemKind.variant, id="chosen", fingerprint="a" * 64
+                    ),  # a basis item
+                    ApprovedItem(kind=ApprovedItemKind.scores, id="C-A", fingerprint="b" * 64),
+                ]
             )
         },
     ),

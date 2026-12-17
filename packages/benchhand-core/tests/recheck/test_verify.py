@@ -57,11 +57,13 @@ from recheck_support import (
     APPROVING,
     DAY,
     FLAGS_FILE,
+    V1_MANIFEST_PATH,
     decision,
     git,
     init,
     make_project,
     set_stage,
+    write_v1_manifest,
 )
 
 STAGED, COMMITTED = RecheckMode.staged, RecheckMode.committed
@@ -156,7 +158,8 @@ def _project_over(
         product.unlink()
     else:
         product.write_text(head_product(text))
-    git(root, "add", documents.DESIGN)
+    write_v1_manifest(root)
+    git(root, "add", documents.DESIGN, V1_MANIFEST_PATH)
     git(root, "commit", "-q", "-m", "the record at ground")
     product.write_text(text)
     set_stage(root, "detail")
@@ -166,13 +169,14 @@ def _project_over(
 
 
 def _first_commit_project(tmp_path: Path, template_design: Path) -> Path:
-    """The staged record and its decision in a repository with no commit."""
+    """The staged record, its decision and v1's sealed manifest in a repository with no commit."""
     root = tmp_path / "project"
     assert init(root)
     shutil.copytree(template_design, root / documents.DESIGN)
+    write_v1_manifest(root)
     set_stage(root, "detail")
     save_decision(root, decision())
-    git(root, "add", documents.DESIGN)
+    git(root, "add", documents.DESIGN, V1_MANIFEST_PATH)
     return root
 
 
@@ -670,6 +674,7 @@ def test_a_project_below_the_repository_root_finds_its_record_folder_and_refuses
     assert init(repository)
     root = repository / "device"
     shutil.copytree(template_design, root / documents.DESIGN)
+    write_v1_manifest(root)
     _write_staged(repository, "design/elsewhere.md", "another project\n")
     git(repository, "add", "-A")
     git(repository, "commit", "-q", "-m", "the record at ground")

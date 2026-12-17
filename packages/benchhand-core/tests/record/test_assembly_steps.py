@@ -1816,6 +1816,77 @@ def test_no_hold_short_for_an_unsourced_cure_time_which_is_not_compared_with_the
     assert codes(order(cure_steps(unsourced))) == [ops.CURE_UNSOURCED]
 
 
+def test_findings_of_two_steps_whose_ids_slug_alike_keep_distinct_ids() -> None:
+    """bhn-b120 R1-01: `cure-left` and `cure_left` slug alike, so the second step's finding takes a numeric suffix
+    and no finding id repeats across the report."""
+    unsourced = {"time": sourced(24, "h", USER)}
+    left = {**CURE, "id": "cure-left", "cure": unsourced}
+    right = {**CURE, "id": "cure_left", "cure": unsourced}
+    bench, bond_a, bond_b, place = unit_steps()
+    report = order([bench, bond_a, bond_b, left, right, place])
+    assert [item["id"] for item in report.findings] == [
+        "cure_left_cure_unsourced",
+        "cure_left_cure_unsourced_2",
+    ]
+    assert [item["subject"] for item in report.findings] == [
+        {"assembly_operation": "cure-left"},
+        {"assembly_operation": "cure_left"},
+    ]
+    assert report.outcome("assembly.order@op:cure_left")["findings"] == ["cure_left_cure_unsourced_2"]
+
+
+def test_a_hold_with_an_unresolved_part_still_gives_cure_unsourced() -> None:
+    """bhn-b120 R1-02: a hold whose part names no occurrence gives `assembly.cure_unsourced` beside
+    `assembly.step_reference`, not only after the reference is fixed; its order outcome fails."""
+    hold = {**CURE, "part": "@nowhere", "cure": {"time": sourced(24, "h", USER)}}
+    steps = cure_steps(hold)
+    placed, facts = placed_and_facts(unit_record())
+    report = order(steps)
+    assert report.unresolved == ("cure-hanger",)
+    assert codes(report) == [ops.CURE_UNSOURCED]
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "fail"
+    found = ops.validator_findings({"operations": steps}, placed, facts)
+    assert [(item.code, item.subject) for item in found] == [
+        (ops.CURE_UNSOURCED, "cure-hanger"),
+        (ops.STEP_REFERENCE, "cure-hanger"),
+    ]
+
+
+def test_a_hold_with_an_unresolved_part_and_a_sourced_cure_stays_unknown() -> None:
+    """The unresolved hold with nothing wrong in its cure keeps its `unknown` outcome and no finding."""
+    report = order(cure_steps({**CURE, "part": "@nowhere"}))
+    assert report.findings == ()
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "unknown"
+
+
+def test_each_hold_compares_its_duration_with_its_cure_time_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """bhn-376: one comparison gives a hold's finding and its outcome, so `_cure_order` runs once per hold."""
+    seen: list[str] = []
+    real = ops._cure_order
+
+    def counting(op: Any) -> Any:
+        if op.kind == "hold":
+            seen.append(op.id)
+        return real(op)
+
+    monkeypatch.setattr(ops, "_cure_order", counting)
+    short = {**CURE, "duration": sourced(1, "h")}
+    report = order(cure_steps(short))
+    assert codes(report) == [ops.HOLD_SHORT]
+    assert seen == ["cure-hanger"]
+    seen.clear()
+    order(cure_steps(dict(CURE)))
+    assert seen == ["cure-hanger"]
+
+
+def test_a_hold_row_names_each_field_it_has_and_no_other() -> None:
+    """bhn-377: `_hold_row` gives orientation, duration and cure each only when present, so a hold without cure
+    still shows its orientation and duration."""
+    bare = ops.normalize({"operations": [{k: v for k, v in CURE.items() if k != "cure"}]}).items[0]
+    assert ops._hold_row(bare) == {"orientation": [0, 0, 1], "duration": sourced(24, "h")}
+    assert ops._hold_row(ops.normalize({"operations": [dict(PLACE)]}).items[0]) == {}
+
+
 def test_validate_gives_cure_unsourced_at_its_hold_quoting_no_record_value() -> None:
     """FR-025 on the validate path: an error at the hold's pointer with fixed text, the hold its subject."""
     steps = cure_steps(
@@ -2008,11 +2079,15 @@ def _interval(fact: dict[str, Any], lower: float, upper: float, units: str) -> d
 
 REVERSED = [
     pytest.param(
-        "duration", lambda: {**CURE, "duration": _interval(sourced(1, "s"), 10, 5, "s")}, id="duration"
+        "duration",
+        lambda: {**CURE, "duration": _interval(sourced(1, "s"), 10, 5, "s")},
+        ("10", "5"),
+        id="duration",
     ),
     pytest.param(
         "cure/time",
         lambda: {**CURE, "cure": {"time": _interval(sourced(1, "h"), 24, 12, "h")}},
+        ("24", "12"),
         id="cure time",
     ),
     pytest.param(
@@ -2021,13 +2096,16 @@ REVERSED = [
             **CURE,
             "cure": {**CURE["cure"], "temperature": _interval(sourced(1, "deg_C"), 30, 20, "deg_C")},
         },
+        ("30", "20"),
         id="cure temperature",
     ),
 ]
 
 
-@pytest.mark.parametrize(("field", "make"), REVERSED)
-def test_a_hold_figure_with_a_reversed_interval_is_refused_not_read_as_known(field: str, make: Any) -> None:
+@pytest.mark.parametrize(("field", "make", "bounds"), REVERSED)
+def test_a_hold_figure_with_a_reversed_interval_is_refused_not_read_as_known(
+    field: str, make: Any, bounds: tuple[str, str]
+) -> None:
     """FR-025, quantity.tsp (lower <= upper): a reversed interval is never known, so it is refused with
     `intent.schema` naming the field and quoting no value, not read as a positive time."""
     with pytest.raises(ops.OperationsError) as refused:
@@ -2035,7 +2113,8 @@ def test_a_hold_figure_with_a_reversed_interval_is_refused_not_read_as_known(fie
     assert refused.value.code == "intent.schema"
     assert f"operations/0/{field}" in str(refused.value)
     assert "reversed" in str(refused.value)
-    assert "10" not in str(refused.value)
+    for bound in bounds:
+        assert bound not in str(refused.value)
 
 
 @pytest.mark.parametrize(("lower", "upper"), [(5, 10), (5, 5)])

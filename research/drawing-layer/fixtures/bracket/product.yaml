@@ -1,9 +1,10 @@
 # The blocks of design/product.yaml that a part drawing reads:
-# the general tolerance and the drawing defaults. The drawing
-# block is validated by its generated model. No block names the
-# ISO 7200 legal owner: identity.licensor only names who grants
-# the licence.
+# the identity (its legal_owner is the ISO 7200 legal owner), the
+# general tolerance and the drawing defaults. Each block is
+# validated by its generated model.
 ---
+identity:
+  legal_owner: Bracket Works B.V.
 general_tolerance: ISO 2768-m
 drawing:
   definition: model_and_drawing
