@@ -14,13 +14,16 @@ flatmat's answer sets the coverage:
 | unfolds it with warnings, such as a sharp bend with an assumed radius | `unknown`, with the warning codes | yes | yes |
 | unfolds it with no warnings | `pass` | yes | yes |
 
-The provider refuses a request with `invalid-params` in three cases:
+The provider refuses a request with `invalid-params` before flatmat or OCP reads anything, in these cases:
 
-- the input breaks `CadAppUnfoldInput`;
-- `dxf` isn't a plain path beneath `outDir`;
-- the input names a `flatStep`. flatmat 0.2.1 has no flat STEP export, and the provider doesn't extrude one yet.
+- The input breaks `CadAppUnfoldInput`. The provider drops the properties that the definition doesn't name, as a receiver does (protocol section 9), and then checks the rest. The error names the violation's schema path in `data.detail.schemaPath`.
+- The input names a `flatStep`. flatmat 0.2.1 has no flat STEP export, and the provider doesn't extrude one yet.
+- `dxf` isn't a plain path beneath `outDir`, or a part of it beneath `outDir` is a symbolic link. The host doesn't follow a link when it reads an artifact.
+- `step` isn't a readable regular file, or is over 256 MiB (`MAX_STEP_BYTES`). A link, a pipe or a device is refused.
 
-It takes one request at a time, because OCP's STEP reader keeps global state.
+flatmat writes the DXF to a new file under `outDir`, created with `O_EXCL`. The provider reads that file back, deletes it and puts the DXF's bytes in their canonical order. Then it writes the bytes to a second new file beside the destination, and renames that file onto the destination.
+
+The provider requires the `artifacts` feature. A host that doesn't offer it gets `required-feature-missing` from `initialize`. The provider takes one request at a time, because OCP's STEP reader keeps global state.
 
 ## Why its own package
 

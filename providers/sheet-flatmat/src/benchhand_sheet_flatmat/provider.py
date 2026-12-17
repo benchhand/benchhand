@@ -15,13 +15,24 @@ section in a canonical order (``canonical_dxf``), so the same part gives the sam
   can see them, but it isn't a pass.
 - A flat pattern with no warnings is ``pass``.
 
-The request is refused with ``invalid-params`` when its input breaks ``CadAppUnfoldInput``, when ``dxf`` isn't a
-plain path beneath ``outDir``, and when it asks for a ``flatStep``: flatmat 0.2.1 writes no flat STEP, and this
-provider doesn't extrude one yet. It takes one request at a time, because OCP's STEP reader keeps global state.
+The request is refused with ``invalid-params``, before flatmat or OCP sees anything, when:
+
+- its input breaks ``CadAppUnfoldInput``, read as a receiver reads it (unknown properties dropped);
+- it asks for a ``flatStep``: flatmat 0.2.1 writes no flat STEP, and this provider doesn't extrude one yet;
+- ``dxf`` isn't a plain path beneath ``outDir``, or passes through a symbolic link on the way, which the host
+  wouldn't follow when it reads the artifact;
+- ``step`` isn't a readable regular file of at most ``MAX_STEP_BYTES``: a link, a pipe or a device is refused.
+
+The provider requires the ``artifacts`` feature, since every flat pattern it makes is a DXF artifact. It takes one
+request at a time, because OCP's STEP reader keeps global state.
 """
 
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import flatmat
@@ -42,6 +53,8 @@ VERSION = "1.0.0"
 INPUT_DEFINITION = "CadAppUnfoldInput"
 OUTPUT_DEFINITION = "CadAppUnfoldOutput"
 DXF_MEDIA_TYPE = "image/vnd.dxf"
+MAX_STEP_BYTES = 256 * 1024**2
+"""The largest STEP the provider hands to OCP: a fixed read cap (ADR-0026), far above a sheet-metal part's size."""
 DECIMALS = 6
 """Every number of the output is rounded to this many decimal places, as ``CadAppUnfoldOutput`` states."""
 CLASSES_START = "  0\nSECTION\n  2\nCLASSES\n"
@@ -55,7 +68,12 @@ NO_FLAT_STEP = (
 provider = Provider(
     NAME,
     VERSION,
-    ProviderOptions(needs=Needs(freecad=False, chromium=False, network=False), max_in_flight=1),
+    ProviderOptions(
+        needs=Needs(freecad=False, chromium=False, network=False),
+        required_features=("artifacts",),
+        optional_features=("progress", "cancel", "project-root"),
+        max_in_flight=1,
+    ),
 )
 
 
@@ -64,15 +82,20 @@ def _invalid(message: str) -> ProtocolError:
 
 
 def checked_input(params: HookParamsBase) -> dict[str, Any]:
-    """The request's ``input``, refused with ``invalid-params`` when it breaks ``CadAppUnfoldInput`` or asks for a
-    flat STEP."""
-    found = contract.check(INPUT_DEFINITION, params.input)
+    """The request's ``input`` as a receiver reads it, with the properties ``CadAppUnfoldInput`` doesn't define
+    dropped (protocol section 9). Refused with ``invalid-params`` when what is left breaks the definition, with the
+    violation's schema path in ``data.detail.schemaPath``, or when it asks for a flat STEP."""
+    received, found = contract.receive(INPUT_DEFINITION, params.input)
     if found:
         first = found[0]
-        raise _invalid(f"the input breaks {INPUT_DEFINITION} at {first.pointer or '/'}: {first.message}")
-    if "flatStep" in params.input:
+        raise ProtocolError(
+            "invalid-params",
+            f"the input breaks {INPUT_DEFINITION} at {first.pointer or '/'}: {first.message}",
+            detail={"pointer": f"/input{first.pointer}", "schemaPath": first.schema_path},
+        )
+    if "flatStep" in received:
         raise _invalid(NO_FLAT_STEP)
-    return params.input
+    return received
 
 
 def destination(out_dir: str, path: str) -> str:
@@ -83,6 +106,48 @@ def destination(out_dir: str, path: str) -> str:
     if not name or "\0" in name or any(part in {"", ".", ".."} for part in name.split("/")):
         raise _invalid("the input's dxf is not a plain path beneath the request's outDir")
     return name
+
+
+def refuse_links(out_dir: str, name: str) -> None:
+    """Refuse with ``invalid-params`` when a part of ``name`` beneath ``out_dir`` that exists is a symbolic link,
+    wherever it points: the host opens an artifact one part at a time without following a link (protocol section
+    6). ``out_dir`` itself is the host's folder and may be reached through one."""
+    path = Path(out_dir)
+    for part in name.split("/"):
+        path = path / part
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(mode):
+            raise _invalid("the input's dxf passes through a symbolic link beneath the request's outDir")
+
+
+def check_step(path: str) -> None:
+    """Refuse with ``invalid-params`` a ``step`` that isn't a readable regular file of at most ``MAX_STEP_BYTES``.
+    The path's own entry is looked at, so a link is refused, not followed."""
+    try:
+        found = os.lstat(path)
+    except OSError:
+        raise _invalid("the input's step doesn't exist") from None
+    if not stat.S_ISREG(found.st_mode):
+        raise _invalid("the input's step is not a regular file: a link, a pipe or a device is refused")
+    if found.st_size > MAX_STEP_BYTES:
+        raise _invalid(f"the input's step is {found.st_size} bytes, over the limit of {MAX_STEP_BYTES}")
+    if not os.access(path, os.R_OK):
+        raise _invalid("the input's step can't be read")
+
+
+def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
+    """The flat pattern's DXF, canonical. flatmat writes only to a path, so it writes to a fresh name under
+    ``out_dir``, made with ``O_EXCL``, which is read back and removed."""
+    handle, scratch = tempfile.mkstemp(prefix=".sheet-flatmat-", suffix=".dxf", dir=out_dir)
+    os.close(handle)
+    try:
+        flatmat.write_dxf(pattern, scratch, deterministic=True)
+        return canonical_dxf(Path(scratch).read_text(encoding="utf-8")).encode()
+    finally:
+        Path(scratch).unlink(missing_ok=True)
 
 
 def rounded(value: float) -> float:
@@ -163,8 +228,8 @@ def canonical_dxf(text: str) -> str:
 def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
     request = checked_input(params)
     dxf = destination(params.out_dir, request["dxf"])
-    if not ctx.artifacts:
-        raise _invalid("cad-app/unfold writes its DXF as an artifact, and the host didn't offer artifacts")
+    refuse_links(params.out_dir, dxf)
+    check_step(request["step"])
     try:
         pattern = flatmat.unfold_step(request["step"], k=request["kFactor"])
     except flatmat.FlatmatError as refusal:
@@ -175,9 +240,7 @@ def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
         )
     ctx.raise_if_cancelled()
     output = _checked_output(output_of(pattern))
-    ctx.open_out(dxf).close()  # refuses a name that resolves outside outDir, and makes its folder
-    written = ctx.out_path(dxf)
-    flatmat.write_dxf(pattern, written, deterministic=True)
-    body = canonical_dxf(written.read_text(encoding="utf-8")).encode()
+    body = rendered_dxf(pattern, params.out_dir)
+    # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
     artifact = ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")
     return HookResultBase(coverage=coverage_of(output), artifacts=[artifact], output=output)

@@ -74,7 +74,7 @@ Each hook is one request method named `<kind>/<hook>`. Its params and result are
 | Kind | Methods | Purpose |
 |---|---|---|
 | `kernel` | `kernel/build`, `kernel/export`, `kernel/inspect` | Run `model.py` part scripts to STEP, export formats, query geometry. |
-| `cad-app` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold` | CAD application jobs. The FreeCAD provider does TechDraw, assembly solve and FEM preparation. The sheet-flatmat provider ([`providers/sheet-flatmat`](../../providers/sheet-flatmat/README.md)) does sheet-metal unfold with flatmat, not FreeCAD ([CAD-libraries](../design/cad-libraries-2026-11-27.md) D-44 as amended 2026-12-16). |
+| `cad-app` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold` | CAD application jobs. `cad-app/unfold` is implemented: the sheet-flatmat provider ([`providers/sheet-flatmat`](../../providers/sheet-flatmat/README.md)) unfolds sheet metal with flatmat, not FreeCAD ([CAD-libraries](../design/cad-libraries-2026-11-27.md) D-44 as amended 2026-12-16). TechDraw drawings, assembly solve and FEM preparation are planned for the FreeCAD provider in Phase 4, and no provider serves them yet. |
 | `solver` | `solver/solve` | Solve an analysis case, for example CalculiX static FEA. |
 | `collision` | `collision/check`, `collision/sweep` | Interference, clearance and motion sweeps. |
 | `renderer` | `renderer/render`, `renderer/snapshot` | PBR renders and quick snapshots. |

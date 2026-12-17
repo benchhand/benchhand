@@ -17,7 +17,17 @@ from benchhand_provider.conformance.session import provider_environment
 
 FOLDER = Path(__file__).resolve().parents[1]
 MANIFEST = FOLDER / "benchhand-provider.toml"
-COMMAND = [sys.executable, "-m", "benchhand_sheet_flatmat"]
+
+
+def launch_command(manifest: dict[str, Any]) -> list[str]:
+    """The manifest's own ``command``, with this interpreter, which has the provider installed, for ``python``."""
+    command = list(manifest["command"])
+    if command[0] == "python":
+        command[0] = sys.executable
+    return command
+
+
+COMMAND = launch_command(load_manifest(MANIFEST))
 METHOD = "cad-app/unfold"
 
 
