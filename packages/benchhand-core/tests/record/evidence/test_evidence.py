@@ -1125,6 +1125,47 @@ def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_noth
     assert result["acceptance"]["status"] == "refused"
 
 
+def foreign_check(root: Path, version_sha: str) -> dict[str, str]:
+    """A route check sealed under v2, the version after the built v1, whose result.json was edited to pass
+    after it was sealed, and the ledger's citation of it."""
+    path = f"{SEALED_ROOT}/checks/v2/route"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    result_json = bundle / "result.json"
+    result_json.write_text(json.dumps(packet(root, {ROUTE: "fail"}), indent=1), encoding="utf-8")
+    citation = {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
+    result_json.write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    return citation
+
+
+@pytest.mark.parametrize("cited", ["bundle", "result.json"])
+def test_a_citation_of_another_versions_stale_check_bundle_credits_nothing(
+    built: tuple[Path, str], cited: str
+) -> None:
+    """The reader re-hashes only the built version's check bundles, so another version's check bundle, cited by
+    its bundle or a file below it, can't be confirmed against its seal: the entry credits nothing, even with an
+    approving impact decision (ADR-0026, amendment of 2026-12-16; audit bhn-wg954 G1)."""
+    root, version_sha = built
+    citation = foreign_check(root, version_sha)
+    entry = {**carried_entry(root, version_sha, citation), "decisions": [APPROVED]}
+    shown = citation["path"]
+    if cited == "result.json":
+        del entry["bundle"]
+        shown = f"{citation['path']}/result.json"
+        entry["artifacts"] = [{"path": shown, "sha256": sha256(root / shown)}]
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["pointer"] == "/entries/0"
+    assert finding["message"] == (
+        f"EV-001 cites {shown}, a check bundle of v2: only the built v1's check bundles are re-hashed against "
+        "their seal"
+    )
+
+
 # A ledger pass citing a check is held to the check's packet (audit bhn-wg954 G6)
 
 
@@ -1205,18 +1246,18 @@ def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packe
     assert statuses(result)[READBACK]["result"] == "fail"
 
 
-def test_a_ledger_pass_citing_a_check_no_packet_was_read_for_credits_nothing(built: tuple[Path, str]) -> None:
-    """A check bundle the reader read no packet for, such as one sealed for another version, shows no outcome
-    the row can be held to, so its pass credits nothing."""
+def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """A file below hw/checks/ that no check bundle holds shows no outcome the row can be held to, so its pass
+    credits nothing. (Another version's check bundle is refused before, by `_foreign_check`.)"""
     root, version_sha = built
-    path = f"{SEALED_ROOT}/checks/v2/route"
-    bundle = root / path
-    bundle.mkdir(parents=True)
-    (bundle / "result.json").write_text(
-        json.dumps(packet(root, {READBACK: "pass"}), indent=1), encoding="utf-8"
+    path = f"{SEALED_ROOT}/checks/notes.txt"
+    (root / path).parent.mkdir(parents=True)
+    (root / path).write_text("readback passed\n", encoding="utf-8")
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": path, "sha256": sha256(root / path)}])
     )
-    citation = {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
-    write_ledger(root, {**carried_entry(root, version_sha, citation), "decisions": [APPROVED]})
 
     result = run(root)
 
