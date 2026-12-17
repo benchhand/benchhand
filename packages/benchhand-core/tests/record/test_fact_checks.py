@@ -122,7 +122,7 @@ def test_existing_dimensions_a_declared_range_assumption_and_artifact_pass_until
 def test_existing_dimensions_a_cited_artifact_path_with_a_nul_is_intent_source_artifact(
     lamp_arm: Path,
 ) -> None:
-    """A YAML "\\0" in the path is a NUL in the string: it is no file, and validate() doesn't raise."""
+    """An escaped NUL in the path is a NUL in the string: it is no file, and validate() doesn't raise."""
     cited = {"kind": "datasheet", "reference": "Desk", "artifact": f"{ARTIFACT}\0x", "sha256": "a" * 64}
     add_mount(lamp_arm, dimensions(sources=[cited]))
     assert summary(found(lamp_arm)) == [
