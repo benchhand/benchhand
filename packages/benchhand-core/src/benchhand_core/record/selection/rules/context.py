@@ -67,7 +67,9 @@ class Context:
     findings. `part_requirements` is the requirement ids each record part's intent names, or an interface that
     ends at it, and `interface_requirements` those each interface's functional contract names. `linked` is
     every requirement id a part or an interface with every end resolved names; a candidate's own proposed parts
-    are not in it, as they belong to that candidate alone."""
+    are not in it, as they belong to that candidate alone. `candidates` are the candidates the rules assess: a part
+    entry that names existing equipment is dropped from each, and a candidate left with none is in `dropped`
+    (ids) instead, as it makes and buys nothing (prototype #333)."""
 
     record: Record
     materials: dict[str, MaterialProfile]
@@ -77,11 +79,29 @@ class Context:
     part_requirements: dict[str, frozenset[str]]
     interface_requirements: dict[str, frozenset[str]]
     linked: frozenset[str]
+    candidates: list[Candidate]
+    dropped: frozenset[str]
 
-    @property
-    def candidates(self) -> list[Candidate]:
-        document = self.record.manufacturing.get("selection")
-        return document.candidates if isinstance(document, SelectionDocument) else []
+
+def _assessed_candidates(record: Record) -> tuple[list[Candidate], frozenset[str]]:
+    """The recorded candidates with every part entry that names existing equipment removed, and the ids of the
+    candidates that held nothing else. Existing equipment is outside the product: it is never assessed, ranked
+    or given a material, route or make_buy."""
+    document = record.manufacturing.get("selection")
+    if not isinstance(document, SelectionDocument):
+        return [], frozenset()
+    existing = {pn for pn, part in record.parts.items() if part.make_buy is part_schema.MakeBuy.existing}
+    kept: list[Candidate] = []
+    dropped: set[str] = set()
+    for candidate in document.candidates:
+        parts = [cpart for cpart in candidate.parts if cpart.pn not in existing]
+        if not parts:
+            dropped.add(candidate.id)
+        elif len(parts) < len(candidate.parts):
+            kept.append(candidate.model_copy(update={"parts": parts}))
+        else:
+            kept.append(candidate)
+    return kept, frozenset(dropped)
 
 
 def _materials(record: Record) -> dict[str, MaterialProfile]:
@@ -137,6 +157,7 @@ def context(record: Record) -> Context:
     parts = requirement_parts(record.requirements, record.interfaces, placed)
     by_part, linked = _part_requirements(record, placed)
     by_interface = _interface_requirements(record)
+    candidates, dropped = _assessed_candidates(record)
     return Context(
         record,
         _materials(record),
@@ -146,4 +167,6 @@ def context(record: Record) -> Context:
         by_part,
         by_interface,
         linked,
+        candidates,
+        dropped,
     )
