@@ -14,15 +14,17 @@ import json
 from pathlib import Path
 
 import pytest
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     read_built_version,
     read_built_version_from,
 )
 from benchhand_core.record.evidence.source import FixedFiles
-from benchhand_core.record.impact.sides import NoSide, version_side
+from benchhand_core.record.impact.sides import NoSide, Side, version_side
 from benchhand_core.record.store import load_record
 
+from ..impact.test_guideline_staleness import guideline, put
 from .conftest import build, seal, sha256
 
 VERSION = "hw/versions/v1"
@@ -179,3 +181,106 @@ def test_an_edited_snapshot_file_is_no_impact_side(lamp_arm: Path) -> None:
     assert [(found.code, found.path) for found in side.findings] == [
         ("version.file_changed", f"{VERSION}/record/requirements.yaml")
     ]
+
+
+class _SavedAgainAfterItsFirstRead(FixedFiles):
+    """A pinned tree in which the file `path` is saved again right after it is first read or hashed: each later
+    read gives `saved`, as a concurrent save does."""
+
+    def __init__(self, files: FixedFiles, path: str, saved: bytes) -> None:
+        super().__init__(files._files)
+        self._path, self._saved, self._seen = path, saved, False
+
+    def _file(self, path: str) -> bytes:
+        if path == self._path:
+            if self._seen:
+                return self._saved
+            self._seen = True
+        return super()._file(path)
+
+
+def test_a_snapshot_file_saved_again_after_its_check_is_parsed_as_the_bytes_that_were_hashed(
+    lamp_arm: Path,
+) -> None:
+    """The snapshot is parsed from the bytes the seal check hashed, never read again, so a save after the check
+    changes nothing the reader reports (ADR-0026, amendment of 2026-12-16)."""
+    build(lamp_arm)
+    record = load_record(lamp_arm)
+    pinned = _pinned(lamp_arm)
+    requirements = f"{VERSION}/record/requirements.yaml"
+    sealed = pinned.read(requirements, 1 << 20)
+    saved = sealed.replace(b"at least 45 degrees", b"at least 30 degrees")
+    assert saved != sealed
+    clean = read_built_version_from(pinned, record, "v1", shipped_guidelines=None)
+
+    raced = _SavedAgainAfterItsFirstRead(pinned, requirements, saved)
+    built = read_built_version_from(raced, record, "v1", shipped_guidelines=None)
+
+    assert built.staleness == clean.staleness
+
+
+def test_a_link_to_a_folder_the_manifest_doesnt_list_refuses_the_version_as_changed(lamp_arm: Path) -> None:
+    """A linked part folder holds a part.yaml the snapshot reader would list, though no listed file lies below it."""
+    sha = build(lamp_arm)
+    elsewhere = lamp_arm / "hw/linked/LMP-9999"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "part.yaml").write_text("pn: LMP-9999\n", encoding="utf-8")
+    (lamp_arm / VERSION / "record/parts/LMP-9999").symlink_to(elsewhere, target_is_directory=True)
+
+    assert _refusal(lamp_arm) == (
+        "version.file_changed",
+        f"{VERSION}/record/parts/LMP-9999",
+        f"{VERSION}/record/parts/LMP-9999 is a link to a folder the version's manifest.json doesn't list",
+        sha,
+    )
+
+
+def _side(root: Path) -> Side:
+    found = version_side(root, load_record(root), "v1", legacy_record=True)
+    assert isinstance(found, Side), found
+    return found
+
+
+def test_an_appledouble_guideline_file_in_the_snapshot_is_junk_to_the_check_and_the_loader(
+    lamp_arm: Path,
+) -> None:
+    """One junk rule (`is_junk`): the check skips ._extra.yaml, so the version reads, and the loader reads no set
+    from it."""
+    build(lamp_arm)
+    put(lamp_arm / VERSION / "record/guidelines", "._extra", guideline("fdm.extra"))
+
+    catalog = _side(lamp_arm).guidelines
+    assert catalog is not None
+    assert "fdm.extra" not in catalog.sets
+
+
+def test_an_appledouble_guideline_file_of_the_current_record_is_not_read(lamp_arm: Path) -> None:
+    build(lamp_arm)
+    put(lamp_arm / documents.GUIDELINES_DIR, "._extra", guideline("fdm.extra"))
+
+    built = read_built_version(
+        lamp_arm, load_record(lamp_arm), "v1", shipped_guidelines=None, legacy_record=True
+    )
+
+    assert "fdm.extra" not in built.guidelines.sets
+
+
+def test_a_manifest_key_in_another_case_is_refused_before_the_binary_exemption(lamp_arm: Path) -> None:
+    """On a case-insensitive volume `Record/...` names `record/...`: listed as a binary the clone lacks, it would
+    hide the deletion of an optional snapshot document."""
+    build(lamp_arm)
+    folder = lamp_arm / VERSION
+    selection = folder / "record/manufacturing/selection.yaml"
+    fields = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    alias = "Record/manufacturing/selection.yaml"
+    fields["files"][alias] = fields["files"].pop("record/manufacturing/selection.yaml")
+    selection.unlink()
+    sha = seal(folder, **fields, binaries=[alias])
+
+    with pytest.raises(BuiltVersionChangedError) as refused:
+        read_built_version_from(_pinned(lamp_arm), load_record(lamp_arm), "v1", shipped_guidelines=None)
+    assert (refused.value.path, refused.value.message, refused.value.manifest_sha256) == (
+        f"{VERSION}/manifest.json",
+        f"{VERSION}/manifest.json lists {alias!r}, which names an entry of the version in another case",
+        sha,
+    )

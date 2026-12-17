@@ -23,6 +23,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
 from benchhand_core.flow.facts import NoLateFacts
+from benchhand_core.flow.snapshot import Sealed, sealed_snapshot
 from benchhand_core.flow.transition import stage_findings, unapproved_edges
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.reader import read_built_version
@@ -401,3 +402,60 @@ def test_a_passing_full_check_on_a_version_whose_snapshot_was_edited_is_a_pendin
     _flip_a_byte(lamp_arm / SNAPSHOT_REQUIREMENTS)
 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"
+
+
+def test_an_approval_on_a_version_whose_snapshot_doesnt_read_is_refused_though_its_digest_forms(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """The version is sealed without its requirements.yaml, so its seal checks and its evidence digest forms, but
+    the snapshot the approval binds doesn't read: no digest stands, and nothing is written (FR-066, FR-068)."""
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    (lamp_arm / SNAPSHOT_REQUIREMENTS).unlink()
+    seal(lamp_arm / "hw/versions/v1", version="v1")
+
+    result = _approve_intent(lamp_arm, intent_flow)
+
+    assert (result.decision_id, [finding.code for finding in result.findings]) == (
+        None,
+        ["approval.evidence_unavailable"],
+    )
+
+
+def _opens(monkeypatch: pytest.MonkeyPatch, target: Path) -> list[str]:
+    """Each time `target` is opened from now on."""
+    seen: list[str] = []
+    real, wanted = os.open, os.fspath(target.resolve())
+
+    def counting(path: str | os.PathLike[str], flags: int, *args: object, **kwargs: object) -> int:
+        if os.fspath(path) == wanted:
+            seen.append(wanted)
+        return real(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", counting)
+    return seen
+
+
+def test_an_approval_call_reads_each_snapshot_file_of_its_version_once(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gates, the evidence digest and the snapshot the approval binds share one check of the version folder:
+    two calls (the first refused as view_stale, then the replay) open the file twice in all."""
+    _at(lamp_arm, "intent")
+    build(lamp_arm)
+    opened = _opens(monkeypatch, lamp_arm / SNAPSHOT_REQUIREMENTS)
+
+    assert _approve_intent(lamp_arm, intent_flow).decision_id == "DR-011"
+
+    assert len(opened) == 2
+
+
+def test_the_sealed_snapshot_reads_each_file_once(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The snapshot is the version side's: the bytes its seal check hashed, never hashed or read again."""
+    build(lamp_arm)
+    record = _record(lamp_arm)
+    opened = _opens(monkeypatch, lamp_arm / SNAPSHOT_REQUIREMENTS)
+
+    assert isinstance(sealed_snapshot(lamp_arm, record, "v1", legacy_record=True), Sealed)
+
+    assert len(opened) == 1

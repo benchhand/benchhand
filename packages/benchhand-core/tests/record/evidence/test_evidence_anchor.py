@@ -441,3 +441,20 @@ def test_a_link_loop_the_ledger_cites_cannot_be_resolved_and_assess_does_not_cra
     judge = PathJudge(lamp_arm, GitView(not_worktree=True))
     assert judge.judge(PathQuery(cited, True)) == Verdict(cited, "cannot be resolved")
     assert _acceptance(lamp_arm)["status"] == "refused"
+
+
+def test_a_frozen_version_whose_snapshot_was_edited_is_reported_as_a_changed_seal(lamp_arm: Path) -> None:
+    """The seal check refuses the frozen version as changed, naming the file, never as a version that is not
+    built (ADR-0026, amendment of 2026-12-16)."""
+    root = _frozen(lamp_arm)
+    requirements = root / "hw/versions/v1/record/requirements.yaml"
+    requirements.write_text(requirements.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+
+    found = [
+        f for f in validate(root, legacy_record=True) if f.code in {*ANCHOR_CODES, "version.file_changed"}
+    ]
+
+    assert [(f.code, f.path, f.severity.value) for f in found] == [
+        ("version.file_changed", "hw/versions/v1/record/requirements.yaml", "error")
+    ]
+    assert found[0].message.startswith("flow/frozen/evidence_sha256 cannot be checked: ")

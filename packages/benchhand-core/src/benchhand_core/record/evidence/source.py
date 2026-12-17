@@ -221,12 +221,17 @@ def _lexical(cited: str) -> PurePosixPath:
 
 class FixedFiles:
     """A fixed set of files, project path to bytes: all that is read, whatever any folder holds. Nothing in it is a
-    link, and every file in it counts as tracked, as a file of a pinned snapshot is."""
+    link, and every file in it counts as tracked, as a file of a pinned snapshot is. `over_cap` names files that are
+    held but whose bytes, past the text cap, aren't kept: every read of one is refused as past the cap."""
 
-    def __init__(self, files: Mapping[str, bytes]) -> None:
+    def __init__(self, files: Mapping[str, bytes], over_cap: Iterable[str] = ()) -> None:
         self._files = dict(files)
+        self._over_cap = frozenset(over_cap)
+        self._files.update(dict.fromkeys(self._over_cap, b""))  # held, so it is listed and is a file
 
     def _file(self, path: str) -> bytes:
+        if path in self._over_cap:
+            raise FileOverCapError(Path(path), MAX_TEXT_BYTES)
         if path in self._files:
             return self._files[path]
         if self.kind(path) == "folder":

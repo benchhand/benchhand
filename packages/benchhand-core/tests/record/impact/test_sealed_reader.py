@@ -146,6 +146,8 @@ def test_a_published_manifest_that_is_no_version_manifest_is_no_side_and_no_refu
 
 
 def test_a_published_version_without_its_record_snapshot_names_the_version(lamp_arm: Path) -> None:
+    """The folder is re-hashed against its manifest first, so the first listed snapshot file is named missing
+    (ADR-0026, amendment of 2026-12-16)."""
     digest = publish(lamp_arm)
     shutil.rmtree(lamp_arm / PUBLISHED / "record")
 
@@ -153,7 +155,7 @@ def test_a_published_version_without_its_record_snapshot_names_the_version(lamp_
 
     assert isinstance(found, NoSide)
     assert found.since == Since("v1", digest)
-    assert codes(found) == [("record.missing", f"{PUBLISHED}/record")]
+    assert codes(found) == [("version.file_changed", f"{PUBLISHED}/record/assembly.yaml")]
 
 
 @pytest.mark.parametrize("version", ["v2", "v1.0"])

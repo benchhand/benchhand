@@ -71,6 +71,8 @@ from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BundleKind, 
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     BuiltVersionError,
+    VersionRef,
+    label_of,
     read_built_version,
 )
 from benchhand_core.record.model import Record
@@ -87,6 +89,7 @@ __all__ = [
     "gate_context",
     "read_sealed_version",
     "record_facts",
+    "refused_sealed_version",
     "sealed_version",
 ]
 
@@ -248,24 +251,31 @@ def sealed_version(
     return SealedVersion(facts, _full_check(label, packets), stale)
 
 
+def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVersion | None:
+    """What built `label`, whose read refused as `refused`, gives the gates: a folder that doesn't match its manifest
+    is no packet read and every kind of its check bundles stale, never not built (ADR-0026, amendment of
+    2026-12-16); any other refusal is not built (None)."""
+    if isinstance(refused, BuiltVersionChangedError):
+        return sealed_version(label, refused.manifest_sha256, (), frozenset(BundleKind))
+    return None
+
+
 def read_sealed_version(
-    root: Path, record: Record, label: str, *, legacy_record: bool = False
+    root: Path, record: Record, label: VersionRef, *, legacy_record: bool = False
 ) -> SealedVersion | None:
     """Built `label` of the project at `root`, read as the evidence service reads it: only the check bundles
     bound to its sealed manifest, so staged results that no seal carries never count (lead 007-Q1). None when
     `label` is not built, as with `legacy_record` off, the record-migration flag the edge decided: the sealed
-    history lies under hw/. A built version whose folder doesn't match its manifest is no packet read and every
-    kind of its check bundles stale, never not built (ADR-0026, amendment of 2026-12-16).
+    history lies under hw/. A refused read is `refused_sealed_version`'s. `label` may be the version's folder as
+    another read of the same call checked it.
 
     STUB(bhn-2pbd): spec 003's sealed-version reader replaces this read."""
     try:
         built = read_built_version(root, record, label, shipped_guidelines=None, legacy_record=legacy_record)
-    except BuiltVersionChangedError as changed:
-        return sealed_version(label, changed.manifest_sha256, (), frozenset(BundleKind))
-    except BuiltVersionError:
-        return None
+    except BuiltVersionError as refused:
+        return refused_sealed_version(label_of(label), refused)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    return sealed_version(label, built.manifest_sha256, built.packets, stale)
+    return sealed_version(built.label, built.manifest_sha256, built.packets, stale)
 
 
 def _decision_facts(record: Record) -> DecisionRecords:
