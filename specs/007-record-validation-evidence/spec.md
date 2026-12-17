@@ -286,7 +286,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
   - a hardware torque path names parts that resolve;
   - a decision cited by a torque path exists.
 
-  A joint declared `none` is not the start of a drive train. One run reports every undeclared joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`, `docs/architecture/reference-map.yaml:756-761`.
+  A drive train starts at every revolute whose torque isn't `none`, whether it is declared `transmitted` or undeclared. An undeclared revolute gets its own finding, and the fixed joints downstream of it are reported in the same run. A joint declared `none` is not the start of a drive train. One run reports every undeclared joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`, `docs/architecture/reference-map.yaml:756-761`.
 - **FR-020**: The torque-path type MUST gain `weld`, `braze` and `solder`, each needing a joining operation on the route, and the contract change is an additive minor bump. The joining operation is an operation on the route of either joined part whose kind matches the joint type: `weld`, `braze` or `solder` (owner, 2026-11-28). Source: IR-094, REQ-5.
 - **FR-021**: Validate MUST port the axial-retainer rules. From the parts stage:
 
@@ -304,7 +304,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **FR-026**: A malformed or missing input MUST give a named finding and never an exception. A rule whose input did not read MUST stay silent and not add a second finding for the same cause. Source: RULE-08.
 - **FR-027**: Nothing a rule skips MAY vanish silently. A row, document or reference that a rule can't judge MUST get a finding or MUST be named as skipped. A skip is named by one `info` finding, `record.check_skipped`, for each check and missing or ambiguous input. It names the check and the input, and not each row. Source: RULE-05, RULE-34.
 - **FR-028**: Validate MUST stay a read-only library call. This spec adds no validate command. In Phase 3 it declares the descriptors of its tools, `record.validate`, `evidence.assess` and `evidence.digest`, each as a spec 011 descriptor with its input and payload contracts (lead, 2026-11-28, 005-M1). Spec 011 owns the descriptor contract and the chain: input validation, policy, audit, provenance, cache and telemetry. The three tool names are the catalogue's (lead, 2026-11-28, 007-Q4). This spec holds the cross-document record rules and the library functions the descriptors wrap. Source: owner rule 2026-11-28, `docs/specs/record-validation.md` Non-goals, open question `validate-surface`, spec 011 FR-002.
-- **FR-029**: Each rule added here MUST keep the migrated reference records valid: they still migrate and validate with no findings. A contract change that renames or restructures a prototype field needs a migrate row and fixture in the same change; the two additive changes here need none. Source: REQ-7, `docs/design-plan.md:548`, `docs/design-plan.md:610`.
+- **FR-029**: Each rule added here MUST keep the migrated reference records valid: they still migrate and validate with no findings. A contract change that renames or restructures a prototype field needs a migrate row and fixture in the same change; the two additive changes here need none. The `record/verification-row` 2.0.0 change (FR-005, FR-031) is a major bump but renames and restructures no prototype field: it adds `not_applicable` and two optional columns, and it narrows `waived`. No reference record holds a `waived` row, so no migrate row or fixture is needed (`reference/examples/lamp-arm/hw/verification.csv` and the other reference `verification.csv` files hold none). Source: REQ-7, `docs/design-plan.md:548`, `docs/design-plan.md:610`.
 - **FR-030**: The tests for each rule MUST use synthetic records or the public lamp-arm fixture, never test-project geometry, and MUST port the cases of the prototype's oracle tests instead of editing them. Source: RULE-22, `AGENTS.md`.
 
 **Waived rows**
@@ -369,7 +369,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
 - **Verification row**: one line of the verification matrix: requirement id, method, criteria, result, evidence, and a reason and a decision id where the result is `not_applicable` (either) or `waived` (both).
 - **Evidence path**: the file a row cites as its evidence, with a form and an existence the record can check.
 - **Torque path**: what carries drive torque across a joint: a type, the parts that implement it where hardware does, a decision, and for `weld`, `braze` or `solder` a joining operation.
-- **Drive train**: the set of joints that carry torque, started by a revolute declared `transmitted`.
+- **Drive train**: the set of joints that carry torque, started by every revolute whose torque isn't `none`: declared `transmitted` or undeclared.
 - **Axial retainer**: what holds a fitted part along its axis: a type, the parts for hardware types, and a decision.
 - **Clearance margin**: the margin above a minimum clearance, from the product default or an interface override.
 - **Visibility binding**: a requirement's view, window parts, target parts and minimum visible fraction.

@@ -127,8 +127,11 @@ def load_shipped(directory: Path) -> ShippedGuidelines:
 
 
 def _path_files(directory: Path) -> list[_File]:
-    """The *.yaml files of `directory`, which is never entered through a link; a link among them is refused."""
-    paths = sorted(directory.glob("*.yaml")) if directory.is_dir() and not directory.is_symlink() else []
+    """The *.yaml files of `directory`, which is never entered through a link; a link among them is refused.
+    OSError when `directory` exists and does not list."""
+    # iterdir raises when the folder does not list; glob would read it as holding no set
+    names = directory.iterdir() if directory.is_dir() and not directory.is_symlink() else ()
+    paths = sorted(path for path in names if path.match("*.yaml"))
     return [
         _File(path.name, LINKED if path.is_symlink() else None, partial(read_regular, path, MAX_TEXT_BYTES))
         for path in paths
