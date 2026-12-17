@@ -404,7 +404,10 @@ def test_a_linked_version_folder_or_manifest_is_refused_as_changed_before_the_ma
     assert _refusal(lamp_arm) == ("version.file_changed", rel, f"{rel} {LINKED}", None)
     found = version_side(lamp_arm, record, "v1", legacy_record=True)
     assert isinstance(found, NoSide)
-    assert (found.since, [(f.code, f.path) for f in found.findings]) == (None, [("version.file_changed", rel)])
+    assert (found.since, [(f.code, f.path) for f in found.findings]) == (
+        None,
+        [("version.file_changed", rel)],
+    )
     assert opened_for_the_version(hw_opens) == []
 
 
