@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.discovery as discovery_module
 import benchhand_core.providers.environments.builder as builder_module
 import benchhand_core.providers.process as process_module
@@ -976,6 +977,12 @@ def test_inspect_lists_each_unauthorized_location_with_its_reason_and_fix_and_op
     assert [path for path in OPENED if os.path.realpath(path) in unread] == []
 
 
+def reaped(pid: int) -> bool:
+    """Whether no process, not even a zombie, has ``pid``: its parent waited for it."""
+    ps = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    return not ps.stdout.strip()
+
+
 def group_gone(pgid: int) -> bool:
     try:
         os.killpg(pgid, 0)
@@ -1271,18 +1278,14 @@ def test_start_provider_whose_thread_cant_start_is_a_named_failure_and_leaves_no
 def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_process(
     tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    kills: list[int] = []
-    real_kill = residency_module._kill  # noqa: SLF001 - the close's kill of a start, counted by handle
+    signals: list[int] = []
+    real_signal = residency_module._signal_kill  # noqa: SLF001 - the close's SIGKILL of a start, by handle
 
-    def counting(
-        process: Any, seconds: float
-    ) -> None:  # the start ends a second later, as a slow kill's would
-        kills.append(id(process))
-        later = threading.Timer(1.0, real_kill, args=(process, seconds))
-        later.daemon = True
-        later.start()
+    def counting(process: Any) -> None:
+        signals.append(id(process))
+        real_signal(process)
 
-    monkeypatch.setattr(residency_module, "_kill", counting)
+    monkeypatch.setattr(residency_module, "_signal_kill", counting)
     silent = (sys.executable, "-c", "import time; time.sleep(60)")  # never answers initialize
     names = ("mute-a", "mute-b")
     for name in names:
@@ -1305,11 +1308,13 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
     began = time.monotonic()
     host.close()
     elapsed = time.monotonic() - began
+    supervisors_reaped = [reaped(process.pid) for process in spawned]
     for taker in takers:
         taker.join(WAIT_SECONDS)
     assert elapsed < 10.0, f"host.close() took {elapsed:.1f} s"
-    assert len(kills) == 2
-    assert len(set(kills)) == 2  # one kill for each provider's start, none twice
+    assert supervisors_reaped == [True, True]  # when close() returned
+    assert len(signals) == 2
+    assert len(set(signals)) == 2  # one SIGKILL for each provider's start, none twice
     assert sorted(lease.failure.code for lease in leases) == [  # type: ignore[union-attr]
         "infra.provider.exited",
         "infra.provider.exited",
@@ -1317,3 +1322,111 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
     for process in spawned:
         assert wait_until(lambda process=process: not running(process.pid), WAIT_SECONDS)
         assert wait_until(lambda process=process: group_gone(process.pid), WAIT_SECONDS)
+
+
+def test_host_close_that_a_successful_replys_callback_runs_doesnt_wait_and_leaves_no_process(
+    tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
+    folder = tmp_path / "synth"
+    (folder / "release").mkdir(parents=True)
+    config = {"log": str(folder / "received.log"), "release": str(folder / "release")}
+    command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+    write_manifest(
+        tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command, resident=True
+    )
+    host = host_of(tmp_path, site, listed("synth/benchhand-provider.toml"))
+    lease = host.lease("synth")
+    assert lease.identity is not None, lease.failure
+    supervisor = lease.identity.pid
+    pids.known.append(supervisor)
+    params = {"projectRoot": "/project", "outDir": "/project/out/synth", "input": {"hold": "held"}}
+    call = lease.call("kernel/build", params)
+    log = folder / "received.log"
+    assert wait_until(lambda: log.exists() and "kernel/build" in log.read_text(), WAIT_SECONDS)
+    closed = threading.Event()
+    seen: dict[str, Any] = {}
+
+    def close_from_the_callback() -> None:  # on the reader, which delivers the reply
+        seen["thread"] = threading.current_thread().name
+        began = time.monotonic()
+        host.close()
+        seen["elapsed"] = time.monotonic() - began
+        closed.set()
+
+    call.add_done_callback(close_from_the_callback)
+    (folder / "release" / "held").touch()
+    assert closed.wait(WAIT_SECONDS)
+    try:
+        assert seen["thread"] == "provider-reader"
+        assert seen["elapsed"] < 1.0, f"the callback's host.close() took {seen['elapsed']:.1f} s"
+        assert call.result(WAIT_SECONDS).coverage == "pass"
+    finally:
+        host.close()
+    assert reaped(supervisor)
+    assert wait_until(lambda: group_gone(supervisor), WAIT_SECONDS)
+
+
+def test_start_provider_whose_connection_close_raises_keyboard_interrupt_still_leaves_no_process(
+    tmp_path: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[process_module.ProviderProcess] = []
+    real_init = process_module.ProviderProcess.__init__
+    real_start = threading.Thread.start
+
+    def recording(self: process_module.ProviderProcess, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **kwargs)
+        spawned.append(self)
+        pids.known.append(self.pid)
+
+    def refusing(self: threading.Thread) -> None:
+        if self.name == "provider-reader":
+            raise RuntimeError("can't start a new thread")
+        real_start(self)
+
+    def interrupted(_self: Any) -> None:
+        raise KeyboardInterrupt
+
+    command = (sys.executable, str(ECHO_PROVIDER))
+    declared = load_manifest(
+        write_manifest(tmp_path / "echo", "echo", hooks=(), cli=("probe",), command=command)
+    )
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", recording)
+    monkeypatch.setattr(threading.Thread, "start", refusing)
+    monkeypatch.setattr(connection_module.Connection, "close", interrupted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            start_provider(declared, list(command), project_root=tmp_path)
+    finally:
+        monkeypatch.undo()
+    (process,) = spawned
+    assert wait_until(lambda: reaped(process.pid), WAIT_SECONDS)
+    assert wait_until(lambda: group_gone(process.pid), WAIT_SECONDS)
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_inspect_gives_a_collision_loser_only_the_shared_finding_and_not_the_winners_cli_finding(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(tmp_path / "builtin" / "twin", "twin", cli=("go", "go"))
+    write_manifest(tmp_path / "user" / "twin", "twin", hooks=(("renderer", "image"),))
+    inspection = host_of(tmp_path, site, listed("twin/benchhand-provider.toml")).inspect()
+    assert [
+        (
+            entry.label,
+            entry.authorization,
+            [(finding.code, finding.severity.value) for finding in entry.findings],
+        )
+        for entry in inspection.providers
+    ] == [
+        (
+            "built-in twin",
+            "runnable",
+            [("provider.cli_name_taken", "error"), ("provider.name_collision", "warning")],
+        ),
+        (
+            "providers.manifests twin/benchhand-provider.toml",
+            "refused",
+            [("provider.name_collision", "warning")],
+        ),
+    ]

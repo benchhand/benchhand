@@ -285,9 +285,11 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
 
 def _abandon(process: ProviderProcess, connection: Connection | None) -> None:
     """Close what a failed start made: the connection when there is one, and then the process in any case, which
-    kills and reaps the group even when the connection's close raised first."""
-    if connection is not None:
+    kills and reaps the group whatever the connection's close raised, a `BaseException` included."""
+    try:
+        if connection is not None:
+            with suppress(Exception):
+                connection.close()
+    finally:
         with suppress(Exception):
-            connection.close()
-    with suppress(Exception):
-        process.close()
+            process.close()

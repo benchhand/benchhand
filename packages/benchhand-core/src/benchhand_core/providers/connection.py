@@ -116,6 +116,7 @@ from benchhand_core.providers.diagnostics import (
     qualified_hook,
 )
 from benchhand_core.providers.process import ProviderProcess
+from benchhand_core.providers.threads import OwnedThreads
 
 log = logging.getLogger("benchhand.providers")
 
@@ -268,6 +269,9 @@ class Connection:
         self._initialize_seconds = initialize_seconds
         self._owns_deadlines = deadlines is None  # one of its own, closed at the end of close()
         self._deadlines = deadlines or Deadlines()
+        self.threads = (
+            OwnedThreads()
+        )  # every thread the connection starts, whose callbacks a close mustn't wait on
         self._live: dict[Future[Any], _Waiter] = {}  # the hook requests that have a deadline running
         self._lock = threading.Lock()
         self._slot_freed = threading.Condition(self._lock)  # a slot freed, or the connection ended
@@ -304,7 +308,7 @@ class Connection:
             "response": self._on_response,
             "error": self._on_error,
         }
-        self._reader = threading.Thread(target=self._read_loop, name="provider-reader", daemon=True)
+        self._reader = self.threads.thread(self._read_loop, "provider-reader")
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -568,13 +572,16 @@ class Connection:
         exit_due.wait()
         self._notify("exit")
 
-    @staticmethod
-    def _in_background(work: Callable[[], None]) -> None:
+    def _in_background(self, work: Callable[[], None]) -> None:
         def run() -> None:
             with suppress(ProviderFailure):  # the connection's end reports it
                 work()
 
-        threading.Thread(target=run, name="provider-close", daemon=True).start()
+        self.threads.start(run, "provider-close")
+
+    def runs_here(self) -> bool:
+        """Whether the current thread is one the connection or its deadline scheduler started."""
+        return self.threads.running_here() or self._deadlines.threads.running_here()
 
     # ---- admission
 
@@ -684,7 +691,7 @@ class Connection:
         )
         _, settles = self._end_owing(displaced, kill=True, settle=True)
         outcome.stderr_tail = self._stderr_tail()
-        _each_on_its_own_thread([lambda: _fail(waiter.future, outcome), *settles])
+        _each_on_its_own_thread(self.threads, [lambda: _fail(waiter.future, outcome), *settles])
 
     def _stderr_tail(self) -> bytes:
         """The ring's tail as displayed: valid UTF-8 within the configured `providers.stderr_tail_bytes`."""
@@ -756,7 +763,7 @@ class Connection:
         gives its slot on and fails with `internal-error`, and a sender starts for the waiters that took the
         slots, until one starts or none is left. The failures come last, once the queue has moved on."""
         stranded: list[_Waiter] = []
-        while not _started(self._run_sender):
+        while not _started(self.threads, self._run_sender):
             with self._lock:
                 self._sending = False
                 batch = list(self._handoffs)
@@ -1201,7 +1208,7 @@ class Connection:
         first, settles = self._end_owing(failure, kill=kill, settle=settle)
         settle_owed = _in_turn(settles)
         if self._closing:
-            threading.Thread(target=settle_owed, name="provider-end", daemon=True).start()
+            self.threads.start(settle_owed, "provider-end")
         else:
             settle_owed()
         return first
@@ -1262,21 +1269,21 @@ def _in_turn(settles: list[Callable[[], None]]) -> Callable[[], None]:
     return run
 
 
-def _started(target: Callable[[], None]) -> bool:
+def _started(threads: OwnedThreads, target: Callable[[], None]) -> bool:
     """Whether a sender thread running `target` started."""
     try:
-        threading.Thread(target=target, name="provider-send", daemon=True).start()
+        threads.start(target, "provider-send")
     except RuntimeError:
         log.exception("the host couldn't start a thread to send the queued requests")
         return False
     return True
 
 
-def _each_on_its_own_thread(settles: list[Callable[[], None]]) -> None:
+def _each_on_its_own_thread(threads: OwnedThreads, settles: list[Callable[[], None]]) -> None:
     """Run each of `settles` on a thread of its own, so a callback that one of them runs, and that waits for
     another future, can't hold that future back."""
     for settle in settles:
-        threading.Thread(target=settle, name="provider-outcome", daemon=True).start()
+        threads.start(settle, "provider-outcome")
 
 
 def _timeout_of(waiter: _Waiter) -> ProviderFailure:

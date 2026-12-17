@@ -30,6 +30,7 @@ from benchhand_contracts.models.provider.protocol_schema import Needs
 
 from benchhand_core.config.providers import UnauthorizedLocation
 from benchhand_core.providers.discovery import (
+    NAME_COLLISION,
     DiscoveredProvider,
     Discovery,
     Source,
@@ -100,7 +101,12 @@ def _inspected(
     provider: DiscoveredProvider, authorization: Authorization, discovery: Discovery, state_of: StateOf
 ) -> ProviderInspection:
     manifest = provider.manifest
-    findings = [finding for finding in discovery.findings if finding.subject == provider.name]
+    shared = (
+        finding
+        for finding in discovery.findings
+        if finding.code == NAME_COLLISION and finding.subject == provider.name
+    )
+    findings = [*provider.findings, *shared]
     if authorization == "unselected":
         findings.append(_unselected_finding(provider.name))
     return ProviderInspection(

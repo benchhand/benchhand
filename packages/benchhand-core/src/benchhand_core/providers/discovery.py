@@ -75,6 +75,8 @@ _INSTALL_FIX = (
     "install the provider into the same environment as benchhand (uv tool install --with <provider> benchhand) "
     "or use a non-editable build"
 )
+NAME_COLLISION = "provider.name_collision"
+"""The one finding every manifest of a shared name carries; every other finding belongs to one manifest."""
 _TRUST_FIX = "add the location to providers.manifests in the user's benchhand.toml"
 _CORRECT_FIX = "correct the location in providers.manifests of the user's benchhand.toml"
 
@@ -105,6 +107,9 @@ class DiscoveredProvider:
     """For a listed manifest, the location as the file wrote it."""
     holder: Path | None = None
     """For a listed manifest, the directory of the file that lists it."""
+    findings: tuple[Finding, ...] = ()
+    """The findings about this manifest itself, such as a repeated ``cli`` name; ``Discovery.findings`` lists them
+    too."""
 
     @property
     def name(self) -> str:
@@ -371,7 +376,7 @@ def _collision(name: str, group: list[DiscoveredProvider]) -> tuple[DiscoveredPr
         what = f"{group[0].label} is used and the others are refused"
         winner = group[0]
     finding = _finding(
-        "provider.name_collision",
+        NAME_COLLISION,
         "warning" if winner else "error",
         f"the provider name {name} is used by {sources}: {what}",
         subject=name,
@@ -417,7 +422,7 @@ def _with_cli_names(provider: DiscoveredProvider) -> tuple[DiscoveredProvider, l
         for name in repeated
     ]
     kept = tuple(item for item in provider.cli if counts[item.name] == 1)
-    return replace(provider, cli=kept), findings
+    return replace(provider, cli=kept, findings=tuple(findings)), findings
 
 
 def _select(

@@ -110,13 +110,16 @@ class ProviderHost:
 
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer. Every provider is marked closing
-        before the close waits on any of them, so a close that a provider's stop runs waits for none. Later leases
-        hold no provider. Idempotent."""
+        before the close waits on any of them. A close on a thread one of the providers or its connection owns
+        (the reader, the deadline, the stop and the callback threads) only marks them, and waits for none. Later
+        leases hold no provider. Idempotent."""
         with self._lock:
             self._closed = True
             managed = list(self._managed.values())
         for each in managed:
             each.begin_close()
+        if any(each.runs_here() for each in managed):
+            return  # a provider's own thread: the close it is part of does the waiting
         for each in managed:
             each.close()
         if self._warmer is not None:
