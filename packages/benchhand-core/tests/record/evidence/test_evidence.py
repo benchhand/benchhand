@@ -1069,12 +1069,13 @@ def carried_entry(root: Path, version_sha: str, citation: dict[str, str]) -> dic
 
 def test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited(built: tuple[Path, str]) -> None:
     """FR-034: the ledger cites a carried check as any sealed bundle, and the reader credits it through the
-    manifest bytes it read."""
+    manifest bytes it read. The row's pass is the one the packet shows (audit bhn-wg954 G6)."""
     root, version_sha = built
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha, {READBACK: "pass"})))
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "pass"
-    assert statuses(result)[READBACK]["sources"] == ["EV-001"]
+    assert statuses(result)[READBACK]["sources"] == [f"{SEALED_ROOT}/checks/v1/route", "EV-001"]
+    assert "evidence.result_mismatch" not in codes(result)
     assert "evidence.hash_mismatch" not in codes(result)
     assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
 
@@ -1102,7 +1103,7 @@ def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_noth
     """A citation that still matches the manifest of a bundle the reader refused as stale credits nothing: the
     ledger refuses it before crediting the row (review delta1 of bhn-8zr4a, P1)."""
     root, version_sha = built
-    citation = carried_check(root, version_sha)
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
     write_ledger(root, carried_entry(root, version_sha, citation))
     assert statuses(run(root))[READBACK]["result"] == "pass"
     result_json = root / citation["path"] / "result.json"
@@ -1133,7 +1134,10 @@ def test_a_ledger_pass_citing_a_check_whose_packet_failed_is_refused_as_a_result
 
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
     assert (finding["pointer"], finding["subject"], finding["severity"]) == ("/entries/0", READBACK, "error")
-    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows fail"
+    assert (
+        finding["message"]
+        == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows fail"
+    )
     assert statuses(result)[READBACK]["result"] == "fail"
     assert "EV-001 claims a pass its check does not show" in statuses(result)[READBACK]["reasons"]
 
@@ -1151,7 +1155,10 @@ def test_a_ledger_pass_citing_a_check_that_left_the_obligation_unknown_credits_n
 
     assert statuses(result)[READBACK]["result"] == "unknown"
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
-    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows unknown"
+    assert (
+        finding["message"]
+        == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows unknown"
+    )
 
 
 def test_a_ledger_pass_citing_a_check_with_no_outcome_for_its_obligation_credits_nothing(
@@ -1198,7 +1205,9 @@ def test_a_ledger_pass_citing_a_check_no_packet_was_read_for_credits_nothing(bui
     path = f"{SEALED_ROOT}/checks/v2/route"
     bundle = root / path
     bundle.mkdir(parents=True)
-    (bundle / "result.json").write_text(json.dumps(packet(root, {READBACK: "pass"}), indent=1), encoding="utf-8")
+    (bundle / "result.json").write_text(
+        json.dumps(packet(root, {READBACK: "pass"}), indent=1), encoding="utf-8"
+    )
     citation = {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
     write_ledger(root, {**carried_entry(root, version_sha, citation), "decisions": [APPROVED]})
 
@@ -1333,13 +1342,13 @@ def test_a_carried_check_whose_checker_code_changed_but_inputs_did_not_is_not_st
     """FR-036: staleness comes from the input fingerprints alone. The checker's code is no input, so the same
     citation reads current after the module that ran the check changes."""
     root, version_sha = built
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha, {READBACK: "pass"})))
     before = statuses(run(root))[READBACK]
     checker = root / "design/parts/LMP-0001/checker.py"
     checker.write_text("# the checker that ran the route check, edited\n", encoding="utf-8")
     after = statuses(run(root))[READBACK]
     assert (before["result"], after["result"]) == ("pass", "pass")
-    assert after["reasons"] == ["EV-001 cad_valid pass"]
+    assert after["reasons"] == ["TST", "EV-001 cad_valid pass"]
 
 
 # Path rules

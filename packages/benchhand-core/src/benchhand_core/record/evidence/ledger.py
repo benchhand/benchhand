@@ -75,6 +75,8 @@ REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
 # STUB(bhn-9rr9): the version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
 BUNDLE_ROOTS = ("versions", "checks", "drawings", "renders", "captures", "motion", "analysis")
 _OWNER = re.compile(rf"^{SEALED_ROOT}/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
+# A check bundle (SEALED_ROOT/checks/<V>/<S>), matched at the start of a path the entry cites.
+_CHECK_BUNDLE = re.compile(rf"^{SEALED_ROOT}/checks/v[1-9][0-9]*/[^/]+")
 # The required fields of manufacturing-evidence `physical` (contracts/record/manufacturing-evidence.tsp).
 PHYSICAL_FIELDS = (
     "specimen",
@@ -313,6 +315,41 @@ def _physical_gap(entry: JsonMap) -> list[str]:
     return [name for name in PHYSICAL_FIELDS if not physical.get(name)]
 
 
+def _cited_checks(entry: JsonMap) -> list[str]:
+    """The check bundles the entry cites, by its bundle or a file below one."""
+    found = (_CHECK_BUNDLE.match(path) for path, _ in _cited(entry))
+    return sorted({match.group(0) for match in found if match})
+
+
+def _check_outcome(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
+    """The outcome the packet of the check bundle `bundle` gives `obligation`, "no outcome" when it gives none,
+    or None when no packet of the bundle was read."""
+    packet = next((p for p in ctx.built.packets if p.bundle == bundle), None)
+    if packet is None:
+        return None
+    rows = (mapping(row) for row in items(packet.data.get("outcomes")))
+    outcome = next((row.get("outcome") for row in rows if row.get("obligation") == obligation), None)
+    return "no outcome" if outcome is None else str(outcome)
+
+
+def _unshown_pass(
+    entry: JsonMap, index: int, obligation: Obligation, ctx: EntryContext
+) -> EntryJudgement | None:
+    """The refusal of a pass citing a check whose packet does not show that pass for the target obligation, or
+    None. The row's result is never credited over the packet's: a failed, unknown or missing outcome, or a
+    bundle no packet was read for, credits nothing (audit bhn-wg954 G6)."""
+    ident = entry.get("id")
+    for bundle in _cited_checks(entry):
+        outcome = _check_outcome(bundle, obligation.id, ctx)
+        if outcome == "pass":
+            continue
+        shown = f"no packet of {bundle} was read" if outcome is None else f"{bundle} shows {outcome}"
+        message = f"{ident} claims pass for {obligation.id}, but {shown}"
+        finding = entry_finding("evidence.result_mismatch", index, message, obligation.id)
+        return EntryJudgement("unknown", (f"{ident} claims a pass its check does not show",), (finding,))
+    return None
+
+
 def credit(
     entry: JsonMap, index: int, judged: EntryJudgement, obligation: Obligation, ctx: EntryContext
 ) -> EntryJudgement:
@@ -351,4 +388,6 @@ def credit(
     if judged.result == "waived":
         # the waiver must stand for this target and the requirements that govern it, not the entry's alone
         return _waived(entry, index, obligation, ctx)
+    if judged.result == "pass":
+        return _unshown_pass(entry, index, obligation, ctx) or judged
     return judged
