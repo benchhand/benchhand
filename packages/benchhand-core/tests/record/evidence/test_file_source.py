@@ -221,6 +221,9 @@ class EditingWhileRead:
     def is_link(self, path: str, /) -> bool:
         return self.inner.is_link(path)
 
+    def is_symlink(self, path: str, /) -> bool:
+        return self.inner.is_symlink(path)
+
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
 
@@ -454,6 +457,9 @@ class Unreadable:
 
     def is_link(self, path: str, /) -> bool:
         return self.inner.is_link(path)
+
+    def is_symlink(self, path: str, /) -> bool:
+        return self.inner.is_symlink(path)
 
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
