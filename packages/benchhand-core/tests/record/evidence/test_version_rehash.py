@@ -11,7 +11,7 @@ record and reads it through the production path."""
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from benchhand_core.record import documents
@@ -247,7 +247,10 @@ def test_an_appledouble_guideline_file_in_the_snapshot_is_junk_to_the_check_and_
     """One junk rule (`is_junk`): the check skips ._extra.yaml, so the version reads, and the loader reads no set
     from it."""
     build(lamp_arm)
-    put(lamp_arm / VERSION / "record/guidelines", "._extra", guideline("fdm.extra"))
+    snapshot_sets = (
+        lamp_arm / VERSION / "record" / PurePosixPath(documents.GUIDELINES_DIR).relative_to("design")
+    )
+    put(snapshot_sets, "._extra", guideline("fdm.extra"))
 
     catalog = _side(lamp_arm).guidelines
     assert catalog is not None
