@@ -43,6 +43,10 @@ extend-ignore-re = [
   "\\bS[0-9]{3}-EDGE-[0-9]+-[0-9a-f]{6}\\b",
 ]
 
+[default.extend-identifiers]
+# typeshed's name for a writable buffer type (_typeshed.WriteableBuffer).
+WriteableBuffer = "WriteableBuffer"
+
 [default.extend-words]
 # PN is a part number, PN-prefixed ids and `pn` as its short name.
 PN = "PN"
