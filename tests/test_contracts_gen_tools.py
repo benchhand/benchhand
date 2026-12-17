@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from buf_support import needs_buf
 from contracts_gen.emit import TSP, TypeSpecError, compile_bundle
 from contracts_gen.generate import drift, generate
 from contracts_gen.normalise import LiftedTool, NormaliseError, lift_tools
@@ -137,6 +138,7 @@ def _descriptor_version() -> str:
 
 
 @needs_tsp
+@needs_buf
 def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)
@@ -217,6 +219,7 @@ def test_a_descriptor_failing_its_checks_fails_generation(contracts_dir: Path, t
 
 
 @needs_tsp
+@needs_buf
 def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
@@ -238,6 +241,7 @@ def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
 
 
 @needs_tsp
+@needs_buf
 def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
