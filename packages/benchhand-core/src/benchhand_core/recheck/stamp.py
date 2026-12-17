@@ -16,6 +16,8 @@ The stamp's manifest, like the stray-file check and verify's blob comparison, co
 only. The sealed files under hw/ are pinned for the assessment and not listed: the stamp's version digest,
 ``manifest_sha256``, binds the version's manifest.json, which verify re-hashes from the tree it judges, and the
 assessment binds what it reads of the version, since the packet's digest must equal the one the decision approved.
+Verify re-forms that assessment from the tree it judges through ``reformed_assessment`` and compares its digest
+with the stamp's and the decision's.
 A pinned sealed file that doesn't read, or whose bytes are not those the approved assessment read, refuses the
 packet.
 
@@ -69,6 +71,8 @@ __all__ = [
     "StagedDecision",
     "assessment_sha256",
     "pinned_assessment",
+    "read_pinned_blobs",
+    "reformed_assessment",
     "stamp",
 ]
 
@@ -159,7 +163,7 @@ def stamp(
         return snapshot.finding()
     if snapshot.stray_files:
         return _stray(snapshot.stray_files)
-    blobs = _read_blobs(git, snapshot.files, snapshot.sealed_files)
+    blobs = read_pinned_blobs(git, snapshot.files, snapshot.sealed_files)
     if isinstance(blobs, Finding):
         return blobs
     formed = _formed_packet(blobs, assessor, date.today() if today is None else today)
@@ -237,7 +241,7 @@ def _due_refusal(assessment: EvidenceAssessment, stage: Stage) -> Finding | None
     return None
 
 
-def _read_blobs(
+def read_pinned_blobs(
     git: RecheckGit, files: tuple[TrackedFile, ...], sealed_files: tuple[TrackedFile, ...]
 ) -> dict[str, bytes] | Finding:
     """Every pinned blob by project path, or the refusal of the first that doesn't read. A sealed blob Git can't
@@ -312,13 +316,45 @@ def _staged_decision(record: Record) -> StagedDecision | None:
     ]
     if not approving:
         return None
-    front = max(approving, key=lambda found: found.id)
-    if front.transition is None:  # unreachable: only decisions with a transition are selected (fail closed)
+    return _staged_of(max(approving, key=lambda found: found.id))
+
+
+def _staged_of(front: object) -> StagedDecision | None:
+    """The approved gate decision ``front`` as a stamp binds it, at the stage its transition leads to; None for
+    any other decision."""
+    if not isinstance(front, GateDecision) or front.status is not Status.approved or front.transition is None:
         return None
     manifest_sha256 = front.approval.manifest_sha256 if front.approval is not None else None
     return StagedDecision(
-        stage, front.gate, front.id, front.transition, front.version, front.evidence_sha256, manifest_sha256
+        front.transition.to,
+        front.gate,
+        front.id,
+        front.transition,
+        front.version,
+        front.evidence_sha256,
+        manifest_sha256,
     )
+
+
+def reformed_assessment(
+    blobs: Mapping[str, bytes], decision_id: str, assessor: Assessor, today: date
+) -> tuple[EvidenceAssessment, StagedDecision] | None:
+    """The assessment ``assessor`` forms on ``today`` of the pinned record in ``blobs`` for its approved gate
+    decision ``decision_id``, with that decision, as ``stamp`` forms its packet. None when it can't be formed:
+    the record doesn't load, the decision isn't there, isn't an approved gate decision or names no version, or
+    the assessor fails (fail closed)."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="benchhand-recheck-") as scratch:
+            _materialise(Path(scratch), blobs)
+            record = load_record(Path(scratch))
+            found = record.decisions.get(decision_id)
+            decision = None if found is None else _staged_of(found.front)
+            if decision is None or decision.version is None:
+                return None
+            assessed = assessor(PinnedRecord(Path(scratch), record, decision, blobs), today)
+    except Exception:  # noqa: BLE001 - any failure to re-form the assessment gives none (fail closed)
+        return None
+    return (assessed, decision) if isinstance(assessed, EvidenceAssessment) else None
 
 
 def _stamp_of(
