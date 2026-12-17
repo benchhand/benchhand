@@ -29,7 +29,7 @@ from benchhand_core.recheck.stamp import (
     pinned_assessment,
     stamp,
 )
-from benchhand_core.recheck.verify import STAMP_STALE, verify
+from benchhand_core.recheck.verify import verify
 from benchhand_core.record import documents
 from benchhand_core.storage.lock import ProjectLock
 from recheck_support import APPROVING, DAY, SEALED_ASSESSMENT_SHA256, git, make_sealed_project
@@ -37,6 +37,7 @@ from recheck_support import APPROVING, DAY, SEALED_ASSESSMENT_SHA256, git, make_
 _INTERFACES = f"{documents.DESIGN}/interfaces.yaml"
 _REQUIREMENTS = f"{documents.DESIGN}/requirements.yaml"
 _SEALED_MANIFEST = "hw/versions/v1/manifest.json"
+STAMP_STALE = "recheck.stamp_stale"
 
 # The default assessment of v1 in the sealed project on DAY once its requirements are made safety relevant again.
 _SAFETY_RELEVANT_ASSESSMENT_SHA256 = "fd5fc02504d63adf51b142ee5ce1df4786304b98673ba79982533b82bfd328ed"
@@ -114,9 +115,46 @@ def test_a_stamp_rewritten_by_hand_for_an_edited_record_is_refused_as_stamp_stal
 
     verdict = _verdict(sealed)
     assert verdict.changed_inputs == []  # the hand-written manifest matches the tree
-    assert [finding.code for finding in verdict.findings] == [STAMP_STALE]
+    assert _outcome(sealed) == ("fail", ["recheck.stamp_stale"])
     assert verdict.findings[0].message == (
         "the evidence assessment of the judged record isn't the one the recheck stamp records"
+    )
+
+
+def _seal_v2(root: Path) -> str:
+    """Build v2 beside v1 as a copy of v1's files with its own manifest, staged; the sha256 of v2's manifest."""
+    for source in sorted((root / "hw/versions/v1").rglob("*")):
+        if source.is_file():
+            target = root / "hw/versions/v2" / source.relative_to(root / "hw/versions/v1")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+    manifest = root / "hw/versions/v2/manifest.json"
+    manifest.write_text(manifest.read_text().replace('"version": "v1"', '"version": "v2"'))
+    git(root, "add", "hw/versions/v2")
+    return hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("mode", [RecheckMode.staged, RecheckMode.committed])
+def test_a_stamp_re_pointed_at_another_sealed_version_is_refused_as_stamp_stale(
+    sealed: Path, mode: RecheckMode
+) -> None:
+    """The decision approved v1's assessment; a stamp that claims v2, with v2's version digest, binds no
+    assessment verify re-forms."""
+    v2_manifest_sha256 = _seal_v2(sealed)
+    git(sealed, "commit", "-q", "-m", "the record at intent, v1 and v2 built")
+    assert _outcome_in(sealed, mode) == ("pass", [])
+    wire = json.loads((sealed / STAMP_PATH).read_text())
+    (sealed / STAMP_PATH).write_text(
+        json.dumps(wire | {"version": "v2", "manifest_sha256": v2_manifest_sha256})
+    )
+
+    verdict = _verdict(sealed, mode)
+    assert (verdict.status.value, [finding.code for finding in verdict.findings]) == (
+        "fail",
+        ["recheck.stamp_stale"],
+    )
+    assert verdict.findings[0].message == (
+        "the evidence assessment of the judged record judges another version than the stamp's v2"
     )
 
 

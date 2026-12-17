@@ -57,7 +57,7 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from benchhand_contracts import Finding
+from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.recheck.verify_schema import (
     RecheckMode,
@@ -75,6 +75,7 @@ from benchhand_core.recheck.stamp import (
     STRAY_FILE,
     Assessor,
     RecheckStamp,
+    StagedDecision,
     assessment_sha256,
     pinned_assessment,
     read_pinned_blobs,
@@ -193,9 +194,9 @@ def _status(findings: list[Finding], *, required: bool) -> RecheckStatus:
 
 def _snapshot(git: RecheckGit, mode: RecheckMode) -> Snapshot:
     captured = (
-        git.capture_committed(documents.DESIGN, sealed_folder=SEALED_ROOT)
+        git.capture_committed(documents.DESIGN)
         if mode is RecheckMode.committed
-        else git.capture_staged(documents.DESIGN, sealed_folder=SEALED_ROOT)
+        else git.capture_staged(documents.DESIGN)
     )
     if isinstance(captured, GitRefusal):
         raise _Stop(captured.finding())
@@ -408,9 +409,13 @@ def _assessment_findings(
 ) -> list[Finding]:
     """The ``recheck.stamp_stale`` finding of a stamp whose evidence assessment, re-formed from the blobs of the
     judged tree for the decision the stamp names, isn't the one the stamp records and that decision approved; none
-    when it is. A record blob past a read bound, or one Git can't give, stops verify with its finding; a sealed
-    blob Git can't give means the assessment can't be formed."""
-    blobs = read_pinned_blobs(git, snapshot.files, snapshot.sealed_files)
+    when it is. The sealed files are listed here, with the record files and under the same bounds, so a verify
+    that doesn't reach the assessment never lists them. A record blob past a read bound, or one Git can't give,
+    stops verify with its finding; a sealed blob Git can't give means the assessment can't be formed."""
+    listed = git.pinned_files(snapshot.tree or "", documents.DESIGN, SEALED_ROOT)
+    if isinstance(listed, GitRefusal):
+        raise _Stop(listed.finding())
+    blobs = read_pinned_blobs(git, *listed)
     if isinstance(blobs, Finding) and blobs.code != PACKET_REFUSED:
         raise _Stop(blobs)
     formed = (
@@ -418,19 +423,30 @@ def _assessment_findings(
         if isinstance(blobs, Finding)
         else reformed_assessment(blobs, stamp.decision, reform.assessor, reform.today)
     )
-    if formed is None:
-        message = (
-            f"the evidence assessment of the judged record for decision {stamp.decision} can't be formed"
-        )
-    elif assessment_sha256(formed[0]) != stamp.assessment_sha256:
-        message = "the evidence assessment of the judged record isn't the one the recheck stamp records"
-    elif assessment_sha256(formed[0]) != formed[1].evidence_sha256:
-        message = (
+    message = (
+        f"the evidence assessment of the judged record for decision {stamp.decision} can't be formed"
+        if formed is None
+        else _assessment_mismatch(*formed, stamp)
+    )
+    return [] if message is None else [_finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN)]
+
+
+def _assessment_mismatch(
+    assessment: EvidenceAssessment, decision: StagedDecision, stamp: RecheckStamp
+) -> str | None:
+    """Why the re-formed ``assessment`` of ``decision`` isn't the one ``stamp`` binds, None when it is: its
+    version and version digest must be the stamp's, and its canonical digest both the stamp's and the one the
+    decision approved."""
+    digest = assessment_sha256(assessment)
+    if (assessment.version, assessment.manifest_sha256) != (stamp.version, stamp.manifest_sha256):
+        return f"the evidence assessment of the judged record judges another version than the stamp's {stamp.version}"
+    if digest != stamp.assessment_sha256:
+        return "the evidence assessment of the judged record isn't the one the recheck stamp records"
+    if digest != decision.evidence_sha256:
+        return (
             f"the evidence assessment of the judged record isn't the one decision {stamp.decision} approved"
         )
-    else:
-        return []
-    return [_finding(STAMP_STALE, message, path=STAMP_PATH, action=_RERUN)]
+    return None
 
 
 def _stage_finding(stamped: Stage, stage: Stage, threshold: Stage | None) -> Finding | None:

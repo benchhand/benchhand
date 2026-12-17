@@ -1072,6 +1072,44 @@ def test_a_stamp_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(project, READ_LIMIT).message
 
 
+def _stage_sealed_file_past_the_file_bound(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An old artifact under hw/ past ``RECHECK_MAX_FILE_BYTES``, staged, with no record file over it."""
+    largest = max(
+        (root / path).stat().st_size for path in git(root, "ls-files", documents.DESIGN).splitlines()
+    )
+    _write_staged(root, "hw/history/old-scan.bin", " " * (largest + 100))
+    monkeypatch.setattr(limits, "RECHECK_MAX_FILE_BYTES", largest + 50)
+
+
+def test_a_sealed_file_past_the_file_bound_leaves_a_not_required_verdict_in_each_mode(
+    tmp_path: Path, template_design: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify lists hw/ only once it re-forms an assessment, so a sealed file it would never read stops nothing."""
+    root = _project_over(tmp_path, template_design, _threshold_at("release"))
+    _set_threshold(root, "release")
+    _stage_sealed_file_past_the_file_bound(root, monkeypatch)
+
+    staged = _verdict(root)
+    _commit(root)
+    committed = _verdict(root, COMMITTED)
+
+    assert (staged.status.value, committed.status.value) == ("not_required", "not_required")
+
+
+def test_a_sealed_file_past_the_file_bound_doesnt_hide_a_stale_stamp_in_each_mode(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stamped(project)
+    _edit(project, _INTERFACES)
+    _stage_sealed_file_past_the_file_bound(project, monkeypatch)
+
+    staged = _verdict(project)
+    _commit(project)
+    committed = _verdict(project, COMMITTED)
+
+    assert (_codes(staged), _codes(committed)) == (["recheck.stamp_stale"], ["recheck.stamp_stale"])
+
+
 @pytest.mark.parametrize("content", [b"{", b'{"stage": "detail"}'], ids=["unparsable", "invalid"])
 def test_a_malformed_stamp_gives_one_malformed_finding_below_the_threshold_in_each_mode(
     tmp_path: Path, template_design: Path, content: bytes
