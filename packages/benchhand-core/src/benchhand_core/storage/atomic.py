@@ -21,6 +21,7 @@ import fcntl
 import os
 import secrets
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
@@ -86,30 +87,54 @@ def _synced_temporary(path: Path, data: bytes, *, keep_mode: bool) -> Path:
     return temporary
 
 
-def write_atomic(path: Path, data: bytes) -> None:
+class PublishedSyncError(OSError):
+    """The folder sync that follows a rename or a link failed: the file is already in place under its name, though
+    it may not be on disk. A subclass of `OSError`, so a caller that catches `OSError` behaves as before."""
+
+
+def _sync_published(folder: Path) -> None:
+    try:
+        sync_folder(folder)
+    except OSError as error:
+        # The original's errno stays, so a caller that reads it (ENOENT, ENOSPC) still sees it.
+        published = (
+            PublishedSyncError(error.errno, error.strerror)
+            if error.errno
+            else PublishedSyncError(*error.args)
+        )
+        raise published from error
+
+
+def write_atomic(path: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:
     """Replace `path` with `data` whole: a temporary file in the same folder, synced, renamed over `path`, then
     the folder synced. A replaced file keeps its permission bits; a new one gets the user's default. Any failure
-    before the rename leaves `path` as it was and removes the temporary file, then raises."""
+    before the rename leaves `path` as it was and removes the temporary file, then raises.
+
+    `before_replace`, when given, runs after the temporary file is written and synced and immediately before the
+    rename; when it raises, nothing is published and the temporary file is removed. A failure of the folder sync
+    after the rename raises `PublishedSyncError`: the new bytes are in place."""
     temporary = _synced_temporary(path, data, keep_mode=True)
     try:
+        if before_replace is not None:
+            before_replace()
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    sync_folder(path.parent)
+    _sync_published(path.parent)
 
 
 def write_new(path: Path, data: bytes) -> None:
     """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
     synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
     a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
-    way."""
+    way. A failure of the folder sync after the link raises `PublishedSyncError`."""
     temporary = _synced_temporary(path, data, keep_mode=False)
     try:
         os.link(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
-    sync_folder(path.parent)
+    _sync_published(path.parent)
 
 
 def make_dirs(path: Path) -> None:

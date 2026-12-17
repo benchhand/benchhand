@@ -17,6 +17,7 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from pydantic import ValidationError
 
 CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "config" / "benchhand.schema.json"
 
 
@@ -43,6 +44,39 @@ def test_a_table_of_a_retired_spec_009_setting_is_refused(table: str) -> None:
     assert [violation.pointer for violation in violations(CONFIG_ID, instance)] == [""]
     with pytest.raises(ValidationError, match=table):
         BenchhandConfig.model_validate(instance)
+
+
+def test_the_jobs_table_accepts_the_retention_of_spec_004() -> None:
+    instance = tomllib.loads("[jobs]\njournal_retention_days = 14\n")
+
+    assert violations(CONFIG_ID, instance) == []
+    config = BenchhandConfig.model_validate(instance)
+    assert config.jobs is not None
+    assert config.jobs.journal_retention_days == 14
+    assert config.jobs.journal_max_rows == 20000, "a key the table leaves out keeps spec 004's default"
+
+
+def test_the_jobs_table_refuses_an_unknown_key() -> None:
+    instance = tomllib.loads("[jobs]\njournal_retention_days = 14\nretention_days = 3\n")
+
+    found = violations(CONFIG_ID, instance)
+    assert [violation.pointer for violation in found] == ["/jobs"]
+    assert "retention_days" in str(found[0])
+    with pytest.raises(ValidationError, match="retention_days"):
+        BenchhandConfig.model_validate(instance)
+
+
+def test_the_jobs_table_refers_to_spec_004_and_copies_no_field() -> None:
+    schema = json.loads(
+        (
+            REPO_ROOT
+            / "packages/benchhand-contracts/src/benchhand_contracts/schemas/config/benchhand.schema.json"
+        ).read_text(encoding="utf-8")
+    )
+
+    assert schema["properties"]["jobs"]["$ref"] == "../jobs/job.schema.json#/$defs/JobSettings"
+    assert "journal_retention_days" not in json.dumps(schema)
+    assert "JobSettings" not in schema.get("$defs", {})
 
 
 def test_the_audit_table_accepts_retention_days() -> None:
