@@ -11,16 +11,26 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
+from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence.assess import assess
+from benchhand_core.record.evidence.built import BuiltVersion
+from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import read_legacy_built_version
 from benchhand_core.record.evidence.source import SealedNotReadError, WorkingTree
+from benchhand_core.record.evidence.view import view
+from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import read_record
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import legacy_tree
 
+from .conftest import sha256
 from .digest_case import write_case
 
 SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
@@ -88,3 +98,52 @@ def test_the_path_rules_check_git_tracking_at_the_hw_place_of_a_design_path(hw_o
         queries[1]: Verdict("hw/docs/readback.txt", None, False),
         queries[2]: Verdict("hw/docs/untracked.txt", "is not tracked by git and not a record result", False),
     }
+
+
+def assessed(root: Path) -> tuple[Any, BuiltVersion, dict[str, Any]]:
+    """The legacy record at `root`, its built v1 and their assessment."""
+    record = read_record(root, from_legacy=True).record()
+    built = read_legacy_built_version(root, record, "v1", shipped_guidelines=None)
+    return record, built, assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+
+
+def cite_check(root: Path, path: str, cited: Path) -> dict[str, Any]:
+    """Make EV-001 of the legacy record a qualified pass of the built v1 citing the file `cited` by `path`, and
+    assess it."""
+    record, built, _ = assessed(root)
+    ledger = root / "hw/manufacturing/evidence.yaml"
+    data = yaml.safe_load(ledger.read_text(encoding="utf-8"))
+    [entry] = data["entries"]
+    entry["configuration"]["manifest_sha256"] = sha256(root / "hw/versions/v1/manifest.json")
+    placed, _ = inventory(record.assembly, record.parts)
+    catalog = with_guideline_digests(view(record), built.guidelines)
+    entry["fingerprints"] = fp.fingerprints(catalog, placed, entry["subject"], built.current_geometry)
+    entry["artifacts"] = [{"path": path, "sha256": sha256(cited)}]
+    ledger.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return assessed(root)[2]
+
+
+def test_a_design_checks_citation_of_a_stale_check_read_under_hw_credits_nothing(hw_only: Path) -> None:
+    """Review delta3 of #562, P1: design/checks/v1/cad/result.json is read at hw/checks/v1/cad/result.json, so the
+    ledger judges it there: the check was edited under its seal, and the row citing it is refused (#553)."""
+    result_json = hw_only / "hw/checks/v1/cad/result.json"
+    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    result = cite_check(hw_only, "design/checks/v1/cad/result.json", result_json)
+    refused = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert refused == ["EV-001 cites hw/checks/v1/cad, whose sealed content can't be confirmed"]
+
+
+def test_a_design_checks_citation_of_another_versions_check_read_under_hw_credits_nothing(
+    hw_only: Path,
+) -> None:
+    """Review delta3 of #562, P1: design/checks/v2/... is read at hw/checks/v2/..., a check bundle of another
+    version, which is never re-hashed against its seal (#574)."""
+    other = hw_only / "hw/checks/v2/cad/result.json"
+    other.parent.mkdir(parents=True)
+    shutil.copyfile(hw_only / "hw/checks/v1/cad/result.json", other)
+    result = cite_check(hw_only, "design/checks/v2/cad/result.json", other)
+    refused = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert refused == [
+        "EV-001 cites hw/checks/v2/cad/result.json, a check bundle of v2: only the built v1's check bundles are "
+        "re-hashed against their seal"
+    ]

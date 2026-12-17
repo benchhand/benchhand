@@ -83,7 +83,6 @@ from benchhand_core.flow.findings import (
     OPTIONAL_PHASE_STAGES,
     PHASE_MISSING_STAGE,
     PHASE_REPEATED_STAGE,
-    REAPPROVAL_SCOPE,
     RESERVED_ROOT,
     ROUTE_ACTIVITY_UNDECLARED,
     UNDECLARED_GATE,
@@ -378,16 +377,6 @@ def _edge_gates(document: _Document) -> list[LoadIssue]:
         for index, edge in _entries(document.data, "edges")
         if isinstance(edge.get("gate"), str) and edge["gate"] not in declared
     ]
-
-
-def _reapproval_scope(document: _Document) -> list[LoadIssue]:
-    if not isinstance(document.data, dict) or "reapproval_scope" not in document.data:
-        return []
-    message = (
-        "reapproval_scope is refused until the approvals spec (the owner's item 16) delivers the scope it is "
-        "checked against (FR-004; ledger 002-M11)"
-    )
-    return [document.issue(REAPPROVAL_SCOPE, json_pointer("reapproval_scope"), message)]
 
 
 def _settled(document: _Document, at: str) -> bool:
@@ -733,7 +722,7 @@ class _Expressions:
         issues: list[LoadIssue] = []
         for found in standalone_expressions(FLOW_SCHEMA, document.data):
             slot = SLOTS.get(found.pointer.split("/")[1])
-            if not document.clear(found.pointer) or slot is ScopeSlot.approval_scope_selector:
+            if not document.clear(found.pointer):
                 continue
             if slot is None:
                 message = "no slot of the flow takes an expression here"
@@ -751,6 +740,9 @@ class _Expressions:
         if not issues and result.output_type not in (None, "bool"):
             message = f"this {slot.value} expression doesn't give bool"
             issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
+        if not issues and result.program is None:
+            message = f"the checker gave no checked program for this {slot.value} expression"
+            issues.append(document.expression_issue(EXPRESSION, found, 0, message))
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
@@ -1130,7 +1122,6 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         lambda flow: _contract_issues(flow, FLOW_SCHEMA),
         _gate_ids,
         _edge_gates,
-        _reapproval_scope,
         _phases,
         _commitment_gates,
         _commitment_bindings,

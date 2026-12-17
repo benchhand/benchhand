@@ -41,6 +41,7 @@ from benchhand_core.record.finding import Finding
 if TYPE_CHECKING:
     from collections.abc import Buffer, Callable
 
+    from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
 
 JsonObject = dict[str, Any]
@@ -110,6 +111,24 @@ class CallFacts:
         """The wall time of the call so far, in whole milliseconds, never negative: the ``duration_ms`` the audit
         entry and the telemetry record carry (FR-043, FR-066)."""
         return max(0, int((time.monotonic() - self.started) * 1000))
+
+
+@dataclass(frozen=True)
+class ReplyBound:
+    """What the chain tells a body of the reply it sends, so that a body that sizes its own result, such as
+    ``result.retrieve``, sizes it as the chain's cut measures it (spec 008 FR-037, FR-048; spec 011 FR-063)."""
+
+    store: ResultStore | None
+    """The store the chain's cut saves each whole result in (``ChainSlots.store``); None is the process's store."""
+    budget: int
+    """The bytes the cut leaves a stamped reply whole in: the run's result bound less the chain's reserve."""
+    stamp_bytes: Callable[[], int] = field(default=lambda: 0, repr=False)
+    """The bytes the provenance step adds to the body's envelope as it stamps it, measured when asked, so the stamp
+    holds what the body has read by then."""
+
+    def room(self) -> int:
+        """The bytes the body's own envelope may take, so that, once stamped, the cut leaves it whole."""
+        return self.budget - self.stamp_bytes()
 
 
 @dataclass(frozen=True)
@@ -360,6 +379,8 @@ class CallState:
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
     make_job_finaliser: Callable[[CallState], ResultFinaliser] | None = field(default=None, repr=False)
     """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
+    reply: ReplyBound | None = field(default=None, repr=False)
+    """The store and the size of the reply the chain sends, which the chain sets; None outside a chain."""
 
     def job_finaliser(self) -> ResultFinaliser:
         """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It

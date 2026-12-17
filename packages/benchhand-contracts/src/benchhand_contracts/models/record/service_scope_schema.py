@@ -43,13 +43,14 @@ class ServiceClassPolicy(ContractModel):
     """
 
 
-class BenchhandServiceClassTableServiceScopeYamlProvisional(ContractModel):
+class ServiceScopeTable(ContractModel):
     """
     Provisional: the service-class table, which gives each service class the obligation families a release of that class must resolve, the evidence levels at which they count and may be claimed, and whether the class permits an unvalidated trial or a waiver (IR-049). The one instance ships as package data, benchhand_core/record/evidence/data/service-scope.yaml, and every consumer takes its class list and dispositions from it. A table's class keys are exactly the record's service classes other than unknown; the loader checks that the set is complete, because the schema only refuses a key that is not one
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand service-class table (service-scope.yaml), provisional",
         populate_by_name=True,
     )
     always_in_scope: list[

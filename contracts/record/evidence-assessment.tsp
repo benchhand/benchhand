@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
-import "./bundle-manifest.tsp";
 import "../common/finding.tsp";
+import "./bundle-manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -15,7 +15,7 @@ namespace Records.EvidenceAssessment;
 /** The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived */
 @summary("benchhand evidence assessment of one built version")
 @id("https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "2.0.0")
 model EvidenceAssessment {
   version: Common.version;
 
@@ -43,6 +43,15 @@ model EvidenceAssessment {
   complete: boolean;
 
   acceptance: acceptance_formed | acceptance_refused;
+
+  /** The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through */
+  accepted_not_verified?: accepted_row[];
+}
+
+/** One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it */
+model accepted_row {
+  bundle: BundleManifest.sealed_bundle_path | Common.project_path;
+  obligation: Common.obligation_id;
 }
 
 union evidence_result {

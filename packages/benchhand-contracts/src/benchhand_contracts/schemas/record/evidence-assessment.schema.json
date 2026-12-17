@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
   "title": "benchhand evidence assessment of one built version",
   "description": "The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived",
-  "x-version": "1.1.0",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -77,6 +77,13 @@
           "$ref": "#/$defs/acceptance_refused"
         }
       ]
+    },
+    "accepted_not_verified": {
+      "description": "The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/accepted_row"
+      }
     }
   },
   "examples": [
@@ -128,6 +135,30 @@
     }
   ],
   "$defs": {
+    "accepted_row": {
+      "description": "One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle",
+        "obligation"
+      ],
+      "properties": {
+        "bundle": {
+          "anyOf": [
+            {
+              "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/project_path"
+            }
+          ]
+        },
+        "obligation": {
+          "$ref": "common.schema.json#/$defs/obligation_id"
+        }
+      }
+    },
     "evidence_result": {
       "enum": [
         "pass",

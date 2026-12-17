@@ -67,11 +67,16 @@ def _packaged_flow_bytes(name: str = FLOW_FILE) -> bytes:
     return (files("benchhand_core.flow") / "data" / name).read_bytes()
 
 
-# The packaged file of each known flow profile, by its product.yaml pin: None, no pin, runs the legacy flow.yaml, and
-# hybrid revision 1 runs data/hybrid.yaml.
+# Hybrid revision 2, data/hybrid-2.yaml: hybrid revision 1 with layout_freeze's selection-currency requirement and
+# each stage's recheck_domains (spec 013, FR-074 and FR-078). No migration moves a record to it.
+HYBRID_2 = FlowDefinition(id="hybrid", revision=2)
+
+# The packaged file of each known flow profile, by its product.yaml pin: None, no pin, runs the legacy flow.yaml,
+# hybrid revision 1 runs data/hybrid.yaml and hybrid revision 2 data/hybrid-2.yaml.
 _PROFILE_FILES: Mapping[tuple[str, int] | None, str] = {
     None: FLOW_FILE,
     (HYBRID.id, HYBRID.revision): "hybrid.yaml",
+    (HYBRID_2.id, HYBRID_2.revision): "hybrid-2.yaml",
 }
 
 
@@ -90,8 +95,9 @@ def shipped_stage_outputs() -> StageOutputs:
 
 
 def shipped_flow(pin: FlowDefinition | None = None) -> Flow:
-    """The packaged flow of the known profile `pin`: `flow/data/flow.yaml` for None, the legacy flow, and
-    `flow/data/hybrid.yaml` for hybrid revision 1. ValueError for any other pin (`known_profile`).
+    """The packaged flow of the known profile `pin`: `flow/data/flow.yaml` for None, the legacy flow,
+    `flow/data/hybrid.yaml` for hybrid revision 1 and `flow/data/hybrid-2.yaml` for hybrid revision 2. ValueError
+    for any other pin (`known_profile`).
 
     The packaged file is parsed and checked against the published flow schema, then built into the generated
     flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002

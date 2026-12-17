@@ -100,13 +100,26 @@ def built(lamp_arm: Path) -> tuple[Path, str]:
     return lamp_arm, build(lamp_arm)
 
 
+@pytest.fixture
+def legacy_built(lamp_arm: Path) -> tuple[Path, str]:
+    """`built`, with v1 sealed at the prototype's hw/versions/v1/ (`build_legacy`): for a ledger that cites a file
+    of a check bundle in `artifacts`, whose contract path names design/ or hw/ only."""
+    return lamp_arm, build_legacy(lamp_arm)
+
+
+def sealed_root_of(root: Path) -> str:
+    """The sealed root the project at `root` built v1 under: the prototype's hw/ for `legacy_built`, else
+    `.benchhand/sealed/`. A check bundle written for the build is sealed beside it."""
+    return LEGACY_ROOT if (root / LEGACY_ROOT / "versions/v1").is_dir() else SEALED_ROOT
+
+
 WritePacket = Callable[..., Path]
 
 
 @pytest.fixture
 def write_packet() -> WritePacket:
     def write(root: Path, name: str, data: dict[str, Any], version_sha: str, version: str = "v1") -> Path:
-        bundle = root / SEALED_ROOT / "checks" / version / name
+        bundle = root / sealed_root_of(root) / "checks" / version / name
         bundle.mkdir(parents=True, exist_ok=True)
         (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
         seal(bundle, version_manifest_sha256=version_sha)

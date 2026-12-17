@@ -31,6 +31,7 @@ from benchhand_core.record.evidence.paths import (
     Verdict,
     project_location,
 )
+from benchhand_core.storage.inside import resolve_refusing_loops
 
 GIT_TIMEOUT_S = 30
 _UNAVAILABLE_ERRORS = (OSError, subprocess.TimeoutExpired)
@@ -188,8 +189,10 @@ def _cited_target(root: Path, query: PathQuery, *, from_legacy: bool = False) ->
     itself. With `from_legacy` each spelling below design/ is the file at its place under hw/, where the
     prototype record lies. RuntimeError or OSError when a spelling can't be resolved."""
     place = documents.legacy if from_legacy else str
-    resolved = [(root / place(c)).resolve() for c in cited_candidates(query)]
-    return next((found for found in resolved if found.exists()), (root / place(query.cited)).resolve())
+    resolved = [resolve_refusing_loops(root / place(c)) for c in cited_candidates(query)]
+    return next(
+        (found for found in resolved if found.exists()), resolve_refusing_loops(root / place(query.cited))
+    )
 
 
 def judge_all(

@@ -12,6 +12,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import shutil
 from dataclasses import replace
 from datetime import date
 from importlib.resources import files
@@ -71,7 +72,8 @@ from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.store import decision_from_text, render_new_decision
 from pydantic import ValidationError
-from record.evidence.conftest import build, seal
+from record.evidence.conftest import build_legacy as build
+from record.evidence.conftest import seal
 from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
@@ -146,8 +148,8 @@ def _packet(record: Record, result: str) -> dict[str, Any]:
 
 
 def _bundle(root: Path, version: str, name: str, data: dict[str, Any], version_sha: str | None) -> None:
-    """Write .benchhand/sealed/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged, unsealed."""
-    bundle = root / ".benchhand" / "sealed" / "checks" / version / name
+    """Write hw/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged, unsealed."""
+    bundle = root / "hw" / "checks" / version / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     if version_sha is not None:
@@ -539,12 +541,12 @@ def test_deleting_state_and_caches_changes_no_derived_state(lamp_arm: Path, flow
     _decide(lamp_arm, 11, "intent", "approved", version=None)
     _decide(lamp_arm, 12, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
-    state = lamp_arm / ".benchhand" / "state.sqlite"  # the sealed bundles beside it are the record, not state
-    state.parent.mkdir(exist_ok=True)
-    state.write_bytes(b"")
+    state = lamp_arm / ".benchhand"
+    state.mkdir(exist_ok=True)
+    (state / "state.sqlite").write_bytes(b"")
     before = _gates(lamp_arm, flow, None, "v1")
 
-    state.unlink()
+    shutil.rmtree(state)
     after = _gates(lamp_arm, flow, None, "v1")
 
     assert after == before
@@ -901,7 +903,7 @@ def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipp
 _PLACEHOLDER_READS = {"version.drawings": ".all(", "full_check.sweep.unproved_intervals": ".size() == 0"}
 
 
-@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml"])
+@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"])
 def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(profile: str) -> None:
     shipped_flow = _shipped(profile)
     # flow/activation requires both facts, so a not-assessed one is a placeholder: a presence-style read such as
@@ -981,6 +983,9 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
 
 PRODUCT = "design/product.yaml"
 POLICY_FILE = "design/policy.yaml"
+# The digest of the gate view of the intent gate on v1, intent to specify, before v1 is built and before any
+# approval: every item the record holds listed as added, and no evidence digest.
+INTENT_VIEW = "d01167caa07ad70982e70a3fe4ff471ba83e78326071e1bc5e0147ee11662e10"
 APPROVAL = {"channel": "chat", "by": "the owner", "quote": "Yes, approve the intent."}
 INTENT_HUMAN = "        - record.selection.decision.present\n        - answer.approved\n"
 OPEN_INTENT = '        - policy.mode == "auto" || answer.approved\n'
@@ -1043,6 +1048,20 @@ def _approval_request(**fields: Any) -> TransitionRequest:
     return TransitionRequest.model_validate({"approval": APPROVAL, **fields})
 
 
+def _approve(
+    state: TransitionState, *, to: Stage | None = None, version: str | None = None, request: TransitionRequest
+) -> FlowResult:
+    """The call of a chat caller that approves a human gate: the first call, with no `listing_sha256`, is refused
+    with `approval.view_stale` and the fresh gate view, and the replay carries the view's `listing_sha256` (spec 012,
+    FR-065, FR-073). Any other result of the first call is the result."""
+    first = transition(state, to=to, version=version, request=request)
+    if [finding.code for finding in first.findings] != ["approval.view_stale"]:
+        return first
+    assert first.gate_view is not None
+    replay = request.model_copy(update={"listing_sha256": first.gate_view.listing_sha256})
+    return transition(state, to=to, version=version, request=replay)
+
+
 def _refused_with(result: FlowResult, *, stage: str) -> None:
     assert result.status is EnvelopeStatus.refused
     assert result.stage is not None and result.stage.value == stage
@@ -1101,8 +1120,10 @@ def test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays(
     )
     assert [(f.code, f.pointer) for f in result.findings] == [("decision.approval_missing", "/approval")]
     assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
-        ("flow.transition", {"to": "specify", "version": "v1"}, True)
+        ("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": INTENT_VIEW}, True)
     ]
+    assert result.gate_view is not None and result.gate_view.listing_sha256 == INTENT_VIEW
+    assert result.gate_view.items and {i.status.value for i in result.gate_view.items} == {"added"}
     assert _project(lamp_arm) == before
 
 
@@ -1189,7 +1210,7 @@ def test_a_valid_approval_passes_the_gate_and_writes_one_decision_naming_its_gat
     build(lamp_arm)
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
 
     assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-011")
     assert result.stage is Stage.specify
@@ -1235,7 +1256,7 @@ def test_a_requirement_of_the_human_step_that_fails_refuses_even_a_valid_approva
     build(lamp_arm)
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, flow), version="v1", request=_approval_request())
+    result = _approve(_state(lamp_arm, flow), version="v1", request=_approval_request())
 
     _refused_with(result, stage="intent")
     assert result.reason == "the human step of gate intent doesn't hold: /gates/0/requires/human/0"

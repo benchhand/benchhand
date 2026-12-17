@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from benchhand_contracts.models.record.product_schema import FlowDefinition
 from benchhand_core.flow.findings import ALIAS_NOT_ALLOWED, CONTRACT, NOT_YAML
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.migrate import Migration, MigrationStatus, migrate, undo
@@ -273,22 +274,34 @@ def test_a_current_record_with_a_decision_on_a_packaged_edge_validates_against_t
     assert _codes(result.remaining) == []
 
 
-def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Path) -> None:
-    # Spec 012, FR-016: a record pinned to hybrid revision 1 is validated against hybrid.yaml, whose brief gate
-    # sits on specify to concept; the legacy flow puts no gate on that edge.
+@pytest.mark.parametrize("revision", [1, 2])
+def test_a_hybrid_pinned_record_validates_against_the_hybrid_edges(tmp_path: Path, revision: int) -> None:
+    # Spec 012, FR-016: a record pinned to hybrid revision 1 or 2 is validated against hybrid.yaml or
+    # hybrid-2.yaml, whose brief gate sits on specify to concept; the legacy flow puts no gate on that edge.
     root = _copy(LAMP_ARM_HW, tmp_path)
     _current_with_gate_decision(root, "brief", "specify", {"from": "specify", "to": "concept"})
-    _pin_profile(root, {"id": "hybrid", "revision": 1})
+    _pin_profile(root, {"id": "hybrid", "revision": revision})
 
     result = migrate(root)
 
     assert result.status == MigrationStatus.current
     assert "decision.transition_undeclared" not in _codes(result.remaining)
+    # The record's pin picks the revision: only hybrid revision 2's layout_freeze human step requires the
+    # selection-currency fact (spec 013, FR-074).
+    product = yaml.safe_load((root / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    flow = stage_documents.shipped_flow(FlowDefinition.model_validate(product["flow"]["definition"]))
+    (layout_freeze,) = [gate for gate in flow.gates if gate.id == "layout_freeze"]
+    human = [requirement.root for requirement in layout_freeze.requires.human or ()]
+    assert (SELECTION_CURRENT_GUARD in human) is (revision == 2)
+
+
+# hybrid revision 2's layout_freeze human requirement (flow/data/hybrid-2.yaml).
+SELECTION_CURRENT_GUARD = "has(record.selection.current) && record.selection.current"
 
 
 @pytest.mark.parametrize(
     "definition",
-    [{"id": "hybrid", "revision": 2}, {"id": "other", "revision": 1}],
+    [{"id": "hybrid", "revision": 3}, {"id": "other", "revision": 1}],
     ids=["another revision", "another profile"],
 )
 def test_an_unknown_profile_pin_declares_no_edge_and_keeps_the_legacy_stage_outputs(
@@ -338,7 +351,7 @@ def test_a_product_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unrea
     product.write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert _codes(result.refusals) == ["record.unreadable"]
+    assert _codes(result.refusals) == ["record.too_large"]
     product.unlink()
     os.mkfifo(product)  # reading a FIFO with no writer would block
     assert _codes(migrate(root).refusals) == ["record.unreadable"]
@@ -349,9 +362,49 @@ def test_a_record_file_past_the_byte_cap_is_refused_unread_by_the_rewrite(tmp_pa
     (root / "hw" / "bom.csv").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert ("record.unreadable", "hw/bom.csv") in [
-        (finding.code, finding.path) for finding in result.refusals
+    assert ("record.too_large", "hw/bom.csv") in [(finding.code, finding.path) for finding in result.refusals]
+
+
+YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def _pad_past_the_yaml_limit(path: Path) -> None:
+    """Pad the file at `path` by a comment to one byte past `record.yaml_max_bytes`, under the 4 MiB cap."""
+    text = path.read_bytes()
+    path.write_bytes(text + b"#" + b"x" * (YAML_LIMIT - len(text) - 1) + b"\n")
+    assert path.stat().st_size == YAML_LIMIT + 1
+
+
+def test_the_yaml_limit_is_in_force_for_the_first_read_of_the_product_file(tmp_path: Path) -> None:
+    """hw/product.yaml is read bounded by `record.yaml_max_bytes` before its record version is known (bead
+    bhn-kbhak); the run's raised value reads it."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _pad_past_the_yaml_limit(root / "hw" / "product.yaml")
+
+    refused = migrate(root)
+    raised = migrate(root, yaml_max_bytes=2 * YAML_LIMIT)
+
+    assert (refused.status, refused.from_version) == (MigrationStatus.refused, None)
+    assert [(f.code, f.path, f.subject) for f in refused.refusals] == [
+        ("record.too_large", "hw/product.yaml", "record.yaml_max_bytes")
     ]
+    assert raised.from_version == 2
+    assert "record.too_large" not in _codes(raised.refusals)
+
+
+def test_the_validation_copy_reads_a_yaml_file_bounded_by_the_limit(tmp_path: Path) -> None:
+    """hw/assembly.yaml has no migrate rule, so only the validation copy reads it: bounded, so a file past
+    `record.yaml_max_bytes` is refused at hw/ before the copy is validated."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _pad_past_the_yaml_limit(root / "hw" / "assembly.yaml")
+
+    result = migrate(root)
+
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.path, f.subject) for f in result.refusals] == [
+        ("record.too_large", "hw/assembly.yaml", "record.yaml_max_bytes")
+    ]
+    assert migrate(root, yaml_max_bytes=2 * YAML_LIMIT).status == MigrationStatus.ready
 
 
 def test_a_record_without_hw_is_refused(tmp_path: Path) -> None:
@@ -613,3 +666,50 @@ def test_a_migrated_gate_the_migration_wrote_migrates_again_unchanged(tmp_path: 
     assert "migrated_gate:" in decision.read_text(encoding="utf-8")
     again = migrate(root)
     assert again.refusals == () and again.changes == ()
+
+
+def _two_level(root: Path) -> Path:
+    """A copy of the lamp-arm record whose arm subassembly nests in the base subassembly: two levels deep."""
+    _copy(LAMP_ARM_HW, root)
+    path = root / "hw" / "assembly.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "  - id: arm_sub\n" in text
+    path.write_text(
+        text.replace("  - id: arm_sub\n", "  - id: arm_sub\n    parent: base_sub\n"), encoding="utf-8"
+    )
+    return root
+
+
+def test_migrate_validates_its_copy_against_the_depth_limit_it_is_given(tmp_path: Path) -> None:
+    root = _two_level(tmp_path / "project")
+
+    default = migrate(root)
+    lowered = migrate(root, max_depth=1)
+
+    assert "assembly.too_large" not in _codes(default.remaining)
+    assert lowered.status == MigrationStatus.refused
+    [refusal] = [item for item in lowered.remaining if item.code == "assembly.too_large"]
+    assert "past the limit of 1 (assembly.max_depth)" in refusal.message
+
+
+def test_migrate_validates_its_copy_against_the_quote_limit_it_is_given(tmp_path: Path) -> None:
+    """A finding names an evidence path only within `record.quote_max_chars`; past it, only "the evidence path"."""
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    matrix = root / "hw" / "verification.csv"
+    lines = matrix.read_text(encoding="utf-8").splitlines()
+    lines[1] = 'REQ-001,T,"Measure head travel.",pass,docs/no-such-evidence.txt'
+    matrix.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    default = migrate(root)
+    lowered = migrate(root, quote_max_chars=5)
+
+    named = [
+        item.message for item in default.remaining if "evidence docs/no-such-evidence.txt" in item.message
+    ]
+    assert len(named) == 1, [item.message for item in default.remaining]
+    [hidden] = [
+        item.message
+        for item in lowered.remaining
+        if item.message.startswith("row 0 (line 2): the evidence path")
+    ]
+    assert "no-such-evidence" not in hidden

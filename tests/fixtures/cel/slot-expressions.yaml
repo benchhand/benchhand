@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The standalone slot the shipped flow.yaml leaves empty, one expression, so that `just cel-crosscheck` runs both
+# checkers of record on every standalone slot that has a scope (spec 002, FR-036). The loader refuses a
+# reapproval_scope until the approvals spec delivers its scope, so the shipped flow can't hold one. The cross-check
+# reads only the expressions; this file is no complete flow. The expression is the contract's example
+# (contracts/flow/flow.tsp). Delete the file when the shipped flow.yaml holds an expression in this slot.
+reapproval_scope: change.items.exists(c, c.kind == item.kind && c.id == item.id)

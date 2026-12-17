@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The shipped flow profiles, flow/data/flow.yaml and flow/data/hybrid.yaml (spec 001, B3; FR-002, FR-046,
-FR-057 to FR-060, FR-066 to FR-075).
+"""The shipped flow profiles, flow/data/flow.yaml, flow/data/hybrid.yaml and flow/data/hybrid-2.yaml (spec 001, B3;
+FR-002, FR-046, FR-057 to FR-060, FR-066 to FR-075; spec 013, FR-074 and FR-078).
 
 Each test evaluates the loaded flow's checked programs against activations that the activation contract accepts,
 so an expression that reads a field the contract doesn't declare fails here, as one that the late facts or the
@@ -11,12 +11,14 @@ mode don't reach does."""
 
 from __future__ import annotations
 
+import ast
 import copy
+import hashlib
 import shutil
 from collections.abc import Iterator, Mapping
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import pytest
 import yaml
@@ -25,25 +27,29 @@ from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core import flow as flow_package
 from benchhand_core.cel import CelHost
 from benchhand_core.cel.findings import PRESENCE_UNGUARDED
-from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.cel import FlowCel
+from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.limits import file_bound
-from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
+from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, EXPRESSION, FLOW_SCHEMA, load_flow
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, verified_bundles
 
 ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 STAGES: list[str] = schema_at(
     "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/stage"
 )["enum"]
 SHIPPED = files("benchhand_core.flow") / "data"
-LEGACY, HYBRID = "flow.yaml", "hybrid.yaml"
-PROFILES = (LEGACY, HYBRID)
+LEGACY, HYBRID, HYBRID_2 = "flow.yaml", "hybrid.yaml", "hybrid-2.yaml"
+# The profiles an existing project stays pinned to, whose bytes never change (FR-002, FR-075).
+PINNED = (LEGACY, HYBRID)
+PROFILES = (*PINNED, HYBRID_2)
 RULE_LISTS = ("checks-by-iteration.celpolicy", "dispatch.celpolicy", "fidelity.celpolicy", "rigor.celpolicy")
 STAGED = "provisional+full+human"
 KEY_GATES = {
     LEGACY: {"layout_freeze", "design_freeze", "release"},
     HYBRID: {"brief", "layout_freeze", "design_freeze", "release"},
+    HYBRID_2: {"brief", "layout_freeze", "design_freeze", "release"},
 }
 # The prototype's checks_by_iteration list at the provisional iteration, on a version with no independent joint
 # (tests/fixtures/flow/prototype-412b5d9/checks-by-iteration.celpolicy): the fast checks a staged gate's
@@ -68,8 +74,8 @@ LATE_FACTS = {
     "critique.findings": ("critique", "findings"),
     "record.concept.handoff": ("record", "concept", "handoff"),
 }
-# spec 013's selection-currency fact (FR-074). No shipped profile reads it yet (bhn-mol-g7o.15), so it isn't in
-# LATE_FACTS, whose test needs a reader; any read of it must be guarded all the same. Unguarded, a typed read of
+# spec 013's selection-currency fact (FR-074). Only hybrid revision 2's layout_freeze human step reads it, so it isn't
+# in LATE_FACTS, whose test needs a reader in every profile; any read of it must be guarded all the same. Unguarded, a typed read of
 # the absent fact gives false, so a negated read would pass: the CEL host's presence lint refuses one at load
 # (spec 002, FR-031; tests/flow/test_transition.py).
 SELECTION_CURRENT = "record.selection.current"
@@ -108,6 +114,11 @@ def hybrid() -> Shipped:
     return _load(HYBRID)
 
 
+@pytest.fixture(scope="module")
+def hybrid_2() -> Shipped:
+    return _load(HYBRID_2)
+
+
 def _prototype(name: str) -> dict[str, Any]:
     return yaml.safe_load((PROTOTYPE_FLOW / name).read_text(encoding="utf-8"))
 
@@ -127,7 +138,7 @@ def _record() -> dict[str, Any]:
         "use_case": {"present": True},
         "requirements": [{"id": "REQ-001", "binds_visibility": False}],
         "interfaces": {"present": True},
-        "selection": {"decision": {"present": True}},
+        "selection": {"decision": {"present": True}, "current": True},
         "concept": {"handoff": {"checked": True}},
         "bom": {"reconciled": True},
         "made_parts": [{"pn": "LMP-0001", "manufacturing_outputs": {"complete": True}}],
@@ -338,11 +349,211 @@ def test_the_hybrid_profile_has_the_prototypes_hybrid_wire_data(hybrid: Shipped)
     ]
 
 
-def test_no_pinned_profile_names_recheck_domains(shipped: Shipped) -> None:
+@pytest.mark.parametrize("name", PINNED)
+def test_no_pinned_profile_names_recheck_domains(name: str) -> None:
     # Spec 013 FR-078: each stage's recheck_domains goes in the new profile revision, and the pinned legacy and
     # hybrid revision 1 profiles keep their bytes, so no edit reopens a check it didn't before.
-    stages = shipped.flow.flow.stages
+    stages = _load(name).flow.flow.stages
     assert {stage: getattr(stages, stage).recheck_domains for stage in STAGES} == dict.fromkeys(STAGES)
+
+
+# The sha256 of each pinned profile's bytes on main before hybrid revision 2 shipped (bhn-mol-g7o.14).
+PINNED_SHA256 = {
+    LEGACY: "f067ee69820a6803b2d00768e13544d616c5cf558be3b19917a69061cece6f19",
+    HYBRID: "551f5ddbd16fa74c068aa3cb1462afb306ef29e6d478762b2107f01217b2b755",
+}
+
+
+@pytest.mark.parametrize("name", PINNED)
+def test_a_pinned_profile_keeps_its_bytes(name: str) -> None:
+    # Spec 001 FR-002, FR-075 and spec 013 FR-074, FR-078: the new revision goes beside the pinned profiles, so a
+    # project pinned to one runs as before.
+    assert hashlib.sha256(_source(name)).hexdigest() == PINNED_SHA256[name]
+
+
+# The prototype's DOMAIN_STAGE table at the reference commit 412b5d9 (skills/cad-record/scripts/impact.py lines 90 to
+# 96, which reference/ doesn't hold): the earliest stage that accepts a fact of each fingerprint domain, so a change
+# of it reopens that stage. It names occurrences and appearance too.
+PROTOTYPE_DOMAIN_STAGE = {
+    "use_case": "intent",
+    "load": "intent",
+    "environment": "intent",
+    "criterion": "specify",
+    "interface": "specify",
+    "occurrences": "specify",
+    "geometry": "layout",
+    "material": "parts",
+    "condition": "parts",
+    "process": "parts",
+    "route": "parts",
+    "capability": "parts",
+    "source": "parts",
+    "setup": "detail",
+    "orientation": "detail",
+    "finish": "detail",
+    "lot": "release",
+    "appearance": "detail",
+}
+
+
+def _domain_stages(shipped: Shipped) -> dict[str, str]:
+    """Each domain a stage of `shipped` lists in its recheck_domains, with that stage."""
+    stages = shipped.flow.flow.stages
+    return {
+        domain.value: stage for stage in STAGES for domain in getattr(stages, stage).recheck_domains or ()
+    }
+
+
+def test_hybrid_revision_2_names_the_prototypes_domain_of_each_stage(hybrid_2: Shipped) -> None:
+    named = [
+        domain for entry in hybrid_2.data["stages"].values() for domain in entry.get("recheck_domains", ())
+    ]
+
+    assert _domain_stages(hybrid_2) == PROTOTYPE_DOMAIN_STAGE
+    assert sorted(named) == sorted(PROTOTYPE_DOMAIN_STAGE)  # each domain at one stage only
+
+
+REFERENCE_IMPACT_TESTS = REPOSITORY / "reference" / "skills" / "cad-record" / "tests" / "test_impact.py"
+# The one domain each reference test that asserts an earliest stage changes, by the test's name.
+REFERENCE_CHANGED_DOMAIN = {
+    "test_a_grade_change_stales_engineering_fit_support_and_tests_not_geometry": "material",
+    "test_an_orientation_change_stales_support_anisotropy_and_fit_and_reopens_its_approval": "orientation",
+    "test_a_geometry_change_stales_the_readback": "geometry",
+    "test_record_derived_obligations_are_recomputed_never_stale": "use_case",
+}
+
+
+def _earliest_stage(node: ast.AST) -> str | None:
+    """The stage of a `self.assertEqual(result.earliest_stage, "<stage>")` call, else None."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and len(node.args) == 2):
+        return None
+    if node.func.attr != "assertEqual" or ast.unparse(node.args[0]) != "result.earliest_stage":
+        return None
+    stage = node.args[1]
+    return stage.value if isinstance(stage, ast.Constant) and isinstance(stage.value, str) else None
+
+
+def _reference_earliest_stages() -> dict[str, str]:
+    """Each test of the reference impact tests that asserts an earliest stage, with that stage. The file is parsed,
+    never imported."""
+    tree = ast.parse(REFERENCE_IMPACT_TESTS.read_text(encoding="utf-8"))
+    return {
+        function.name: stage
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef)
+        for stage in map(_earliest_stage, ast.walk(function))
+        if stage is not None
+    }
+
+
+def test_hybrid_revision_2_reopens_the_stage_the_reference_impact_tests_expect(hybrid_2: Shipped) -> None:
+    # reference/skills/cad-record/tests/test_impact.py: a grade change reopens parts, an orientation change detail,
+    # a geometry change layout and a use-case change intent.
+    expected = {REFERENCE_CHANGED_DOMAIN[name]: stage for name, stage in _reference_earliest_stages().items()}
+    domain_stages = _domain_stages(hybrid_2)
+
+    assert expected == {
+        "material": "parts",
+        "orientation": "detail",
+        "geometry": "layout",
+        "use_case": "intent",
+    }
+    assert {domain: domain_stages[domain] for domain in expected} == expected
+
+
+def _without_revision_2(data: dict[str, Any]) -> dict[str, Any]:
+    """hybrid revision 2's data without its recheck_domains and its layout_freeze selection-currency requirement."""
+    data = copy.deepcopy(data)
+    for entry in data["stages"].values():
+        entry.pop("recheck_domains", None)
+    (layout_freeze,) = [gate for gate in data["gates"] if gate["id"] == "layout_freeze"]
+    layout_freeze["requires"]["human"].remove(f"has({SELECTION_CURRENT}) && {SELECTION_CURRENT}")
+    return data
+
+
+def test_hybrid_revision_2_is_revision_1_with_the_selection_currency_and_the_domains(
+    hybrid: Shipped, hybrid_2: Shipped
+) -> None:
+    assert _without_revision_2(hybrid_2.data) == hybrid.data
+
+
+@pytest.mark.parametrize(
+    ("selection", "holds"),
+    [
+        ({"decision": {"present": True}, "current": True}, True),
+        ({"decision": {"present": True}, "current": False}, False),
+        ({"decision": {"present": True}}, False),
+    ],
+    ids=["current", "not current", "absent"],
+)
+def test_hybrid_revision_2_layout_freeze_needs_the_selection_to_be_current(
+    hybrid_2: Shipped, selection: dict[str, Any], holds: bool
+) -> None:
+    # Spec 013 FR-044, FR-074: an absent fact fails the human step and never passes it.
+    (gate,) = [g for g in hybrid_2.data["gates"] if g["id"] == "layout_freeze"]
+    activation = _gate_activation(hybrid_2, gate)
+    activation["record"]["selection"] = selection
+
+    assert _human_holds(hybrid_2, gate, _contract("GateActivation", activation)) is holds
+
+
+@pytest.mark.parametrize("name", PINNED)
+def test_a_pinned_layout_freeze_reads_no_selection_currency(name: str) -> None:
+    loaded = _load(name)
+    (gate,) = [g for g in loaded.data["gates"] if g["id"] == "layout_freeze"]
+    activation = _gate_activation(loaded, gate)
+    del activation["record"]["selection"]["current"]
+
+    assert _human_holds(loaded, gate, _contract("GateActivation", activation)) is True
+
+
+_FLOW_HOST_SCOPES = {
+    ScopeSlot.gate_requirement: "flow.gate",
+    ScopeSlot.edge_guard: "flow.edge",
+    ScopeSlot.void_scope: "flow.void_scope",
+    ScopeSlot.stage_check: "flow.stage_check",
+    ScopeSlot.approval_scope_selector: "flow.reapproval_scope",
+}
+
+
+def _host_load(source: bytes) -> FlowLoad:
+    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
+    host = cast(FlowCel, CelHost(_FLOW_HOST_SCOPES))
+    return load_flow(source, cel=host, rule_lists=verified_bundles(PROTOTYPE_FLOW))
+
+
+def test_hybrid_revision_2_loads_on_the_cel_host_through_the_presence_lint() -> None:
+    guarded = _source(HYBRID_2)
+    bare = guarded.replace(
+        f"- has({SELECTION_CURRENT}) && {SELECTION_CURRENT}".encode(), b"- record.selection.current"
+    )
+
+    load = _host_load(guarded)
+    refused = _host_load(bare)
+
+    assert load.issues == ()
+    assert load.flow is not None
+    # The lint runs on the profile: without its has() guard the requirement is refused and the load stops.
+    assert refused.flow is None
+    assert [(issue.code, issue.pointer) for issue in refused.issues] == [
+        (PRESENCE_UNGUARDED, "/gates/5/requires/human/5")
+    ]
+
+
+def _with_selector(text: str) -> FlowLoad:
+    source = _source(HYBRID_2).replace(b"\nrules:\n", f"\nreapproval_scope: '{text}'\n\nrules:\n".encode(), 1)
+    return _host_load(source)
+
+
+def test_a_reapproval_scope_is_checked_at_load_against_the_selectors_scope() -> None:
+    clean = _with_selector("change.items.exists(c, c.kind == item.kind && c.id == item.id)")
+    unknown = _with_selector('item.nope == "x"')
+    not_bool = _with_selector("change.items.size()")
+
+    assert clean.issues == () and clean.flow is not None
+    assert clean.flow.program("/reapproval_scope") is not None
+    assert [(issue.code, issue.pointer) for issue in unknown.issues] == [(EXPRESSION, "/reapproval_scope")]
+    assert [(issue.code, issue.pointer) for issue in not_bool.issues] == [(EXPRESSION, "/reapproval_scope")]
 
 
 def test_each_gate_sits_on_at_most_one_edge(shipped: Shipped) -> None:

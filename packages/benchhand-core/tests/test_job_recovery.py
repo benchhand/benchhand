@@ -21,12 +21,14 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobSettings, JobStatus
-from benchhand_core.jobs import JobError, JobService, JobSpec, JobUnverifiable
+from benchhand_core.jobs import JobError, JobService, JobSpec, JobUnverifiable, cancel_job
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import JobJournal, JournalBusy, JournalOffReason, JournalUnavailable
+from benchhand_core.jobs.operations import Refused
 from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
 from job_support import (
@@ -103,6 +105,19 @@ def test_a_stale_job_whose_interruption_the_journal_cannot_take_is_not_reported_
     with pytest.raises(JournalUnavailable) as raised:
         service.cancel("stale0000001")
     assert raised.value.reason is JournalOffReason.read_only
+    assert rows(project)["stale0000001"]["status"] == "running"
+
+
+def test_cancelling_a_stale_job_the_journal_cannot_take_answers_journal_unavailable(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The operation's own fallback names the code: the service raises JournalUnavailable, which has none."""
+    service = JobService(project)
+    journal_row(project, pids)
+    monkeypatch.setattr(journal_module, "_write", read_only_write)
+    outcome = cancel_job(service, "stale0000001")
+    assert isinstance(outcome, Refused)
+    assert (outcome.status, outcome.code) == (EnvelopeStatus.error, "jobs.journal_unavailable")
     assert rows(project)["stale0000001"]["status"] == "running"
 
 

@@ -1,0 +1,491 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``--limit <name>=<value>`` on every command (spec 009, FR-064, FR-072, FR-073; research R16; task T049).
+
+A ``--limit`` is the top layer of ``resolve_limits``: it applies to one run, is never written, and a name no entry has
+or a value out of range is a usage error. The run's limits reach the chain's argument bounds and the audit's
+rotation size, so a raise and a lowering take effect where the limit is used."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import typer
+import typer.main
+from benchhand import cli as cli_package
+from benchhand.cli import main
+from benchhand.cli.app import app as real_app
+from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge, LimitOption
+from benchhand_contracts import Envelope
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.config.limits import REGISTRY
+from benchhand_core.envelope import ResultParts, build
+from benchhand_core.middleware import Chain, Surface
+from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
+from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.record.finding import Finding
+from benchhand_core.tools import wiring
+from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
+from platformdirs import user_config_path
+from pydantic_core import to_json
+from typer.testing import CliRunner
+
+MakeEdge = Callable[..., Edge]
+
+LIMIT_OPTION = "--limit"
+LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
+SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
+SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
+"""The contract's own spelling, written out here so a change of it fails these tests."""
+LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
+BYTES = "chain.max_arguments_bytes"
+DEPTH = "chain.max_arguments_depth"
+RESULT_BOUND = "envelope.result_bound_bytes"
+READ_TOOL = "selection.assess"
+"""A shipped read tool, offered on every surface, whose input contract refuses a field it doesn't declare."""
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project folder, the working directory of the run. HOME and the XDG folders are private to the test
+    (``conftest.private_user_state``)."""
+    folder = tmp_path / "project"
+    (folder / "design").mkdir(parents=True)
+    monkeypatch.chdir(folder)
+    return folder
+
+
+def _write_user(text: str) -> Path:
+    folder = user_config_path(APP_NAME)
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / CONFIG_FILE
+    file.write_text(text, encoding="utf-8")
+    return file
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file under ``root`` with its bytes: a snapshot that shows nothing was written."""
+    return {str(path): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+class _Probe:
+    """What the stand-in ``probe`` command saw: each run's limits in force, by name, as value and source."""
+
+    def __init__(self) -> None:
+        self.runs: list[dict[str, tuple[int, str]]] = []
+        self.chain_calls: list[str] = []
+
+
+@pytest.fixture
+def probe(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    """Swap the CLI app for one with a ``probe`` command that records the limits in force, and spy on every chain
+    call, so a test can tell that nothing ran."""
+    seen = _Probe()
+    stand_in = typer.Typer()
+
+    def run(ctx: typer.Context, limit: LimitOption = None) -> None:
+        edge = ctx.find_object(Edge)
+        assert edge is not None
+        seen.runs.append(
+            {name: (value.value, value.source.value) for name, value in edge.limits.values.items()}
+        )
+        typer.echo("probe ran")
+
+    stand_in.command("probe")(run)
+    stand_in.command("other")(lambda: None)
+    monkeypatch.setattr(cli_package, "cli_app", stand_in)
+    original = Chain.call
+
+    def spy(self: Chain, tool_name: str, raw_arguments: bytes, context: object) -> Envelope:
+        seen.chain_calls.append(tool_name)
+        return original(self, tool_name, raw_arguments, context)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Chain, "call", spy)
+    return seen
+
+
+def _run(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    code = 0
+    try:
+        main(args)
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_a_limit_overrides_the_project_file_for_one_run_and_changes_no_file(
+    project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / CONFIG_FILE).write_text("[chain]\nmax_arguments_bytes = 2000\n", encoding="utf-8")
+    user = _write_user("[chain]\nmax_arguments_bytes = 1500\nmax_arguments_depth = 10\n")
+    before = {**_tree(project), str(user): user.read_bytes()}
+
+    code, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}=3000"], capsys)
+    assert (code, out, err) == (0, "probe ran\n", "")
+    assert probe.runs[-1][BYTES] == (3000, "cli")
+    assert probe.runs[-1][DEPTH] == (10, "user")
+
+    assert {**_tree(project), str(user): user.read_bytes()} == before
+
+    code, out, err = _run(["probe"], capsys)  # the next run has no --limit
+    assert (code, out, err) == (0, "probe ran\n", "")
+    assert probe.runs[-1][BYTES] == (2000, "project")
+    assert {**_tree(project), str(user): user.read_bytes()} == before
+
+
+def test_a_limit_given_more_than_once_sets_each_limit(
+    project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}=4096", LIMIT_OPTION, f"{DEPTH}=8"], capsys)
+
+    assert (code, out, err) == (0, "probe ran\n", "")
+    assert probe.runs[-1][BYTES] == (4096, "cli")
+    assert probe.runs[-1][DEPTH] == (8, "cli")
+    assert probe.runs[-1]["flow.max_issues"] == (100, "default")
+
+
+def test_every_registered_command_takes_limit(project: Path) -> None:
+    """FR-072: every command accepts ``--limit``, more than once, so each parameter list holds a multiple option."""
+    root = typer.main.get_command(real_app)
+    leaves: list[tuple[str, object]] = []
+
+    def walk(command: object, path: str) -> None:
+        subs = getattr(command, "commands", None)
+        if subs is None:
+            leaves.append((path, command))
+            return
+        for name, sub in subs.items():
+            walk(sub, f"{path} {name}".strip())
+
+    walk(root, "")
+    assert [path for path, _ in leaves] == ["version", "record migrate"]
+    for path, command in leaves:
+        options = [p for p in command.params if LIMIT_OPTION in p.opts]  # type: ignore[attr-defined]
+        assert len(options) == 1, path
+        assert options[0].multiple, path
+
+
+BAD_LIMITS = {
+    "unknown": (
+        "chain.no_such_limit=5",
+        SETTINGS_LIMIT_UNKNOWN,
+        "--limit: chain.no_such_limit is not a limit",
+    ),
+    "unknown-shaped": ("retired_key.x=1", SETTINGS_LIMIT_UNKNOWN, "--limit: retired_key.x is not a limit"),
+    "below": (
+        f"{BYTES}=0",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "above": (
+        f"{BYTES}=16777217",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "nineteen-digits": (
+        f"{BYTES}=1000000000000000000",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "very-long": (
+        f"{BYTES}={'9' * 400}",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "very-long-negative": (
+        f"{BYTES}=-{'9' * 400}",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "padded-zero": (
+        f"{BYTES}={'0' * 30}",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {BYTES} is out of range: it must be 1 to 16777216 bytes",
+    ),
+    "negative": (
+        f"{DEPTH}=-3",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        f"--limit: {DEPTH} is out of range: it must be 1 to 256 levels",
+    ),
+}
+"""Each bad ``--limit``: the argument, the finding's code and the finding's message."""
+
+
+@pytest.mark.parametrize("case", BAD_LIMITS.values(), ids=BAD_LIMITS.keys())
+def test_an_unknown_or_out_of_range_limit_is_a_usage_error_with_no_call(
+    case: tuple[str, str, str], project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argument, code, text = case
+    before = _tree(project)
+
+    status, out, err = _run(["probe", LIMIT_OPTION, argument], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: {text}" in err
+    assert argument.partition("=")[2] not in err
+    assert probe.runs == []
+    assert probe.chain_calls == []
+    assert _tree(project) == before
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    "argument", ["noequals", f"{BYTES}=", f"{BYTES}=abc", f"{BYTES}=1.5", "=5", f"{BYTES}=1_000"]
+)
+def test_a_malformed_limit_is_a_usage_error_that_quotes_no_value(
+    argument: str, project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, out, err = _run(["probe", LIMIT_OPTION, argument], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err == f"error {LIMIT_USAGE}\n"
+    assert argument not in err
+    assert argument.partition("=")[2] not in err or argument.partition("=")[2] == ""
+    assert probe.runs == []
+    assert probe.chain_calls == []
+
+
+@pytest.mark.parametrize(
+    "padded", ["0000000000000000000000000000100", "+0000000000000000000000000000100", "100"]
+)
+def test_a_value_padded_with_leading_zeros_is_read_by_its_number(
+    padded: str, project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}={padded}"], capsys)
+
+    assert (status, out, err) == (0, "probe ran\n", "")
+    assert probe.runs[-1][BYTES] == (100, "cli")
+
+
+def test_a_limit_given_twice_by_name_is_a_usage_error(
+    project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}=10", LIMIT_OPTION, f"{BYTES}=20"], capsys)
+
+    assert (status, out, err) == (2, "", f"error {LIMIT_USAGE}\n")
+    assert probe.runs == []
+
+
+def test_a_bad_limit_is_a_usage_error_on_the_real_commands_too(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, out, err = _run(["version", LIMIT_OPTION, "chain.no_such_limit=5"], capsys)
+
+    assert status == 2
+    assert out == ""
+    assert "  settings.limit_unknown: --limit: chain.no_such_limit is not a limit" in err
+    assert "5" not in err.replace("chain.no_such_limit", "")
+
+
+def test_a_file_value_out_of_range_is_printed_on_stderr_with_its_file_and_key(
+    project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-073 (owner ruling REFUSE, 2026-12-05): the finding names the file and the key on stderr and never quotes
+    the value. A command that reads the limit is refused with it, as every command does today (bhn-ut5o deferral)."""
+    (project / CONFIG_FILE).write_text("[chain]\nmax_arguments_bytes = 987654321\n", encoding="utf-8")
+
+    status, out, err = _run(["probe"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert f"  {SETTINGS_LIMIT_OUT_OF_RANGE}: " in err
+    assert BYTES in err
+    assert "987654321" not in err
+    assert probe.runs == []
+
+
+def _call(edge: Edge, surface: Surface, size: int) -> Envelope:
+    """A call of ``READ_TOOL`` on ``surface`` whose arguments are exactly ``size`` bytes."""
+    prefix, suffix = b'{"pad":"', b'"}'
+    raw = prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
+    assert len(raw) == size
+    return edge.chain.call(READ_TOOL, raw, replace(edge.context(), surface=surface))
+
+
+def _codes(envelope: Envelope) -> list[str]:
+    return [finding.code for finding in envelope.findings]
+
+
+def test_a_limit_lowering_the_argument_bound_takes_effect_in_the_chain(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    refused = make_edge(["version", LIMIT_OPTION, f"{BYTES}=200"])
+    default = make_edge(["version"])
+
+    assert _codes(_call(refused, Surface.cli, 201))[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert _codes(_call(refused, Surface.cli, 200))[0] != codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert _codes(_call(default, Surface.cli, 201))[0] != codes.VALIDATION_ARGUMENTS_TOO_LARGE
+
+
+def test_a_limit_raising_the_argument_bound_takes_effect_in_the_chain(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    default = make_edge(["version"])
+    raised = make_edge(["version", LIMIT_OPTION, f"{BYTES}=2097152"])
+    size = 1_048_577  # one byte over the default of 1 MiB
+
+    assert _codes(_call(default, Surface.cli, size))[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert _codes(_call(raised, Surface.cli, size))[0] != codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert _codes(_call(raised, Surface.cli, 2_097_153))[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
+
+
+def test_a_limit_lowering_the_depth_bound_takes_effect_in_the_chain(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    edge = make_edge(["version", LIMIT_OPTION, f"{DEPTH}=2"])
+    nested = json.dumps({"a": {"b": {}}}).encode()  # three levels
+
+    refused = edge.chain.call(READ_TOOL, nested, edge.context())
+
+    assert _codes(refused)[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert "nested deeper than 2 levels" in refused.findings[0].message
+
+
+def test_a_limit_lowering_the_audit_rotation_size_takes_effect_in_the_chain(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    edge = make_edge(["version", LIMIT_OPTION, "audit.rotate_bytes=1"])
+
+    envelope = edge.call(READ_TOOL, b"{}")
+
+    assert codes.AUDIT_NOT_WRITTEN in _codes(envelope)
+    audit = [finding for finding in envelope.findings if finding.code == codes.AUDIT_NOT_WRITTEN]
+    assert "larger than the audit rotation size" in audit[0].message
+
+
+def test_a_limit_is_the_argument_cap_of_an_mcp_run_and_a_project_files_higher_value_is_not(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    """FR-072: an edge built from ``--limit`` holds the cap for its whole life, whatever surface a call comes from,
+    which is how ``benchhand mcp`` (not yet registered: it waits on spec 24's server entry) gets it."""
+    (project / CONFIG_FILE).write_text("[chain]\nmax_arguments_bytes = 4096\n", encoding="utf-8")
+    from_file = make_edge(["version"])
+    from_limit = make_edge(["version", LIMIT_OPTION, f"{BYTES}=300"])
+
+    assert _codes(_call(from_file, Surface.mcp, 400))[0] != codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert _codes(_call(from_limit, Surface.mcp, 400))[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    assert (
+        _codes(_call(from_limit, Surface.mcp, 400))[0] == codes.VALIDATION_ARGUMENTS_TOO_LARGE
+    )  # for its life
+    assert from_limit.limits.values[BYTES].source.value == "cli"
+
+
+def _between_the_bounds(state: object) -> Envelope:
+    """An error result of findings over the least result bound less the chain's reserve and under the default
+    bound less it: sent whole under the default, cut under the least bound."""
+    found = [
+        Finding.model_validate(
+            {
+                "code": "check.interference",
+                "severity": "error",
+                "subject": f"LMP-{n:04d}",
+                "message": "m" * 120,
+            }
+        )
+        for n in range(75)
+    ]
+    return build(ResultParts(status=EnvelopeStatus.error, findings=found))
+
+
+def test_a_limit_lowering_the_result_bound_is_the_bound_the_mcp_cut_holds(
+    make_edge: MakeEdge, project: Path
+) -> None:
+    """Spec 008 FR-037: the chain cuts a result to the run's ``envelope.result_bound_bytes``, not the default."""
+    bodies = {**wiring.BODIES, READ_TOOL: lambda inputs: _between_the_bounds}
+    lower = make_edge(["version", LIMIT_OPTION, f"{RESULT_BOUND}=16384"], bodies=bodies)
+    default = make_edge(["version"], bodies=bodies)
+    whole = len(to_json(_between_the_bounds(None).to_wire()))
+    assert 16_384 - CHAIN_RESERVE_BYTES < whole < 20_000 - CHAIN_RESERVE_BYTES
+
+    cut = lower.chain.call(READ_TOOL, b"{}", replace(lower.context(), surface=Surface.mcp))
+    sent_whole = default.chain.call(READ_TOOL, b"{}", replace(default.context(), surface=Surface.mcp))
+
+    assert cut.truncated is not None
+    assert len(to_json(cut.to_wire())) <= 16_384
+    assert sent_whole.truncated is None
+    assert lower.limits.values[RESULT_BOUND].value == 16_384
+
+
+def test_no_tool_input_schema_has_a_limit_field() -> None:
+    """FR-072: an MCP caller can't pass a limit per call, so no generated tool input schema names one."""
+    registry = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_text(encoding="utf-8"))
+    names = {entry.name for entry in REGISTRY.entries()} | {
+        entry.name.split(".")[1] for entry in REGISTRY.entries()
+    }
+    assert registry["tools"]
+
+    for tool in registry["tools"]:
+        schema = json.loads((REGISTRY_FOLDER / tool["input_schema"]).read_text(encoding="utf-8"))
+        fields = set(_property_names(schema))
+        assert not fields & names, (tool["descriptor"]["name"], fields & names)
+
+
+def _property_names(node: object) -> list[str]:
+    """Every property name anywhere in a JSON schema."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            found.extend(properties)
+        for value in node.values():
+            found.extend(_property_names(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(_property_names(item))
+    return found
+
+
+def test_a_bad_limit_never_echoes_its_raw_value_on_stderr(
+    project: Path, probe: _Probe, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No diagnostic holds the raw value of a ``--limit``, not as one finding nor as another line."""
+    for raw in ("424242424", "7" * 40, "notanumber", "-31337"):
+        status, out, err = _run(["probe", LIMIT_OPTION, f"{BYTES}={raw}"], capsys)
+        assert status == 2, err
+        assert out == ""
+        assert raw not in err
+        assert f"{BYTES}={raw}" not in err
+    assert probe.runs == []
+
+
+def test_record_migrate_validates_its_copy_with_the_run_limits(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--limit assembly.max_depth=1`` reaches the copy validation of ``record migrate``: a two-level assembly is
+    refused with ``assembly.too_large``, and accepted with the default."""
+    shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
+    assembly = tmp_path / "hw" / "assembly.yaml"
+    assembly.write_text(
+        assembly.read_text(encoding="utf-8").replace(
+            "  - id: arm_sub\n", "  - id: arm_sub\n    parent: base_sub\n"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    provider = InMemoryProvider({"record-migration": InMemoryFlag("on", {"on": True, "off": False})})
+
+    def invoke(args: list[str]) -> tuple[int, str]:
+        edge = make_edge(args, provider=lambda: provider)
+        result = CliRunner().invoke(real_app, args, obj=edge)
+        return result.exit_code, result.output
+
+    code, output = invoke(["record", "migrate", "hw"])
+    assert "assembly.too_large" not in output, output
+    assert code == 0, output
+
+    code, output = invoke(["record", "migrate", "hw", "--limit", "assembly.max_depth=1"])
+    assert code == 1, output
+    assert "error assembly.too_large" in output
+    assert "past the limit of 1 (assembly.max_depth)" in output

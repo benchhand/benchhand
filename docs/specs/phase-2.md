@@ -12,31 +12,31 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [cel-rule-pipeline](../architecture/capabilities.md#cel-rule-pipeline) | CEL rule pipeline | planned | [cel-pipeline](cel-pipeline.md) |
 | [rule-lists](../architecture/capabilities.md#rule-lists) | Rule lists | planned | [cel-pipeline](cel-pipeline.md) |
 | [gate-policy](../architecture/capabilities.md#gate-policy) | Gate policy | planned | [flow-engine](flow-engine.md) |
-| [decision-records](../architecture/capabilities.md#decision-records) | Gate decisions and decision records | planned | [approvals](approvals.md) |
-| [scoped-reapproval](../architecture/capabilities.md#scoped-reapproval) | Scoped approvals and changed-since-approval | planned | [approvals](approvals.md) |
+| [decision-records](../architecture/capabilities.md#decision-records) | Gate decisions and decision records | planned | [decisions-approvals](decisions-approvals.md) |
+| [scoped-reapproval](../architecture/capabilities.md#scoped-reapproval) | Scoped approvals and changed-since-approval | planned | [decisions-approvals](decisions-approvals.md) |
 | [result-envelope](../architecture/capabilities.md#result-envelope) | Result envelope and next actions | partial | [flow-engine](flow-engine.md) |
-| [guide-service](../architecture/capabilities.md#guide-service) | Guidance from the server | planned | not yet specced |
-| [version-snapshots](../architecture/capabilities.md#version-snapshots) | Version snapshots, seal and verify | planned | not yet specced |
-| [state-database](../architecture/capabilities.md#state-database) | The project state database | planned | not yet specced |
-| [managed-ignores](../architecture/capabilities.md#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | planned | not yet specced |
-| [object-store](../architecture/capabilities.md#object-store) | Content-addressed object store | planned | not yet specced |
-| [job-journal](../architecture/capabilities.md#job-journal) | In-memory jobs with a journal in the state database | planned | not yet specced |
-| [run-leases](../architecture/capabilities.md#run-leases) | Run leases | planned | not yet specced |
-| [project-profile](../architecture/capabilities.md#project-profile) | Project-start profile | planned | not yet specced |
-| [selection-assessment](../architecture/capabilities.md#selection-assessment) | Use case and candidate selection | planned | not yet specced |
-| [change-impact](../architecture/capabilities.md#change-impact) | Change impact | planned | not yet specced |
-| [existing-equipment](../architecture/capabilities.md#existing-equipment) | Existing equipment and occurrence roles | planned | not yet specced |
-| [assembly-steps-and-coupons](../architecture/capabilities.md#assembly-steps-and-coupons) | Assembly steps and joint evidence | planned | not yet specced |
-| [annotation-set](../architecture/capabilities.md#annotation-set) | Annotation set | planned | not yet specced |
-| [middleware-chain](../architecture/capabilities.md#middleware-chain) | Middleware chain | planned | not yet specced |
-| [design-recheck](../architecture/capabilities.md#design-recheck) | Design recheck record | planned | not yet specced |
-| [freecad-environment-pins](../architecture/capabilities.md#freecad-environment-pins) | FreeCAD addon pins and Python lock | built | not yet specced |
-| [purchased-part-fidelity](../architecture/capabilities.md#purchased-part-fidelity) | Bought-part fidelity levels | planned | not yet specced |
-| [supplier-calibration](../architecture/capabilities.md#supplier-calibration) | Supplier data as calibration | planned | not yet specced |
-| [product-identity](../architecture/capabilities.md#product-identity) | Product identity fields | planned | not yet specced |
-| [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | planned | not yet specced |
-| [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | not yet specced |
-| [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | not yet specced |
+| [guide-service](../architecture/capabilities.md#guide-service) | Guidance from the server | planned | [SpecKit 008-result-envelope-guidance](../../specs/008-result-envelope-guidance/spec.md) |
+| [version-snapshots](../architecture/capabilities.md#version-snapshots) | Version snapshots, seal and verify | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [state-database](../architecture/capabilities.md#state-database) | The project state database | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [managed-ignores](../architecture/capabilities.md#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [object-store](../architecture/capabilities.md#object-store) | Content-addressed object store | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [job-journal](../architecture/capabilities.md#job-journal) | In-memory jobs with a journal in the state database | planned | [SpecKit 004-jobs](../../specs/004-jobs/spec.md) |
+| [run-leases](../architecture/capabilities.md#run-leases) | Run leases | planned | [SpecKit 003-project-storage](../../specs/003-project-storage/spec.md) |
+| [project-profile](../architecture/capabilities.md#project-profile) | Project-start profile | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [selection-assessment](../architecture/capabilities.md#selection-assessment) | Use case and candidate selection | planned | [selection-change-impact](selection-change-impact.md) |
+| [change-impact](../architecture/capabilities.md#change-impact) | Change impact | planned | [selection-change-impact](selection-change-impact.md) |
+| [existing-equipment](../architecture/capabilities.md#existing-equipment) | Existing equipment and occurrence roles | planned | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
+| [assembly-steps-and-coupons](../architecture/capabilities.md#assembly-steps-and-coupons) | Assembly steps and joint evidence | planned | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
+| [annotation-set](../architecture/capabilities.md#annotation-set) | Annotation set | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [middleware-chain](../architecture/capabilities.md#middleware-chain) | Middleware chain | planned | [SpecKit 011-tool-contract-middleware](../../specs/011-tool-contract-middleware/spec.md) |
+| [design-recheck](../architecture/capabilities.md#design-recheck) | Design recheck record | planned | [selection-change-impact](selection-change-impact.md) |
+| [freecad-environment-pins](../architecture/capabilities.md#freecad-environment-pins) | FreeCAD addon pins and Python lock | built | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [purchased-part-fidelity](../architecture/capabilities.md#purchased-part-fidelity) | Bought-part fidelity levels | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [supplier-calibration](../architecture/capabilities.md#supplier-calibration) | Supplier data as calibration | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [product-identity](../architecture/capabilities.md#product-identity) | Product identity fields | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | planned | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
+| [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | [SpecKit 006-assembly-structure](../../specs/006-assembly-structure/spec.md) |
+| [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | [SpecKit 005-record-model-extensions](../../specs/005-record-model-extensions/spec.md) |
 
 The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation).
 
@@ -46,12 +46,13 @@ The specs also cover capabilities of other phases: `record-validate` (record-val
 |---|---|---|---|---|---|
 | [cel-pipeline](cel-pipeline.md) | The CEL pipeline and the flow's rule lists | draft | `cel-rule-pipeline`, `rule-lists` | 13 | 3 S, 9 M, 1 L |
 | [flow-engine](flow-engine.md) | The flow engine, gate policy and next actions | draft | `flow-engine`, `gate-policy`, `result-envelope` | 14 | 4 S, 9 M, 1 L |
-| [approvals](approvals.md) | Decision records and scoped re-approval | draft | `decision-records`, `scoped-reapproval` | 9 | 3 S, 6 M |
+| [decisions-approvals](decisions-approvals.md) | Decisions and approvals | in-progress | `decision-records`, `scoped-reapproval` | 9 | 3 S, 6 M |
 | [record-validation](record-validation.md) | Record validation and migration in Phase 2 | draft | `record-validate`, `record-migrate` | 10 | 7 S, 3 M |
+| [selection-change-impact](selection-change-impact.md) | Selection, change impact and re-checks | in-progress | `selection-assessment`, `change-impact`, `design-recheck` | 8 | 2 S, 3 M, 3 L |
 
 ## Block graph
 
-An arrow runs from what a block needs to the block. A hexagon is an open question in the catalogue, and a rounded box a capability that no spec covers yet.
+An arrow runs from what a block needs to the block. A hexagon is an open question in the catalogue, and a rounded box a capability that no spec of this folder covers yet.
 
 ```mermaid
 flowchart TD
@@ -86,7 +87,7 @@ flowchart TD
     FE_13["FE-13 (M): The flow end to end through the services"]
     FE_14["FE-14 (S): A version frozen through a provisional and VOID cycle"]
   end
-  subgraph spec_approvals["approvals"]
+  subgraph spec_decisions_approvals["decisions-approvals"]
     AP_9["AP-9 (S): The transition request in the flow contract"]
     AP_1["AP-1 (M): The decision writer"]
     AP_2["AP-2 (S): Decisions for undeclared transitions"]
@@ -109,11 +110,20 @@ flowchart TD
     RV_9["RV-9 (S): Visibility bindings from design_rules.py"]
     RV_10["RV-10 (S): Clearance margins read from a version snapshot"]
   end
+  subgraph spec_selection_change_impact["selection-change-impact"]
+    SI_1["SI-1 (S): The selection digest and the currency fact"]
+    SI_2["SI-2 (L): The selection assessment and the occurrence resolver"]
+    SI_3["SI-3 (M): The refresh and the confirmation"]
+    SI_4["SI-4 (L): Change impact over two record states"]
+    SI_5["SI-5 (M): What a change reopens"]
+    SI_6["SI-6 (L): The recheck stamp and verify"]
+    SI_7["SI-7 (S): The tool descriptors and payload contracts"]
+    SI_8["SI-8 (M): A multi-material part judged per component (needs owner approval of REQ-22 before it starts)"]
+  end
   question_user_bundle_location{{"question: user-bundle-location"}}
   question_envelope_phase{{"question: envelope-phase"}}
   capability_evidence_assessment(["capability: evidence-assessment"])
   capability_version_snapshots(["capability: version-snapshots"])
-  capability_selection_assessment(["capability: selection-assessment"])
   question_user_bundle_location --> CP_1
   question_user_bundle_location --> CP_2
   CP_1 --> CP_3
@@ -156,7 +166,7 @@ flowchart TD
   FE_6 --> FE_13
   FE_7 --> FE_13
   FE_10 --> FE_13
-  capability_selection_assessment --> FE_13
+  SI_3 --> FE_13
   FE_6 --> FE_14
   FE_12 --> FE_14
   AP_9 --> AP_1
@@ -176,6 +186,17 @@ flowchart TD
   RV_4 --> RV_5
   RV_8 --> RV_10
   capability_version_snapshots --> RV_10
+  SI_1 --> SI_2
+  SI_2 --> SI_3
+  SI_1 --> SI_4
+  capability_version_snapshots --> SI_4
+  SI_4 --> SI_5
+  SI_4 --> SI_6
+  AP_2 --> SI_6
+  SI_2 --> SI_7
+  SI_4 --> SI_7
+  SI_6 --> SI_7
+  SI_2 --> SI_8
 ```
 
 ## Suggested order
@@ -189,8 +210,8 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **CP-1** (M, cel-pipeline): Rule scopes and the structural-scope check. Waits on `user-bundle-location` (non-blocking).
 - **CP-2** (S, cel-pipeline): The profile-manifest and rules-bundle contracts, and where a bundle lives. Waits on `user-bundle-location` (non-blocking).
 - **FE-3** (S, flow-engine): The result envelope in core. Waits on `envelope-phase` (non-blocking).
-- **AP-9** (S, approvals): The transition request in the flow contract.
-- **AP-3** (M, approvals): Several chosen options and a carry-forward disposition.
+- **AP-9** (S, decisions-approvals): The transition request in the flow contract.
+- **AP-3** (M, decisions-approvals): Several chosen options and a carry-forward disposition.
 - **RV-1** (S, record-validation): Verification rows by header name.
 - **RV-2** (M, record-validation): A not_applicable verification result.
 - **RV-3** (S, record-validation): Evidence paths that name a current file.
@@ -199,19 +220,25 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **RV-7** (M, record-validation): Axial retainers from design_rules.py.
 - **RV-8** (S, record-validation): Clearance margins from design_rules.py.
 - **RV-9** (S, record-validation): Visibility bindings from design_rules.py.
+- **SI-1** (S, selection-change-impact): The selection digest and the currency fact.
 
 ### Wave 2
 
 - **CP-3** (M, cel-pipeline): The descriptor set for each scope. After CP-1.
 - **CP-4** (S, cel-pipeline): The JCS digest and its test vector. After CP-2.
-- **AP-1** (M, approvals): The decision writer. After AP-9.
+- **AP-1** (M, decisions-approvals): The decision writer. After AP-9.
 - **RV-5** (S, record-validation): Welded, brazed and soldered torque paths. After RV-4.
 - **RV-10** (S, record-validation): Clearance margins read from a version snapshot. After RV-8. Waits on capability `version-snapshots`.
+- **SI-2** (L, selection-change-impact): The selection assessment and the occurrence resolver. After SI-1.
+- **SI-4** (L, selection-change-impact): Change impact over two record states. After SI-1. Waits on capability `version-snapshots`.
 
 ### Wave 3
 
 - **CP-5** (M, cel-pipeline): The profile manifest and the env YAML for each scope. After CP-3, CP-4.
-- **AP-5** (M, approvals): The approval scope in the decision contract. After AP-1. Waits on capability `evidence-assessment`.
+- **AP-5** (M, decisions-approvals): The approval scope in the decision contract. After AP-1. Waits on capability `evidence-assessment`.
+- **SI-3** (M, selection-change-impact): The refresh and the confirmation. After SI-2.
+- **SI-5** (M, selection-change-impact): What a change reopens. After SI-4.
+- **SI-8** (M, selection-change-impact): A multi-material part judged per component (needs owner approval of REQ-22 before it starts). After SI-2.
 
 ### Wave 4
 
@@ -240,12 +267,13 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **CP-13** (L, cel-pipeline): The supported-profile conformance gate in CI. After CP-9, CP-10.
 - **FE-2** (M, flow-engine): The real flow/flow.yaml. After FE-1, CP-11.
 - **FE-8** (M, flow-engine): Merging contributed rule lists and gate requirements. After FE-1, CP-11.
-- **AP-2** (S, approvals): Decisions for undeclared transitions. After AP-1, FE-1.
+- **AP-2** (S, decisions-approvals): Decisions for undeclared transitions. After AP-1, FE-1.
 
 ### Wave 10
 
 - **CP-12** (M, cel-pipeline): Both checkers of record on every shipped expression in CI. After CP-11, FE-2.
 - **FE-4** (L, flow-engine): The interpreter, its transitions and refusals. After FE-2, FE-3, AP-1.
+- **SI-6** (L, selection-change-impact): The recheck stamp and verify. After SI-4, AP-2.
 
 ### Wave 11
 
@@ -254,23 +282,24 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 - **FE-7** (M, flow-engine): Gate modes, rigor and policy changes. After FE-4, FE-8, AP-1.
 - **FE-10** (M, flow-engine): Next actions from the gate state. After FE-4.
 - **FE-11** (S, flow-engine): Tool calls against flow.stage. After FE-4.
-- **AP-4** (S, approvals): Recording a provisional approval. After AP-1, FE-4.
-- **AP-6** (M, approvals): Changed since approval. After AP-5, FE-1, FE-4.
+- **AP-4** (S, decisions-approvals): Recording a provisional approval. After AP-1, FE-4.
+- **AP-6** (M, decisions-approvals): Changed since approval. After AP-5, FE-1, FE-4.
+- **SI-7** (S, selection-change-impact): The tool descriptors and payload contracts. After SI-2, SI-4, SI-6.
 
 ### Wave 12
 
 - **FE-9** (S, flow-engine): Middle gates without the user under the key-gates profile. After FE-7.
 - **FE-12** (M, flow-engine): The design freeze. After FE-5. Waits on capability `version-snapshots`.
-- **FE-13** (M, flow-engine): The flow end to end through the services. After FE-6, FE-7, FE-10. Waits on capability `selection-assessment`.
+- **FE-13** (M, flow-engine): The flow end to end through the services. After FE-6, FE-7, FE-10, SI-3.
 
 ### Wave 13
 
 - **FE-14** (S, flow-engine): A version frozen through a provisional and VOID cycle. After FE-6, FE-12.
-- **AP-7** (M, approvals): Confirmation at the next human gate. After AP-6, FE-4, FE-12.
+- **AP-7** (M, decisions-approvals): Confirmation at the next human gate. After AP-6, FE-4, FE-12.
 
 ### Wave 14
 
-- **AP-8** (M, approvals): Migrated decisions without a scope. After AP-7.
+- **AP-8** (M, decisions-approvals): Migrated decisions without a scope. After AP-7.
 
 ## Open questions that hold blocks
 
@@ -281,7 +310,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 
 ## Phase 2 register entries no spec closes
 
-75 of the 91 Phase 2 entries of the issue register. "Deferred to" names the capability that a spec has handed the entry to.
+65 of the 91 Phase 2 entries of the issue register. "Deferred to" names the capability that a spec has handed the entry to.
 
 | Entry | Disposition | Deferred to | Title |
 |---|---|---|---|
@@ -309,23 +338,13 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 | IR-059 | port-fix | none | A waiver limited to a change outlives that change. |
 | IR-062 | port-fix | none | The evidence digest exits 2 on a missing or overlong cited file, and its refusal output is not checked against its schema. |
 | IR-064 | port-fix | none | A dropped physical not-assessed outcome leaves no trace, and validate doesn't check a stated not-assessed result. |
-| IR-065 | port-fix | none | Selection matches results and approvals by operation kind and material, so a rejected shop eliminates the approved one, engraving approval counts for cutting, and a result matches without its dimension state or conditions. |
-| IR-066 | port-fix | none | Candidate-only declarations vanish from selection, and a candidate's supplier evidence is read from the current route. |
-| IR-067 | port-fix | none | A translucent diffuser is eliminated by the transparent-window rule for any additive step. |
-| IR-068 | design-input | selection-assessment | References that name a part by occurrence are not resolved everywhere, so selection, change impact, the heat-set check and drawing intent drop or misjudge them. |
-| IR-069 | port-fix | none | An authored pass overrides a computed unknown allowable with no basis. |
-| IR-070 | port-fix | none | Selection coverage is the union of every alternative, so a rejected alternative counts as covered. |
 | IR-071 | port-fix | none | Two obligations of the same kind on one feature, or two policy requirements at one level, collapse into one and the second is lost silently. |
 | IR-072 | port-fix | none | A populated loads list hides a load whose magnitude is unknown. |
-| IR-073 | contract | none | The unit vocabulary has no electrical, pressure or inch units, and a load can only be a force or torque along one direction. |
-| IR-075 | contract | none | A multi-material part is judged on one part-level material. |
+| IR-073 | contract | units-model | The unit vocabulary has no electrical, pressure or inch units, and a load can only be a force or torque along one direction. |
 | IR-076 | contract | none | A misspelled limit key passes the schema and silently drops the inspection obligation it would create. |
-| IR-077 | design-input | selection-assessment | A new project deadlocks at the start, because validate demands records before the stage that writes them and selection needs a digest only a valid run gives. |
 | IR-078 | design-input | none | A headline status is stronger than its weakest part, such as a form check that passes while its manufacturing result is unknown, or a sweep reported complete that skips pairs. |
 | IR-079 | port-fix | none | The quantity reader overflows on huge integers and labels a non-finite number a units error because of the message text. |
-| IR-080 | port-fix | none | Selection crashes on a list-valued recommendation role when candidates exist. |
 | IR-086 | already-covered | version-snapshots | Release compares file drift with the built snapshot when no design freeze exists, which invites calling the build frozen. |
-| IR-087 | port-fix | design-recheck | Recheck stamps compared dates, so a decision at 23:59 and a recheck at 00:01 failed, and malformed stamp or gate input exits 2. |
 | IR-089 | contract | none | An existing host part can't give the temperature limit of a joint, because its material can only come through make intent. |
 | IR-090 | port-fix | none | Print-in-place members are reported as never installed. |
 | IR-092 | contract | none | Hard schema maxima act as plausibility checks, capping pair clearance and margin at small values. |
@@ -348,7 +367,7 @@ The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/p
 | IR-166 | design-input | guide-service | Approved profile choices, such as no FEA, no stack-up or light critique, are ignored by the stage instructions. |
 | IR-168 | contract | none | Separate operating loads must all be in every FEA case, because the record has no notion of load combination. |
 | IR-171 | port-fix | none | The printer question still offers to wait for a test print. |
-| IR-173 | contract | selection-assessment | The use-case questions are one fixed list, so an appearance-only project is asked about cyclic load, wear life and standards. |
+| IR-173 | contract | evidence-assessment | The use-case questions are one fixed list, so an appearance-only project is asked about cyclic load, wear life and standards. |
 | IR-174 | port-fix | none | The profile writer exits 2 on an inline flow mapping, and replacing a quoted profile key writes a duplicate. |
 | IR-175 | design-input | guide-service | The start questions don't ask whether the product targets one model or a class of equipment, or which power and data routes are allowed. |
 | IR-176 | port-fix | none | The flow asks for and blocks on a printer profile, and rejects a machine identity the user declares. |

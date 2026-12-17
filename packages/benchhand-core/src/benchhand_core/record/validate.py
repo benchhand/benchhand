@@ -32,6 +32,7 @@ from benchhand_core.record.rules import (
     drawing,
     evidence_anchor,
     evidence_cells,
+    facts,
     interfaces,
     nesting,
     policy_scope,
@@ -75,7 +76,6 @@ def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
         return placed, findings
     steps = assembly_steps.validator_findings(as_json(read.assembly), placed, _build_facts(read, placed))
     nested = nesting.check(read.assembly, placed)
-    steps += assembly_steps.direction_frame_findings(as_json(read.assembly), placed, nested)
     steps += assembly_steps.envelope_findings(as_json(read.assembly), placed)
     return placed, findings + nested + joints(read.assembly, placed) + steps
 
@@ -181,6 +181,11 @@ def _validated(
     if not from_legacy:
         findings.extend(policy_scope.check(root, read))
     findings.extend(_part_rules(read))
+    findings.extend(
+        facts.check(
+            root / (documents.LEGACY if from_legacy else documents.DESIGN), read.parts, read.requirements
+        )
+    )
     if read.matrix is not None:
         findings.extend(_verification(root, read.matrix, read.requirements, legacy_record))
         findings.extend(

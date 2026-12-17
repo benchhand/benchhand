@@ -30,7 +30,7 @@ from benchhand_core.flow.loader import FLOW_SCHEMA, SLOTS
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SHIPPED = files("benchhand_core.flow") / "data"
-PROFILES = ("flow.yaml", "hybrid.yaml")
+PROFILES = ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml")
 PROTOTYPE = REPO_ROOT / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
 CONTRACTS = files("benchhand_contracts")
 CONTRACTS_BASE = "https://benchhand.github.io/benchhand/contracts/"
@@ -40,6 +40,7 @@ SCOPES = {
     ScopeSlot.edge_guard: "flow.edge",
     ScopeSlot.void_scope: "flow.void_scope",
     ScopeSlot.stage_check: "flow.stage_check",
+    ScopeSlot.approval_scope_selector: "flow.reapproval_scope",
     ScopeSlot.checks_by_iteration: "rule_list.checks_by_iteration",
     ScopeSlot.dispatch: "rule_list.dispatch",
     ScopeSlot.fidelity: "rule_list.fidelity",
@@ -82,19 +83,12 @@ def _counts(expressions: list[Checked]) -> Counter[tuple[ScopeSlot, str]]:
 # --- flow.yaml and policy contributions ----------------------------------------------------------------------
 
 
-def _flow_expressions(document: Any, where: str) -> tuple[list[Checked], list[str]]:
-    """The standalone expressions of a flow document by the loader's walk, and the pointers of those under the
-    approval-scope selector, which has no scope yet and which the loader leaves unchecked."""
-    found = [
-        (item, SLOTS[item.pointer.split("/")[1]]) for item in standalone_expressions(FLOW_SCHEMA, document)
+def _flow_expressions(document: Any, where: str) -> list[Checked]:
+    """The standalone expressions of a flow document by the loader's walk, each as ``bool``."""
+    return [
+        (f"{where}{item.pointer}", SLOTS[item.pointer.split("/")[1]], item.text, "bool")
+        for item in standalone_expressions(FLOW_SCHEMA, document)
     ]
-    checked = [
-        (f"{where}{item.pointer}", slot, item.text, "bool")
-        for item, slot in found
-        if slot is not ScopeSlot.approval_scope_selector
-    ]
-    skipped = [item.pointer for item, slot in found if slot is ScopeSlot.approval_scope_selector]
-    return checked, skipped
 
 
 def _flow_counts(document: Mapping[str, Any]) -> Counter[tuple[ScopeSlot, str]]:
@@ -106,6 +100,7 @@ def _flow_counts(document: Mapping[str, Any]) -> Counter[tuple[ScopeSlot, str]]:
     counts[ScopeSlot.edge_guard, "bool"] += sum("guard" in edge for edge in document.get("edges", []))
     counts[ScopeSlot.void_scope, "bool"] += "void_scope" in document
     counts[ScopeSlot.stage_check, "bool"] += len(document.get("stage_checks", {}))
+    counts[ScopeSlot.approval_scope_selector, "bool"] += "reapproval_scope" in document
     return +counts
 
 
@@ -114,10 +109,10 @@ def test_every_standalone_expression_of_a_shipped_profile_checks_as_bool_against
     host: CelHost, profile: str
 ) -> None:
     document = yaml.safe_load((SHIPPED / profile).read_text(encoding="utf-8"))
-    expressions, skipped = _flow_expressions(document, profile)
+    expressions = _flow_expressions(document, profile)
 
     assert {slot for _, slot, _, _ in expressions} == STANDALONE
-    assert (_counts(expressions), skipped) == (_flow_counts(document), [])
+    assert _counts(expressions) == _flow_counts(document)
     assert _failures(host, expressions) == {}
 
 
@@ -272,15 +267,12 @@ def test_every_cel_expression_of_the_published_flow_examples_checks_against_its_
 ) -> None:
     expressions: list[Checked] = []
     expected: Counter[tuple[ScopeSlot, str]] = Counter()
-    skipped: list[str] = []
     for where, document in _published_examples("flow/flow.schema.json"):
-        checked, unscoped = _flow_expressions(document, where)
-        expressions += checked
-        skipped += unscoped
+        expressions += _flow_expressions(document, where)
         expected += _flow_counts(document)
 
     assert expressions
-    assert set(skipped) == {"/reapproval_scope"}
+    assert {slot for _, slot, _, _ in expressions} >= {ScopeSlot.approval_scope_selector}
     assert _counts(expressions) == expected
     assert _failures(host, expressions) == {}
 

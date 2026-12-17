@@ -1,0 +1,63 @@
+PN: GHA-0118
+rev: X1
+title: Plain bush 5 x 8 x 8, sintered bronze, oil-impregnated (ISO 2795 style)
+material: sintered bronze, oil-impregnated (grade not selected)
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-006
+- DR-042
+- DR-046
+procurement:
+  mode: catalog
+  designation: plain bush 5 x 8 x 8 mm (ID x OD x length), plain cylindrical, sintered bronze, oil-impregnated, ISO 2795 style; envelope
+    only, supplier and grade not selected
+  open:
+    manufacturer: no supplier selected; the user decided on 2026-11-27 to press a bronze plain bush into the hanger tongue
+    manufacturer_part_number: no product selected
+    supplier_part_number: 'no supplier or product selected; needed from the supplier before ordering: the bush ID and OD limits (this record
+      assumes ID 5 H8 as pressed in, 5.000 to 5.018 mm, and OD 8 s6, 8.023 to 8.032 mm, both unsourced), the bush length tolerance, the
+      material grade and its density and porosity, the oil content and the sizing of the ID after pressing, the face chamfers, the
+      permissible PV value and the service temperature range (at least -10 to +40 deg C)'
+intent:
+  functions:
+  - function: rotating
+    description: Carries the hanger tongue on the ground shoulder of the shoulder screw GHA-0103; the one joint of the hinge that turns
+    requirements:
+    - REQ-009
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    - REQ-009
+    loads:
+    - harness_weight
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: unknown
+        reason: no supplier or product selected; the lead assigned the PN for a 5 x 8 x 8 sintered bronze plain bush (user decision 2026-11-27)
+      specification:
+        status: unknown
+        reason: 'not sourced: the ID and OD limits, length tolerance, grade, oil content and the ID after pressing are needed from the
+          supplier datasheet; the model is a plain sleeve 5 x 8 x 8 mm at the middle of the assumed limits (ID 5 H8, OD 8 s6, assumptions
+          only, no supplier data)'
+      ratings:
+        status: unknown
+        reason: 'not sourced: PV limit, static load and service temperature range are needed from the supplier; the hinge load is the cradle
+          weight of about 45 N (REQ-009) on a 5 x 8 mm projected bearing area'
+      availability:
+        status: unknown
+        reason: no supplier selected
+model_frame: part_local

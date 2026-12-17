@@ -10,13 +10,14 @@ from ..record import common_schema
 from . import gate_state_schema
 
 
-class BenchhandGuideRequestProvisional(ContractModel):
+class GuideRequest(ContractModel):
     """
     Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand guide request, provisional",
         populate_by_name=True,
     )
     role: Annotated[str | None, Field(min_length=1)] = None
@@ -87,7 +88,7 @@ class GuideProjectPayload(ContractModel):
     """
     The tools relevant now, each with its note
     """
-    open_gates: list[gate_state_schema.BenchhandGateStateProvisional]
+    open_gates: list[gate_state_schema.GateState]
     """
     The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)
     """

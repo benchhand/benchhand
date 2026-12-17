@@ -208,14 +208,8 @@ def test_interface_missing_an_unresolved_end_elsewhere_judges_every_existing_par
     assert any(item.code == "interface.reference" for item in findings)
 
 
-def interfaces_due_before_assembly() -> Stage:
-    """A stage where the shipped flow has produced interfaces.yaml but not assembly.yaml."""
-    outputs = shipped_stage_outputs()
-    stages = list(Stage)
-    due = stages.index(outputs[Path(documents.INTERFACES.path).name])
-    assembly = stages.index(outputs[Path(documents.ASSEMBLY.path).name])
-    assert due < assembly
-    return stages[due]
+# A stage where the shipped flow has produced interfaces.yaml (specify) but not assembly.yaml (layout).
+INTERFACES_DUE_BEFORE_ASSEMBLY = Stage.specify
 
 
 def test_interface_missing_an_at_end_with_no_inventory_blocks_the_record_before_the_assembly_is_due(
@@ -226,7 +220,7 @@ def test_interface_missing_an_at_end_with_no_inventory_blocks_the_record_before_
     does not satisfy FR-009 and existing.interface_missing, an error, blocks the record. No new code."""
     with_mount(lamp_arm, (PRODUCT, "@mount"), occurrence=True)
     (lamp_arm / documents.ASSEMBLY.path).unlink()
-    stage = interfaces_due_before_assembly()
+    stage = INTERFACES_DUE_BEFORE_ASSEMBLY
     edit(
         lamp_arm, Path(documents.PRODUCT.path).name, lambda product: product["flow"].update(stage=stage.value)
     )

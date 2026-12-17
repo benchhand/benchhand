@@ -24,10 +24,15 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
+from benchhand_core.config import ConfigPaths, load_config, resolve_limits
+from benchhand_core.config.limits import REGISTRY
+from benchhand_core.config.provider_limits import stderr_sizes
 from benchhand_core.jobs import process as job_process
 from benchhand_core.providers import ProviderProcess, provider_environment
 from benchhand_core.providers import process as provider_process
@@ -629,12 +634,52 @@ def test_a_provider_flooding_stderr_never_blocks_and_the_ring_keeps_the_last_byt
 def test_the_ring_and_the_tail_have_research_r9s_defaults(
     tmp_path: Path, providers: list[ProviderProcess]
 ) -> None:
-    assert provider_process.STDERR_RING_BYTES == 64 * 1024
-    assert provider_process.STDERR_TAIL_BYTES == 4 * 1024
+    """The sizes are the registry entries' defaults (bhn-mol-psm3.7), which a provider's ring then keeps."""
+    entries = {entry.name: entry for entry in REGISTRY.entries()}
+    assert provider_process.STDERR_RING_BYTES == entries["providers.stderr_ring_bytes"].default == 64 * 1024
+    assert provider_process.STDERR_TAIL_BYTES == entries["providers.stderr_tail_bytes"].default == 4 * 1024
     written = random.Random(7).randbytes(FLOOD)
     with flood(tmp_path, providers) as provider:
         assert provider.stderr.contents() == written[-64 * 1024 :]
         assert provider.stderr.tail() == written[-4 * 1024 :]
+
+
+def test_the_resolved_stderr_settings_size_the_ring_and_the_tail(
+    tmp_path: Path, providers: list[ProviderProcess]
+) -> None:
+    """A project's `stderr_tail_bytes = 1` and `stderr_ring_bytes = 65536` reach the provider's ring, never the
+    defaults (FR-072, FR-074)."""
+    project_file = tmp_path / "benchhand.toml"
+    project_file.write_text("stderr_ring_bytes = 65536\nstderr_tail_bytes = 1\n", encoding="utf-8")
+    paths = ConfigPaths(user_file=tmp_path / "none.toml", project_file=project_file, home=tmp_path)
+    loaded = load_config(
+        paths,
+        schema_id="https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json",
+        model=ProviderSettings,
+        limit_paths=[("stderr_ring_bytes",), ("stderr_tail_bytes",)],
+    )
+    layers = [
+        replace(
+            layer,
+            values={"providers": layer.values},
+            positions={("providers", *k): v for k, v in layer.positions.items()},
+        )
+        for layer in loaded.layers
+    ]
+    sizes = stderr_sizes(resolve_limits(layers))
+    assert sizes == (65536, 1)
+    written = random.Random(7).randbytes(FLOOD)
+    provider = spawn(
+        providers,
+        python(FLOODER),
+        project_root=tmp_path,
+        stderr_sizes=sizes,
+    )
+    assert provider.wait(STARTUP_SECONDS) == 0
+    assert provider.stderr.wait_closed(STARTUP_SECONDS)
+    assert provider.stderr.contents() == written[-65536:]
+    assert provider.stderr.tail() == written[-1:]
+    assert len(provider.stderr.tail()) == 1
 
 
 def test_terminate_ends_a_provider_that_never_reads_and_has_filled_its_output(tmp_path: Path) -> None:

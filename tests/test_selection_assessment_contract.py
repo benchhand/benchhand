@@ -11,15 +11,15 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.selection_assessment_schema import (
-    BenchhandSelectionAssessmentSelectionAssessPayloadProvisional,
+    SelectionAssessment,
 )
 
 SELECTION_ASSESSMENT_ID = (
@@ -57,7 +57,7 @@ def _pointers(instance: dict[str, Any]) -> set[str]:
 def test_the_example_validates_and_loads_into_the_generated_model() -> None:
     assessment = _assessment()
     assert violations(SELECTION_ASSESSMENT_ID, assessment) == []
-    model = BenchhandSelectionAssessmentSelectionAssessPayloadProvisional.model_validate(assessment)
+    model = SelectionAssessment.model_validate(assessment)
     (decision,) = model.decisions
     kinds = [evaluation.subject.kind.value for evaluation in decision.candidates[0].evaluations]
     assert kinds == ["constraint", "requirement"]
@@ -107,24 +107,18 @@ def test_the_ajv_validator_agrees_with_the_schema() -> None:
         {"subject": {"kind": "requirement", "id": "REQ-001"}, "outcome": "maybe"}
     )
     instances = [_assessment(), unknown_outcome, {**_assessment(), "date": "2026-12-10"}]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(SELECTION_ASSESSMENT_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False, False]
+    assert ajv_verdicts(SELECTION_ASSESSMENT_VALIDATOR, instances) == [True, False, False]
 
 
 @pytest.mark.parametrize("flag", ["material_to_choice", "safety_relevant"])
-def test_a_fact_material_to_the_choice_or_to_safety_names_its_question(flag: str) -> None:
-    # FR-008: such a fact is tracked by a question; a fact that matters to neither may have none.
+def test_a_fact_no_question_tracks_could_change_the_choice_and_safety(flag: str) -> None:
+    # FR-008, FR-066: a fact with no question has no flags to read, so both are true; a tracked fact carries
+    # its question's flags, whatever they are.
     assessment = _assessment()
-    fact = {"fact": "environment.humidity", "material_to_choice": False, "safety_relevant": False}
+    fact = {"fact": "environment.humidity", "material_to_choice": True, "safety_relevant": True}
     assessment["use_case"]["missing"] = [fact]
     assert violations(SELECTION_ASSESSMENT_ID, assessment) == []
-    fact[flag] = True
+    fact[flag] = False
     assert violations(SELECTION_ASSESSMENT_ID, assessment)
     fact["question"] = "Q-001"
     assert violations(SELECTION_ASSESSMENT_ID, assessment) == []

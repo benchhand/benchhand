@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json",
+  "title": "benchhand finding",
+  "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
+  "x-version": "1.3.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "severity",
+    "message"
+  ],
+  "properties": {
+    "code": {
+      "$ref": "#/$defs/FindingCode"
+    },
+    "severity": {
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "path": {
+      "description": "The project file the finding is about",
+      "$ref": "#/$defs/ProjectPath"
+    },
+    "argument": {
+      "description": "The tool argument the finding is about",
+      "$ref": "#/$defs/FindingArgument"
+    },
+    "pointer": {
+      "description": "A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>",
+      "type": "string",
+      "pattern": "^(/([^~/]|~[01])*)*$"
+    },
+    "line": {
+      "description": "The 1-based line in the file at path or at host_path",
+      "type": "integer",
+      "minimum": 1
+    },
+    "column": {
+      "description": "The 1-based column on line",
+      "type": "integer",
+      "minimum": 1
+    },
+    "host_path": {
+      "description": "A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path",
+      "type": "string",
+      "minLength": 1
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1
+    },
+    "action": {
+      "description": "What fixes it",
+      "type": "string",
+      "minLength": 1
+    },
+    "subject": {
+      "description": "What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about",
+      "type": "string",
+      "minLength": 1
+    },
+    "measured": {
+      "description": "The measured value of a finding about a measured quantity; the message still names it",
+      "$ref": "quantity.schema.json#/$defs/quantity"
+    },
+    "limit": {
+      "description": "The limit the measured value was judged against; the message still names it",
+      "$ref": "quantity.schema.json#/$defs/quantity"
+    },
+    "synthetic": {
+      "description": "The finding stands in for saved items that a part of a cut result doesn't show; only ever true",
+      "const": true
+    },
+    "after_cut": {
+      "description": "A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true",
+      "const": true
+    }
+  },
+  "dependentRequired": {
+    "pointer": [
+      "path"
+    ],
+    "column": [
+      "line"
+    ]
+  },
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "path",
+          "argument"
+        ]
+      },
+      {
+        "required": [
+          "path",
+          "host_path"
+        ]
+      }
+    ]
+  },
+  "if": {
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "argument"
+          ]
+        }
+      ]
+    }
+  },
+  "then": {
+    "required": [
+      "subject"
+    ]
+  },
+  "dependentSchemas": {
+    "line": {
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "host_path"
+          ]
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "code": "record.version_unsupported",
+      "severity": "error",
+      "path": "design/product.yaml",
+      "pointer": "/record_version",
+      "message": "record_version 2 is not supported; this release reads record_version 3",
+      "action": "Use the benchhand release that wrote this record; nothing was changed."
+    },
+    {
+      "code": "bom.unknown_part",
+      "severity": "error",
+      "path": "design/bom.csv",
+      "pointer": "/3/PN",
+      "message": "BOM PN LMP-0099 has no design/parts/LMP-0099/part.yaml and is not an assembly",
+      "subject": "LMP-0099"
+    },
+    {
+      "code": "chain.validation.argument_invalid",
+      "severity": "error",
+      "argument": {
+        "pointer": "/PN",
+        "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+      },
+      "message": "argument PN 'lmp-1' does not match the part number pattern",
+      "action": "Pass a part number such as LMP-0001."
+    },
+    {
+      "code": "config.unreadable",
+      "severity": "warning",
+      "host_path": "~/.config/benchhand/user.toml",
+      "message": "user.toml can't be read: permission denied",
+      "action": "Give your user read access to ~/.config/benchhand/user.toml.",
+      "subject": "user.toml"
+    },
+    {
+      "code": "settings.invalid_value",
+      "severity": "error",
+      "host_path": "~/.config/benchhand/benchhand.toml",
+      "line": 2,
+      "column": 1,
+      "message": "~/.config/benchhand/benchhand.toml line 2: jobs.result_max_bytes must be an integer",
+      "subject": "benchhand.toml"
+    },
+    {
+      "code": "record.unreadable",
+      "severity": "error",
+      "path": "design/parts/LMP-0001/part.yaml",
+      "line": 4,
+      "column": 7,
+      "message": "design/parts/LMP-0001/part.yaml line 4 column 7: expected a value after ':'",
+      "subject": "LMP-0001"
+    },
+    {
+      "code": "manufacturing.wall_too_thin",
+      "severity": "error",
+      "path": "design/parts/LMP-0001/part.yaml",
+      "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+      "subject": "LMP-0001",
+      "measured": {
+        "value": 0.8,
+        "units": "mm"
+      },
+      "limit": {
+        "value": 1.2,
+        "units": "mm"
+      }
+    }
+  ],
+  "$defs": {
+    "FindingCode": {
+      "description": "A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+    },
+    "ProjectPath": {
+      "description": "A file path relative to the project root, with / separators, no .. segment and no drive letter",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\][^\\\\]*$",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)|^[A-Za-z]:"
+      }
+    },
+    "FindingArgument": {
+      "description": "The tool argument a finding is about",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pointer",
+        "schema_path"
+      ],
+      "properties": {
+        "pointer": {
+          "description": "A JSON Pointer (RFC 6901) to the argument in the call's arguments; \"\" is the whole arguments object",
+          "type": "string",
+          "pattern": "^(/([^~/]|~[01])*)*$"
+        },
+        "schema_path": {
+          "description": "Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

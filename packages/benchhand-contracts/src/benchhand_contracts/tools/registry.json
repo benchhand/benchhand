@@ -137,6 +137,87 @@
     },
     {
       "descriptor": {
+        "name": "evidence.assess",
+        "title": "Assess the evidence",
+        "description": "Assesses the evidence of one sealed version: each obligation's status, the per-level facets and staleness. Needs a sealed version; without `version`, reads the latest. A large version runs as a job.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync-or-job",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
+        "version": "2.0.0"
+      },
+      "input_schema": "evidence.assess.input.schema.json",
+      "output_schema": "evidence.assess.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "evidence.digest",
+        "title": "Compute the acceptance digest",
+        "description": "Returns the acceptance digest of one sealed version and the inventory of hashed files. Needs a sealed version; without `version`, reads the latest.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/EvidenceDigestInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json",
+        "version": "0.1.0"
+      },
+      "input_schema": "evidence.digest.input.schema.json",
+      "output_schema": "evidence.digest.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "flow.guide",
+        "title": "Guide for the current stage",
+        "description": "Returns the current stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project, returns the steps to open or start one.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
+        "version": "0.2.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuidePayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "flow.guide.input.schema.json",
+      "output_schema": "flow.guide.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "flow.impact",
         "title": "Assess a change's impact",
         "description": "Compares the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
@@ -322,7 +403,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "1.2.1"
+        "version": "1.3.0"
       },
       "input_schema": "provider.cli.input.schema.json",
       "output_schema": "provider.cli.output.schema.json"
@@ -350,7 +431,7 @@
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "1.2.1"
+        "version": "1.3.0"
       },
       "input_schema": "provider.cli_admin.input.schema.json",
       "output_schema": "provider.cli_admin.output.schema.json"
@@ -408,6 +489,87 @@
       },
       "input_schema": "recheck.verify.input.schema.json",
       "output_schema": "recheck.verify.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "record.validate",
+        "title": "Validate the record",
+        "description": "Checks the project's record against its contracts and the cross-document rules, and returns the findings. Needs a project with a record. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "record.validate.input.schema.json",
+      "output_schema": "record.validate.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "record.write_decision",
+        "title": "Write or update a design decision",
+        "description": "Writes a new design decision as the next DR-###, or updates the decision decision_id names: a retitle, a status change, a supersede, a slug rename or a new body. With confirm, the new decision confirms a selection candidate (spec 013, FR-046, FR-049, FR-051): it is written together with design/manufacturing/selection.yaml as confirmed, in one commit, after the reviewed report digest is checked against a fresh assessment under the project lock. A retitle or slug rename moves the decision's file and rewrites every link to its old file name in the record's documents and the decision index, and the decision keeps its id. A superseded decision names the existing decisions that replace it. Reads the decision back from disk and returns it. Refuses, and writes nothing, for an unknown id, a decision file edited by hand into a shape the decision contract refuses, a replacement that names no readable decision or the decision itself, a confirmation whose report_sha256 isn't the current report's (selection.confirm_stale) or whose candidate isn't final under the part (selection.confirm_ineligible), and a file that changed meanwhile. Writes design decisions only; flow.transition writes gate decisions.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "record.write_decision.input.schema.json",
+      "output_schema": "record.write_decision.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "result.retrieve",
+        "title": "Fetch the rest of a cut result",
+        "description": "Returns the next part of a result that was cut short, in the result's order, for the handle that the result carried. The handle is valid until the server session ends.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
+        "version": "0.1.0"
+      },
+      "input_schema": "result.retrieve.input.schema.json",
+      "output_schema": "result.retrieve.output.schema.json"
     },
     {
       "descriptor": {
@@ -517,6 +679,33 @@
       },
       "input_schema": "version.seal.input.schema.json",
       "output_schema": "version.seal.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.verify",
+        "title": "Verify sealed versions",
+        "description": "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies the latest sealed version only, so the call stays synchronous; name each older version to verify it. A version whose label claim is missing fails. Needs a sealed version. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "version.verify.input.schema.json",
+      "output_schema": "version.verify.output.schema.json"
     }
   ]
 }

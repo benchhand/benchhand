@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from buf_support import needs_buf
 from contracts_gen.emit import TSP
 from contracts_gen.generate import drift
 from contracts_gen.go_types import (
@@ -54,9 +55,6 @@ needs_go = pytest.mark.skipif(
 needs_tsp = pytest.mark.skipif(
     shutil.which("node") is None or not (REPO_ROOT / CONTRACTS_DIR / TSP).is_file(),
     reason="needs Node.js and the TypeSpec compiler (pnpm --dir contracts install)",
-)
-needs_buf = pytest.mark.skipif(
-    shutil.which("buf") is None and not IN_CI, reason="buf is not on PATH: run `mise install`"
 )
 needs_just = pytest.mark.skipif(JUST is None, reason="needs just")
 needs_golangci_lint = pytest.mark.skipif(
@@ -204,7 +202,7 @@ const (
 @needs_go
 def test_go_types_of_a_contract_are_its_structs_enums_and_scalars() -> None:
     files = render_go_types(WIDGET, ROOTS)
-    assert sorted(files) == ["doc.go", "x_widget_schema.go"]
+    assert sorted(files) == ["doc.go", "schemas.go", "schemas/x/widget.schema.json", "x_widget_schema.go"]
     assert format_go(pinned_gofmt(), "x_widget_schema.go", files["x_widget_schema.go"]) == WIDGET_GO
 
 
@@ -217,13 +215,48 @@ def test_go_types_put_a_def_of_another_contract_in_that_contract_s_file() -> Non
         ),
     ]
     files = render_go_types(contracts, ROOTS)
-    assert sorted(files) == ["doc.go", "x_widget_schema.go", "y_digest_schema.go"]
+    assert sorted(files) == [
+        "doc.go",
+        "schemas.go",
+        "schemas/x/widget.schema.json",
+        "schemas/y/digest.schema.json",
+        "x_widget_schema.go",
+        "y_digest_schema.go",
+    ]
     assert '\tDigest Sha256 `json:"digest"`\n' in files["x_widget_schema.go"]
     assert "// Source: contracts/y/digest.tsp\n" in files["y_digest_schema.go"]
     assert (
         "// Sha256 is y/digest.schema.json#/$defs/Sha256.\ntype Sha256 string\n"
         in files["y_digest_schema.go"]
     )
+
+
+def test_go_schemas_hold_every_schema_a_typed_contract_refers_to() -> None:
+    # flow/rules refers to common/cel and has no Go type of it; the validator can't compile flow/rules without it
+    contracts = [
+        *_widget(
+            _sealed({"name": {"type": "string"}}),
+            {"Unused": {"$ref": "../z/expr.schema.json#/$defs/Expr"}},
+        ),
+        Contract(
+            "z/expr.schema.json",
+            {
+                "$id": f"{BASE}z/expr.schema.json",
+                "$defs": {"Expr": {"$ref": "../w/deep.schema.json#/$defs/D"}},
+            },
+        ),
+        Contract(
+            "w/deep.schema.json", {"$id": f"{BASE}w/deep.schema.json", "$defs": {"D": {"type": "string"}}}
+        ),
+        Contract("v/unreferenced.schema.json", {"$id": f"{BASE}v/unreferenced.schema.json"}),
+    ]
+    files = render_go_types(contracts, ROOTS)
+    schemas = sorted(name for name in files if name.startswith("schemas/"))
+    assert schemas == [
+        "schemas/w/deep.schema.json",
+        "schemas/x/widget.schema.json",
+        "schemas/z/expr.schema.json",
+    ]
 
 
 REFUSALS = {
@@ -324,6 +357,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "common/finding.schema.json": "Finding",
     }
     files = render_go_types(load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    files["scope_slots.go"] = ""
     assert sorted(files) == [
         "cel_bundle_schema.go",
         "cel_profile_schema.go",
@@ -333,8 +367,25 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "doc.go",
         "flow_rules_schema.go",
         "provider_protocol_schema.go",
+        "schemas.go",
+        "schemas/cel/bundle.schema.json",
+        "schemas/cel/profile.schema.json",
+        "schemas/cel/scope.schema.json",
+        "schemas/common/cel.schema.json",
+        "schemas/common/finding.schema.json",
+        "schemas/common/quantity.schema.json",
+        "schemas/flow/rules.schema.json",
+        "schemas/provider/protocol.schema.json",
+        "scope_slots.go",
     ]
-    committed = sorted(path.name for path in (REPO_ROOT / GO_OUT).iterdir())
+    for rel_path in (name for name in files if name.startswith("schemas/")):
+        published = (REPO_ROOT / SCHEMAS_OUT / rel_path.removeprefix("schemas/")).read_text(encoding="utf-8")
+        assert files[rel_path] == published
+    committed = sorted(
+        path.relative_to(REPO_ROOT / GO_OUT).as_posix()
+        for path in (REPO_ROOT / GO_OUT).rglob("*")
+        if path.is_file()
+    )
     assert committed == sorted(files)
 
 
@@ -375,6 +426,32 @@ def test_the_go_lint_and_go_tests_are_part_of_just_check() -> None:
 
 
 @needs_just
+def test_the_extension_proofs_run_both_engines_and_are_part_of_just_check() -> None:
+    dump = _just_dump()
+    assert "cel-extensions" in dump["assignments"]["checks"]["value"].split()
+    lines = [
+        "".join(part for part in line if isinstance(part, str))
+        for line in dump["recipes"]["cel-extensions"]["body"]
+    ]
+    assert len(lines) == 2
+    assert lines[0].endswith("&& GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .")
+    assert lines[1] == "uv run pytest packages/benchhand-core/tests/cel/test_extensions.py"
+
+
+@needs_just
+def test_the_conformance_run_has_both_engines_and_is_part_of_just_check() -> None:
+    dump = _just_dump()
+    assert "cel-conformance" in dump["assignments"]["checks"]["value"].split()
+    lines = [
+        "".join(part for part in line if isinstance(part, str))
+        for line in dump["recipes"]["cel-conformance"]["body"]
+    ]
+    assert len(lines) == 2
+    assert lines[0].endswith("&& GOTOOLCHAIN=local go test -count=1 -run '^TestConformance' .")
+    assert lines[1] == "uv run pytest packages/benchhand-core/tests/cel/test_conformance.py"
+
+
+@needs_just
 @needs_go
 def test_just_cel_tool_builds_the_compile_tool(tmp_path: Path) -> None:
     assert JUST is not None
@@ -389,11 +466,8 @@ def test_just_cel_tool_builds_the_compile_tool(tmp_path: Path) -> None:
     )
     assert built.returncode == 0, built.stderr
     ran = subprocess.run([binary, "version"], capture_output=True, text=True, check=False, timeout=60)
-    assert (ran.returncode, ran.stdout) == (2, "")
-    assert (
-        ran.stderr
-        == "benchhand-celcheck: no command is built yet (spec 002 B4); 1 arguments refused, nothing checked\n"
-    )
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert json.loads(ran.stdout) == {"engine": "benchhand-celcheck", "version": "0.1.0", "cel_go": "v0.33.4"}
 
 
 PROBE = """\

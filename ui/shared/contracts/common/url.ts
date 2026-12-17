@@ -9,6 +9,6 @@ export type HttpsUrl = string;
 /**
  * The URL shapes every benchhand contract shares. Records.Common.public_url and Provider.Manifest.HttpsUrl are bare references to https_url
  */
-export interface BenchhandURLShapes {
+export interface Url {
   [k: string]: unknown;
 }

@@ -25,7 +25,8 @@ is never read. The blob id is the one Git reports, in the repository's own hash 
 Bounds (``recheck.limits``) hold before any read: the listing and the stray-file scan end their Git child at
 entry ``RECHECK_MAX_MANIFEST_ENTRIES + 1``, and by an output cap of bytes, the listed sizes are checked against
 ``RECHECK_MAX_FILE_BYTES`` and ``RECHECK_MAX_READ_BYTES``, and a blob is read with its output capped at its
-listed size. A blob of size 0 is empty with no Git call, once Git is known to be there and the deadline hasn't
+listed size, or refused unread when it is past its caller's own bound, as a product record past
+``record.yaml_max_bytes`` is. A blob of size 0 is empty with no Git call, once Git is known to be there and the deadline hasn't
 passed. Past a bound or the deadline the probe runner ends the
 Git child and the call gives ``recheck.read_limit``.
 
@@ -108,11 +109,13 @@ class _Refused(Exception):
 
 @dataclass(frozen=True)
 class TrackedFile:
-    """A record file of a snapshot: its path below the project folder, the Git blob id and the listed size."""
+    """A record file of a snapshot: its path below the project folder, the Git blob id, the listed size and the
+    tree entry's mode (``100644`` for a regular file, ``120000`` for a symlink)."""
 
     path: str
     blob: str
     size: int
+    mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,10 +183,15 @@ class RecheckGit:
         except _Refused as refused:
             return refused.refusal
 
-    def read(self, file: TrackedFile) -> bytes | GitRefusal:
+    def read(
+        self, file: TrackedFile, *, max_bytes: int | None = None, bound: str = "RECHECK_MAX_FILE_BYTES"
+    ) -> bytes | GitRefusal:
         """The bytes of ``file``'s blob. Its output is capped at the listed size; a blob of size 0 is empty with
-        no Git call, but still needs Git to be there and the deadline to hold."""
+        no Git call, but still needs Git to be there and the deadline to hold. With the caller's ``max_bytes``, a
+        blob listed past it is ``recheck.read_limit`` naming ``bound``, and Git doesn't read it."""
         try:
+            if max_bytes is not None and file.size > max_bytes:
+                raise _read_limit(bound)
             self._time_left()
             if file.size == 0:
                 return b""
@@ -195,8 +203,9 @@ class RecheckGit:
         return result.output
 
     def file_at(self, commit: str, path: str) -> TrackedFile | None | GitRefusal:
-        """The blob of the file ``path`` in ``commit``'s tree, which is read with ``read``; None when that tree has
-        no such file. Verify reads the baseline commit's product record this way."""
+        """The blob of the file ``path`` in ``commit``'s tree, or in the tree ``commit`` names, which is read with
+        ``read``; None when that tree has no such file. Verify reads the baseline commit's product record, and the
+        judged tree's sealed version manifest, this way."""
         try:
             files = self._tracked_files(commit, path)
         except _Refused as refused:
@@ -341,10 +350,12 @@ def _is_blob(entry: bytes) -> bool:
 def _tracked_file(entry: bytes) -> TrackedFile:
     """A ``git ls-tree -r -l -z`` entry: ``<mode> blob <id> <size>`` and a tab before the path."""
     fields, _, path = entry.partition(b"\t")
-    _, _, blob, size = fields.split()
+    mode, _, blob, size = fields.split()
     if not size.isdigit():  # a blob a partial clone doesn't have is listed with size "-" or "BAD"
         raise _unresolved()
-    return TrackedFile(path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size))
+    return TrackedFile(
+        path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size), mode.decode("ascii")
+    )
 
 
 def _check_sizes(files: tuple[TrackedFile, ...]) -> None:

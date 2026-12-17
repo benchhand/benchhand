@@ -164,15 +164,16 @@ def test_a_request_to_a_child_that_stops_reading_meets_its_deadline(placement: P
 
 
 def test_a_session_child_s_many_short_lines_keep_bounded_output(placement: Placement) -> None:
-    chatty = "import sys, time\nsys.stdout.write('x\\n' * 100000)\nsys.stdout.flush()\ntime.sleep(60)\n"
+    chatty = "import sys\nsys.stdout.write('x\\n' * 100000)\n"
     limits = ChildLimits(CAP, output_bound_bytes=1024)
 
     with Lane().start([sys.executable, "-c", chatty], placement, limits, session=True) as child:
-        time.sleep(1)
+        assert child.process.wait(30) == 0
+        assert child._stdout.closed.wait(30)
         run = child.request(b"", deadline_seconds=30)
 
     assert run.stdout == b"x"
-    assert run.dropped_bytes > 90000
+    assert run.dropped_bytes == 98976
 
 
 def test_a_session_child_that_streams_skipped_lines_without_end_meets_its_deadline(

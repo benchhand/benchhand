@@ -26,8 +26,8 @@ from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.common_schema import Obligation
 
 from benchhand_core.record import documents
+from benchhand_core.record.evidence import acceptance, scope
 from benchhand_core.record.evidence import fingerprints as fp
-from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
 from benchhand_core.record.evidence.digest import acceptance_digest, acceptance_inventory, expected_digest
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
@@ -38,6 +38,7 @@ from benchhand_core.record.evidence.ledger import (
     credit,
     entry_targets,
     judge_entry,
+    untargeted_judgement,
 )
 from benchhand_core.record.evidence.obligations import required_checks, subject_of, uncovered_route
 from benchhand_core.record.evidence.packets import Candidate, OutcomeReading, packet_problems, read_outcomes
@@ -110,6 +111,12 @@ class _State:
     places: Mapping[str, Placement] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     waivers: dict[str, JsonMap] = field(default_factory=dict)
+    # obligation id -> the bundles whose fail an accepted waiver disposition covers; a waiver binds its own bundle
+    waived_bundles: dict[str, set[str]] = field(default_factory=dict)
+    # the obligations a standing ledger waiver entry covers
+    ledger_waived: set[str] = field(default_factory=set)
+    # the obligations a refused packet names: whatever else shows, none of them can pass (FR-019)
+    refused_behind: set[str] = field(default_factory=set)
     entry_results: dict[str, str] = field(default_factory=dict)
     # evidence ids with a row the record decides (FR-059): never replacement evidence, whatever other rows share it
     decided_ids: set[str] = field(default_factory=set)
@@ -119,6 +126,10 @@ class _State:
     critical: list[dict[str, Any]] = field(default_factory=list)
     accepted: list[Packet] = field(default_factory=list)
     complete: bool = True
+    # obligation id -> the bundles whose unknown row an accepted_not_verified disposition covers (FR-071)
+    not_verified: dict[str, set[str]] = field(default_factory=dict)
+    # the rows that let an unknown obligation through, for the assessment's accepted_not_verified
+    let_through: list[dict[str, str]] = field(default_factory=list)
 
 
 def _record_sources(state: _State) -> None:
@@ -189,11 +200,20 @@ def _packet_sources(state: _State) -> None:
             path = f"{packet.bundle}/result.json"
             state.findings.append(_finding("packet.invalid", "error", path, message))
             state.complete = False
+            state.refused_behind.update(_named(packet.data, state.by_id))
             continue
         state.accepted.append(packet)
         if packet.data.get("complete") is not True:
             state.complete = False
         read_outcomes(packet, state.by_id, state.built, stale, reading)
+
+
+def _named(data: JsonMap, expected: Mapping[str, Obligation]) -> set[str]:
+    """The expected obligations a packet names in its outcomes, expected checks or findings."""
+    rows = [*items(data.get("outcomes")), *items(data.get("findings"))]
+    named = {mapping(row).get("obligation") for row in rows}
+    named |= {mapping(item).get("id") for item in items(data.get("expected"))}
+    return {ident for ident in named if isinstance(ident, str) and ident in expected}
 
 
 def _reliant(state: _State, judged: dict[int, EntryJudgement]) -> None:
@@ -227,7 +247,7 @@ def _path_refusals(state: _State) -> None:
     the acceptance inventory (evidence.py:1292-1294)."""
     for index, disposition in enumerate(state.record.dispositions):
         for problem in disposition_problems(state.built.path_verdicts, disposition):
-            message = f"finding {disposition.get('finding')}: {problem.message}"
+            message = f"{acceptance.label(disposition)}: {problem.message}"
             pointer = f"/dispositions/{index}"
             state.findings.append(_finding(problem.code, "error", FINDINGS, message, pointer=pointer))
 
@@ -250,17 +270,25 @@ _REFUSED_MESSAGES = {
 }
 
 
-def _refused_code(
-    entry: JsonMap, decided: Mapping[str, object], expected: Mapping[str, object]
-) -> str | None:
-    """The finding code for an entry whose named obligation it may not credit, else None: a row the record
-    decides (006 FR-059) or one the record does not expect (FR-060). One entry gets at most one code."""
+def _refuse_unusable(
+    state: _State,
+    entry: JsonMap,
+    decided: Mapping[str, object],
+    expected: Mapping[str, object],
+    at: tuple[int, str],
+) -> bool:
+    """Refuse an entry whose named obligation it may not credit, and say whether it did: a row the record decides
+    (006 FR-059) or one the record does not expect (FR-060). One entry gets at most one refusal."""
     named = entry.get("obligation")
     if not named:
-        return None
+        return False
     if named in decided:
-        return "evidence.record_decided"
-    return None if named in expected else "evidence.unexpected_obligation"
+        _refuse_entry(state, "evidence.record_decided", *at)
+    elif named not in expected:
+        _refuse_entry(state, "evidence.unexpected_obligation", *at)
+    else:
+        return False
+    return True
 
 
 def _refuse_entry(state: _State, code: str, index: int, ident: str) -> None:
@@ -295,9 +323,35 @@ def _candidate(state: _State, target: str, ident: str, given: EntryJudgement) ->
     state.causes[target] = tuple(dict.fromkeys((*state.causes.get(target, ()), cause)))
 
 
+def _assessed_checks(state: _State) -> dict[str, dict[str, str]]:
+    """What each accepted packet credits, by its bundle and obligation: the results its outcomes added to the
+    candidates (`read_outcomes`). Run after `_packet_sources` and before the ledger adds its own."""
+    checks: dict[str, dict[str, str]] = {packet.bundle: {} for packet in state.accepted}
+    for ident, found in state.candidates.items():
+        for result, source, _ in found:
+            if source in checks:
+                checks[source][ident] = result
+    return checks
+
+
+def _untargeted(
+    state: _State, entry: JsonMap, index: int, judged: EntryJudgement, context: EntryContext
+) -> None:
+    """An entry that matched no target still stands as replacement evidence and, with a requirement, in that
+    requirement's facet at its level; a check-backed pass is refused before either (`untargeted_judgement`)."""
+    given = untargeted_judgement(entry, index, judged, context)
+    state.findings.extend(f for f in given.findings if f not in judged.findings)
+    state.entry_results[str(entry.get("id"))] = given.result
+    if entry.get("requirement"):
+        key = (str(entry["requirement"]), str(entry.get("level")))
+        state.untargeted.setdefault(key, []).append(given.result)
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
-    context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
+    context = EntryContext(
+        state.record, state.placed, state.by_id, state.built, state.today, _assessed_checks(state)
+    )
     # by row index: the contract allows a repeated id, and one row's judgement must not stand for another's
     judgements = {
         index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
@@ -310,23 +364,24 @@ def _ledger_sources(state: _State) -> None:
         ident = str(entry.get("id"))
         judged = judgements[index]
         state.findings.extend(judged.findings)
-        refused = _refused_code(entry, decided, state.by_id)
-        if refused:
-            _refuse_entry(state, refused, index, ident)
+        if _refuse_unusable(state, entry, decided, state.by_id, (index, ident)):
             continue
         targets = entry_targets(entry, open_rows)
+        if not targets:
+            _untargeted(state, entry, index, judged, context)
+            continue
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
-        state.entry_results[ident] = judged.result if shown <= {judged.result} else "unknown"
+        result = judged.result if shown <= {judged.result} else "unknown"
+        # a repeated id keeps only what its rows agree on: a pass beside another result is no pass
+        state.entry_results[ident] = result if state.entry_results.get(ident, result) == result else "unknown"
         for target, given in zip(targets, credited, strict=True):
             state.findings.extend(f for f in given.findings if f not in judged.findings)
             if given.result == "waived":
                 state.waivers.setdefault(target, mapping(entry.get("waiver")))
+                state.ledger_waived.add(target)
             _candidate(state, target, ident, given)
-        if not targets and entry.get("requirement"):
-            key = (str(entry["requirement"]), str(entry.get("level")))
-            state.untargeted.setdefault(key, []).append(judged.result)
 
 
 def _disposition(state: _State, item: JsonMap, packet: Packet) -> JsonMap | None:
@@ -344,9 +399,10 @@ def _disposition(state: _State, item: JsonMap, packet: Packet) -> JsonMap | None
 
 
 def _dispose(
-    state: _State, item: JsonMap, disposition: JsonMap | None, obligation: Obligation | None
+    state: _State, item: JsonMap, disposition: JsonMap | None, obligation: Obligation | None, bundle: str
 ) -> bool:
-    """Whether the finding is settled; an accepted waiver that stands is recorded (evidence.py:1020)."""
+    """Whether the finding is settled; an accepted waiver that stands is recorded for its own `bundle` only
+    (evidence.py:1020)."""
     if disposition is None:
         return False
     status = disposition.get("status")
@@ -378,6 +434,7 @@ def _dispose(
         return False
     if obligation is not None:
         state.waivers.setdefault(obligation.id, mapping(disposition.get("waiver")))
+        state.waived_bundles.setdefault(obligation.id, set()).add(bundle)
     return True
 
 
@@ -387,7 +444,8 @@ def _dispositions(state: _State) -> None:
         for item in items(packet.data.get("findings")):
             item = mapping(item)
             obligation = state.by_id.get(str(item.get("obligation")))
-            settled = _dispose(state, item, _disposition(state, item, packet), obligation)
+            disposition = _disposition(state, item, packet)
+            settled = _dispose(state, item, disposition, obligation, packet.bundle)
             open_outcome = item.get("outcome") in ("fail", "unknown")
             if item.get("severity") == "critical" and open_outcome and not settled:
                 entry = {"finding": item.get("id"), "bundle": packet.bundle}
@@ -395,6 +453,62 @@ def _dispositions(state: _State) -> None:
                     if item.get(key):
                         entry[key] = item[key]
                 state.critical.append(entry)
+
+
+def _acceptances(state: _State) -> None:
+    """The accepted_not_verified dispositions (FR-071): each that counts covers one unknown row of one bundle, and
+    each that doesn't is refused with a finding that names its bundle and obligation. The row reads unknown
+    either way."""
+    for index, disposition in enumerate(state.record.dispositions):
+        if disposition.get("status") != acceptance.ACCEPTED_NOT_VERIFIED:
+            continue
+        obligation = str(disposition.get("obligation"))
+        governing = _obligation_requirements(state.by_id.get(obligation))
+        reason = acceptance.refusal(
+            disposition, state.accepted, state.record.acceptances, state.built.label, governing
+        )
+        if reason is None:
+            bundle = str(mapping(disposition.get("producer")).get("bundle"))
+            state.not_verified.setdefault(obligation, set()).add(bundle)
+            continue
+        message = f"{acceptance.label(disposition)}: {reason}"
+        pointer = f"/dispositions/{index}"
+        finding = _finding(
+            acceptance.REFUSED, "error", FINDINGS, message, pointer=pointer, subject=obligation
+        )
+        state.findings.append(finding)
+
+
+def _let_through(
+    state: _State, obligation: Obligation, found: list[Candidate], forced: str | None
+) -> list[str]:
+    """The bundles whose accepted unknown row lets the obligation through: it reads unknown, nothing forces it
+    unknown, and every row that makes it unknown is the accepted row of a bundle (FR-071)."""
+    covered = state.not_verified.get(obligation.id, set())
+    unknown = {source for result, source, _ in found if result == "unknown"}
+    if forced is not None or not unknown or not unknown <= covered:
+        return []
+    return sorted(unknown)
+
+
+def _waived(state: _State, obligation: Obligation, found: list[Candidate]) -> bool:
+    """Whether a waiver covers the obligation: a standing ledger waiver entry, or accepted waiver dispositions that
+    cover every failing source behind it, each bound to its own bundle. A waiver for one bundle never covers another
+    bundle's fail, nor a fail of the record or the ledger."""
+    if obligation.id in state.ledger_waived:
+        return True
+    covered = state.waived_bundles.get(obligation.id, set())
+    failing = {source for result, source, _ in found if result == "fail"}
+    return bool(covered) and failing <= covered
+
+
+def _refused_packet(state: _State, obligation: Obligation, result: str) -> str | None:
+    """Why a refused packet keeps `obligation` unknown, None when none does: a packet the assessment refused names
+    it, so a pass, waiver or not_assessed beside it reads unknown and no acceptance lets it through. A fail stays a
+    fail."""
+    if obligation.id not in state.refused_behind or result == "fail":
+        return None
+    return f"{obligation.id}: a refused packet gives a result for it; it reads unknown until that packet is replaced"
 
 
 def _forced_unknown(state: _State, obligation: Obligation) -> str | None:
@@ -438,12 +552,15 @@ def _statuses(state: _State) -> list[dict[str, Any]]:
     statuses = []
     for obligation in state.expected:
         found = state.candidates[obligation.id]
-        result = best([r for r, _, _ in found], obligation.id in state.waivers)
+        result = best([r for r, _, _ in found], _waived(state, obligation, found))
         reasons = list(dict.fromkeys(reason for _, _, reason in found if reason))
-        forced = _forced_unknown(state, obligation)
+        forced = _forced_unknown(state, obligation) or _refused_packet(state, obligation, result)
         if forced is not None and result != "unknown":
             reasons.append(forced)
             result = "unknown"
+        if result == "unknown":
+            rows = _let_through(state, obligation, found, forced)
+            state.let_through.extend({"bundle": bundle, "obligation": obligation.id} for bundle in rows)
         status: dict[str, Any] = {
             "obligation": as_json(obligation),
             "result": result,
@@ -563,6 +680,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
     _ledger_sources(state)
     _path_refusals(state)
     _dispositions(state)
+    _acceptances(state)
     statuses = _statuses(state)
     table = _facets(state, statuses)
     _verification(state, table, record.decisions)
@@ -578,5 +696,6 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
             "critical": state.critical,
             "complete": state.complete,
             "acceptance": _acceptance(state),
+            **({"accepted_not_verified": state.let_through} if state.let_through else {}),
         }
     )

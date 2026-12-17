@@ -20,7 +20,7 @@ import pytest
 import yaml
 from benchhand_contracts import validate as validate_contract
 from benchhand_contracts.models.flow.flow_schema import (
-    BenchhandFlowDefinitionFlowYamlProvisional as FlowDefinition,
+    Flow as FlowDefinition,
 )
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
@@ -112,7 +112,24 @@ def test_the_shipped_flow_gives_the_data_model_stage_outputs() -> None:
     assert SHIPPED_OUTPUTS == DATA_MODEL_STAGE_OUTPUTS
 
 
-@pytest.mark.parametrize("stage", list(Stage))
+@pytest.mark.parametrize(
+    "stage",
+    [
+        Stage.ground,
+        Stage.intent,
+        Stage.specify,
+        Stage.concept,
+        Stage.layout,
+        Stage.parts,
+        Stage.detail,
+        Stage.bom,
+        Stage.analysis,
+        Stage.critique,
+        Stage.reconcile,
+        Stage.design_freeze,
+        Stage.release,
+    ],
+)
 def test_the_lamp_arm_record_gives_no_finding_at_any_stage_on_the_shipped_flow(
     lamp_arm: Path, stage: Stage
 ) -> None:
@@ -2026,9 +2043,11 @@ def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm
     assert "10" not in findings[0].message
 
 
-def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver(lamp_arm: Path) -> None:
+def test_an_assembly_frame_direction_of_a_rotated_receiver_gives_no_warning(lamp_arm: Path) -> None:
     """Spec 006 US8 scenario 3 (FR-028): base_sub turns the base plate LMP-0001 90 degrees about a diagonal, so
-    the bushing step's direction, -Z, is an assembly axis and none of the plate's. It warns and never blocks."""
+    the bushing step's direction, -Z, is an assembly axis and none of the plate's. FR-028 as amended: the record
+    can't tell that from a correct model-frame direction, so there is no direction-frame finding; IR-220's access
+    check is the replacement."""
     for pn in ("LMP-0001", "LMP-0008"):
         part = lamp_arm / "design/parts" / pn / "part.yaml"
         part.write_text(part.read_text(encoding="utf-8") + "model_frame: part_local\n", encoding="utf-8")
@@ -2038,12 +2057,7 @@ def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_recei
         assembly["subassemblies"][0]["placement"] = {"rotation": {"axis": [1, 1, 0], "angle_deg": 90}}
 
     edit(lamp_arm, "assembly.yaml", rotate_base)
-    [warning] = validate(lamp_arm)
-    assert (warning.code, warning.severity) == ("assembly.direction_frame", Severity.warning)
-    assert (warning.path, warning.pointer) == ("design/assembly.yaml", "/operations/0/direction")
-    assert warning.subject == "heat_set_base_bushing"
-    assert "receiving part's model frame" in warning.message
-    assert "LMP-0001" not in warning.message
+    assert validate(lamp_arm) == []
 
 
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:
@@ -2450,13 +2464,30 @@ def test_an_explicit_occurrence_of_a_part_with_no_record_is_unknown_and_not_cate
     assert codes == ["assembly.unknown_part"]
 
 
-def test_the_template_placeholder_is_covered_by_no_parts_from_the_parts_stage_on(template: Path) -> None:
-    parts_stage = SHIPPED_OUTPUTS["parts/"]
-    order = list(Stage)
-    for stage in order:
-        findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
-        expected = ["record.no_parts"] if order.index(stage) >= order.index(parts_stage) else []
-        assert [finding.code for finding in findings] == expected
+@pytest.mark.parametrize(
+    ("stage", "codes"),
+    [
+        (Stage.ground, []),
+        (Stage.intent, []),
+        (Stage.specify, []),
+        (Stage.concept, []),
+        (Stage.layout, ["record.no_parts"]),
+        (Stage.parts, ["record.no_parts"]),
+        (Stage.detail, ["record.no_parts"]),
+        (Stage.bom, ["record.no_parts"]),
+        (Stage.analysis, ["record.no_parts"]),
+        (Stage.critique, ["record.no_parts"]),
+        (Stage.reconcile, ["record.no_parts"]),
+        (Stage.design_freeze, ["record.no_parts"]),
+        (Stage.release, ["record.no_parts"]),
+    ],
+)
+def test_the_template_placeholder_is_covered_by_no_parts_from_the_layout_stage_on(
+    template: Path, stage: Stage, codes: list[str]
+) -> None:
+    """The expected findings are listed by stage, not derived from the shipped flow or the stage order."""
+    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
+    assert [finding.code for finding in findings] == codes
 
 
 PART_BREAKS = {

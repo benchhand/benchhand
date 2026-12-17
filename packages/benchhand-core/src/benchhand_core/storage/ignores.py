@@ -87,6 +87,7 @@ __all__ = [
     "render_gitattributes",
     "render_gitignore",
     "restore_managed_files",
+    "stale_managed_files",
 ]
 
 IGNORES_RESTORED = "ignores.restored"
@@ -213,6 +214,23 @@ def _refused() -> Finding:
     )
 
 
+def _stale(machine: Path, choice: SealedBinaries | None) -> list[tuple[str, bytes]]:
+    """Each managed file, by name, that is absent or differs from its content for `choice`, with that content."""
+    wanted = ((GITIGNORE, render_gitignore(choice)), (GITATTRIBUTES, render_gitattributes(choice)))
+    return [(name, text) for name, text in wanted if _current(machine / name, len(text)) != text]
+
+
+def stale_managed_files(
+    layout: ProjectLayout, choice: SealedBinaries | None = None
+) -> tuple[str, ...] | IgnoresRefused:
+    """The names of the managed files `restore_managed_files` would replace for `choice`, and nothing written. When a
+    managed file resolves outside the project folder the result is `IgnoresRefused`, as it is for the restore."""
+    machine = _contained_machine(layout)
+    if machine is None:
+        return IgnoresRefused(_refused())
+    return tuple(name for name, _ in _stale(machine, choice))
+
+
 def restore_managed_files(
     layout: ProjectLayout, choice: SealedBinaries | None = None
 ) -> IgnoresResult | IgnoresRefused:
@@ -225,13 +243,9 @@ def restore_managed_files(
         return IgnoresRefused(_refused())
     _make_machine(machine)
     restored: list[str] = []
-    for name, wanted in (
-        (GITIGNORE, render_gitignore(choice)),
-        (GITATTRIBUTES, render_gitattributes(choice)),
-    ):
-        if _current(machine / name, len(wanted)) != wanted:
-            write_atomic(machine / name, wanted)
-            restored.append(name)
+    for name, wanted in _stale(machine, choice):
+        write_atomic(machine / name, wanted)
+        restored.append(name)
     return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))
 
 

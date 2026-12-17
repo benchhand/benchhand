@@ -50,7 +50,7 @@ def test_a_check_bundle_sealed_under_benchhand_sealed_is_verified_and_credited(
     """FR-012, US4 scenario 1: a ledger entry citing .benchhand/sealed/checks/v1/<S>/ is credited through the
     manifest bytes the reader read, with no legacy flag, and the acceptance inventory names its manifest."""
     root, version_sha = built
-    citation = carried_check(root, version_sha)
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
     write_ledger(root, carried_entry(root, version_sha, citation))
     result = assessed(root)
     assert citation["path"] == ".benchhand/sealed/checks/v1/route"
@@ -66,7 +66,7 @@ def test_the_acceptance_digest_keys_are_project_relative_paths(built: tuple[Path
     """FR-013: a new digest names each cited file by its project path: authored files below design/, sealed
     ones below .benchhand/sealed/, and none below hw/."""
     root, version_sha = built
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha, {READBACK: "pass"})))
     inventory = assessed(root)["acceptance"]["inventory"]
     assert sorted(inventory) == [
         ".benchhand/sealed/checks/v1/route/manifest.json",

@@ -8,11 +8,14 @@ R11).
 
 ``verify`` reads one ``RecheckGit`` snapshot: the index tree in staged mode, HEAD's tree in committed mode. It
 reads the product record, with its flow and its flow profile pin, from that tree's ``design/product.yaml`` and
-checks it and that tree's decision files against their contracts (FR-035), and reads the baseline's threshold
+checks it and that tree's decision files against their contracts (FR-035; below the threshold too, with one
+exception: a product record whose ``flow.recheck_from`` is missing or names no stage is not checked against its
+contract, because its verdict already fails with ``recheck.threshold_missing``), and reads the baseline's threshold
 from the baseline commit's product record, never from the working tree. The stamp itself is tool state
 outside the record, so it is read from its file. The record files that changed are the paths whose blob id
 differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
-``sha256`` are read.
+``sha256`` are read. The one sealed file it reads is the manifest.json of the stamp's version, under hw/versions/,
+from the same tree.
 
 The checks, in this order:
 
@@ -28,7 +31,9 @@ The checks, in this order:
   stamp whose manifest differs from the tree is ``recheck.stamp_stale``, which lists the changed paths in sorted
   order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). A stamp binds the transition of its
   decision (FR-032): when the tree holds the decision the stamp names and that decision's transition isn't the
-  stamp's, the stamp is ``recheck.stamp_stale`` for it. Below the threshold none of these
+  stamp's, the stamp is ``recheck.stamp_stale`` for it. A stamp whose version digest, ``manifest_sha256``, isn't
+  the sha256 of its version's sealed manifest.json in the tree, or whose version the tree doesn't hold, is
+  ``recheck.stamp_stale`` too. Below the threshold none of these
   three is emitted, because they depend on it. A stamp that is present is read and validated in either case, so
   a malformed one is ``recheck.malformed`` on both sides of the threshold (FR-037).
 
@@ -41,6 +46,7 @@ A failing verdict is the payload with status ``fail`` and its findings. A result
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -48,9 +54,10 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.flow.flow_schema import GateTransition
 from benchhand_contracts.models.recheck.verify_schema import (
-    BenchhandRecheckVerifyVerdictProvisional as RecheckVerdict,
+    RecheckMode,
+    RecheckStatus,
+    RecheckVerdict,
 )
-from benchhand_contracts.models.recheck.verify_schema import RecheckMode, RecheckStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 
@@ -58,9 +65,11 @@ from benchhand_core.recheck import limits
 from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snapshot, TrackedFile
 from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
+from benchhand_core.record.evidence.digest import MANIFEST
+from benchhand_core.record.evidence.paths import SEALED_ROOT, SEALED_ROOTS
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
-from benchhand_core.record.store import decision_from_text, document_from_text
+from benchhand_core.record.store import byte_limit, decision_from_text, document_from_text
 from benchhand_core.storage.inside import FileOverCapError, inside, read_regular
 
 __all__ = [
@@ -91,6 +100,7 @@ _ORDER = {stage: position for position, stage in enumerate(Stage)}
 _LAST_STAGE = list(Stage)[-1]
 _STAGE_NAMES = frozenset(stage.value for stage in Stage)
 _RERUN = "Run the recheck again, then stamp it with recheck.stamp"
+_REGULAR_FILE_MODES = frozenset({"100644", "100755"})
 
 
 class _Stop(Exception):
@@ -131,8 +141,8 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     changes: dict[str, str] = {}
     if required:
         changes = _stamp_findings(stamp, snapshot.files, judged.stage, threshold, findings)
-        if stamp is not None and _other_transition(stamp, transitions):
-            findings.append(_transition_stale(stamp))
+        if stamp is not None:
+            findings.extend(_binding_findings(git, snapshot, stamp, transitions))
     shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
     return RecheckVerdict.model_validate(
         {
@@ -173,6 +183,13 @@ def _read(git: RecheckGit, file: TrackedFile) -> bytes:
     return data
 
 
+def _read_product(git: RecheckGit, file: TrackedFile) -> bytes | GitRefusal:
+    """The bytes of a product record's blob, refused with ``recheck.read_limit`` unread past the record YAML bound
+    in force, ``record.yaml_max_bytes`` (``byte_limit``), which the record store's own read applies."""
+    limit = byte_limit(file.path)
+    return git.read(file, max_bytes=limit.value, bound=limit.name)
+
+
 def _flow_of(data: bytes) -> _Flow | None:
     """The flow of the judged product record's bytes, None when the record is unreadable. This is the one boundary
     of that read (fail closed): the bytes must parse to a mapping whose ``flow`` is a mapping. The threshold is
@@ -196,7 +213,10 @@ def _flow_of(data: bytes) -> _Flow | None:
 
 def _judged_flow(git: RecheckGit, snapshot: Snapshot) -> _Flow:
     file = next((file for file in snapshot.files if file.path == documents.PRODUCT.path), None)
-    flow = None if file is None else _flow_of(_read(git, file))
+    data = None if file is None else _read_product(git, file)
+    if isinstance(data, GitRefusal):
+        raise _Stop(data.finding())
+    flow = None if data is None else _flow_of(data)
     if flow is None:
         message = f"{documents.PRODUCT.path} in the judged tree can't be read as a valid product record"
         raise _Stop(_finding(MALFORMED, message, path=documents.PRODUCT.path))
@@ -232,7 +252,7 @@ def _baseline_threshold(git: RecheckGit, commit: str | None) -> Stage | None:
     file = git.file_at(commit, documents.PRODUCT.path)
     if file is None:
         return None
-    data = file if isinstance(file, GitRefusal) else git.read(file)
+    data = file if isinstance(file, GitRefusal) else _read_product(git, file)
     if isinstance(data, GitRefusal) and data.code == READ_LIMIT:
         raise _Stop(data.finding())
     threshold = None if isinstance(data, GitRefusal) else _baseline_of(data)
@@ -316,6 +336,51 @@ def _other_transition(stamp: RecheckStamp, transitions: dict[str, GateTransition
         return False
     stated = transitions[stamp.decision]
     return stated is None or (stated.from_, stated.to) != (stamp.transition.from_, stamp.transition.to)
+
+
+def _binding_findings(
+    git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp, transitions: dict[str, GateTransition | None]
+) -> list[Finding]:
+    """The ``recheck.stamp_stale`` findings of a stamp that no longer binds its decision's transition or its
+    sealed version."""
+    findings = [_transition_stale(stamp)] if _other_transition(stamp, transitions) else []
+    version_stale = _version_stale(git, snapshot, stamp)
+    return findings if version_stale is None else [*findings, version_stale]
+
+
+def _sealed_manifest(
+    git: RecheckGit, snapshot: Snapshot, version: str
+) -> tuple[str, TrackedFile | None | GitRefusal]:
+    """The path of sealed `version`'s manifest.json in the judged tree, and its blob there: under
+    `.benchhand/sealed/`, else under the prototype's hw/ (`SEALED_ROOTS`, the order the reader takes them in). A
+    version under neither is named under `.benchhand/sealed/`, with no blob."""
+    for root in SEALED_ROOTS:
+        path = f"{root}/versions/{version}/{MANIFEST}"
+        file = None if snapshot.tree is None else git.file_at(snapshot.tree, path)
+        if file is not None:
+            return path, file
+    return f"{SEALED_ROOT}/versions/{version}/{MANIFEST}", None
+
+
+def _version_stale(git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp) -> Finding | None:
+    """The ``recheck.stamp_stale`` finding of a stamp whose version digest, ``manifest_sha256``, isn't the sha256
+    of its version's sealed manifest.json in the judged tree, or whose version that tree doesn't hold; None when it
+    is. The stamp's manifest lists design/ only, so this is the one check that binds the sealed version, which lies
+    under `.benchhand/sealed/` or the prototype's hw/ (`_sealed_manifest`)."""
+    path, file = _sealed_manifest(git, snapshot, stamp.version)
+    if isinstance(file, GitRefusal):
+        raise _Stop(file.finding())
+    if file is not None and file.mode not in _REGULAR_FILE_MODES:
+        message = (
+            f"the sealed {stamp.version} manifest in the judged tree isn't a regular file (mode {file.mode})"
+        )
+        return _finding(STAMP_STALE, message, path=path, action=_RERUN)
+    if file is not None and hashlib.sha256(_read(git, file)).hexdigest() == stamp.manifest_sha256:
+        return None
+    message = (
+        f"the recheck stamp's version digest isn't that of the sealed {stamp.version} in the judged tree"
+    )
+    return _finding(STAMP_STALE, message, path=path, action=_RERUN)
 
 
 def _transition_stale(stamp: RecheckStamp) -> Finding:

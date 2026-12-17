@@ -17,8 +17,9 @@ and matched, and nothing stands in the folder that the manifest doesn't list. A 
   a listed file is verified by its bytes even where a later junk rule would match it (FR-010, FR-018), and the
   manifest alone decides what a version holds, so a change to the record or to the rules changes nothing here
   (FR-020).
-- `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted. A link is never
-  followed, hashed or walked into.
+- `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted, or a bundle path
+  reached through a link (the bundle folder, or a folder above it below the project), which is then not verified.
+  A link is never followed, hashed or walked into.
 - `storage.path_refused`: the bundle resolves outside the project, or a listed key has an empty, `.` or `..` part.
 - `version.bytes_absent`: a listed binary (a key of the manifest's `binaries` outside `record/`, which is tracked
   under every storage choice) whose bytes the storage choice keeps out. Under `ignored` (or no choice) that is a
@@ -33,7 +34,7 @@ A file or folder that can't be read or listed raises `OSError`; nothing is skipp
 
 from __future__ import annotations
 
-import contextlib
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -42,13 +43,13 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleManifest,
 )
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from pydantic import ValidationError
 
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.storage.bundles import MANIFEST, bundles_naming, read_manifest
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP, bundles_naming, parse_manifest
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -67,20 +68,25 @@ SYMLINK = "version.symlink"
 BYTES_ABSENT = "version.bytes_absent"
 PATH_REFUSED = "storage.path_refused"
 
-_POINTER_CAP = 1024  # bytes; a larger file is no LFS pointer
+LFS_POINTER_CAP = 1024  # bytes; a larger file is no LFS pointer
 _POINTER = re.compile(
     rb"version https://git-lfs\.github\.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize [0-9]+\n?"
 )
 _RECORD = "record/"  # a version's record snapshot: never a binary, tracked under every choice
 
 
+def is_lfs_pointer_to(data: bytes, sha256: str) -> bool:
+    """Whether `data` is a well-formed LFS pointer whose oid is `sha256`."""
+    found = _POINTER.fullmatch(data)
+    return found is not None and found[1].decode() == sha256
+
+
 def _is_pointer_to(path: Path, sha256: str) -> bool:
     """Whether `path` is a well-formed LFS pointer whose oid is `sha256`."""
     try:
-        found = _POINTER.fullmatch(read_regular(path, _POINTER_CAP))
+        return is_lfs_pointer_to(read_regular(path, LFS_POINTER_CAP), sha256)
     except (FileOverCapError, NotRegularFileError):
         return False
-    return found is not None and found[1].decode() == sha256
 
 
 def _raise(error: OSError) -> None:
@@ -113,8 +119,6 @@ class _Verification:
     def run(self) -> Verified:
         manifest = self._manifest()
         if manifest is not None:
-            with contextlib.suppress(OSError):
-                self._hashed[f"{self._bundle}/{MANIFEST}"] = sha256_regular(self._folder / MANIFEST)
             binaries = {key for key in manifest.binaries or () if not key.startswith(_RECORD)}
             for key, sha256 in sorted(manifest.files.items()):
                 self._listed(key, sha256, binary=key in binaries)
@@ -166,7 +170,7 @@ class _Verification:
                 "Restore the bundle from a copy or a Git checkout.",
             )
             return None
-        manifest = read_manifest(self._folder)
+        manifest = parse_manifest(self._read_manifest())
         if manifest is None:
             self._add(
                 FILE_CHANGED,
@@ -184,6 +188,18 @@ class _Verification:
                 "Put the bundle back where it was sealed, or seal it again.",
             )
         return manifest
+
+    def _read_manifest(self) -> bytes:
+        """The bytes of `manifest.json`, hashed as read before they are parsed, so a manifest that doesn't parse is
+        stamped too; b"" where it can't be read. One over the cap is read as absent and left unstamped: it is never
+        read past the cap (ADR-0026)."""
+        path = self._folder / MANIFEST
+        try:
+            data = read_regular(path, MANIFEST_CAP)
+        except OSError:
+            return b""
+        self._hashed[f"{self._bundle}/{MANIFEST}"] = hashlib.sha256(data).hexdigest()
+        return data
 
     def _where(self) -> str:
         """The project-relative path of the folder being verified."""
@@ -282,24 +298,41 @@ def verify_bundle_hashing(
     layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
 ) -> Verified:
     """`verify_bundle`, with each file it hashed (FR-051)."""
+    if _linked_component(layout.root, bundle):  # before any resolution, which a link loop would fail
+        return _through_a_link(bundle)
     try:
         folder = inside(layout.root, bundle)
     except PathOutsideRootError:
-        return Verified(
-            (
-                Finding.model_validate(
-                    {
-                        "code": PATH_REFUSED,
-                        "severity": Severity.error,
-                        "subject": escaped(bundle),
-                        "message": f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
-                        "action": "Name a bundle below the project folder.",
-                    }
-                ),
-            ),
-            {},
+        return _refused(
+            PATH_REFUSED,
+            bundle,
+            f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
+            "Name a bundle below the project folder.",
         )
+    if folder != Path(os.path.normpath(layout.root.resolve() / bundle)):
+        return _through_a_link(bundle)
     return _Verification(layout, bundle, folder, sealed_binaries).run()
+
+
+def _through_a_link(bundle: str) -> Verified:
+    return _refused(
+        SYMLINK,
+        bundle,
+        f"{escaped(bundle)} is reached through a link, which is never followed, so it wasn't verified.",
+        "Replace the link with the bundle itself, restored from a copy or a Git checkout.",
+    )
+
+
+def _linked_component(root: Path, bundle: str) -> bool:
+    """Whether the bundle path or a folder on it, below `root`, is a link."""
+    parts = bundle.split("/")
+    return any((root / "/".join(parts[:depth])).is_symlink() for depth in range(1, len(parts) + 1))
+
+
+def _refused(code: str, bundle: str, message: str, action: str) -> Verified:
+    """The one finding of a bundle that isn't verified at all, as its folder can't be trusted to be its own."""
+    fields = {"code": code, "severity": Severity.error, "subject": escaped(bundle), "message": message}
+    return Verified((Finding.model_validate({**fields, "action": action}),), {})
 
 
 def verify_bundle(

@@ -176,9 +176,8 @@ Damage = Callable[[str, Callable[[dict[str, Any]], None] | None], None]
 
 
 def _clear_contract_caches() -> None:
-    contracts_validation._registry.cache_clear()
+    contracts_validation._packaged_catalog = None
     contracts_validation._validator.cache_clear()
-    contracts_validation._schema_locations.cache_clear()
 
 
 @pytest.fixture
@@ -223,7 +222,7 @@ def test_a_packaged_contract_that_declares_an_unknown_dialect_is_refused(
     def damaged(schema_id: str, document: object) -> object:
         with monkeypatch.context() as patched:
             patched.setattr(contracts_validation, "files", lambda name: package)
-            registry = contracts_validation._registry.__wrapped__()
+            registry = contracts_validation._load_registry()
         return contracts_validation.violations(schema_id, document, registry=registry)
 
     monkeypatch.setattr(registry_module, "violations", damaged)

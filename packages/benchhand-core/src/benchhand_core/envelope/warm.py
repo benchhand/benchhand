@@ -13,8 +13,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
+from benchhand_contracts.models.envelope.envelope_schema import Envelope
+
+if TYPE_CHECKING:  # not at run time: the providers package reaches the middleware, which imports this module
+    from benchhand_core.providers.residency import ProviderUse
+
 
 NO_PROVIDER_RAN = "no provider ran"
 """The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (FR-003)."""
@@ -22,7 +27,7 @@ NO_PROVIDER_RAN = "no provider ran"
 
 def _max_length(field: str) -> int:
     """The ``maxLength`` the envelope contract sets on ``field``, read from the generated model."""
-    metadata = BenchhandMcpToolResultEnvelopeProvisional.model_fields[field].metadata
+    metadata = Envelope.model_fields[field].metadata
     return next(item.max_length for item in metadata if getattr(item, "max_length", None) is not None)
 
 
@@ -35,15 +40,6 @@ _CUT = "…"
 
 
 @dataclass(frozen=True)
-class ProviderUse:
-    """One provider a call used: its registered name and whether it started cold for this call. Spec 010's host
-    report fills it (data-model.md, in-process entities)."""
-
-    name: str
-    cold: bool
-
-
-@dataclass(frozen=True)
 class WarmReport:
     """The envelope's ``warm`` and ``warm_reason``; the reason is None only on a warm result whose providers
     were all warm."""
@@ -53,11 +49,12 @@ class WarmReport:
 
 
 def warm_report(uses: Iterable[ProviderUse]) -> WarmReport:
-    """The warm report of a call that used the providers ``uses``, in the order the call reported them."""
+    """The warm report of a call that used the providers ``uses``, the host's per-call report (spec 010, FR-066), in
+    the order the call reported them. A provider whose process ``started`` for the call is cold."""
     given = list(uses)
     if not given:
         return WarmReport(warm=True, reason=NO_PROVIDER_RAN)
-    cold = list(dict.fromkeys(use.name for use in given if use.cold))
+    cold = list(dict.fromkeys(use.name for use in given if use.started))
     if not cold:
         return WarmReport(warm=True, reason=None)
     return WarmReport(warm=False, reason=_cold_reason(cold[0], len(cold) - 1))

@@ -99,9 +99,9 @@
   surface: mcp
   expected:
     given: a compiled list
-    when: its source or the profile digest changes
-    then: its bundle's identity changes.
-  bound_sha256: 68cbdab7a534374ca26dc8a7bd54474d02c2ec3d47330197faa0d3e732961bf1
+    when: any byte of its source changes, or the profile digest changes
+    then: its old bundle is stale, through source_sha256 or through profile_sha256 separately.
+  bound_sha256: 9a544700e8657e16653105d06d68b1822d63fe44b1d657593fb2d294578ec3ac
 
 - id: S002-US3
   kind: journey
@@ -1082,10 +1082,12 @@
   kind: simple
   surface: cli
   expected:
-    requirement: 'A maintainer can act on each refusal from its
-      message alone: it names the file, the location where one applies,
-      and the command to run.'
-  bound_sha256: 1f0abc32f41787ef3fabeec78d4ae35a5e66c9ddaf9dbe9b193965e99b177cff
+    requirement: 'A maintainer can act on each refusal from its fields and its
+      message: the file is in `path` or `host_path` and the location in `line` and
+      `column`, where one applies, the message names the cause and not the place,
+      and `action` names the command to run. A standalone expression has no file,
+      so its message states the position and its finding has no path, line or column.'
+  bound_sha256: 99d090ee592992db8ac3cc0cf14844b9a9370db4643f2489908b17b378e13752
 
 - id: S002-SC-010
   kind: simple

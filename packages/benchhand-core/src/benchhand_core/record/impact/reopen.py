@@ -40,9 +40,12 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Literal, NamedTuple
 
+from benchhand_contracts.models.flow.flow_schema import FlowSingleHumanGate, FlowStagedGate
 from benchhand_contracts.models.record.common_schema import Pn, Stage
+from benchhand_contracts.models.record.product_schema import FlowDefinition
 from pydantic import ValidationError
 
+from benchhand_core.flow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.view import items, mapping
 from benchhand_core.record.finding import Finding, error, pointer
@@ -50,6 +53,7 @@ from benchhand_core.record.impact.compare import Impact, UnreadInput
 from benchhand_core.record.impact.sides import NoSide, Side, is_guideline_input, record_input
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import ASSEMBLY, Occurrence
+from benchhand_core.record.rules.stage_documents import HYBRID_2, shipped_flow
 from benchhand_core.record.selection.occurrences import INTERFACES, Placement, occurrence_of
 
 COMPARISON_INCOMPLETE = "recheck.comparison_incomplete"
@@ -75,21 +79,40 @@ class StageTable:
     selection_stages: frozenset[Stage]
 
 
-# STUB(bhn-gtgvi): the test flow. Spec 001 adds FlowStage.recheck_domains to the new profile revision (D1,
-# FR-078). Until then these are the prototype's DOMAIN_STAGE table (reference/skills/cad-record/scripts/impact.py),
-# turned into the domains of each stage. The prototype names no stage for `occurrences` or `appearance`, so they
-# reopen the first stage (fail closed). The selection stage is layout, the stage the layout_freeze gate closes.
-TEST_FLOW = StageTable(
-    recheck_domains={
-        Stage.intent: frozenset({"use_case", "load", "environment"}),
-        Stage.specify: frozenset({"criterion", "interface"}),
-        Stage.layout: frozenset({"geometry"}),
-        Stage.parts: frozenset({"material", "condition", "process", "route", "capability", "source"}),
-        Stage.detail: frozenset({"setup", "orientation", "finish"}),
-        Stage.release: frozenset({"lot"}),
-    },
-    selection_stages=frozenset({Stage.layout}),
-)
+# The record field a gate reads to see the selection (spec 013, FR-044, FR-074). A stage whose gate requires any
+# member of it (current, decision, the ?. and .? forms; a textual match, over-inclusion fails closed)
+# is a selection stage: in hybrid revision 2, layout, the stage the layout_freeze gate closes.
+_SELECTION_FACT = "record.selection"
+
+
+def _gate_expressions(gate: FlowSingleHumanGate | FlowStagedGate) -> Iterator[str]:
+    requires = gate.requires
+    for step in ("provisional", "full", "human"):
+        for expression in getattr(requires, step, ()):
+            yield str(expression.root)
+
+
+def stage_table(flow: Flow) -> StageTable:
+    """The `StageTable` of the loaded `flow` (D1, FR-078): each stage's `recheck_domains`, and as selection
+    stages the stages of the gates that read the selection currency fact. A stage that lists no domain names
+    none, so a changed domain no stage names reopens the first stage (fail closed)."""
+    domains = {
+        Stage(name): frozenset(domain.value for domain in stage.recheck_domains or ())
+        for name, stage in flow.stages
+    }
+    selection = frozenset(
+        Stage(gate.stage)
+        for gate in flow.gates
+        if any(_SELECTION_FACT in expression for expression in _gate_expressions(gate))
+    )
+    return StageTable(recheck_domains=domains, selection_stages=selection)
+
+
+def shipped_table(pin: FlowDefinition | None = HYBRID_2) -> StageTable:
+    """The `StageTable` of the packaged flow of the profile `pin`, by default hybrid revision 2, the revision that
+    lists `recheck_domains` (FR-078). The pinned legacy profiles list none, so under them every changed domain is
+    unnamed and reopens the first stage (fail closed). FlowUnreadableError when the packaged flow doesn't read."""
+    return stage_table(shipped_flow(pin))
 
 
 @dataclass(frozen=True)

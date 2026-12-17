@@ -49,10 +49,7 @@ SCRATCH_PREFIXES = (
     "~/",
 )
 _SCRATCH_FOLDERS = (".cad-work", "design/.cad", "hw/.cad", ".cad", MACHINE)
-PROMOTE = (
-    "seal the file into the record (for example under .benchhand/sealed/checks/<V>/<S>/evidence/) and list it "
-    "in artifacts, or cite a tracked packet"
-)
+PROMOTE = "cite the sealed bundle (bundle.path) or a tracked packet"
 # Entry fields that are not prose (evidence_paths.py:36-49); record v3 renamed the waiver's `expires`
 # to `valid_until`. `[]` in a pointer stands for any list index.
 _SOURCE_FIELDS = ("accessed", "artifact", "date", "decision", "kind", "sha256", "url")
@@ -243,6 +240,14 @@ def _structured(entry: JsonMap) -> list[tuple[str, str, bool]]:
         artifact = mapping(holder).get("artifact")
         found.append((where, f"{documents.DESIGN}/{artifact}" if isinstance(artifact, str) else None, False))
     return [(where, path, listed) for where, path, listed in found if isinstance(path, str)]
+
+
+def entry_paths(entry: JsonMap) -> tuple[list[str], list[str]]:
+    """The paths an entry's result rests on, its artifacts and bundle (manufacturing-evidence.tsp: a pass or fail
+    cites its artifacts or sealed bundle), and the files its sources cite below design/, which say where a fact or
+    its criterion comes from."""
+    found = _structured(entry)
+    return [path for _, path, listed in found if listed], [path for _, path, listed in found if not listed]
 
 
 def entry_queries(entry: JsonMap) -> set[PathQuery]:

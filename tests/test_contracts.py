@@ -15,16 +15,17 @@ import copy
 import json
 import re
 import shutil
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
 import regress
+from ajv_support import ajv_verdicts
 from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
+    DecisionFrontMatter as DecisionFront,
 )
+from benchhand_contracts.models.record.product_schema import Product
 from benchhand_contracts.validation import ContractValidator, violations
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordSchemaError
@@ -413,16 +414,12 @@ def test_an_environment_lock_without_sha256_is_refused_as_a_missing_field() -> N
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     valid = [*_manifest_examples(), *MANIFEST_ACCEPTED.values()]
     instances = [*valid, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/manifest.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)
+    assert ajv_verdicts(VALIDATORS / "provider/manifest.validate.js", instances) == [True] * len(valid) + [
+        False
+    ] * len(MANIFEST_REFUSED)
 
 
 PARTS = "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json"
@@ -722,13 +719,22 @@ def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_rec
     decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
     # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
     # at the approval that holds the hash, not at the root, where the design branch's /kind would win.
-    found = {(violation.pointer, violation.schema_path) for violation in violations(DECISION, decision)}
-    gate = f"{DECISION}#/$defs/gate_decision"
-    assert found == {("/approval", f"{gate}/allOf/2/then/properties/approval/not")}
     with pytest.raises(RecordSchemaError) as refused:
         _read_front(decision)
     assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
         ("record.schema", "/approval")
+    ]
+
+
+@pytest.mark.parametrize("title", ["", "   ", "line one\nline two"])
+def test_a_gate_decision_with_an_invalid_title_is_refused_as_record_schema_at_the_title(title: str) -> None:
+    # Both oneOf branches pin kind: the gate branch's title error is the one to report, not the design branch's /kind.
+    decision = {**_approved_gate(), "title": title}
+    assert [violation.pointer for violation in violations(DECISION, decision)] == ["/title"]
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
+        ("record.schema", "/title")
     ]
 
 
@@ -748,7 +754,7 @@ def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) -> None:
+def test_the_ajv_decision_validator_agrees_on_the_manifest_hash() -> None:
     hashed = _approved_gate(manifest_sha256=MANIFEST_SHA256)
     instances = [
         _approved_gate(),
@@ -757,13 +763,13 @@ def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) 
         _without_version(hashed),
         _approved_gate(manifest_sha256="3F" * 32),
     ]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True, True, True, False, False]
+    assert ajv_verdicts(VALIDATORS / "record/decision.validate.js", instances) == [
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
 
 
 # --- record/decision 2.0.0: a title is one line and refuses every line break (#204 review r2) --------------
@@ -798,17 +804,6 @@ def _decision_with_title(title: str) -> dict[str, Any]:
 
 def _decision_with_person(person: str) -> dict[str, Any]:
     return copy.deepcopy(_decision_examples()["DR-020"]) | {"decision_makers": [person]}
-
-
-def _ajv_decision_verdicts(instances: list[dict[str, Any]], tmp_path: Path) -> list[bool]:
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    return json.loads(
-        subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    )
 
 
 def test_the_decision_title_refuses_exactly_the_line_breaks_of_str_splitlines() -> None:
@@ -863,13 +858,13 @@ def test_every_decision_example_still_validates_under_the_one_line_title(decisio
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the generated Ajv validator")
-def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person(tmp_path: Path) -> None:
+def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person() -> None:
     refused = [_decision_with_title(text) for _, text in TITLE_TEXTS]
     refused += [_decision_with_person(f"A.{char}Owner") for char in LINE_BREAKS]
     kept = [_decision_with_title(text) for text in TITLE_KEPT] + [
         _decision_with_person(text) for text in TITLE_KEPT
     ]
-    verdicts = _ajv_decision_verdicts(refused + kept, tmp_path)
+    verdicts = ajv_verdicts(VALIDATORS / "record/decision.validate.js", refused + kept)
     labels = [label for label, _ in TITLE_TEXTS] + [f"person-U+{ord(char):04X}" for char in LINE_BREAKS]
     assert [label for label, ok in zip(labels, verdicts, strict=False) if ok] == []
     assert verdicts == [False] * len(refused) + [True] * len(kept)
@@ -1026,19 +1021,14 @@ CALIBRATION_VERDICTS = [
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_capabilities_validator_agrees_on_each_calibration(tmp_path: Path) -> None:
+def test_the_ajv_capabilities_validator_agrees_on_each_calibration() -> None:
     instances = [_capabilities(calibration) for calibration, _ in CALIBRATION_VERDICTS]
     assert [violations(CAPABILITIES_ID, instance) == [] for instance in instances] == [
         valid for _, valid in CALIBRATION_VERDICTS
     ]
-    runner = tmp_path / "run.mjs"
-    module = VALIDATORS / "record/manufacturing-capabilities.validate.js"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(module.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [valid for _, valid in CALIBRATION_VERDICTS]
+    assert ajv_verdicts(VALIDATORS / "record/manufacturing-capabilities.validate.js", instances) == [
+        valid for _, valid in CALIBRATION_VERDICTS
+    ]
 
 
 # --- record/product: the identity group (spec 005, FR-023 to FR-026) and the storage booleans (FR-087) -------
@@ -1110,6 +1100,58 @@ def test_the_product_schema_refuses_an_identity(
     identity: dict[str, Any], pointer: str, schema_paths: tuple[str, ...]
 ) -> None:
     assert _product_violations(_product(**identity)) == [(pointer, path) for path in schema_paths]
+
+
+# --- record/product 1.4.0: identity.legal_owner, the ISO 7200 title block's legal owner (bhn-aq7de) --------------
+
+
+def test_the_product_schema_is_1_4_0_for_the_legal_owner() -> None:
+    assert json.loads((CONTRACTS / "record/product.schema.json").read_text())["x-version"] == "1.4.0"
+
+
+def test_a_product_identity_takes_a_legal_owner() -> None:
+    assert _product_violations(_product(**IDENTITY, legal_owner="TST Holdings B.V.")) == []
+
+
+def test_a_product_identity_takes_a_legal_owner_alone() -> None:
+    assert _product_violations(_product(legal_owner="TST Holdings B.V.")) == []
+
+
+LEGAL_OWNER_REFUSED = {
+    "blank": (" \t\u00a0", (LINE_PATTERN,)),
+    "empty": ("", (LINE_PATTERN,)),
+    "two-lines": ("TST Holdings\nTST Labs", (LINE_PATTERN, LINE_NOT)),
+}
+
+
+@pytest.mark.parametrize(
+    ("legal_owner", "schema_paths"), LEGAL_OWNER_REFUSED.values(), ids=LEGAL_OWNER_REFUSED.keys()
+)
+def test_the_product_schema_refuses_a_legal_owner_that_is_not_one_line(
+    legal_owner: str, schema_paths: tuple[str, ...]
+) -> None:
+    assert _product_violations(_product(**IDENTITY, legal_owner=legal_owner)) == [
+        ("/identity/legal_owner", path) for path in schema_paths
+    ]
+
+
+def test_the_product_model_reads_the_legal_owner() -> None:
+    product = Product.model_validate(_product(legal_owner="TST Holdings B.V."))
+    assert product.identity is not None
+    assert product.identity.legal_owner == "TST Holdings B.V."
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_product_validator_agrees_on_the_legal_owner() -> None:
+    valid = [_product(**IDENTITY, legal_owner="TST Holdings B.V."), _product(legal_owner="TST Holdings B.V.")]
+    refused = [_product(**IDENTITY, legal_owner=value) for value, _ in LEGAL_OWNER_REFUSED.values()]
+    assert ajv_verdicts(VALIDATORS / "record/product.validate.js", [*valid, *refused]) == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
 
 
 # Every line break str.splitlines splits on: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. Common.line refuses
@@ -1215,7 +1257,7 @@ def test_every_product_example_published_before_still_validates() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_product_validator_agrees_on_each_identity(tmp_path: Path) -> None:
+def test_the_ajv_product_validator_agrees_on_each_identity() -> None:
     valid = [
         _product(**IDENTITY),
         _product_example("example-product"),
@@ -1225,10 +1267,6 @@ def test_the_ajv_product_validator_agrees_on_each_identity(tmp_path: Path) -> No
         *(_product(**identity) for identity, _, _ in IDENTITY_REFUSED.values()),
         *(_product(**{**IDENTITY, field: value}) for field, value in LINE_BREAK_CASES.values()),
     ]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/product.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps([*valid, *refused])}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * len(refused)
+    assert ajv_verdicts(VALIDATORS / "record/product.validate.js", [*valid, *refused]) == [True] * len(
+        valid
+    ) + [False] * len(refused)

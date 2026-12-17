@@ -15,6 +15,7 @@ direction: right
     "record": "RecordSettings"
     "chain": "ChainSettings"
     "audit": "AuditSettings"
+    "envelope": "EnvelopeSettings"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -36,6 +37,7 @@ direction: right
     label: "RecordSettings  «type»"
     shape: sql_table
     "quote_max_chars": "integer"
+    "yaml_max_bytes": "integer"
   }
   "config_benchhand__ChainSettings": {
     class: owned
@@ -44,6 +46,11 @@ direction: right
     "max_arguments_bytes": "integer"
     "max_arguments_depth": "integer"
   }
+}
+"stub__envelope_envelope__EnvelopeSettings": {
+  class: stub
+  label: "EnvelopeSettings\n(envelope/envelope)"
+  link: "../../envelope/envelope/02-envelopesettings.svg"
 }
 "stub__jobs_job__JobSettings": {
   class: stub
@@ -68,3 +75,4 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."record" -> "aggregate__config_benchhand"."config_benchhand__RecordSettings": "record [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."chain" -> "aggregate__config_benchhand"."config_benchhand__ChainSettings": "chain [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."audit" -> "stub__tool_audit__AuditSettings": "audit [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."envelope" -> "stub__envelope_envelope__EnvelopeSettings": "envelope [0..1]" { class: association }

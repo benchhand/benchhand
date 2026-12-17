@@ -22,13 +22,13 @@ from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import (
-    BenchhandToolRegistryProvisional,
+    ToolRegistry,
     ToolRegistryEntry,
 )
 from benchhand_core.middleware import CallState, Envelope, RunInputs, ToolBody, ToolReport
@@ -56,7 +56,7 @@ def where(project: ProjectOption = None) -> None:
 def _write_registry(folder: Path) -> Path:
     """A generated-registry folder holding the one read tool ``TOOL``, whose input contract is ``NoArguments``."""
     folder.mkdir()
-    descriptor = BenchhandToolDescriptorProvisional(
+    descriptor = ToolDescriptor(
         name=TOOL,
         title=TOOL,
         description="A synthetic tool that uses the configuration.",
@@ -75,7 +75,7 @@ def _write_registry(folder: Path) -> Path:
             "output_schema": f"{TOOL}.output.schema.json",
         }
     )
-    registry = BenchhandToolRegistryProvisional(tools=[entry])
+    registry = ToolRegistry(tools=[entry])
     (folder / "registry.json").write_text(registry.model_dump_json(exclude_none=True))
     input_schema = {
         "$id": f"{CONTRACTS}tools/{TOOL}.input.schema.json",

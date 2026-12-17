@@ -29,7 +29,7 @@ class AuditSettings(ContractModel):
     """
 
 
-class BenchhandAuditEntryProvisional1(ContractModel):
+class AuditEntry1(ContractModel):
     """
     Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """
@@ -87,9 +87,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
     The job of a pending start, or of the job whose result was finalised
     """
     provenance: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {
@@ -123,10 +121,29 @@ class BenchhandAuditEntryProvisional1(ContractModel):
                     ],
                     "providers": [
                         {
+                            "name": "cad-app-freecad",
+                            "version": "1.0.0",
+                            "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                            "runtime": {
+                                "name": "freecad",
+                                "version": "1.0.2",
+                                "addons": [
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                                        "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+                                    },
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                                        "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                                    },
+                                ],
+                            },
+                        },
+                        {
                             "name": "kicad-drc",
                             "version": "1.4.2",
                             "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
-                        }
+                        },
                     ],
                     "cached": False,
                 },
@@ -146,7 +163,7 @@ class BenchhandAuditEntryProvisional1(ContractModel):
     """
 
 
-class BenchhandAuditEntryProvisional2(ContractModel):
+class AuditEntry2(ContractModel):
     """
     Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
     """
@@ -204,9 +221,7 @@ class BenchhandAuditEntryProvisional2(ContractModel):
     The job of a pending start, or of the job whose result was finalised
     """
     provenance: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {
@@ -240,10 +255,29 @@ class BenchhandAuditEntryProvisional2(ContractModel):
                     ],
                     "providers": [
                         {
+                            "name": "cad-app-freecad",
+                            "version": "1.0.0",
+                            "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                            "runtime": {
+                                "name": "freecad",
+                                "version": "1.0.2",
+                                "addons": [
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                                        "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+                                    },
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                                        "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                                    },
+                                ],
+                            },
+                        },
+                        {
                             "name": "kicad-drc",
                             "version": "1.4.2",
                             "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
-                        }
+                        },
                     ],
                     "cached": False,
                 },
@@ -263,11 +297,9 @@ class BenchhandAuditEntryProvisional2(ContractModel):
     """
 
 
-class BenchhandAuditEntryProvisional(
-    RootModel[BenchhandAuditEntryProvisional1 | BenchhandAuditEntryProvisional2]
-):
+class AuditEntry(RootModel[AuditEntry1 | AuditEntry2]):
     root: Annotated[
-        BenchhandAuditEntryProvisional1 | BenchhandAuditEntryProvisional2,
+        AuditEntry1 | AuditEntry2,
         Field(
             examples=[
                 {

@@ -31,13 +31,14 @@ class PinnedManifest(ContractModel):
     """
 
 
-class BenchhandProviderSettingsProvisional(ContractModel):
+class ProviderSettings(ContractModel):
     """
-    Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none
+    Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, the two class defaults of a hook's deadline, and the host's other timers and bounds (spec 010, FR-004, FR-019, FR-022, FR-075; research R9). A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. Every integer field here is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. A project's value overrides the user's within that range
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand provider settings, provisional",
         populate_by_name=True,
     )
     manifests: list[PinnedManifest | Annotated[str, StringConstraints(pattern=r"^[^/]")]] | None = None
@@ -74,4 +75,48 @@ class BenchhandProviderSettingsProvisional(ContractModel):
     long_hook_timeout_s: Annotated[int, Field(ge=1)] = 3600
     """
     The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds
+    """
+    initialize_timeout_s: Annotated[int, Field(ge=1)] = 60
+    """
+    The reply timer of initialize, in seconds (FR-019, protocol §8)
+    """
+    shutdown_timeout_s: Annotated[int, Field(ge=1)] = 5
+    """
+    The reply timer of shutdown, in seconds, before the host sends exit (FR-022, protocol §2)
+    """
+    stderr_ring_bytes: Annotated[int, Field(ge=65536)] = 65536
+    """
+    The last bytes of a provider's standard error that the host keeps (FR-004). At least 64 KiB, so the failure tail always fits
+    """
+    stderr_tail_bytes: Annotated[int, Field(ge=1)] = 4096
+    """
+    The bytes of standard error that the host shows when a provider fails (FR-004, FR-073). Its ceiling is the ring's minimum
+    """
+    build_timeout_s: Annotated[int, Field(ge=1)] = 900
+    """
+    The time one environment build may take, in seconds (FR-075)
+    """
+    build_lock_wait_s: Annotated[int, Field(ge=1)] = 900
+    """
+    The time a build waits for another server's build lock on the same key, in seconds (FR-038, FR-075)
+    """
+    download_timeout_s: Annotated[int, Field(ge=1)] = 600
+    """
+    The time one pinned-file download may take, in seconds (FR-075)
+    """
+    download_max_bytes: Annotated[int, Field(ge=1)] = 2147483648
+    """
+    The bytes one pinned-file download may hold (FR-075)
+    """
+    warm_pool_size: Annotated[int, Field(ge=1)] = 4
+    """
+    The environment builds that run at once (FR-036, FR-075)
+    """
+    build_queue_keys: Annotated[int, Field(ge=1)] = 16
+    """
+    The distinct environment keys that may wait for the build pool, across all providers; a build past it gets provider-busy (FR-075)
+    """
+    request_queue_length: Annotated[int, Field(ge=1)] = 64
+    """
+    The requests that may wait for one provider, for a maxInFlight slot or for its environment's build; a request past it gets provider-busy (FR-075)
     """

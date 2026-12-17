@@ -20,6 +20,30 @@ class BuildStaleness(Enum):
     not_computed = "not_computed"
 
 
+class AcceptedRow(ContractModel):
+    """
+    One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    bundle: (
+        Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+    )
+    obligation: Annotated[
+        str,
+        Field(
+            pattern="^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_]*)*@(product|[A-Z]{2,5}-[0-9]{4}(@[a-z][a-z0-9_-]*)?(\\.[a-z][a-z0-9_]*)?(/[a-z][a-z0-9_]*)?(#[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?)?|IF-[0-9]{3}(#[a-z][a-z0-9_]*)?|REQ-[0-9]{3}|op:[a-z][a-z0-9_-]*)$"
+        ),
+    ]
+    """
+    family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+    """
+
+
 class EvidenceResult(Enum):
     pass_ = "pass"
     fail = "fail"
@@ -135,13 +159,14 @@ class ObligationStatus(ContractModel):
     """
 
 
-class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
+class EvidenceAssessment(ContractModel):
     """
     The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand evidence assessment of one built version",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
@@ -168,7 +193,7 @@ class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
     """
     per requirement, part, interface, op:<assembly operation> and product: each evidence level's worst status over its obligations, or not_required where none applies
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     critical: list[CriticalFinding]
     """
     producer findings of severity critical whose outcome is fail or unknown and that no disposition settles
@@ -178,3 +203,7 @@ class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
     false when a producer packet was partial or refused
     """
     acceptance: Annotated[AcceptanceFormed | AcceptanceRefused, Field(discriminator="status")]
+    accepted_not_verified: list[AcceptedRow] | None = None
+    """
+    The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through
+    """

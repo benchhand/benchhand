@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -23,16 +24,18 @@ from unittest import mock
 
 import pytest
 import yaml
-from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
 from benchhand_contracts.models.record.product_schema import SealedBinaries
-from benchhand_core.storage import bundles, seal, staging
+from benchhand_core.storage import bundles, seal, staged_results, staging
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
+from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.verify import verify_bundle
+from benchhand_core.storage.version_verify import verify_versions
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
@@ -77,17 +80,18 @@ def layout(tmp_path: Path) -> ProjectLayout:
     return ProjectLayout(project.resolve())
 
 
-def _build(
+def _build(  # noqa: PLR0913 - one build, each keyword its own variation
     layout: ProjectLayout,
     job_id: str = "job-1",
     *,
     minute: int = 0,
     note: str | None = None,
     copy: bool = False,
+    result: bool = True,
 ) -> str:
     """A completed staged build of the record as it stands: one text output, one STL from the object store, and one
-    staged check result in `results/`. `note` pads the part's entry in `build.json`; `copy` makes the build copy the
-    STL, as it does where the file system can't link."""
+    hand-made check result in `results/`. `note` pads the part's entry in `build.json`; `copy` makes the build copy the
+    STL, as it does where the file system can't link. `result` False leaves `results/` empty."""
     source = layout.root.parent / f"{job_id}.stl"
     source.write_bytes(STL)
     sha256 = FilesystemObjectStore(layout).put(source)
@@ -104,9 +108,10 @@ def _build(
         {"LMP-0001": VersionPart.model_validate(part)},
         completed_at=datetime(2026, 11, 28, 9, minute, tzinfo=UTC),
     )
-    result = layout.staged_build(job_id) / "results/checks/LMP-0001/result.json"
-    result.parent.mkdir(parents=True)
-    result.write_bytes(RESULT)
+    if result:
+        staged = layout.staged_build(job_id) / "results/checks/LMP-0001/result.json"
+        staged.parent.mkdir(parents=True)
+        staged.write_bytes(RESULT)
     return digest
 
 
@@ -167,7 +172,17 @@ def test_a_seal_publishes_the_version_with_its_record_build_build_json_and_manif
     ]
     raw = (version / "manifest.json").read_bytes()
     manifest = json.loads(raw)
-    assert sorted(manifest) == ["binaries", "build_digest", "files", "kind", "parts", "path", "version"]
+    assert sorted(manifest) == [
+        "binaries",
+        "build_digest",
+        "carried",
+        "files",
+        "kind",
+        "parts",
+        "path",
+        "version",
+    ]
+    assert manifest["carried"] == []
     assert manifest["build_digest"] == _jcs_sha256((version / "build.json").read_bytes()) == digest
     assert sorted(manifest["files"]) == [
         "build.json",
@@ -751,7 +766,7 @@ def test_a_failure_after_the_commit_point_answers_seal_incomplete_and_the_versio
 
     assert [(f.code, f.subject) for f in refused.findings] == [("version.seal_incomplete", "v1")]
     assert refused.findings[0].message == (
-        "The version v1 is published and stands, but these steps are left: claim, managed_files."
+        "The version v1 is published and stands, but these steps are left: claim, carried_checks, managed_files."
     )
     assert _versions(layout) == ["v1"]
     assert verify_bundle(layout, ".benchhand/sealed/versions/v1") == ()
@@ -795,3 +810,402 @@ def test_a_seal_adds_no_file_to_design_and_no_lock_or_pid_file_to_the_project(la
         )
         == []
     )
+
+
+# Carry-forward (bhn-9fx2; FR-056, FR-057, FR-059, FR-062; research R7; SC-011).
+
+PRODUCT_SHA = hashlib.sha256(_product()).hexdigest()
+PART_SHA = hashlib.sha256(PART).hexdigest()
+
+
+def _check(  # noqa: PLR0913 - one staged result, each argument its own field
+    layout: ProjectLayout,
+    digest: str,
+    subject: str,
+    *,
+    job_id: str = "job-1",
+    kind: BundleKind = BundleKind.checks,
+    inputs: dict[str, str] | None = None,
+    binaries: dict[str, str] | None = None,
+) -> str:
+    """A check result written by benchhand's staged-result writer; the sha256 of its staged manifest."""
+    written = write_staged_result(
+        layout,
+        FilesystemObjectStore(layout),
+        job_id=job_id,
+        build_digest=digest,
+        kind=kind,
+        subject=subject,
+        files={"result.json": RESULT},
+        inputs={"design/product.yaml": PRODUCT_SHA} if inputs is None else inputs,
+        binaries=binaries,
+    )
+    assert written.carried
+    return written.manifest_sha256
+
+
+def _staged_rows(layout: ProjectLayout) -> list[tuple[str, str]]:
+    connection = sqlite3.connect(layout.state_database)
+    try:
+        return connection.execute(
+            "SELECT kind, subject FROM staged_results ORDER BY kind, subject"
+        ).fetchall()
+    finally:
+        connection.close()
+
+
+def _listed(outcome: SealOutcome) -> list[tuple[str, str, str]]:
+    return [(entry.kind.value, entry.subject, entry.reason.value) for entry in outcome.not_carried]
+
+
+def test_carry_seals_the_checks_of_the_latest_build_byte_for_byte_and_none_of_another(
+    layout: ProjectLayout,
+) -> None:
+    older = _build(layout, "job-0", minute=0, result=False)
+    digest = _build(layout, "job-1", minute=1, result=False)
+    check = _check(layout, digest, "LMP-0001")
+    analysis = _check(
+        layout, digest, "assembly", kind=BundleKind.analysis, binaries={"mesh/arm.stl": STL_SHA}
+    )
+    other = _check(layout, older, "LMP-0002", job_id="job-0")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert [(e.kind.value, e.subject, e.staged_manifest_sha256, e.sealed_path) for e in outcome.carried] == [
+        ("analysis", "assembly", analysis, ".benchhand/sealed/analysis/v1/assembly"),
+        ("checks", "LMP-0001", check, ".benchhand/sealed/checks/v1/LMP-0001"),
+    ]
+    assert [
+        (e.kind.value, e.subject, e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried
+    ] == [("checks", "LMP-0002", other, "other_build")]
+    assert (layout.sealed(BundleKind.checks) / "v1/LMP-0001/result.json").read_bytes() == RESULT
+    assert (layout.sealed(BundleKind.analysis) / "v1/assembly/result.json").read_bytes() == RESULT
+    assert (layout.sealed(BundleKind.analysis) / "v1/assembly/mesh/arm.stl").read_bytes() == STL
+    assert sorted(path.name for path in layout.sealed(BundleKind.checks).iterdir()) == ["v1"]
+    assert sorted(path.name for path in (layout.sealed(BundleKind.checks) / "v1").iterdir()) == ["LMP-0001"]
+    assert verify_bundle(layout, ".benchhand/sealed/checks/v1/LMP-0001") == ()
+    assert verify_bundle(layout, ".benchhand/sealed/analysis/v1/assembly") == ()
+
+
+def test_carry_writes_the_sealed_manifest_of_a_result_with_its_path_kind_version_and_version_digest(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    _check(
+        layout,
+        digest,
+        "LMP-0001",
+        inputs={"design/product.yaml": PRODUCT_SHA, "design/parts/LMP-0001/part.yaml": PART_SHA},
+    )
+
+    outcome = _sealed(seal.seal(layout))
+
+    version_bytes = (layout.sealed_version("v1") / "manifest.json").read_bytes()
+    assert outcome.manifest_sha256 == hashlib.sha256(version_bytes).hexdigest()
+    sealed = json.loads((layout.sealed(BundleKind.checks) / "v1/LMP-0001/manifest.json").read_bytes())
+    assert sealed == {
+        "files": {"result.json": hashlib.sha256(RESULT).hexdigest()},
+        "kind": "checks",
+        "build_digest": digest,
+        "inputs": {"design/product.yaml": PRODUCT_SHA, "design/parts/LMP-0001/part.yaml": PART_SHA},
+        "path": ".benchhand/sealed/checks/v1/LMP-0001",
+        "version": "v1",
+        "version_manifest_sha256": hashlib.sha256(version_bytes).hexdigest(),
+    }
+
+
+def test_carry_lists_an_edited_input_as_changed_input_with_each_changed_path(layout: ProjectLayout) -> None:
+    digest = _build(layout, result=False)
+    stale = hashlib.sha256(b"pn: LMP-0001\nmake_buy: buy\n").hexdigest()
+    staged = _check(
+        layout,
+        digest,
+        "LMP-0001",
+        inputs={
+            "design/product.yaml": PRODUCT_SHA,
+            "design/parts/LMP-0001/part.yaml": stale,
+            "design/removed.yaml": stale,
+        },
+    )
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.carried == ()
+    assert [(e.staged_manifest_sha256, e.reason.value, e.changed_inputs) for e in outcome.not_carried] == [
+        (staged, "changed_input", ["design/parts/LMP-0001/part.yaml", "design/removed.yaml"])
+    ]
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
+def test_carry_lists_a_tampered_result_as_manifest_unverified(layout: ProjectLayout) -> None:
+    digest = _build(layout, result=False)
+    staged = _check(layout, digest, "LMP-0001")
+    (layout.staged_results("job-1") / "checks/LMP-0001/result.json").write_bytes(b'{"status": "pass!"}')
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.carried == ()
+    assert [(e.staged_manifest_sha256, e.reason.value, e.changed_inputs) for e in outcome.not_carried] == [
+        (staged, "manifest_unverified", None)
+    ]
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
+def test_carry_lists_a_result_with_an_edited_manifest_as_manifest_unverified(layout: ProjectLayout) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+    manifest = layout.staged_results("job-1") / "checks/LMP-0001/manifest.json"
+    document = json.loads(manifest.read_bytes())
+    document["files"]["result.json"] = "0" * 64
+    manifest.write_bytes(json.dumps(document).encode())
+    edited = hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.carried == ()
+    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
+        (edited, "manifest_unverified")
+    ]
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
+def test_carry_lists_a_result_dropped_into_results_by_hand_as_writer_unverified(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    assembled = bundles.assemble_unsealed_bundle(
+        layout,
+        FilesystemObjectStore(layout),
+        kind=BundleKind.checks,
+        files={"result.json": RESULT},
+        fields={"build_digest": digest, "inputs": {"design/product.yaml": PRODUCT_SHA}},
+    )
+    folder = layout.staged_results("job-1") / "checks/LMP-0001"
+    folder.parent.mkdir()
+    assembled.rename(folder)
+    staged = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.carried == ()
+    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
+        (staged, "writer_unverified")
+    ]
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
+def test_carry_lists_a_result_whose_row_was_lost_with_the_database_as_writer_unverified(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    staged = _check(layout, digest, "LMP-0001")
+    for name in ("state.sqlite", "state.sqlite-wal", "state.sqlite-shm"):
+        (layout.machine / name).unlink(missing_ok=True)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.carried == ()
+    assert [(e.staged_manifest_sha256, e.reason.value) for e in outcome.not_carried] == [
+        (staged, "writer_unverified")
+    ]
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
+def test_carry_credits_nothing_for_a_row_whose_result_never_landed(layout: ProjectLayout) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "GHOST")
+    shutil.rmtree(layout.staged_results("job-1") / "checks/GHOST")
+    assert _staged_rows(layout) == [("checks", "GHOST")]
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert (outcome.carried, outcome.not_carried) == ((), ())
+    assert not (layout.sealed(BundleKind.checks) / "v1").exists()
+
+
+def test_carry_publishes_exactly_the_set_the_seal_returns(layout: ProjectLayout) -> None:
+    older = _build(layout, "job-0", minute=0, result=False)
+    digest = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, digest, "LMP-0001")
+    _check(layout, digest, "LMP-0003", inputs={"design/product.yaml": "0" * 64})
+    _check(layout, digest, "LMP-0002", kind=BundleKind.analysis)
+    _check(layout, older, "LMP-0004", job_id="job-0")
+
+    outcome = _sealed(seal.seal(layout))
+
+    published = sorted(
+        folder.relative_to(layout.root).as_posix()
+        for kind in BundleKind
+        if kind is not BundleKind.versions
+        for folder in (layout.sealed(kind) / "v1").glob("*")
+    )
+    assert (
+        published
+        == [entry.sealed_path for entry in outcome.carried]
+        == [
+            ".benchhand/sealed/analysis/v1/LMP-0002",
+            ".benchhand/sealed/checks/v1/LMP-0001",
+        ]
+    )
+    assert _listed(outcome) == [
+        ("checks", "LMP-0003", "changed_input"),
+        ("checks", "LMP-0004", "other_build"),
+    ]
+
+
+def test_carry_lists_a_kind_and_subject_once_with_the_sealed_build_first(layout: ProjectLayout) -> None:
+    older = _build(layout, "job-0", minute=0, result=False)
+    digest = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, older, "LMP-0001", job_id="job-0")
+    _check(layout, digest, "LMP-0001")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert [entry.sealed_path for entry in outcome.carried] == [".benchhand/sealed/checks/v1/LMP-0001"]
+    assert outcome.not_carried == ()
+
+
+def test_the_version_manifest_lists_each_carried_check_by_kind_and_subject_and_no_other(
+    layout: ProjectLayout,
+) -> None:
+    older = _build(layout, "job-0", minute=0, result=False)
+    digest = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, digest, "LMP-0001")
+    _check(layout, digest, "assembly", kind=BundleKind.analysis)
+    _check(layout, older, "LMP-0002", job_id="job-0")
+
+    outcome = _sealed(seal.seal(layout))
+
+    manifest = json.loads((layout.sealed_version("v1") / "manifest.json").read_bytes())
+    assert manifest["carried"] == [
+        {"kind": "analysis", "subject": "assembly"},
+        {"kind": "checks", "subject": "LMP-0001"},
+    ]
+    assert [(e.kind.value, e.subject) for e in outcome.carried] == [
+        ("analysis", "assembly"),
+        ("checks", "LMP-0001"),
+    ]
+
+
+def test_version_verify_reports_a_check_folder_removed_from_a_completed_version(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+    _sealed(seal.seal(layout))
+    assert verify_versions(layout) == ()
+
+    shutil.rmtree(layout.sealed(BundleKind.checks) / "v1/LMP-0001")
+
+    assert [(f.code, f.severity.value, f.path) for f in verify_versions(layout)] == [
+        ("version.file_missing", "error", ".benchhand/sealed/checks/v1/LMP-0001/manifest.json")
+    ]
+
+
+def test_carry_reruns_no_check_and_adds_no_staged_result(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+    before = _tree(layout.staged_build("job-1") / "results")
+    rows = _staged_rows(layout)
+
+    def no_check(*_arguments: object, **_keywords: object) -> None:
+        raise AssertionError("the seal ran a check")
+
+    monkeypatch.setattr(staged_results, "write_staged_result", no_check)
+    monkeypatch.setattr(seal.carry, "write_staged_result", no_check, raising=False)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert [entry.subject for entry in outcome.carried] == ["LMP-0001"]
+    assert _tree(layout.staged_build("job-1") / "results.taken") == before
+    assert _staged_rows(layout) == rows
+
+
+def test_carry_that_fails_after_the_claim_answers_seal_incomplete_naming_the_carried_checks(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+
+    def no_publish(*_arguments: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(seal.carry, "publish_carried", no_publish)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [(f.code, f.subject, f.message) for f in refused.findings] == [
+        (
+            "version.seal_incomplete",
+            "v1",
+            "The version v1 is published and stands, but these steps are left: carried_checks, managed_files.",
+        )
+    ]
+    assert _versions(layout) == [
+        "v1",
+        f"v1.{hashlib.sha256((layout.sealed_version('v1') / 'manifest.json').read_bytes()).hexdigest()[:12]}.claim.json",
+    ]
+
+
+def test_carry_refuses_a_result_git_would_ignore_before_anything_is_published(layout: ProjectLayout) -> None:
+    _git_project(layout)
+    (layout.sealed_root).mkdir(parents=True, exist_ok=True)
+    (layout.sealed_root / ".gitignore").write_text("/checks/\n")
+    digest = _build(layout, result=False)
+    product = hashlib.sha256((layout.design / "product.yaml").read_bytes()).hexdigest()
+    _check(layout, digest, "LMP-0001", inputs={"design/product.yaml": product})
+    before = (_tree(layout.sealed_root), _tree(layout.staging))
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["ignores.shadowed"]
+    assert refused.findings[0].message.startswith(
+        "Git ignores files the version would track, despite the managed exceptions: "
+        ".benchhand/sealed/checks/v1/LMP-0001/manifest.json, .benchhand/sealed/checks/v1/LMP-0001/result.json"
+    )
+    assert (_tree(layout.sealed_root), _tree(layout.staging)) == before
+    assert _versions(layout) == []
+
+
+def test_carry_refuses_a_result_whose_sealed_manifest_would_pass_the_reader_cap_before_the_commit_point(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    sizes = []
+    for subject, note in (("LMP-0001", ""), ("LMP-0002", "x" * 1000)):
+        written = write_staged_result(
+            layout,
+            FilesystemObjectStore(layout),
+            job_id="job-1",
+            build_digest=digest,
+            kind=BundleKind.checks,
+            subject=subject,
+            files={"result.json": RESULT},
+            inputs={"design/product.yaml": PRODUCT_SHA},
+            fields={"note": note},
+        )
+        sizes.append(len((written.folder / "manifest.json").read_bytes()))
+    shutil.rmtree(layout.staged_results("job-1") / "checks")
+    padding = bundles.MANIFEST_CAP - 20 - (sizes[0] - len('"note":""'))  # room left in the staged manifest
+    write_staged_result(
+        layout,
+        FilesystemObjectStore(layout),
+        job_id="job-1",
+        build_digest=digest,
+        kind=BundleKind.checks,
+        subject="LMP-0001",
+        files={"result.json": RESULT},
+        inputs={"design/product.yaml": PRODUCT_SHA},
+        fields={"note": "x" * (padding)},
+    )
+    staged = len((layout.staged_results("job-1") / "checks/LMP-0001/manifest.json").read_bytes())
+    assert bundles.MANIFEST_CAP - 128 < staged <= bundles.MANIFEST_CAP
+    before = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert [f.code for f in refused.findings] == ["storage.budget_exceeded"]
+    assert _tree(layout.staging) == before
+    assert _versions(layout) == []

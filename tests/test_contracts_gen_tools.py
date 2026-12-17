@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from buf_support import needs_buf
 from contracts_gen.emit import TSP, TypeSpecError, compile_bundle
 from contracts_gen.generate import drift, generate
 from contracts_gen.normalise import LiftedTool, NormaliseError, lift_tools
@@ -136,6 +138,7 @@ def _descriptor_version() -> str:
 
 
 @needs_tsp
+@needs_buf
 def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)
@@ -216,6 +219,7 @@ def test_a_descriptor_failing_its_checks_fails_generation(contracts_dir: Path, t
 
 
 @needs_tsp
+@needs_buf
 def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
@@ -237,20 +241,20 @@ def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
 
 
 @needs_tsp
+@needs_buf
 def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
-    # The title names the model, so the committed name is gone from the models generated in the same run.
-    descriptor_tsp = contracts_dir / "tool" / "descriptor.tsp"
-    title = '@summary("benchhand tool descriptor, provisional")'
-    source = descriptor_tsp.read_text()
-    assert title in source
-    descriptor_tsp.write_text(source.replace(title, '@summary("benchhand tool descriptor")'))
+    # The root's TypeSpec name names the model, so the committed name is gone from the models generated in the
+    # same run.
+    sources = [path for path in contracts_dir.rglob("*.tsp") if "node_modules" not in path.parts]
+    for path in sources:
+        path.write_text(re.sub(r"\bToolDescriptor\b", "RenamedDescriptor", path.read_text()))
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)
     model = (tree / MODELS_OUT / "tool" / "descriptor_schema.py").read_text()
-    assert "class BenchhandToolDescriptor(" in model
-    assert "BenchhandToolDescriptorProvisional" not in model
+    assert "class RenamedDescriptor(" in model
+    assert "ToolDescriptor" not in model
     registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
     assert [entry["descriptor"]["name"] for entry in _widgets(registry)] == ["widget.get", "widget.set"]
 

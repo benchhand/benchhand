@@ -12,9 +12,10 @@ and undone while it runs changes what it stamps. It refuses a stray file, a snap
 without its staged gate decision, and an evidence packet that FR-033 forbids. Only then does it replace the stamp
 whole, while the caller holds the project lock. A refusal is one finding, and it writes nothing.
 
-The stamp's manifest, like the stray-file check and verify, covers the record folder design/ only. The sealed
-files under hw/ are pinned for the assessment and not listed: a sealed version doesn't change once built, and
-the assessment binds what it reads of one, since the packet's digest must equal the one the decision approved.
+The stamp's manifest, like the stray-file check and verify's blob comparison, covers the record folder design/
+only. The sealed files under hw/ are pinned for the assessment and not listed: the stamp's version digest,
+``manifest_sha256``, binds the version's manifest.json, which verify re-hashes from the tree it judges, and the
+assessment binds what it reads of the version, since the packet's digest must equal the one the decision approved.
 A pinned sealed file that doesn't read, or whose bytes are not those the approved assessment read, refuses the
 packet.
 
@@ -41,7 +42,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 from benchhand_contracts.models.record.evidence_assessment_schema import BuildStaleness, EvidenceResult
 from benchhand_contracts.models.record.recheck_stamp_schema import (
-    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+    RecheckStamp,
 )
 
 from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, RecheckGit, TrackedFile
@@ -52,7 +53,7 @@ from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.evidence.reader import read_built_version_from
 from benchhand_core.record.evidence.source import FixedFiles
 from benchhand_core.record.model import Record
-from benchhand_core.record.store import load_record
+from benchhand_core.record.store import byte_limit, load_record
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside
 from benchhand_core.storage.lock import ProjectLock
@@ -132,9 +133,12 @@ def pinned_assessment(pinned: PinnedRecord, today: date) -> EvidenceAssessment:
 def assessment_sha256(assessment: EvidenceAssessment) -> str:
     """The assessment's canonical digest, as a gate decision's ``evidence_sha256`` holds it (spec 012, FR-032):
     the sha256 of its JSON dump with sorted keys, no whitespace and unescaped text. A status whose optional
-    ``causes`` nobody set (None) leaves the key out, so an approval of an assessment that has no causes
-    stays valid as it was before the field existed; every other null, such as ``waiver: null``, stays."""
+    ``causes`` nobody set (None) leaves the key out, and so does an ``accepted_not_verified`` nobody set, so an
+    approval of an assessment that has neither stays valid as it was before the fields existed; every other null,
+    such as ``waiver: null``, stays."""
     wire = assessment.model_dump(mode="json")
+    if wire.get("accepted_not_verified", 0) is None:
+        del wire["accepted_not_verified"]
     for status in wire["statuses"]:
         if status.get("causes", 0) is None:
             del status["causes"]
@@ -240,13 +244,23 @@ def _read_blobs(
     give refuses the packet, since the assessment can't be formed without it; a work bound keeps its finding."""
     blobs: dict[str, bytes] = {}
     for file in (*files, *sealed_files):
-        data = git.read(file)
+        data = _read_blob(git, file, record=file not in sealed_files)
         if isinstance(data, GitRefusal):
             if data.code == SNAPSHOT_UNAVAILABLE and file in sealed_files:
                 return _packet("assessment", _UNFORMED)
             return data.finding()
         blobs[file.path] = data
     return blobs
+
+
+def _read_blob(git: RecheckGit, file: TrackedFile, *, record: bool) -> bytes | GitRefusal:
+    """The bytes of ``file``'s blob. A record YAML file the loader parses, listed past the bound in force, ``record.yaml_max_bytes``
+    (``byte_limit``), is ``recheck.read_limit`` unread, as verify's read of the product record is, so it is never
+    fetched or written to scratch; the record store's own load would refuse it anyway."""
+    if not (record and documents.is_parsed_yaml(file.path)):
+        return git.read(file)
+    limit = byte_limit(file.path)
+    return git.read(file, max_bytes=limit.value, bound=limit.name)
 
 
 def _materialise(scratch: Path, blobs: Mapping[str, bytes]) -> None:

@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"common_runtime__RuntimeReport": {
+  class: owned
+  label: "RuntimeReport  «type»"
+  shape: sql_table
+  "name": "string" { constraint: "req" }
+  "version": "string" { constraint: "req" }
+  "addons": "FreecadAddon[]" { constraint: "req" }
+}
+"stub__provider_manifest__FreecadAddon": {
+  class: stub
+  label: "FreecadAddon\n(provider/manifest)"
+  link: "../../provider/manifest/01-manifest.svg"
+}
+
+"common_runtime__RuntimeReport"."addons" -> "stub__provider_manifest__FreecadAddon": "addons [0..*]" { class: association }

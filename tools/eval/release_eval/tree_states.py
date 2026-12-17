@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.record.recheck_stamp_schema import (
-    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+    RecheckStamp,
 )
 from benchhand_core.record.formats import parse_yaml
 from hypothesis import strategies as st
@@ -70,6 +70,11 @@ LOCK_FILE = ".benchhand/lock"
 """The project lock's file (spec 003 FR-069)."""
 STAMP_FILE = ".benchhand/recheck.json"
 """The recheck stamp, the one file the recheck tools read from the working tree: their other inputs are git blobs."""
+STAMP_VERSION = "v1"
+SEALED_MANIFEST = f"hw/versions/{STAMP_VERSION}/manifest.json"
+SEALED_MANIFEST_BYTES = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
+"""The version a planted stamp binds, and the sealed manifest the copy stages for it: verify checks the stamp's
+version digest against the sha256 of that file in the index."""
 READ_FILES = frozenset({STAMP_FILE})
 """The files whose damage reaches a runnable tool, so a passing verdict over one is wrong."""
 GIT_FOLDER = ".git"
@@ -214,9 +219,24 @@ def damage_tree(scratch_root: Path, root: Path, damage: Damage) -> None:
         target.mkdir()
 
 
+def stage_sealed_manifest(scratch_root: Path, root: Path) -> str:
+    """Stage the sealed manifest.json of ``STAMP_VERSION`` in the copy, which verify hashes to bind the stamp's
+    version digest, and return its sha256."""
+    target = resolve_in_scratch(scratch_root, root / SEALED_MANIFEST)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(SEALED_MANIFEST_BYTES)
+    git(root, "add", SEALED_MANIFEST)
+    # The tree objects and the index's tree cache that the recheck tools' own write-tree would add: a refused call
+    # must leave .git as it found it (O5).
+    git(root, "write-tree")
+    return hashlib.sha256(SEALED_MANIFEST_BYTES).hexdigest()
+
+
 def plant_stamp(scratch_root: Path, root: Path) -> None:
     """Write a recheck stamp that is current for the copy's staged record, so verify passes on it: its manifest is
-    the index's design/ files, each by its blob id and the sha256 of its bytes."""
+    the index's design/ files, each by its blob id and the sha256 of its bytes, and its version digest is that of
+    the sealed manifest.json it stages."""
+    version_sha256 = stage_sealed_manifest(scratch_root, root)
     manifest = {}
     for line in git(root, "ls-files", "-s", "-z", "--", "design").split("\0"):
         if line:
@@ -230,8 +250,8 @@ def plant_stamp(scratch_root: Path, root: Path) -> None:
             "gate": "fuzz",
             "decision": "DR-099",
             "transition": {"from": "ground", "to": "intent"},
-            "version": "v1",
-            "manifest_sha256": "0" * 64,
+            "version": STAMP_VERSION,
+            "manifest_sha256": version_sha256,
             "manifest": manifest,
             "expected_sha256": "0" * 64,
             "assessment_sha256": "0" * 64,

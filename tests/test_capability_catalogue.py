@@ -15,7 +15,13 @@ import pytest
 import yaml
 from capability_catalogue import checks
 from capability_catalogue.catalogue import Catalogue, CatalogueError, load_catalogue
-from capability_catalogue.checks import check_catalogue, check_registry, cli_named, tool_named
+from capability_catalogue.checks import (
+    check_catalogue,
+    check_registry,
+    cli_named,
+    pointer_problem,
+    tool_named,
+)
 from capability_catalogue.cli import CATALOGUE_FILE, OUTPUT_FILE, REPO_ROOT, run
 from capability_catalogue.coverage import check_prototype_commands
 from capability_catalogue.render import render_page
@@ -146,6 +152,47 @@ def _surface(**fields: Any) -> dict[str, Any]:
         "sources": [{"kind": "plan", "ref": "docs/design-plan.md:345"}],
     }
     return {**surface, "baseline": ["jobs.status"], **fields}
+
+
+FLOW = "docs/contract/flow.md"
+TRANSITION = f"{FLOW}#decided-2026-11-27-one-transition-tool"
+
+
+def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": TRANSITION})
+    assert [p for p in _problems(data) if TRANSITION in p] == []
+
+
+@pytest.mark.parametrize(
+    ("ref", "message"),
+    [
+        (f"{FLOW}#rule-lists", f"{FLOW}#rule-lists doesn't name flow.record_decision"),
+        (f"{FLOW}#decided-2026-11-27", f"{FLOW} has no heading with the anchor #decided-2026-11-27"),
+        (FLOW, f"its {FLOW} needs a path:LINE or a path#anchor"),
+    ],
+)
+def test_a_contract_source_cited_by_anchor_must_resolve_and_name_the_tool(ref: str, message: str) -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": ref})
+    assert any(message in problem for problem in _problems(data)), _problems(data)
+
+
+@pytest.mark.parametrize(
+    ("page", "anchor", "resolves"),
+    [
+        ("## [Scope](reference.md)\n", "scope", True),
+        ("## [Scope](reference.md)\n", "scopereferencemd", False),
+        ("# Real\n~~~\n## Hidden\n~~~\n", "hidden", False),
+        ("# Gate-1\n## Gate\n## Gate\n", "gate-2", True),
+        ("# Gate-1\n## Gate\n## Gate\n", "gate-3", False),
+    ],
+)
+def test_a_pointer_anchor_resolves_as_github_renders_it(
+    tmp_path: Path, page: str, anchor: str, resolves: bool
+) -> None:
+    (tmp_path / "page.md").write_text(page, encoding="utf-8")
+    assert (pointer_problem(tmp_path, f"page.md#{anchor}") is None) is resolves
 
 
 def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_path: Path) -> None:
@@ -781,6 +828,25 @@ def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
     assert any("the tool registry" in problem and "doesn't exist" in problem for problem in problems)
 
 
+def test_the_committed_catalogue_lists_version_verify_with_its_contract() -> None:
+    """bhn-dl6r7: version.verify's entry names its arguments and its payload, and cites its descriptor."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    [tool] = [tool for tool in catalogue.tools if tool["name"] == "version.verify"]
+    assert {key: tool[key] for key in ("capability", "access", "gate", "envelope", "phase", "status")} == {
+        "capability": "version-snapshots",
+        "access": "read",
+        "gate": "none",
+        "envelope": "sync",
+        "phase": 3,
+        "status": "planned",
+    }
+    assert (tool["input"], tool["output"]) == (
+        "version/verify.schema.json",
+        "version/verify.schema.json#/$defs/VersionVerifyPayload",
+    )
+    assert tool["source"] == {"kind": "contract", "ref": "contracts/version/verify.tsp:17"}
+
+
 def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     """FR-017 to FR-019, FR-058 and FR-059, read from the catalogue file as committed."""
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
@@ -800,3 +866,10 @@ def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     mounted = [rows[name] for name in ("<provider> <cmd>", "<provider> <admin-cmd>")]
     assert [(row["access"], row["role"]) for row in mounted] == [("read", "provider"), ("admin", "admin")]
     assert [row.get("descriptor") for row in mounted] == [None, "provider.cli_admin"]
+
+
+def test_the_provider_admin_command_row_has_no_mcp_entry() -> None:
+    """Spec 011 FR-007: an `admin` command runs only from the command line."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    rows = {command["name"]: command for command in catalogue.cli}
+    assert rows["<provider> <admin-cmd>"].get("mcp", []) == []
