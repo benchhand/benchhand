@@ -387,3 +387,104 @@ def test_an_edit_after_which_another_value_differs_is_refused(
         LAYOUT_REFUSAL,
     )
     assert path.read_bytes() == COMMENTED.encode()
+
+
+def test_an_edit_saved_while_the_temporary_file_is_synced_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    editor = COMMENTED.replace('other = "x"', 'other = "saved by the editor"')
+    real_sync = atomic._sync
+    saved: list[bool] = []
+
+    def sync(fd: int) -> None:
+        if not saved:
+            saved.append(True)
+            path.write_bytes(editor.encode())
+        real_sync(fd)
+
+    monkeypatch.setattr(atomic, "_sync", sync)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 5)
+    assert (
+        refused.value.finding.message
+        == "benchhand.toml: changed while it was being edited, so nothing is written"
+    )
+    assert path.read_bytes() == editor.encode()
+    assert [entry.name for entry in tmp_path.iterdir()] == ["benchhand.toml"]
+
+
+def test_a_failed_replace_of_an_unchanged_value_is_still_a_named_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+
+    def interrupted(source: object, target: object) -> None:
+        raise OSError("interrupted before the rename")
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 1)
+    assert refused.value.finding.message == "benchhand.toml: can't be written, so nothing is written"
+    assert path.read_bytes() == COMMENTED.encode()
+
+
+def _dumps_as(monkeypatch: pytest.MonkeyPatch, written: str) -> None:
+    monkeypatch.setattr(config_write.tomlkit, "dumps", lambda document: written)
+
+
+def test_an_edit_that_also_changes_a_key_on_the_same_line_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = "jobs = { a = 1, b = 2 }\n"
+    path = _write(tmp_path / "benchhand.toml", source)
+    _dumps_as(monkeypatch, "jobs = { a = 3, b = 4 }\n")
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "jobs", "a", 3)
+    assert refused.value.finding.message == LAYOUT_REFUSAL
+    assert path.read_bytes() == source.encode()
+
+
+def test_a_new_table_whose_insertion_also_changes_another_value_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = '[jobs]\nother = ""\n'
+    path = _write(tmp_path / "benchhand.toml", source)
+    _dumps_as(monkeypatch, '[jobs]\nother = "x"\n\n[extra]\nname = "new"\n')
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "extra", "name", "new")
+    assert refused.value.finding.message == LAYOUT_REFUSAL
+    assert path.read_bytes() == source.encode()
+
+
+def test_a_new_key_that_rewrites_an_old_line_without_changing_a_value_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    _dumps_as(monkeypatch, COMMENTED.replace("# who may run", "# who may not run") + "\n[extra]\nname = 1\n")
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "extra", "name", 1)
+    assert refused.value.finding.message == LAYOUT_REFUSAL
+    assert path.read_bytes() == COMMENTED.encode()
+
+
+def test_a_multi_line_string_with_a_unicode_line_separator_is_replaced_exactly(tmp_path: Path) -> None:
+    source = '[jobs]\nx = """\na\u2028#b\n"""\ny = 2\n'
+    path = _write(tmp_path / "benchhand.toml", source)
+    set_key(path, "jobs", "x", "z")
+    assert path.read_bytes() == b'[jobs]\nx = "z"\ny = 2\n'
+
+
+def test_a_multi_line_array_that_shares_its_last_line_with_the_next_key_is_replaced(tmp_path: Path) -> None:
+    path = _write(tmp_path / "benchhand.toml", "jobs = { a = [\n  1,\n  ], b = 2 }\nz = 1\n")
+    set_key(path, "jobs", "a", [3])
+    assert path.read_bytes() == b"jobs = { a = [3], b = 2 }\nz = 1\n"
+
+
+def test_a_multi_line_array_is_appended_to_within_its_own_lines(tmp_path: Path) -> None:
+    source = '[providers]\nselect = [\n  "a",  # first\n  "b",\n]  # tail\nother = 1\n'
+    path = _write(tmp_path / "benchhand.toml", source)
+    append_to_list(path, "providers", "select", "c")
+    assert path.read_bytes() == (
+        b'[providers]\nselect = [\n  "a",  # first\n  "b",\n  "c",\n]  # tail\nother = 1\n'
+    )

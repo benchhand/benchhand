@@ -16,24 +16,28 @@ the old file as it was. The causes are:
 - a target that exists and isn't a regular file, a link included, or a file that isn't UTF-8 or isn't valid TOML;
 - a table, key or destination whose existing value has another type than the edit needs (a table or an array of
   tables can't be a destination of ``set_key``, and only an array takes ``append_to_list``);
-- an edit that would change a byte outside the edited key's own lines (or, for a new key or table, any old byte),
-  which a ``tomlkit`` rewrite does to a table that follows an array of tables whose subtable the file writes out of
-  order;
+- an edit after which the file doesn't read, with the loader's parser, as the old data with only the edited key set or
+  appended, or after which an old line outside the edited key's lines is changed or moved (a ``tomlkit`` rewrite
+  moves a table that follows an array of tables whose subtable the file writes out of order);
 - a result larger than the cap that the loader reads (``MAX_TEXT_BYTES``), which the next load would refuse;
-- a file that another writer changed, replaced or created since it was read here. The check re-reads the target just
-  before the rename, so an ordinary concurrent save survives; it isn't a lock;
+- a file that another writer changed, replaced or created since it was read here. The check re-reads the target
+  after the temporary file is written and synced, immediately before the rename, so an ordinary concurrent save
+  survives; it isn't a lock;
 - an I/O failure while the folder is made or the temporary file is written and renamed.
 
-A failure of the folder sync after the rename isn't a refusal: the new file is in place, and the ``OSError`` of
-``write_atomic`` passes on unchanged. A finding names the file by its name and never copies its text or the OS's
+A failure of the folder sync after the rename isn't a refusal: the new file is in place, and ``write_atomic`` raises
+``PublishedSyncError`` (an ``OSError``), which passes on unchanged. A finding names the file by its name and never copies its text or the OS's
 message.
 """
 
 from __future__ import annotations
 
+import copy
 import os
 import stat
+import tomllib
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,11 +47,11 @@ from tomlkit.exceptions import ParseError
 from tomlkit.items import AoT, Array, InlineTable, Table
 from tomlkit.toml_document import TOMLDocument
 
-from benchhand_core.config.lines import KeyPath, key_positions
+from benchhand_core.config.lines import KeyPath, Position, key_positions
 from benchhand_core.config.load import SETTINGS_INVALID_VALUE, SETTINGS_PARSE_ERROR, SETTINGS_UNREADABLE
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from benchhand_core.storage.atomic import make_dirs, write_atomic, write_new
+from benchhand_core.storage.atomic import PublishedSyncError, make_dirs, write_atomic, write_new
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError, read_regular
 
 TomlScalar = str | int | float | bool
@@ -75,7 +79,10 @@ def set_key(path: Path, table: str, key: str, value: TomlValue) -> None:
             raise _refused(path, SETTINGS_INVALID_VALUE, f"{key} is a table, so nothing is written")
         holder[key] = value
 
-    _edit(path, table, key, change)
+    def expect(plain: dict[str, Any]) -> None:
+        plain[key] = value if isinstance(value, str) or not isinstance(value, Sequence) else list(value)
+
+    _edit(path, table, key, change, expect)
 
 
 def append_to_list(path: Path, table: str, key: str, item: TomlScalar) -> None:
@@ -90,7 +97,10 @@ def append_to_list(path: Path, table: str, key: str, item: TomlScalar) -> None:
         else:
             raise _refused(path, SETTINGS_INVALID_VALUE, f"{key} isn't a list, so nothing is written")
 
-    _edit(path, table, key, change)
+    def expect(plain: dict[str, Any]) -> None:
+        plain.setdefault(key, []).append(item)
+
+    _edit(path, table, key, change, expect)
 
 
 def _refused(path: Path, code: str, what: str) -> ConfigWriteRefusedError:
@@ -102,14 +112,27 @@ def _refused(path: Path, code: str, what: str) -> ConfigWriteRefusedError:
     )
 
 
-def _edit(path: Path, table: str, key: str, change: Callable[[_Holder], None]) -> None:
+def _edit(
+    path: Path,
+    table: str,
+    key: str,
+    change: Callable[[_Holder], None],
+    expect: Callable[[dict[str, Any]], None],
+) -> None:
+    """Apply ``change`` to the parsed file and publish the result, if it passes the two checks: its data is the old
+    data with ``expect`` applied to the table, and every old line outside the edited key's lines is kept in order."""
     snapshot = _snapshot(path)
     source = _decode(path, snapshot)
     document = _parse(path, source)
+    old = _loaded(path, source)
     names = table.split(".")
-    change(_holder(document, path, names))
+    holder = _holder(document, path, names)
+    inline = isinstance(holder, InlineTable)
+    change(holder)
     text = tomlkit.dumps(document)
-    _check_layout(path, source, text, names, key)
+    _check_values(path, old, text, names, expect)
+    entry = _Entry(tuple(names), key, existing=_has(old, (*names, key)), inline=inline)
+    _check_lines(path, source, text, entry)
     _publish(path, snapshot, _encode(path, text))
 
 
@@ -165,76 +188,104 @@ def _new_table(parent: _Holder, *, is_super_table: bool) -> Table | InlineTable:
     return tomlkit.table(is_super_table=is_super_table)
 
 
-def _check_layout(path: Path, source: str, text: str, names: list[str], key: str) -> None:
-    """Refuse an edit that changes a byte outside the edited key. ``tomlkit`` can move a table that follows an array
-    of tables whose subtable the file writes out of order (spec 009 analyze.md, tomlkit layout), so the old and the new
-    text are compared. They share a prefix and a suffix, and the old bytes between them are all that the edit
-    replaced: for a key the file already has they must lie inside that key's own lines, and for a new key or table
-    there must be none (an insertion)."""
-    if source == text:
-        return
-    begin, end = _replaced_region(source, text)
-    if _holds_key(source, names, key):
-        span = _entry_span(source, (*names, key))
-        allowed = span is not None and span[0] <= begin and end <= span[1]
-    else:
-        allowed = not source[begin:end].strip()
-    if not allowed:
-        raise _refused(
-            path,
-            SETTINGS_INVALID_VALUE,
-            "the edit would change the file's layout elsewhere, so nothing is written",
-        )
+def _loaded(path: Path, source: str) -> dict[str, Any]:
+    """The data of ``source`` as the loader reads it (``tomllib``)."""
+    try:
+        return tomllib.loads(source)
+    except (ValueError, RecursionError) as error:
+        raise _refused(path, SETTINGS_PARSE_ERROR, "isn't valid TOML, so nothing is written") from error
 
 
-def _replaced_region(source: str, text: str) -> tuple[int, int]:
-    """The offsets in ``source`` between the prefix and the suffix that ``source`` and ``text`` share, the two never
-    overlapping."""
-    shortest = min(len(source), len(text))
-    prefix = 0
-    while prefix < shortest and source[prefix] == text[prefix]:
-        prefix += 1
-    suffix = 0
-    while suffix < shortest - prefix and source[-1 - suffix] == text[-1 - suffix]:
-        suffix += 1
-    return prefix, len(source) - suffix
-
-
-def _holds_key(source: str, names: list[str], key: str) -> bool:
-    """Whether the TOML ``source`` already has ``key`` in the table ``names``."""
-    current: Any = tomlkit.parse(source).unwrap()
-    for name in (*names, key):
+def _has(data: dict[str, Any], key_path: tuple[str, ...]) -> bool:
+    current: Any = data
+    for name in key_path:
         if not isinstance(current, dict) or name not in current:
             return False
         current = current[name]
     return True
 
 
-def _entry_span(source: str, key_path: KeyPath) -> tuple[int, int] | None:
-    """The offsets of the lines of the entry that names ``key_path`` in ``source``: from the line that names it to the
-    line before the next entry that isn't inside its value, without the blank and comment lines that end that span;
-    None when the reader finds no such entry."""
-    positions = key_positions(source)
-    start = positions.get(key_path)
-    if start is None:
-        return None
-    line_starts = [0, *(index + 1 for index, char in enumerate(source) if char == "\n")]
-    following = [
-        found.line
-        for other, found in positions.items()
-        if found.line > start.line and other[: len(key_path)] != key_path
+def _check_values(
+    path: Path, old: dict[str, Any], text: str, names: list[str], expect: Callable[[dict[str, Any]], None]
+) -> None:
+    """Refuse a result whose data, read by the loader's parser, isn't ``old`` with only the edited key set or
+    appended."""
+    expected = copy.deepcopy(old)
+    plain = expected
+    for name in names:
+        plain = plain.setdefault(name, {})
+    expect(plain)
+    try:
+        written = tomllib.loads(text)
+    except (ValueError, RecursionError) as error:
+        raise _layout_refusal(path) from error
+    if written != expected:
+        raise _layout_refusal(path)
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """What an edit rewrites: ``key`` of the table ``names``, which the file already has (``existing``) or not, in a
+    table that is an inline table (``inline``) or a block table."""
+
+    names: tuple[str, ...]
+    key: str
+    existing: bool
+    inline: bool
+
+
+def _check_lines(path: Path, source: str, text: str, entry: _Entry) -> None:
+    """Refuse a result in which an old line outside the edited key's lines isn't in the new text, unchanged and in
+    the same order. Lines are split on LF alone, as the loader's positions count them. A new key or table in a block
+    table may only insert whole lines, so it has no lines of its own."""
+    lines = _edited_lines(path, source, entry)
+    kept = [
+        line
+        for number, line in enumerate(source.split("\n"), 1)
+        if lines is None or not lines[0] <= number <= lines[1]
     ]
-    lines = source.splitlines()
-    last = min(following, default=len(lines) + 1) - 1
-    while last > start.line and _is_blank_or_comment(lines[last - 1]):
-        last -= 1
-    after = line_starts[last] if last < len(line_starts) else len(source)
-    return line_starts[start.line - 1], after
+    written = iter(text.split("\n"))
+    if not all(line in written for line in kept):
+        raise _layout_refusal(path)
 
 
-def _is_blank_or_comment(line: str) -> bool:
-    stripped = line.strip()
-    return not stripped or stripped.startswith("#")
+def _edited_lines(path: Path, source: str, entry: _Entry) -> tuple[int, int] | None:
+    """The first and the last line, 1-based, of the entry that the edit rewrites: from the line that names it up to,
+    but not including, the line of the next position that isn't inside it, or the end of the file. A key in an
+    inline table shares its last line with the next key of that table, so that line is included. None for a new key
+    or table in a block table; for a new one in an inline table, the entry is the deepest table that the file names."""
+    if not entry.existing and not entry.inline:
+        return None
+    positions = key_positions(source)
+    target = _deepest(positions, (*entry.names, entry.key))
+    if target is None:
+        raise _layout_refusal(path)
+    first = positions[target].line
+    following = [
+        (found.line, other)
+        for other, found in positions.items()
+        if found.line > first and other[: len(target)] != target
+    ]
+    if not following:
+        return first, source.count("\n") + 1
+    line, other = min(following, key=lambda item: item[0])
+    shares = entry.existing and entry.inline and other[: len(entry.names)] == entry.names
+    return first, line if shares else line - 1
+
+
+def _deepest(positions: dict[KeyPath, Position], parts: KeyPath) -> KeyPath | None:
+    for end in range(len(parts), 0, -1):
+        if parts[:end] in positions:
+            return parts[:end]
+    return None
+
+
+def _layout_refusal(path: Path) -> ConfigWriteRefusedError:
+    return _refused(
+        path,
+        SETTINGS_INVALID_VALUE,
+        "the edit would change the file's layout elsewhere, so nothing is written",
+    )
 
 
 def _encode(path: Path, text: str) -> bytes:
@@ -258,27 +309,27 @@ def _unchanged(path: Path, snapshot: bytes | None) -> bool:
         return False
 
 
+def _changed(path: Path) -> ConfigWriteRefusedError:
+    return _refused(path, SETTINGS_UNREADABLE, "changed while it was being edited, so nothing is written")
+
+
 def _publish(path: Path, snapshot: bytes | None, data: bytes) -> None:
-    """Write ``data`` over the file that held ``snapshot`` (an absent file when None), if it still does."""
-    changed = _refused(path, SETTINGS_UNREADABLE, "changed while it was being edited, so nothing is written")
-    if not _unchanged(path, snapshot):
-        raise changed
+    """Write ``data`` over the file that held ``snapshot`` (an absent file when None), if it still does when the
+    temporary file is ready. Every failure before publication is a refusal; ``PublishedSyncError`` passes."""
+
+    def still_unchanged() -> None:
+        if not _unchanged(path, snapshot):
+            raise _changed(path)
+
     try:
         if snapshot is None:
             make_dirs(path.parent)
             write_new(path, data)  # exclusive: a creator that came first keeps its file
         else:
-            write_atomic(path, data)
-    except FileExistsError as error:  # another creator took the name between the check and the link
-        raise changed from error
+            write_atomic(path, data, before_replace=still_unchanged)
+    except PublishedSyncError:
+        raise
+    except FileExistsError as error:
+        raise _changed(path) from error
     except OSError as error:
-        if _snapshot_or_none(path) == data:  # the file is in place; only the folder sync failed
-            raise
         raise _refused(path, SETTINGS_UNREADABLE, "can't be written, so nothing is written") from error
-
-
-def _snapshot_or_none(path: Path) -> bytes | None:
-    try:
-        return _snapshot(path)
-    except ConfigWriteRefusedError:
-        return None
