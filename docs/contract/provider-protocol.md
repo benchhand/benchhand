@@ -74,7 +74,7 @@ Each hook is one request method named `<kind>/<hook>`. Its params and result are
 | Kind | Methods | Purpose |
 |---|---|---|
 | `kernel` | `kernel/build`, `kernel/export`, `kernel/inspect` | Run `model.py` part scripts to STEP, export formats, query geometry. |
-| `cad-app` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold` | Run FreeCAD jobs (TechDraw, assembly solve, FEM preparation, sheet-metal unfold). |
+| `cad-app` | `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold` | CAD application jobs: FreeCAD TechDraw, assembly solve and FEM preparation, and sheet-metal unfold with flatmat ([CAD-libraries](../design/cad-libraries-2026-11-27.md) D-44 as amended 2026-12-16). No provider implements `cad-app/unfold` yet. |
 | `solver` | `solver/solve` | Solve an analysis case, for example CalculiX static FEA. |
 | `collision` | `collision/check`, `collision/sweep` | Interference, clearance and motion sweeps. |
 | `renderer` | `renderer/render`, `renderer/snapshot` | PBR renders and quick snapshots. |
