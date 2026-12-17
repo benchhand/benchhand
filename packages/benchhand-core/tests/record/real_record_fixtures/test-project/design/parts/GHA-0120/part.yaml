@@ -1,0 +1,149 @@
+PN: GHA-0120
+rev: X1
+title: Bearing push tube, class S
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target:
+make_buy: make
+decisions:
+- DR-047
+- DR-056
+- DR-058
+intent:
+  functions:
+  - function: other
+    description: Printed push tube of the class S kit; it slides over the free end of the counterweight shaft and over the collar end, passes through the 48 mm bore
+      of the retaining ring GHA-0114 and presses only on the exposed inner race face of the 6808DD bearing GHA-0101, from the palm flange at its far end, until
+      the inner race meets the collar flange (s-ring); it never touches the bearing seals, the outer race, the ring GHA-0002 or the retaining ring
+    requirements:
+    - REQ-004
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-004
+    environment: bench and field use, -10 to 40 deg C
+  critical_surfaces:
+  - id: nose_od
+    feature: nose_od
+    role: other
+    requirements: [REQ-004]
+    dimension_state: as_manufactured
+    inspection: tube_check
+    criteria:
+    - id: nose_od_diameter
+      property: diameter
+      operator: between
+      value: [41.5, 42.5]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0101 sources/nsk-6808dd-product-page-2026-11-27.html (NSK 6808DD da shaft abutment min 42 and max 42 mm); GHA-0114 bore 48 mm (detail-pushtube-s)
+        reason: The nose contact outside diameter is the NSK shaft abutment diameter 42.0, so the nose lands on the inner race face from the 40.4 bore to 42.0 (0.8 mm wall)
+          and cannot reach the seal; it passes the 48 mm retaining ring bore with 3.0 mm a side at nominal. The print band (DR-042) can move the outside diameter
+          to 42.5, which is past the NSK limit by 0.25 mm a side; the seal and shoulder geometry of the bearing beyond da is UNKNOWN (the model is a plain tube)
+  - id: nose_face
+    feature: nose_face
+    role: seat
+    requirements: [REQ-004]
+    dimension_state: as_manufactured
+    inspection: tube_check
+  - id: tube_bore
+    feature: tube_bore
+    role: bore
+    requirements: [REQ-004]
+    dimension_state: as_manufactured
+    inspection: tube_check
+    criteria:
+    - id: tube_bore_diameter
+      property: diameter
+      operator: between
+      value: [39.9, 40.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0001 collar end land 39.4 (detail-pushtube-s), 20 mm reference shaft GHA-0901
+        reason: OPEN FIT. The 40.4 bore passes the 39.4 land with 0.5 mm a side (1.0 on the diameter) at nominal; at a -0.5 print it is 39.9, 0.25 mm a side, and if
+          the collar land also prints 0.5 large (39.9) the clearance is zero, so the tube can bind. It passes the 20 mm shaft with 10.2 mm a side
+      conditions: check before use, before pressing, slide the tube over the collar end by hand; if it binds, sand the bore
+      note: The check before use is in the route inspection tube_check.
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      rotation:
+        axis: [1, 0, 0]
+        angle_deg: -90
+      note: >-
+        Approved by the user on 2026-11-28 (DR-056). Flange top face on the bed, axis vertical: the flange prints first, the 42 mm
+        nose stands on it and the bore is straight; nothing needs support.
+      decision: DR-056
+    supports:
+      strategy: none
+    post_processing:
+    - trim any elephant-foot lip at the flange bed edge and the bore edge, and clear the nose face of strings
+    inspection:
+    - id: tube_check
+      method: WAIVER (DR-058, user, 2026-11-28) of the 1.2 mm guideline fdm.nozzle.d0_4 for the 0.8 mm nose wall (two print lines), ending if the tube, the bearing, the
+        collar end or the guideline changes; check before use that the nose has a full two-line wall with no gaps. Measure the bore and the nose across two diameters at
+        two clockings; check before use that the tube slides over a GHA-0001 collar end by hand before
+        pressing, and if it binds, sand the bore (the 0.5 mm a side nominal clearance can be closed by the print band, DR-042); then set the nose on a GHA-0101
+        inner race through a GHA-0114 print, and check that it enters without force, that the nose never touches the retaining ring, and that the nose rim sits on the
+        steel inner race and not on the seal (the nose is at the NSK da limit of 42.0 mm, and the print band can make it 42.5)
+      instrument: calipers
+      state: as_manufactured
+model_frame: part_local
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: flange_top, role: plane}
+    B: {feature: tube_bore, role: axis}
+  coordinate_frame:
+    origin:
+      intersection: [A, B]
+    y: {normal_to: A, toward: nose_face}
+  views:
+  - {id: principal, kind: orthographic, normal_to: A}
+  - {id: front, kind: orthographic, perpendicular_to: B}
+  features:
+    flange_chamfer_lower: {size: general, presentation: general_note}
+    flange_chamfer_top: {size: general, presentation: general_note}
+    flange_od: {size: general}
+    flange_top: {size: general}
+    flange_underside: {size: general}
+    nose_face: {size: general}
+    nose_od: {size: general}
+    tube_bore: {size: general}
+  dimensions:
+  - {id: nose_length, operation: plane_separation, features: [nose_face, flange_underside], tolerance: {deviation_mm: [-0.5, 0.5]}}
+  - {id: flange_thickness, operation: plane_separation, features: [flange_underside, flange_top], tolerance: {deviation_mm: [-0.5, 0.5]}}
+  edges:
+    external: [-0.2, 0.1]
+    internal: [-0.1, 0.2]
+  surface_texture: {open: No surface texture requirement is stated (product use_case accuracy.surface_finish is not applicable) and no as-printed roughness of
+      ASA on the owner's H2D is measured; set it from a print trial.}
+  notes:
+  - {kind: finish, text: 'As printed, no coating; trim any elephant-foot lip at the flange top edge and the bore edge, and clear strings from the nose face.'}
+  - {kind: process, text: 'FDM on the owner''s Bambu Lab H2D (capability bambu_h2d_owner), flange top face on the bed with the axis along the build direction (approved by the user,
+      DR-056), no supports.'}
+  - {kind: material, text: 'ASA, generic unfilled (material profile asa_generic_fdm); brand and grade not selected (Q-018).'}
+  - {kind: general, text: 'Push tube for the GHA-0101 inner race through the GHA-0114 bore; the part.yaml critical-surface criteria govern (bore 39.9 to 40.9, nose outside 41.5
+      to 42.5); before use, slide the tube over the collar end by hand and sand the bore if it binds; every size applies as printed.'}
+  manufacturing:
+    build_direction: {normal_to: A}
+    interface_condition: as_printed
+    post_processing: [trim any elephant-foot lip at the flange top edge]
+    inspection_stage: after printing, before use
+  sheet:
+    sizes: [A3, A2]
+    orientation: landscape
+    scale: '1:1'
+    multi_sheet: true
