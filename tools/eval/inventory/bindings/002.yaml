@@ -99,9 +99,9 @@
   surface: mcp
   expected:
     given: a compiled list
-    when: its source or the profile digest changes
-    then: its bundle's identity changes.
-  bound_sha256: 68cbdab7a534374ca26dc8a7bd54474d02c2ec3d47330197faa0d3e732961bf1
+    when: any byte of its source changes, or the profile digest changes
+    then: its old bundle is stale, through source_sha256 or through profile_sha256 separately.
+  bound_sha256: 9a544700e8657e16653105d06d68b1822d63fe44b1d657593fb2d294578ec3ac
 
 - id: S002-US3
   kind: journey
