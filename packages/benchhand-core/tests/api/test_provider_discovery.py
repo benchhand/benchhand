@@ -1274,9 +1274,13 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
     kills: list[int] = []
     real_kill = residency_module._kill  # noqa: SLF001 - the close's kill of a start, counted by handle
 
-    def counting(process: Any, seconds: float) -> None:
+    def counting(
+        process: Any, seconds: float
+    ) -> None:  # the start ends a second later, as a slow kill's would
         kills.append(id(process))
-        real_kill(process, seconds)
+        later = threading.Timer(1.0, real_kill, args=(process, seconds))
+        later.daemon = True
+        later.start()
 
     monkeypatch.setattr(residency_module, "_kill", counting)
     silent = (sys.executable, "-c", "import time; time.sleep(60)")  # never answers initialize
