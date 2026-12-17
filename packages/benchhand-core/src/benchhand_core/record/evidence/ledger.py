@@ -238,11 +238,19 @@ def entry_citations(entry: JsonMap) -> tuple[list[str], list[str]]:
 
 def _stale_bundle_cited(entry: JsonMap, ctx: EntryContext) -> str | None:
     """The first bundle the reader found stale (`BuiltVersion.stale_bundles`) that the entry cites, by its bundle or
-    a file below it, or None. Only the built version's own bundles are read, so only they can be found stale."""
+    a file below it, where it is read (`_read_at`), or None. Only the built version's own bundles are read, so only
+    they can be found stale."""
     cited = [path for path, _ in _cited(entry)]
     if isinstance(entry.get("bundle"), Mapping):
         cited.append(str(entry["bundle"].get("path")))
-    return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, cited))), None)
+    read = _read_at(cited, ctx)
+    return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, read))), None)
+
+
+def _read_at(paths: Sequence[str], ctx: EntryContext) -> list[str]:
+    """Where the reader reads each cited path: a design/ path of a legacy record at its place under hw/
+    (`BuiltVersion.from_legacy`), so design/checks/... is judged as the check it reads."""
+    return [documents.legacy(path) for path in paths] if ctx.built.from_legacy else list(paths)
 
 
 def _stale_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
@@ -306,6 +314,7 @@ def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | No
     cited = [path for path, _ in claimed]
     if isinstance(entry.get("bundle"), Mapping):
         cited.append(str(entry["bundle"].get("path")))
+    cited = _read_at(cited, ctx)
     refused = _foreign_check(ident, index, cited, label)
     if refused is not None:
         return refused
@@ -370,7 +379,8 @@ def _assessed(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
 
 def _uncredited(path: str, obligation: str, ctx: EntryContext) -> str | None:
     """Why the check bundle hw/checks/<V>/<S> the backing citation `path` is or lies below credits no pass of
-    `obligation`, or None when it does or `path` lies in no check (`_check_backed`)."""
+    `obligation`, or None when it does or `path` lies in no check (`_check_backed`), judged where it is read."""
+    [path] = _read_at([path], ctx)
     if not _check_backed(path):
         return None
     bundle = "/".join(path.split("/")[:4])
@@ -401,7 +411,9 @@ def untargeted_judgement(
     (`_check_backed`) is refused, since no obligation ties it to an outcome the check's packet credits (audit
     bhn-wg954 G6); anything else is its judgement. A source's provenance alone backs no result."""
     backing, _ = entry_citations(entry)
-    checked = [path for path in backing if _check_backed(path)] if judged.result == "pass" else []
+    checked = (
+        [path for path in _read_at(backing, ctx) if _check_backed(path)] if judged.result == "pass" else []
+    )
     if not checked:
         return judged
     ident = entry.get("id")

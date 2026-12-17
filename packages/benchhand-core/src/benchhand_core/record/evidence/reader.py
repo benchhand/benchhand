@@ -226,9 +226,10 @@ def _unsealed_member(
 ) -> str | None:
     """Why a check bundle's files do not match its manifest, or None when they do (evidence.py:1185-1204): the
     result.json bytes read for the packet must be the ones `files` lists, and every other listed file must be there
-    with its listed sha256, streamed whatever its size, but a binary (`binaries`) the clone lacks, which no gate
-    reads, and no link (`_unsealed_spelling`). Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
-    (FR-039). A listed file that does not read raises its OSError; a refused path its LegacyPathRefusedError."""
+    with its listed sha256, streamed whatever its size, and no link or other spelling (`_unsealed_spelling`, checked
+    first), but a binary (`binaries`) the clone lacks, which no gate reads. Each hash is recorded in `hashed`, so the
+    inventory and the ledger citations hash no listed file again (FR-039). A listed file that does not read raises
+    its OSError; a refused path its LegacyPathRefusedError."""
     files: dict[str, str] = manifest.data["files"]
     hashed[f"{bundle}/result.json"] = FileState(sha256=hashlib.sha256(result).hexdigest())
     if "result.json" not in files:
@@ -239,6 +240,8 @@ def _unsealed_member(
     for key, sha256 in sorted(files.items()):
         if key == "result.json":
             continue
+        if (linked := _unsealed_spelling(source, [f"{bundle}/{key}"])) is not None:
+            return linked  # before the absent-binary exemption: a dangling link is no absent file
         try:
             actual = source.sha256(f"{bundle}/{key}")
         except (FileNotFoundError, NotADirectoryError):
@@ -248,8 +251,6 @@ def _unsealed_member(
         hashed[f"{bundle}/{key}"] = FileState(sha256=actual)
         if actual != sha256:
             return f"stale: {key} changed after it was sealed"
-        if (linked := _unsealed_spelling(source, [f"{bundle}/{key}"])) is not None:
-            return linked
     return None
 
 

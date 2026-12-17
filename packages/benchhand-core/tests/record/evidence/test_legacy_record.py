@@ -202,6 +202,7 @@ def test_legacy_record_link_to_a_check_result_inside_hw_is_stale(lamp_arm: Path)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [finding] = built.packet_findings
+    assert finding.code == "packet.invalid"
     assert finding.message == "hw/checks/v1/cad: stale: hw/checks/v1/cad/result.json goes through a link"
     assert (built.packets, [s.path for s in built.stale_bundles]) == ((), ["hw/checks/v1/cad"])
 
