@@ -103,9 +103,9 @@ class BuiltVersion:
     bound_bundles: tuple[str, ...] = ()
     # every check bundle under hw/checks/<V>/ whose sealed content can't be confirmed, with its kind: a manifest
     # that does not read or is bound to another build, a result.json that is missing, unreadable, past the text cap
-    # or no JSON, or a listed file that is missing (but an absent binary), unreadable or changed. Each is refused as
-    # packet.invalid, and every consumer fails closed on it, never reading it as a bundle with no packet (ADR-0026,
-    # amendment of 2026-12-16)
+    # or no JSON, a listed file that is missing (but an absent binary), unreadable or changed, or a link or a name
+    # spelled otherwise. Each is refused as packet.invalid, and every consumer fails closed on it, never reading it
+    # as a bundle with no packet (ADR-0026, amendment of 2026-12-16)
     stale_bundles: tuple[StaleBundle, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
     # a finding for each input beside the inventory that exists and does not read (a model source, a folder of
@@ -113,6 +113,9 @@ class BuiltVersion:
     unread_inputs: tuple[Finding, ...] = ()
     files: Mapping[str, FileState] = field(default_factory=dict)
     path_verdicts: Mapping[PathQuery, Verdict] = field(default_factory=dict)
+    # each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    # spelling than its own, with why (`FileSource.unstored`): the entry is refused (audit bhn-wg954 G6)
+    unstored_citations: Mapping[str, str] = field(default_factory=dict)
     # the current guideline catalog (the project's sets over the shipped ones) the `source` fingerprints
     # resolve through; `guideline_catalog_missing` when the build copied shipped sets but none are read now,
     # and then `catalog_missing_subjects` are the subject keys whose `source` resolves a guideline set in

@@ -103,6 +103,13 @@ class FileSource(FileReader, Protocol):
         """Where each cited path lies and whether the path rules accept it."""
         ...
 
+    def unstored(self, path: str, /) -> str | None:
+        """Why the project path `path` names no file or folder by its own spelling: a part of it, from the project
+        root, is a link, or is found only by another spelling (another case or Unicode form); or a folder on it
+        can't be listed. None when every part is listed by that exact name and none is a link, or `path` names
+        nothing, which the read of it finds missing."""
+        ...
+
 
 UNLISTED = "does not list"
 """Why a folder that exists is not read: it cannot be listed."""
@@ -138,6 +145,7 @@ class WorkingTree:
         self.root = root
         self._legacy = legacy
         self._from_legacy = from_legacy
+        self._listings: dict[Path, dict[str, bool]] = {}
 
     def _hw(self) -> LegacyTree:
         if self._legacy is None:
@@ -220,6 +228,32 @@ class WorkingTree:
 
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
         return judge_all(self.root, queries, from_legacy=self._from_legacy)
+
+    def unstored(self, path: str) -> str | None:
+        folder = self.root
+        try:
+            if _sealed(placed := self._placed(path)):
+                self._hw()  # nothing under hw/ is read without the legacy record
+            for part in placed.split("/"):
+                linked = self._listing(folder).get(part)
+                if linked is None:
+                    os.lstat(folder / part)  # FileNotFoundError when no spelling names it
+                    return "is named by another spelling than its own"
+                if linked:
+                    return "goes through a link"
+                folder /= part
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as error:
+            return f"can't be listed: {error}"
+        return None
+
+    def _listing(self, folder: Path) -> dict[str, bool]:
+        """The entries of `folder` by name, each with whether it is a link, listed once for this source."""
+        if folder not in self._listings:
+            with os.scandir(folder) as entries:
+                self._listings[folder] = {entry.name: entry.is_symlink() for entry in entries}
+        return self._listings[folder]
 
 
 # A stand-in project folder for the lexical location rule: a cited path is judged inside the project only when
@@ -309,6 +343,9 @@ class FixedFiles:
 
     def _exists(self, full: PurePosixPath) -> bool:
         return full.is_relative_to(_PROJECT) and self.kind(full.relative_to(_PROJECT).as_posix()) is not None
+
+    def unstored(self, path: str) -> str | None:
+        return None  # nothing in it is a link, and a path names a file only by its own spelling
 
     def _verdict(self, query: PathQuery) -> Verdict:
         """`PathJudge.judge` over the fixed files, with no git: a file that is held is tracked."""
