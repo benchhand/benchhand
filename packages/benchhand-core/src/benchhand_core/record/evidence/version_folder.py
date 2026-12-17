@@ -13,15 +13,16 @@ check is never read. A listed binary the clone lacks, absent or an LFS pointer t
 - a key that isn't a plain path below the folder, or that names an entry on disk in another case, as an alias on a
   case-insensitive volume does, checked before the binary exemption;
 - a listed file that is missing, doesn't read or differs;
+- a symbolic link anywhere in the folder, the folder itself included, refused before it is followed: a seal writes
+  regular files only;
 - a file in the snapshot that the manifest doesn't list, unless it is OS or tool junk (`is_junk`, which the
-  guideline loader skips too);
-- a link to a folder in the version folder with no listed file below it.
+  guideline loader skips too).
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -33,9 +34,10 @@ from benchhand_core.record.ignore import is_junk
 from benchhand_core.storage.inside import FileOverCapError, PathOutsideRootError
 from benchhand_core.storage.verify import LFS_POINTER_CAP, is_lfs_pointer_to
 
-__all__ = ["VersionFolderMismatchError", "verified_snapshot"]
+__all__ = ["VerifiedFolder", "VersionFolderMismatchError", "verified_snapshot"]
 
 SNAPSHOT = "record"
+LINKED = "is a symbolic link, which a sealed version never holds"
 
 
 class VersionFolderMismatchError(Exception):
@@ -65,6 +67,7 @@ class _Check:
     held: dict[str, bytes] = field(default_factory=dict)
     over_cap: list[str] = field(default_factory=list)
     listings: dict[str, frozenset[str] | None] = field(default_factory=dict)
+    hashes: dict[str, str] = field(default_factory=dict)
 
     def _names(self, path: str) -> frozenset[str] | None:
         if path not in self.listings:
@@ -125,24 +128,30 @@ class _Check:
             raise VersionFolderMismatchError(path, "is listed but missing") from None
         except (OSError, PathOutsideRootError) as error:  # a refused path, or no regular file
             raise VersionFolderMismatchError(path, f"does not read: {error}") from None
-        if actual != sha256 and not (binary and self._pointer_to(path, sha256)):
+        if actual == sha256:
+            self.hashes[path] = actual
+        elif not (binary and self._pointer_to(path, sha256)):
             raise VersionFolderMismatchError(path, "changed after it was sealed")
 
     def _below(self, rel: str) -> PurePosixPath:
         return PurePosixPath(rel.removeprefix(self.folder).lstrip("/"))
 
-    def unlisted(self, listed: Collection[str]) -> None:
-        """Refuse a snapshot file the manifest doesn't list, and a link to a folder with no listed file below it,
-        which the walk lists as a folder and never enters."""
+    def _refuse_links(self, rel: str, entries: Iterable[str]) -> None:
+        for name in entries:
+            if self.source.is_symlink(f"{rel}/{name}"):
+                raise VersionFolderMismatchError(f"{rel}/{name}", LINKED)
+
+    def walk(self, listed: Collection[str]) -> None:
+        """Refuse any link in the version folder, the folder itself included, before anything is followed: a seal
+        writes regular files only. Refuse too a snapshot file the manifest doesn't list, unless it is junk."""
+        if self.source.is_symlink(self.folder):
+            raise VersionFolderMismatchError(self.folder, LINKED)
         unreadable: list[str] = []
-        entered: set[str] = set()
-        folders_seen: set[str] = set()
         try:
             for rel, folders, names in self.source.walk(self.folder, unreadable.append):
+                self._refuse_links(rel, [*folders, *names])
                 below = self._below(rel)
-                entered.add(rel)
                 folders[:] = [name for name in folders if not is_junk(below / name)]
-                folders_seen.update(f"{rel}/{name}" for name in folders)
                 stray = [name for name in names if (below / name).as_posix() not in listed]
                 stray = [
                     name for name in stray if below.parts[:1] == (SNAPSHOT,) and not is_junk(below / name)
@@ -155,22 +164,26 @@ class _Check:
             raise VersionFolderMismatchError(self.folder, "resolves outside the project") from None
         if unreadable:
             raise VersionFolderMismatchError(unreadable[0], UNLISTED)
-        for link in sorted(folders_seen - entered):
-            inner = self._below(link).as_posix()
-            if not any(key.startswith(f"{inner}/") for key in listed):
-                raise VersionFolderMismatchError(
-                    link, f"is a link to a folder the version's {MANIFEST} doesn't list"
-                )
 
 
-def verified_snapshot(source: FileSource, folder: str, data: Mapping[str, Any]) -> FixedFiles:
-    """The record snapshot of the version folder `folder` of `source`, whose manifest parsed to `data`, as the bytes
-    the check hashed: each listed snapshot file, by its project path. VersionFolderMismatchError, naming the first
-    problem, when the folder doesn't match the manifest."""
+@dataclass(frozen=True)
+class VerifiedFolder:
+    """A version folder that matched its manifest: its record snapshot as the bytes the check hashed, each listed
+    snapshot file by its project path, and the sha256 of each listed file whose bytes matched, which a later read
+    of the same call takes rather than hashing the file again."""
+
+    snapshot: FixedFiles
+    hashes: Mapping[str, str]
+
+
+def verified_snapshot(source: FileSource, folder: str, data: Mapping[str, Any]) -> VerifiedFolder:
+    """The version folder `folder` of `source`, whose manifest parsed to `data`, checked against it: no link, then
+    no unlisted snapshot file, then each listed file. VersionFolderMismatchError, naming the first problem, when
+    the folder doesn't match the manifest."""
     files: Mapping[str, str] = data.get("files") or {}
     binaries = {key for key in data.get("binaries") or () if not key.startswith(f"{SNAPSHOT}/")}
     check = _Check(source, folder)
+    check.walk(files)
     for key, sha256 in sorted(files.items()):
         check.confirm(key, sha256, binary=key in binaries)
-    check.unlisted(files)
-    return FixedFiles(check.held, over_cap=check.over_cap)
+    return VerifiedFolder(FixedFiles(check.held, over_cap=check.over_cap), check.hashes)

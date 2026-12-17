@@ -24,6 +24,7 @@ import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import ChangedSinceBuild
 from benchhand_core.record.evidence.reader import (
+    BuiltVersionChangedError,
     BuiltVersionError,
     read_built_version,
     version_digest,
@@ -155,8 +156,11 @@ def test_legacy_record_tripwire_an_unreadable_hw_tree_is_never_read_with_the_fla
             folder.chmod(0o755)
 
 
-def test_legacy_record_link_to_the_version_manifest_inside_hw_is_read(lamp_arm: Path) -> None:
-    """A link inside the prototype tree whose target stays inside hw/ is read there, through the legacy root."""
+def test_legacy_record_link_to_the_version_manifest_inside_hw_refuses_the_version_as_changed(
+    lamp_arm: Path,
+) -> None:
+    """A seal writes regular files only, so a sealed version folder holds no link, even one whose target stays
+    inside hw/: the seal check refuses it before it is followed (ADR-0026, amendment of 2026-12-16)."""
     root = _frozen(lamp_arm)
     manifest = root / "hw/versions/v1/manifest.json"
     sealed = sha256(manifest)
@@ -165,10 +169,13 @@ def test_legacy_record_link_to_the_version_manifest_inside_hw_is_read(lamp_arm: 
     manifest.unlink()
     manifest.symlink_to(copy)
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert built.manifest_sha256 == sealed
-    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
-    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+    with pytest.raises(BuiltVersionChangedError) as refused:
+        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert (refused.value.path, refused.value.manifest_sha256) == ("hw/versions/v1/manifest.json", sealed)
+    found = [
+        f for f in validate(root, legacy_record=True) if f.code in (EVIDENCE_ANCHOR, "version.file_changed")
+    ]
+    assert [(f.code, f.path) for f in found] == [("version.file_changed", "hw/versions/v1/manifest.json")]
 
 
 def test_legacy_record_link_to_the_version_manifest_outside_hw_is_refused_with_storage_path_refused(

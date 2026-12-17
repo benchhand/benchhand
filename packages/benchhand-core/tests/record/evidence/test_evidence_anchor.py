@@ -338,9 +338,8 @@ def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_dige
 
 
 def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tmp_path: Path) -> None:
-    """A version's record/ is a link out of the project: the walk refuses each file the manifest lists below it, so
-    the seal re-hash refuses the version as changed, and nothing below it is read (ADR-0026, amendment of
-    2026-12-16)."""
+    """A version's record/ is a link out of the project: the seal check refuses the link before it follows it, and
+    nothing below it is read (ADR-0026, amendment of 2026-12-16)."""
     write_case(lamp_arm, built_as=3)
     snapshot = lamp_arm / "hw" / "versions" / "v1" / "record"
     outside = tmp_path / "outside-record"
@@ -351,9 +350,12 @@ def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tm
         read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
     assert (refused.value.code, refused.value.path) == (
         "version.file_changed",
-        "hw/versions/v1/record/assembly.yaml",
+        "hw/versions/v1/record",
     )
-    assert refused.value.message.startswith("hw/versions/v1/record/assembly.yaml does not read: ")
+    assert (
+        refused.value.message
+        == "hw/versions/v1/record is a symbolic link, which a sealed version never holds"
+    )
 
 
 def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed(

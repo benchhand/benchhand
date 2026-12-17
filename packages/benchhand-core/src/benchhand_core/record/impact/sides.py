@@ -487,7 +487,7 @@ def _published_manifest(root: Path, baseline: Baseline) -> tuple[str, Mapping[st
 def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | NoSide:
     def read() -> Side | NoSide:
         digest, data = _published_manifest(root, baseline)
-        snapshot = confirm_version_folder(WorkingTree(root), baseline.path, data, digest)
+        snapshot = confirm_version_folder(WorkingTree(root), baseline.path, data, digest).snapshot
         return _snapshot_side(snapshot, baseline.path, (digest, data), current)
 
     return _guarded(baseline.path, read)

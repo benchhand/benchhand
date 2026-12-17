@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.record import documents
 from benchhand_core.record.finding import error
 from benchhand_core.record.impact.sides import NoSide, Since, current_side, record_input, version_side
 from benchhand_core.record.store import load_record
@@ -30,6 +31,7 @@ from benchhand_core.storage.staging import BuildWriter
 
 from ..evidence.conftest import build
 from ..evidence.conftest import snapshot as copy_snapshot
+from .test_guideline_staleness import guideline, put
 from .test_sides import RING, codes, no_side, read_only, side, tree
 
 BUILD_DIGEST = "c" * 64
@@ -201,3 +203,21 @@ def test_a_regular_file_where_the_prototype_version_folder_belongs_is_no_side(la
 
     assert isinstance(found, NoSide)
     assert found.findings
+
+
+def test_a_published_guideline_copy_replaced_by_a_link_to_identical_bytes_is_no_side(lamp_arm: Path) -> None:
+    """The link keeps the copy's hash, but a seal writes regular files only: the check refuses it before the loader
+    reads the copy through the verified bytes, which hold no link (ADR-0026, amendment of 2026-12-16)."""
+    put(lamp_arm / documents.GUIDELINES_DIR, "fdm-extra", guideline("fdm.extra"))
+    digest = publish(lamp_arm)
+    copy = next((lamp_arm / PUBLISHED / "record").rglob("fdm-extra.yaml"))
+    elsewhere = lamp_arm / ".benchhand/fdm-extra.yaml"
+    shutil.copyfile(copy, elsewhere)
+    copy.unlink()
+    copy.symlink_to(elsewhere)
+
+    found = version_side(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert isinstance(found, NoSide)
+    assert found.since == Since("v1", digest)
+    assert codes(found) == [("version.file_changed", copy.relative_to(lamp_arm).as_posix())]

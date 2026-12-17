@@ -11,6 +11,7 @@ record and reads it through the production path."""
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -219,8 +220,9 @@ def test_a_snapshot_file_saved_again_after_its_check_is_parsed_as_the_bytes_that
     assert built.staleness == clean.staleness
 
 
-def test_a_link_to_a_folder_the_manifest_doesnt_list_refuses_the_version_as_changed(lamp_arm: Path) -> None:
-    """A linked part folder holds a part.yaml the snapshot reader would list, though no listed file lies below it."""
+def test_a_linked_part_folder_refuses_the_version_as_changed(lamp_arm: Path) -> None:
+    """A linked part folder holds a part.yaml the snapshot reader would list: any link below the version is
+    refused, before it is followed."""
     sha = build(lamp_arm)
     elsewhere = lamp_arm / "hw/linked/LMP-9999"
     elsewhere.mkdir(parents=True)
@@ -230,7 +232,7 @@ def test_a_link_to_a_folder_the_manifest_doesnt_list_refuses_the_version_as_chan
     assert _refusal(lamp_arm) == (
         "version.file_changed",
         f"{VERSION}/record/parts/LMP-9999",
-        f"{VERSION}/record/parts/LMP-9999 is a link to a folder the version's manifest.json doesn't list",
+        f"{VERSION}/record/parts/LMP-9999 is a symbolic link, which a sealed version never holds",
         sha,
     )
 
@@ -285,5 +287,47 @@ def test_a_manifest_key_in_another_case_is_refused_before_the_binary_exemption(l
     assert (refused.value.path, refused.value.message, refused.value.manifest_sha256) == (
         f"{VERSION}/manifest.json",
         f"{VERSION}/manifest.json lists {alias!r}, which names an entry of the version in another case",
+        sha,
+    )
+
+
+def test_a_linked_snapshot_root_that_hides_an_unlisted_file_refuses_the_version_as_changed(
+    lamp_arm: Path,
+) -> None:
+    """record/ moved elsewhere under hw/ and linked back: every listed hash still matches, but the folder it leads to
+    holds a part.yaml the manifest doesn't list, which the snapshot reader would read."""
+    sha = build(lamp_arm)
+    snapshot = lamp_arm / VERSION / "record"
+    moved = lamp_arm / "hw/moved-record"
+    shutil.move(snapshot, moved)
+    (moved / "parts/LMP-9999").mkdir()
+    (moved / "parts/LMP-9999/part.yaml").write_text("pn: LMP-9999\n", encoding="utf-8")
+    snapshot.symlink_to(moved, target_is_directory=True)
+
+    assert _refusal(lamp_arm) == (
+        "version.file_changed",
+        f"{VERSION}/record",
+        f"{VERSION}/record is a symbolic link, which a sealed version never holds",
+        sha,
+    )
+
+
+def test_a_listed_part_replaced_by_a_link_to_identical_bytes_refuses_the_version_as_changed(
+    lamp_arm: Path,
+) -> None:
+    """A link deep in the snapshot, whose target holds the sealed bytes, so its hash matches: a seal writes regular
+    files only."""
+    sha = build(lamp_arm)
+    part = next((lamp_arm / VERSION / "record/parts").glob("*/part.yaml"))
+    copy = lamp_arm / "hw/part-copy.yaml"
+    shutil.copyfile(part, copy)
+    part.unlink()
+    part.symlink_to(copy)
+    rel = part.relative_to(lamp_arm).as_posix()
+
+    assert _refusal(lamp_arm) == (
+        "version.file_changed",
+        rel,
+        f"{rel} is a symbolic link, which a sealed version never holds",
         sha,
     )

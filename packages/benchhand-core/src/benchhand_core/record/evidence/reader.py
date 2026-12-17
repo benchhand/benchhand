@@ -85,6 +85,7 @@ from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_gui
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
 from benchhand_core.record.evidence.source import (
+    TEXT_CAPPED,
     UNLISTED,
     FileReader,
     FileSource,
@@ -92,7 +93,11 @@ from benchhand_core.record.evidence.source import (
     SealedNotReadError,
     WorkingTree,
 )
-from benchhand_core.record.evidence.version_folder import VersionFolderMismatchError, verified_snapshot
+from benchhand_core.record.evidence.version_folder import (
+    VerifiedFolder,
+    VersionFolderMismatchError,
+    verified_snapshot,
+)
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
@@ -774,17 +779,19 @@ def _legacy(tree: LegacyTree | None, version: str) -> LegacyTree:
 @dataclass(frozen=True)
 class SealedFolder:
     """Built `version`'s folder as `sealed_folder` re-hashed it once: its manifest, and its record snapshot as the
-    bytes that were hashed, which each read of the snapshot parses (ADR-0026, amendment of 2026-12-16). A caller
-    that reads the version more than once in one call passes it on, so the folder is hashed once."""
+    bytes that were hashed, which each read of the snapshot parses (ADR-0026, amendment of 2026-12-16), and the
+    sha256 of each listed file that matched, which the acceptance inventory takes. A caller that reads the version
+    more than once in one call passes it on, so the folder is hashed once."""
 
     version: str
     manifest: _Manifest
     snapshot: FixedFiles
+    hashes: Mapping[str, str]
 
 
 def confirm_version_folder(
     source: FileSource, folder: str, data: Mapping[str, Any], manifest_sha256: str
-) -> FixedFiles:
+) -> VerifiedFolder:
     """`verified_snapshot` of the version folder `folder`; BuiltVersionChangedError when it doesn't match the
     manifest whose bytes hash to `manifest_sha256`."""
     try:
@@ -812,8 +819,8 @@ def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
         ) from None
     if manifest is None:
         raise BuiltVersionError(where, f"{version}: {problem}; build a new version")
-    snapshot = confirm_version_folder(tree, rel, manifest.data, manifest.sha256)
-    return SealedFolder(version, manifest, snapshot)
+    verified = confirm_version_folder(tree, rel, manifest.data, manifest.sha256)
+    return SealedFolder(version, manifest, verified.snapshot, verified.hashes)
 
 
 type VersionRef = str | SealedFolder
@@ -831,19 +838,27 @@ def checked_folder(source: FileSource, version: VersionRef) -> SealedFolder:
     return version if isinstance(version, SealedFolder) else sealed_folder(source, version)
 
 
+def _uncapped(path: str) -> bool:
+    return PurePosixPath(path).name not in TEXT_CAPPED
+
+
 def _acceptance_files(
     source: FileSource,
     record: RecordView,
     collected: _Collection,
     *,
     strict: bool = False,
+    sealed: SealedFolder,
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
-    collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039)."""
+    collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039), and so
+    is a file of the version folder the seal check hashed (`sealed.hashes`), unless its name is read through the
+    text cap."""
     sources, unsafe, unlisted = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
-    read = {**collected.members, **collected.manifests}
+    hashed = {path: FileState(sha256=sha) for path, sha in sealed.hashes.items() if _uncapped(path)}
+    read = {**hashed, **collected.members, **collected.manifests}
     files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
@@ -876,12 +891,12 @@ def _version_digest(
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
     check bundle doesn't stop the other citations being read. Each file is read once; packet collection re-hashes a
     check bundle's listed files, and `sealed_folder` the version folder, unless the caller passed it checked."""
-    manifest = checked_folder(source, version).manifest
-    version = label_of(version)
+    checked = checked_folder(source, version)
+    manifest, version = checked.manifest, checked.version
     if _checks_refused(source, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, version, manifest.sha256)
-    files = _acceptance_files(source, record, collected, strict=True)
+    files = _acceptance_files(source, record, collected, strict=True, sealed=checked)
     found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
     place = documents.legacy if from_legacy else str
     missing = tuple(sorted(place(path) for path, state in files.items() if state.problem == MISSING))
@@ -954,7 +969,7 @@ def _built_version(
     manifest, version = checked.manifest, checked.version
     geometry, unread_models = _geometry(source)
     collected = _collect(source, version, manifest.sha256)
-    files = _acceptance_files(source, view(record), collected)
+    files = _acceptance_files(source, view(record), collected, sealed=checked)
     verdicts = source.verdicts(ledger_queries(view(record)))
     layers: list[Layer | ShippedGuidelines] = [
         Layer(Path(documents.GUIDELINES_DIR), documents.GUIDELINES_DIR, tree=source)

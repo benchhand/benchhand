@@ -93,6 +93,12 @@ class FileSource(FileReader, Protocol):
         """Whether `path` is a symbolic link, which a folder walk does not enter and a guideline set may not be."""
         ...
 
+    def is_symlink(self, path: str, /) -> bool:
+        """Whether the entry `path` itself is a symbolic link, by lstat and never followed, under hw/ too: a sealed
+        version folder holds none (ADR-0026, amendment of 2026-12-16). `is_link` answers False under hw/, where
+        the legacy tree follows a link that stays inside hw/."""
+        ...
+
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         """Where each cited path lies and whether the path rules accept it."""
         ...
@@ -206,6 +212,12 @@ class WorkingTree:
         path = self._placed(path)
         return not _sealed(path) and (self.root / path).is_symlink()
 
+    def is_symlink(self, path: str) -> bool:
+        path = self._placed(path)
+        if _sealed(path):
+            self._hw()  # nothing under hw/ is looked at without the legacy record
+        return (self.root / path).is_symlink()
+
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
         return judge_all(self.root, queries, from_legacy=self._from_legacy)
 
@@ -286,6 +298,9 @@ class FixedFiles:
             pending += [f"{current}/{name}" for name in folders]
 
     def is_link(self, path: str) -> bool:
+        return False
+
+    def is_symlink(self, path: str) -> bool:
         return False
 
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
