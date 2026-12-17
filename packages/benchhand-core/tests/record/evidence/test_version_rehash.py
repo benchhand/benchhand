@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -21,7 +22,8 @@ from benchhand_core.record.evidence.reader import (
     read_built_version,
     read_built_version_from,
 )
-from benchhand_core.record.evidence.source import FixedFiles
+from benchhand_core.record.evidence.source import FixedFiles, WorkingTree
+from benchhand_core.record.evidence.version_folder import LINKED
 from benchhand_core.record.impact.sides import NoSide, Side, version_side
 from benchhand_core.record.store import load_record
 
@@ -40,7 +42,7 @@ def _read(root: Path) -> str:
     ).manifest_sha256
 
 
-def _refusal(root: Path) -> tuple[str, str, str, str]:
+def _refusal(root: Path) -> tuple[str, str, str, str | None]:
     with pytest.raises(BuiltVersionChangedError) as refused:
         _read(root)
     error = refused.value
@@ -351,3 +353,78 @@ def test_a_listed_export_outside_the_snapshot_replaced_by_a_link_to_identical_by
         f"{VERSION}/{STEP} is a symbolic link, which a sealed version never holds",
         sha,
     )
+
+
+def link_manifest_to_a_copy(folder: Path) -> Path:
+    """The manifest.json of version folder `folder` replaced by a link to a copy of its bytes two levels up."""
+    manifest = folder / "manifest.json"
+    copy = folder.parent.parent / "manifest-copy.json"
+    shutil.copyfile(manifest, copy)
+    manifest.unlink()
+    manifest.symlink_to(copy)
+    return manifest
+
+
+def link_manifest_to_nothing(folder: Path) -> Path:
+    """The manifest.json of version folder `folder` replaced by a dangling link."""
+    manifest = folder / "manifest.json"
+    manifest.unlink()
+    manifest.symlink_to(folder.parent.parent / "no-manifest.json")
+    return manifest
+
+
+def link_the_version_folder(folder: Path) -> Path:
+    """Version folder `folder` moved two levels up, intact, and linked back."""
+    moved = folder.parent.parent / f"moved-{folder.name}"
+    shutil.move(folder, moved)
+    folder.symlink_to(moved, target_is_directory=True)
+    return folder
+
+
+VERSION_LINKS = (link_manifest_to_a_copy, link_manifest_to_nothing, link_the_version_folder)
+
+
+def opened_for_the_version(seen: list[str]) -> list[str]:
+    """The paths of `seen` (`hw_opens`) that lie in or lead to v1's folder or its manifest, or name a manifest."""
+    marks = ("versions/v1", "moved-v1", "manifest-copy", "no-manifest")
+    return [path for path in seen if any(mark in path for mark in marks) or path == "manifest.json"]
+
+
+@pytest.mark.parametrize("link", VERSION_LINKS, ids=lambda link: link.__name__)
+def test_a_linked_version_folder_or_manifest_is_refused_as_changed_before_the_manifest_is_opened(
+    lamp_arm: Path, hw_opens: list[str], link: Callable[[Path], Path]
+) -> None:
+    """The link is refused by lstat before the manifest is probed or read, so no manifest digest is known; a
+    dangling manifest link is changed, never not built (ADR-0026, amendment of 2026-12-16)."""
+    build(lamp_arm)
+    rel = link(lamp_arm / VERSION).relative_to(lamp_arm).as_posix()
+    record = load_record(lamp_arm)
+    hw_opens.clear()
+
+    assert _refusal(lamp_arm) == ("version.file_changed", rel, f"{rel} {LINKED}", None)
+    found = version_side(lamp_arm, record, "v1", legacy_record=True)
+    assert isinstance(found, NoSide)
+    assert (found.since, [(f.code, f.path) for f in found.findings]) == (None, [("version.file_changed", rel)])
+    assert opened_for_the_version(hw_opens) == []
+
+
+def test_a_failed_link_probe_refuses_the_version_as_changed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An lstat that fails below the version folder, as a folder without search permission gives, is the version
+    changed at that path, never an uncaught error."""
+    sha = build(lamp_arm)
+    blocked = f"{VERSION}/record/parts"
+    probe = WorkingTree.is_symlink
+
+    def is_symlink(tree: WorkingTree, path: str) -> bool:
+        if path.startswith(f"{blocked}/"):
+            raise PermissionError(13, "Permission denied", path)
+        return probe(tree, path)
+
+    monkeypatch.setattr(WorkingTree, "is_symlink", is_symlink)
+    code, path, message, digest = _refusal(lamp_arm)
+
+    assert (code, digest) == ("version.file_changed", sha)
+    assert path.startswith(f"{blocked}/")
+    assert message.startswith(f"{path} does not read: ")

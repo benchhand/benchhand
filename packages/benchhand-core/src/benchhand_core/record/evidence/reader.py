@@ -96,6 +96,7 @@ from benchhand_core.record.evidence.source import (
 from benchhand_core.record.evidence.version_folder import (
     VerifiedFolder,
     VersionFolderMismatchError,
+    refuse_links,
     verified_snapshot,
 )
 from benchhand_core.record.evidence.view import RecordView, view
@@ -149,11 +150,12 @@ class BuiltVersionChangedError(BuiltVersionError):
     """A built version whose folder doesn't match its manifest: a listed file is missing (a binary the clone lacks
     aside), doesn't read or differs, or a file stands in the record snapshot that the manifest doesn't list. Nothing
     of the version is read, and it is never read as not built: each of its check bundles is stale (ADR-0026,
-    amendment of 2026-12-16)."""
+    amendment of 2026-12-16). `manifest_sha256` is None when the folder or its manifest is a link, so the manifest
+    was never read."""
 
     code = FILE_CHANGED
 
-    def __init__(self, where: str, message: str, manifest_sha256: str) -> None:
+    def __init__(self, where: str, message: str, manifest_sha256: str | None) -> None:
         super().__init__(where, message)
         self.manifest_sha256 = manifest_sha256
 
@@ -800,14 +802,24 @@ def confirm_version_folder(
         raise BuiltVersionChangedError(found.path, str(found), manifest_sha256) from None
 
 
+def refuse_linked_version(source: FileSource, folder: str) -> None:
+    """Refuse the version folder `folder` or its manifest.json as a link before either is probed or read (ADR-0026,
+    amendment of 2026-12-16): BuiltVersionChangedError with no manifest digest, since the manifest isn't read."""
+    try:
+        refuse_links(source, (folder, f"{folder}/{MANIFEST}"))
+    except VersionFolderMismatchError as found:
+        raise BuiltVersionChangedError(found.path, str(found), None) from None
+
+
 def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
     """The manifest.json of built `version`, read once, with the version folder re-hashed against it
     (`verified_snapshot`). BuiltVersionError when it is not built or its manifest does not read;
-    BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder doesn't match
-    it."""
+    BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder or its manifest
+    is a link (`refuse_linked_version`, before the manifest is probed) or the folder doesn't match it."""
     rel = f"{SEALED_ROOT}/versions/{version}"
     where = f"{rel}/{MANIFEST}"
     try:
+        refuse_linked_version(tree, rel)
         if tree.kind(where) != "file":
             raise BuiltVersionError(where, f"{version} is not a built version")
         manifest, problem = _manifest(tree, rel)

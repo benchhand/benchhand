@@ -34,7 +34,7 @@ from benchhand_core.record.ignore import is_junk
 from benchhand_core.storage.inside import FileOverCapError, PathOutsideRootError
 from benchhand_core.storage.verify import LFS_POINTER_CAP, is_lfs_pointer_to
 
-__all__ = ["VerifiedFolder", "VersionFolderMismatchError", "verified_snapshot"]
+__all__ = ["VerifiedFolder", "VersionFolderMismatchError", "refuse_links", "verified_snapshot"]
 
 SNAPSHOT = "record"
 LINKED = "is a symbolic link, which a sealed version never holds"
@@ -48,6 +48,18 @@ class VersionFolderMismatchError(Exception):
         super().__init__(f"{path} {why}")
         self.path = path
         self.why = why
+
+
+def refuse_links(source: FileSource, paths: Iterable[str]) -> None:
+    """Refuse each entry of `paths` of a version folder that is a symbolic link, by lstat and never followed: a seal
+    writes regular files only. A probe that fails refuses its path too."""
+    for path in paths:
+        try:
+            linked = source.is_symlink(path)
+        except OSError as error:
+            raise VersionFolderMismatchError(path, f"does not read: {error}") from None
+        if linked:
+            raise VersionFolderMismatchError(path, LINKED)
 
 
 def _plain(key: str) -> bool:
@@ -136,21 +148,15 @@ class _Check:
     def _below(self, rel: str) -> PurePosixPath:
         return PurePosixPath(rel.removeprefix(self.folder).lstrip("/"))
 
-    def _refuse_links(self, rel: str, entries: Iterable[str]) -> None:
-        for name in entries:
-            if self.source.is_symlink(f"{rel}/{name}"):
-                raise VersionFolderMismatchError(f"{rel}/{name}", LINKED)
-
     def walk(self, listed: Collection[str]) -> None:
         """Refuse any link in the version folder, the folder itself included, before anything is followed: a seal
         writes regular files only. Refuse too a snapshot file the manifest doesn't list, unless it is junk. A junk
         folder isn't entered, so a link inside one is not seen, an accepted gap: every reader skips junk."""
-        if self.source.is_symlink(self.folder):
-            raise VersionFolderMismatchError(self.folder, LINKED)
+        refuse_links(self.source, [self.folder])
         unreadable: list[str] = []
         try:
             for rel, folders, names in self.source.walk(self.folder, unreadable.append):
-                self._refuse_links(rel, [*folders, *names])
+                refuse_links(self.source, [f"{rel}/{name}" for name in [*folders, *names]])
                 below = self._below(rel)
                 folders[:] = [name for name in folders if not is_junk(below / name)]
                 stray = [name for name in names if (below / name).as_posix() not in listed]

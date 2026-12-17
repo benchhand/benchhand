@@ -227,10 +227,14 @@ def _fast_checks(packets: Sequence[Packet], stale: bool) -> list[FastCheckFacts]
 
 
 def sealed_version(
-    label: str, manifest_sha256: str, packets: Sequence[Packet], stale: frozenset[BundleKind] = frozenset()
+    label: str,
+    manifest_sha256: str | None,
+    packets: Sequence[Packet],
+    stale: frozenset[BundleKind] = frozenset(),
 ) -> SealedVersion:
     """The packet-to-facts mapping of one sealed version. `stale` holds the kinds of its bundles whose sealed content
-    can't be confirmed: a stale fast or partial bundle also makes the fast checks incomplete.
+    can't be confirmed: a stale fast or partial bundle also makes the fast checks incomplete. No `manifest_sha256`
+    (a linked manifest, never read) reads as unsealed.
 
     STUB(bhn-2pbd): until the sealed-version reader and the profile's check_evidence mapping (FR-072) land, each
     bundle but `full` is a fast check named by its folder, with the packet's result as its status and current

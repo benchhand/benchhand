@@ -56,6 +56,7 @@ from benchhand_core.record.evidence.reader import (
     file_state,
     label_of,
     read_snapshot,
+    refuse_linked_version,
     version_geometry,
 )
 from benchhand_core.record.evidence.source import UNLISTED, FileSource, WorkingTree
@@ -437,11 +438,12 @@ def _snapshot_side(
 
 def _guarded(sealed: str, read: Callable[[], Side | NoSide]) -> Side | NoSide:
     """`read()`, with each way a version fails to read as the findings of a `NoSide`. A folder that doesn't match its
-    manifest keeps the manifest's digest as the side it would have been."""
+    manifest keeps the manifest's digest, when it was read, as the side it would have been."""
     try:
         return read()
     except BuiltVersionChangedError as changed:
-        since = Since(PurePosixPath(sealed).name, changed.manifest_sha256)
+        digest = changed.manifest_sha256
+        since = None if digest is None else Since(PurePosixPath(sealed).name, digest)
         return NoSide(tuple(changed.findings()), since=since)
     except RecordError as failure:
         return NoSide(tuple(failure.findings()))
@@ -456,9 +458,12 @@ def _published(root: Path, version: str) -> Baseline | NoSide | None:
     """The version spec 003 publishes as `version` under `.benchhand/sealed/versions/`, read through its baseline
     resolution (`resolve_baseline`: the manifest is a version's, no label collides). None when no such version is
     sealed there, so a staged build or an absent label is never a side. Any other refusal is no side, with its
-    findings."""
+    findings. A linked version folder or manifest is no side, refused before the manifest is probed."""
     try:
+        refuse_linked_version(WorkingTree(root), f"{PUBLISHED}/{version}")
         return resolve_baseline(ProjectLayout(root), version).baseline
+    except BuiltVersionChangedError as linked:
+        return NoSide(tuple(linked.findings()))
     except BaselineRefusedError as refused:
         if not all(found.code == NOT_SEALED for found in refused.findings):
             return NoSide(tuple(refused.findings))
@@ -514,6 +519,7 @@ def _legacy_side(root: Path, current: Record, version: VersionRef) -> Side | NoS
         files = WorkingTree(root, tree)
 
         def read() -> Side | NoSide:
+            refuse_linked_version(files, sealed)
             if files.kind(f"{sealed}/{MANIFEST}") != "file":
                 return _version_unknown(version)
             return _checked_side(checked_folder(files, version), current)
