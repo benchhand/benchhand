@@ -150,6 +150,8 @@ class _Manifest:
 
 # The state of a bundle manifest that packet collection read but could not parse or check against its contract.
 UNREAD_MANIFEST = "does not read as a bundle manifest"
+# `_manifest`'s problem for a manifest.json that was there at the kind probe and gone at the read.
+_MANIFEST_GONE = f"cannot read {MANIFEST}: it disappeared"
 
 
 def _manifest(tree: FileReader, directory: str) -> tuple[_Manifest | None, str | None]:
@@ -161,6 +163,8 @@ def _manifest(tree: FileReader, directory: str) -> tuple[_Manifest | None, str |
         data = json.loads(raw.decode("utf-8"))
     except LegacyPathRefusedError:
         raise
+    except FileNotFoundError:
+        return None, _MANIFEST_GONE
     except (OSError, ValueError) as error:
         return None, f"cannot read {MANIFEST}: {error}"
     found = contracts.violations("bundle-manifest", data)
@@ -201,9 +205,12 @@ def _bound(
     not read, or it is bound to another build (evidence.py:1185-1204). The manifest read is recorded in `read`, its
     sha256 or that it does not read, for the inventory and the ledger citations to use (FR-039)."""
     manifest, problem = _refusal_recorded(tree, bundle, read)
-    read[f"{bundle}/{MANIFEST}"] = (
-        FileState(problem=UNREAD_MANIFEST) if manifest is None else FileState(sha256=manifest.sha256)
-    )
+    if manifest is not None:
+        read[f"{bundle}/{MANIFEST}"] = FileState(sha256=manifest.sha256)
+    elif problem == _MANIFEST_GONE:  # named as missing by the anchor (FR-046), not as unread
+        read[f"{bundle}/{MANIFEST}"] = FileState(problem=MISSING)
+    else:
+        read[f"{bundle}/{MANIFEST}"] = FileState(problem=UNREAD_MANIFEST)
     if manifest is not None and manifest.data.get("version_manifest_sha256") != version_sha:
         return None, f"stale: it is bound to another build of {version}"
     return manifest, problem
@@ -565,7 +572,7 @@ def _current_models(source: FileSource) -> dict[str, FileState]:
 
 def _unreadable_model(path: str, message: str) -> Finding:
     # a name a finding's path cannot hold (a backslash in a POSIX name) is reported at the parts folder
-    shown = path if "\\" not in path and posixpath.normpath(path) == path else _PARTS
+    shown = path if "\\" not in path and posixpath.normpath(path) == path and safe_name(path) else _PARTS
     return Finding.model_validate(
         {"code": UNREADABLE_MODEL, "severity": "error", "path": shown, "message": message}
     )
@@ -580,7 +587,9 @@ def _geometry(source: FileSource) -> tuple[dict[str, str | None], tuple[Finding,
     except (OSError, PathOutsideRootError):
         return {}, (_unreadable_model(_PARTS, "the part folders cannot be listed"),)
     unread = tuple(
-        _unreadable_model(rel, f"{rel} {state.problem}") for rel, state in models.items() if state.problem
+        _unreadable_model(rel, f"{rel} {state.problem}" if safe_name(rel) else UNSAFE_PROBLEM)
+        for rel, state in models.items()
+        if state.problem
     )
     found: dict[str, str | None] = {
         PurePosixPath(rel).parent.name: state.sha256

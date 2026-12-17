@@ -343,7 +343,9 @@ def _ledger_sources(state: _State) -> None:
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
-        state.entry_results[ident] = judged.result if shown <= {judged.result} else "unknown"
+        result = judged.result if shown <= {judged.result} else "unknown"
+        # a repeated id keeps only what its rows agree on: a pass beside another result is no pass
+        state.entry_results[ident] = result if state.entry_results.get(ident, result) == result else "unknown"
         for target, given in zip(targets, credited, strict=True):
             state.findings.extend(f for f in given.findings if f not in judged.findings)
             if given.result == "waived":
