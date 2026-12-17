@@ -1368,9 +1368,8 @@ def test_a_check_bundle_holding_a_link_is_stale_and_credits_no_row_citing_it(
     result = run(root)
 
     assert statuses(result)[READBACK]["result"] == "unknown"
-    shown = link.relative_to(root).as_posix()
     [invalid] = [f["message"] for f in result["findings"] if f["code"] == "packet.invalid"]
-    assert invalid == f"{citation['path']}: stale: {shown} goes through a link"
+    assert invalid == f"{citation['path']}: stale: {link.relative_to(root).as_posix()} goes through a link"
     [refused] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
     assert refused == f"EV-001 cites {citation['path']}, whose sealed content can't be confirmed"
 
@@ -1379,10 +1378,9 @@ def test_a_check_bundle_holding_a_link_is_stale_and_credits_no_row_citing_it(
 def test_a_ledger_pass_citing_a_linked_file_of_a_stale_check_credits_nothing(
     built: tuple[Path, str], write_packet: WritePacket, linked: str
 ) -> None:
-    """Review delta2 of #562, P1: route's report.csv is a link, to a file of another bundle kind (`symbolic`), or
-    hard-linked from the passing check `readback` (`hard`); then route's result.json changes, so collection stops
-    before it hashes the report. A row citing route's report with its current hash is held to route, which its path
-    names, and refused: it borrows nothing from the linked file's other place."""
+    """Review delta2 of #562, P1: route's report.csv is a link to a file of another bundle kind (`symbolic`), or
+    hard-linked from the passing check `readback` (`hard`), and route's result.json changes, so collection stops
+    before it hashes the report. A row citing route's report is held to route, which its path names, and refused."""
     # A hard link is an accepted P3 gap (ADR-0026): it reads as a file of its own, so a citation of a file hard-linked
     # out of a check, below design/ say, isn't tied to that check. A citation inside a check is tied by its path.
     root, version_sha = built
@@ -1396,17 +1394,15 @@ def test_a_ledger_pass_citing_a_linked_file_of_a_stale_check_credits_nothing(
     else:
         shared.rename(route / "report.csv")
     seal(route, version_manifest_sha256=version_sha)
-    (route / "result.json").write_text(
-        (route / "result.json").read_text(encoding="utf-8") + "\n", encoding="utf-8"
-    )
+    result_json = route / "result.json"
+    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     if linked == "hard":
         (root / SEALED_ROOT / "checks/v1/readback").mkdir()
         os.link(route / "report.csv", root / SEALED_ROOT / "checks/v1/readback/report.csv")
         write_packet(root, "readback", packet(root, {READBACK: "pass"}), version_sha)
     report = f"{citation['path']}/report.csv"
-    write_ledger(
-        root, ledger_entry(root, version_sha, artifacts=[{"path": report, "sha256": sha256(root / report)}])
-    )
+    artifact = {"path": report, "sha256": sha256(root / report)}
+    write_ledger(root, ledger_entry(root, version_sha, artifacts=[artifact]))
 
     result = run(root)
 

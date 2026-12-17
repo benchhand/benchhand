@@ -103,10 +103,9 @@ class BuiltVersion:
     bound_bundles: tuple[str, ...] = ()
     # every check bundle under hw/checks/<V>/ whose sealed content can't be confirmed, with its kind: a manifest
     # that does not read or is bound to another build, a result.json that is missing, unreadable, past the text cap
-    # or no JSON, a listed file that is missing (but an absent binary), unreadable or changed, or a folder or file that
-    # is a link or is named by another spelling than its own (sealing writes only regular files and folders). Each is
-    # refused as packet.invalid, and every consumer fails closed on it, never reading it as a bundle with no packet
-    # (ADR-0026, amendment of 2026-12-16)
+    # or no JSON, a listed file that is missing (but an absent binary), unreadable or changed, or a link or a name
+    # spelled otherwise. Each is refused as packet.invalid, and every consumer fails closed on it, never reading it
+    # as a bundle with no packet (ADR-0026, amendment of 2026-12-16)
     stale_bundles: tuple[StaleBundle, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
     # a finding for each input beside the inventory that exists and does not read (a model source, a folder of

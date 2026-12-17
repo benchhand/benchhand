@@ -254,9 +254,8 @@ def _unsealed_member(
 
 
 def _unsealed_spelling(source: FileSource, paths: list[str]) -> str | None:
-    """Why a sealed check bundle holds what sealing never writes, which only regular files and folders by their own
-    names: the first of `paths` that goes through a link or is named by another spelling (`FileSource.unstored`),
-    or None."""
+    """Why a sealed check bundle is stale, as sealing writes only regular files by their own names: the first of
+    `paths` that goes through a link or is named by another spelling (`FileSource.unstored`), or None."""
     return next(
         (f"stale: {path} {why}" for path in paths if (why := source.unstored(path)) is not None), None
     )

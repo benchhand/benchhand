@@ -245,33 +245,22 @@ def _stale_bundle_cited(entry: JsonMap, ctx: EntryContext) -> str | None:
     return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, cited))), None)
 
 
-def _unstored_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """The refusal of an entry citing a path that goes through a link or is named by another spelling than its own
-    (`BuiltVersion.unstored_citations`), or None. Sealing writes only regular files and folders by their own names,
-    so such a path can't be tied to the check it may name, and the entry credits nothing whatever its result. A
-    hard link is no link here: a citation of a file hard-linked out of a check isn't tied to it (an accepted P3
-    gap, ADR-0026)."""
-    backing, context = entry_citations(entry)
-    unstored = ctx.built.unstored_citations
-    found = next((path for path in [*backing, *context] if path in unstored), None)
-    if found is None:
-        return None
-    ident = entry.get("id")
-    message = f"{ident} cites {found}, which {unstored[found]}, so what it names can't be confirmed"
-    finding = entry_finding("evidence.hash_mismatch", index, message)
-    return EntryJudgement("unknown", (f"{ident} cites a path by a link or another spelling",), (finding,))
-
-
 def _stale_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """The refusal of an entry that cites a stale bundle (`_stale_bundle_cited`) or a path by a link or another
-    spelling (`_unstored_citation`), or None when it cites neither."""
-    stale = _stale_bundle_cited(entry, ctx)
-    if stale is None:
-        return _unstored_citation(entry, index, ctx)
-    ident = entry.get("id")
-    message = f"{ident} cites {stale}, whose sealed content can't be confirmed"
+    """The refusal of an entry that cites a stale bundle (`_stale_bundle_cited`), or a path that goes through a link
+    or is named by another spelling than its own (`BuiltVersion.unstored_citations`), or None. Sealing writes only
+    regular files and folders by their own names, so such a path can't be tied to the check it may name. A hard link
+    is no link here: a citation of a file hard-linked out of a check isn't tied to it (an accepted P3 gap, ADR-0026)."""
+    ident, stale, unstored = entry.get("id"), _stale_bundle_cited(entry, ctx), ctx.built.unstored_citations
+    linked = next((path for paths in entry_citations(entry) for path in paths if path in unstored), None)
+    if stale is not None:
+        message, shown = f"{ident} cites {stale}, whose sealed content can't be confirmed", "a stale bundle"
+    elif linked is not None:
+        message = f"{ident} cites {linked}, which {unstored[linked]}, so what it names can't be confirmed"
+        shown = "a path by a link or another spelling"
+    else:
+        return None
     finding = entry_finding("evidence.hash_mismatch", index, message)
-    return EntryJudgement("unknown", (f"{ident} cites a stale bundle",), (finding,))
+    return EntryJudgement("unknown", (f"{ident} cites {shown}",), (finding,))
 
 
 def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
