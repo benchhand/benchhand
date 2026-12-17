@@ -36,8 +36,11 @@ from benchhand_core.config import (
     SETTINGS_UNREADABLE,
     ConfigPaths,
     ConfigRead,
+    LimitSource,
+    LimitValue,
     LoadedConfig,
     load_config,
+    resolve_limits,
 )
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
@@ -73,6 +76,26 @@ def test_no_files_gives_every_default(tmp_path: Path) -> None:
     assert loaded.findings == ()
     assert (loaded.config.hook_timeout_s, loaded.config.long_hook_timeout_s) == (300, 3600)
     assert loaded.config.timeouts is None
+
+
+def test_the_audit_retention_is_30_days_with_no_audit_table(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path))
+
+    assert loaded.config.audit is None
+    assert resolve_limits(loaded.layers).values["audit.retention_days"] == LimitValue(
+        "audit.retention_days", 30, LimitSource.default
+    )
+
+
+def test_the_audit_retention_comes_from_the_audit_table_when_the_file_has_one(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, project="[audit]\nretention_days = 7\n"))
+
+    assert loaded.findings == ()
+    assert loaded.config.audit is not None
+    assert loaded.config.audit.retention_days == 7
+    assert resolve_limits(loaded.layers).values["audit.retention_days"] == LimitValue(
+        "audit.retention_days", 7, LimitSource.project, "benchhand.toml"
+    )
 
 
 def test_outside_a_project_only_the_user_file_counts(tmp_path: Path) -> None:
