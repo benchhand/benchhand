@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
@@ -56,7 +56,7 @@ def _facts(node: Any, where: Trail = ()) -> Iterator[tuple[Trail, dict[str, Any]
             pending.extend(((*here, index), child) for index, child in reversed(list(enumerate(current))))
 
 
-def _number(value: Any) -> bool:
+def _number(value: Any) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
