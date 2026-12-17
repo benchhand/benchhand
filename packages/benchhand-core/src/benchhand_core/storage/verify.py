@@ -68,20 +68,25 @@ SYMLINK = "version.symlink"
 BYTES_ABSENT = "version.bytes_absent"
 PATH_REFUSED = "storage.path_refused"
 
-_POINTER_CAP = 1024  # bytes; a larger file is no LFS pointer
+LFS_POINTER_CAP = 1024  # bytes; a larger file is no LFS pointer
 _POINTER = re.compile(
     rb"version https://git-lfs\.github\.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize [0-9]+\n?"
 )
 _RECORD = "record/"  # a version's record snapshot: never a binary, tracked under every choice
 
 
+def is_lfs_pointer_to(data: bytes, sha256: str) -> bool:
+    """Whether `data` is a well-formed LFS pointer whose oid is `sha256`."""
+    found = _POINTER.fullmatch(data)
+    return found is not None and found[1].decode() == sha256
+
+
 def _is_pointer_to(path: Path, sha256: str) -> bool:
     """Whether `path` is a well-formed LFS pointer whose oid is `sha256`."""
     try:
-        found = _POINTER.fullmatch(read_regular(path, _POINTER_CAP))
+        return is_lfs_pointer_to(read_regular(path, LFS_POINTER_CAP), sha256)
     except (FileOverCapError, NotRegularFileError):
         return False
-    return found is not None and found[1].decode() == sha256
 
 
 def _raise(error: OSError) -> None:
