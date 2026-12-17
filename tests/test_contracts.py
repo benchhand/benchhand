@@ -726,6 +726,18 @@ def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_rec
     ]
 
 
+@pytest.mark.parametrize("title", ["", "   ", "line one\nline two"])
+def test_a_gate_decision_with_an_invalid_title_is_refused_as_record_schema_at_the_title(title: str) -> None:
+    # Both oneOf branches pin kind: the gate branch's title error is the one to report, not the design branch's /kind.
+    decision = {**_approved_gate(), "title": title}
+    assert [violation.pointer for violation in violations(DECISION, decision)] == ["/title"]
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
+        ("record.schema", "/title")
+    ]
+
+
 def test_a_gate_decision_without_the_manifest_hash_needs_no_version() -> None:
     assert violations(DECISION, _without_version(_approved_gate())) == []
 

@@ -207,26 +207,29 @@ def _catalog_of(registry: Registry) -> _Catalog:
 
 
 def _best_match(errors: list[ValidationError], catalog: _Catalog) -> ValidationError:
-    """``best_match``, except at a ``oneOf`` whose branches tie and that a ``const`` discriminator decides.
+    """``best_match``, except at a ``oneOf`` that a ``const`` discriminator decides.
 
-    ``best_match`` stops at a ``oneOf`` when two branches fail equally deep, which happens whenever the
-    branches share a property, such as ``lock`` in each ``environment`` branch of provider/manifest. When the
-    instance's tags pick exactly one branch (``_discriminated_branch``), the report descends into that branch
-    instead."""
-    best = best_match(errors)
-    while best.validator == "oneOf":
-        index = _discriminated_branch(best, catalog)
-        if index is None:
-            return best
+    ``best_match`` picks among the branches of a ``oneOf`` by the depth of their errors, so a branch that the
+    instance's tags rule out can win, as the ``design`` branch of record/decision does when a gate decision has a
+    bad title: its ``kind`` error is as shallow as the title's. It stops at the ``oneOf`` when two branches fail
+    equally deep, which happens whenever the branches share a property, such as ``lock`` in each ``environment``
+    branch of provider/manifest. When the instance's tags pick exactly one branch (``_discriminated_branch``),
+    the report is the best match of that branch's errors alone."""
+    return best_match(_without_ruled_out_branches(errors, catalog))
+
+
+def _without_ruled_out_branches(errors: list[ValidationError], catalog: _Catalog) -> list[ValidationError]:
+    """``errors``, with each ``oneOf`` error that a discriminator decides replaced by the errors of its branch."""
+    kept: list[ValidationError] = []
+    for error in errors:
+        index = _discriminated_branch(error, catalog) if error.validator == "oneOf" else None
         branch = [
-            error
-            for error in best.context
-            if error.relative_schema_path and error.relative_schema_path[0] == index
+            found
+            for found in error.context or ()
+            if index is not None and found.relative_schema_path and found.relative_schema_path[0] == index
         ]
-        if not branch:
-            return best
-        best = best_match(branch)
-    return best
+        kept.extend(_without_ruled_out_branches(branch, catalog) if branch else [error])
+    return kept
 
 
 def _discriminated_branch(error: ValidationError, catalog: _Catalog) -> int | None:
