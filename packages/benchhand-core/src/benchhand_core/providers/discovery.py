@@ -161,8 +161,18 @@ def _unselected(provider: DiscoveredProvider, kind: str, hook_id: str) -> Provid
         "unselected",
         f"no runnable provider serves {kind}/{hook_id}: {provider.name} serves it, but providers.select "
         "doesn't name it",
-        detail={"fix": f"add {provider.name} to providers.select in the project's benchhand.toml"},
+        detail={"fix": select_fix(provider.name)},
     )
+
+
+def select_fix(name: str) -> str:
+    """The fix that makes the unselected provider ``name`` runnable (FR-074)."""
+    return f"add {name} to providers.select in the project's benchhand.toml"
+
+
+def unauthorized_fix(item: UnauthorizedLocation) -> str:
+    """The fix of one location the loader didn't authorize: name it in the user's file, or correct it there."""
+    return _TRUST_FIX if item.reason is UnauthorizedReason.PROJECT_ONLY else _CORRECT_FIX
 
 
 def _unauthorized(listed: Sequence[UnauthorizedLocation], kind: str, hook_id: str) -> ProviderFailure:

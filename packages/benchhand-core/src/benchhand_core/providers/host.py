@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The provider host of one server session: discovery, inspection, leases and the clean shutdown (spec 010, FR-024,
+FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
+
+- ``discover()`` runs discovery once for the session, from spec 009's loader output, and returns that result after.
+- ``inspect()`` reports every discovered provider and each unauthorized location, and starts nothing (SC-009).
+- ``lease(name)`` gives a lease on a runnable provider. Each provider is one ``ManagedProvider`` for the session,
+  started by its first lease. It never raises: a lease on a name that isn't runnable, or after the close, holds no
+  provider and every call of it is UNKNOWN with the reason.
+- ``close()`` shuts every provider down, resident or not, and closes the warmer.
+
+A ``system`` provider runs its manifest's command as found on ``PATH``, with no environment built, through
+``start_provider``, which runs the launch check first (FR-033, FR-074). A ``uv`` or ``freecad`` provider isn't
+started yet: its lease's calls are UNKNOWN with ``infra.provider.environment_failed``, starting nothing.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+
+from benchhand_core.config.load import LoadedConfig
+from benchhand_core.providers.calls import start_provider
+from benchhand_core.providers.connection import Connection
+from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.diagnostics import (
+    HOOK_MISSING,
+    PROVIDER_ENVIRONMENT_FAILED,
+    ProviderFailure,
+    host_failure,
+    provider_failure,
+)
+from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, discover, select_fix
+from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
+from benchhand_core.providers.inspection import Inspection, inspect_discovery
+from benchhand_core.providers.process import Cancellation
+from benchhand_core.providers.residency import ManagedProvider, ProviderLease, Starter, closed_failure
+
+
+class ProviderHost:
+    """The discovered providers of one server session, their processes and the environment warmer.
+
+    ``loaded`` is spec 009's loader output, ``project_root`` the folder a provider runs in. ``warmer`` gives the
+    environment states the inspection reports; without one every environment reads ``missing``. ``builtin_root``
+    and ``roots`` go to ``discover()``. One lock guards the discovery, the managed providers and the close."""
+
+    def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
+        self,
+        loaded: LoadedConfig[BenchhandConfig],
+        *,
+        project_root: Path,
+        warmer: EnvironmentWarmer | None = None,
+        builtin_root: Path | None = None,
+        roots: Sequence[Path] | None = None,
+    ) -> None:
+        self._loaded = loaded
+        self._project_root = project_root
+        self._warmer = warmer
+        self._builtin_root = builtin_root
+        self._roots = roots
+        self._lock = threading.Lock()
+        self._discovery: Discovery | None = None
+        self._managed: dict[str, ManagedProvider] = {}
+        self._closed = False
+
+    def discover(self) -> Discovery:
+        """The session's discovery, run on the first call. Starts nothing (FR-074)."""
+        with self._lock:
+            if self._discovery is None:
+                self._discovery = discover(self._loaded, builtin_root=self._builtin_root, roots=self._roots)
+            return self._discovery
+
+    def inspect(self) -> Inspection:
+        """Every discovered provider, each unauthorized location and the findings. Starts no provider process,
+        and installs, downloads and builds nothing (FR-045, SC-009)."""
+        return inspect_discovery(self.discover(), self._state_of)
+
+    def _state_of(self, name: str) -> EnvironmentState:
+        if self._warmer is None:
+            return EnvironmentState(name, "missing", "unavailable")
+        return self._warmer.state(name)
+
+    def lease(self, name: str) -> ProviderLease:
+        """A lease on the runnable provider ``name``, starting its process when none is up. Never raises."""
+        discovery = self.discover()
+        with self._lock:
+            if self._closed:
+                return ProviderLease(None, None, closed_failure(name))
+            managed = self._managed.get(name)
+            if managed is None:
+                provider = next((each for each in discovery.providers if each.name == name), None)
+                if provider is None:
+                    return ProviderLease(None, None, _not_runnable(discovery, name))
+                managed = ManagedProvider(provider.manifest, _starter(provider, self._project_root))
+                self._managed[name] = managed
+        return managed.lease()
+
+    def close(self) -> None:
+        """Shut every provider down, resident or not, and close the warmer. Later leases hold no provider.
+        Idempotent."""
+        with self._lock:
+            self._closed = True
+            managed = list(self._managed.values())
+        for each in managed:
+            each.close()
+        if self._warmer is not None:
+            self._warmer.close()
+
+
+def _not_runnable(discovery: Discovery, name: str) -> ProviderFailure:
+    if any(each.name == name for each in discovery.unselected):
+        return provider_failure(
+            "unselected",
+            f"{name} isn't runnable: providers.select doesn't name it",
+            detail={"fix": select_fix(name)},
+        )
+    return provider_failure(HOOK_MISSING, f"no runnable provider is named {name}")
+
+
+def _starter(provider: DiscoveredProvider, project_root: Path) -> Starter:
+    """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``; any other
+    kind gives its failure and starts nothing."""
+    kind = provider.manifest.environment.kind
+
+    def start_system(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        return start_provider(
+            provider.manifest,
+            list(provider.manifest.command),
+            project_root=project_root,
+            deadlines=deadlines,
+            on_spawn=on_spawn,
+            discovered=provider,
+        )
+
+    def refuse(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        del deadlines, on_spawn
+        # STUB(bhn-5lyd): the uv and freecad kinds start once the host builds and finds their environments.
+        return host_failure(
+            PROVIDER_ENVIRONMENT_FAILED,
+            f"the host can't start a {kind} provider yet, so {provider.name} isn't started",
+        )
+
+    return start_system if kind == "system" else refuse

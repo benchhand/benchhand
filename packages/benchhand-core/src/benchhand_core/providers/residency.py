@@ -288,7 +288,7 @@ class ManagedProvider:
         """Why no lease can have the provider, after the end of the process it held is counted. The caller holds
         the lock."""
         if self._closed:
-            return _closed_failure(self.name)
+            return closed_failure(self.name)
         self._count_ended()
         if self._unavailable:
             return provider_failure(
@@ -330,7 +330,7 @@ class ManagedProvider:
             started.close()
         finally:
             self._turn_ends()
-        return ProviderLease(None, None, _closed_failure(self.name))
+        return ProviderLease(None, None, closed_failure(self.name))
 
     def _turn_ends(self) -> None:
         with self._lock:
@@ -446,7 +446,7 @@ def _kill(process: Cancellation, seconds: float) -> None:
         process.kill(seconds)
 
 
-def _closed_failure(name: str) -> ProviderFailure:
+def closed_failure(name: str) -> ProviderFailure:
     return host_failure(PROVIDER_EXITED, f"the host closed the provider {name}")
 
 

@@ -22,33 +22,49 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 import benchhand_core.providers.discovery as discovery_module
+import benchhand_core.providers.environments.builder as builder_module
 import benchhand_core.providers.process as process_module
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
+from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.providers import ProviderHost
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import Discovery, Source, check_launch, discover
+from benchhand_core.providers.environments.builder import (
+    BuildRequest,
+    EnvironmentBuilder,
+    EnvironmentBuildFailure,
+    ResolvedBuild,
+)
+from benchhand_core.providers.environments.warmer import EnvironmentWarmer
+from job_support import running, wait_until
 
 OPENED: list[str] = []
 
 
-def manifest_text(
+def manifest_text(  # noqa: PLR0913 - one manifest's fields, each keyword-only
     name: str,
     *,
     hooks: tuple[tuple[str, str], ...] = (("solver", "solve"),),
     cli: tuple[str, ...] = (),
     environment: str = 'kind = "system"',
+    needs: tuple[str, ...] = (),
+    command: tuple[str, ...] = ("python", "provider.py"),
+    resident: bool = False,
 ) -> str:
     kinds = sorted({kind for kind, _ in hooks} | ({"cli"} if cli else set()))
     lines = [f'name = "{name}"', 'version = "1.0.0"', f"kinds = {kinds!r}".replace("'", '"')]
-    lines += ['command = ["python", "provider.py"]', "", "[protocol]", "min = 1", "max = 1", ""]
+    lines += [f"command = {json.dumps(list(command))}", f"resident = {json.dumps(resident)}"]
+    lines += ["", "[protocol]", "min = 1", "max = 1", ""]
     for kind, hook_id in hooks:
         lines += ["[[hooks]]", f'kind = "{kind}"', f'id = "{hook_id}"', ""]
     for entry in cli:
@@ -62,8 +78,9 @@ def manifest_text(
             'summary = "s"',
             "",
         ]
-    lines += ["[environment]", environment, "", "[needs]", "freecad = false", "chromium = false"]
-    lines += ["network = false", ""]
+    lines += ["[environment]", environment, "", "[needs]"]
+    lines += [f"{need} = {json.dumps(need in needs)}" for need in ("freecad", "chromium", "network")]
+    lines += [""]
     return "\n".join(lines)
 
 
@@ -693,3 +710,355 @@ def test_the_default_roots_are_the_server_environments_site_packages() -> None:
     import sysconfig
 
     assert Path(sysconfig.get_paths()["purelib"]).resolve() in discovery_module.provider_roots()
+
+
+# ----------------------------------------------------------------------------------- the inspection and the host
+
+
+UV = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = ["synthpkg"]'
+FREECAD = 'kind = "freecad"'
+ECHO_PROVIDER = (
+    Path(__file__).resolve().parents[3] / "benchhand-provider" / "examples" / "echo" / "provider.py"
+)
+WAIT_SECONDS = 15.0
+
+
+def settings_text(locations: tuple[str, ...], select: tuple[str, ...] | None = None) -> str:
+    """A ``benchhand.toml`` that lists manifest ``locations`` and, when given, selects ``select``."""
+    text = f"[providers]\nmanifests = {json.dumps(list(locations))}\n"
+    return text if select is None else text + f"select = {json.dumps(list(select))}\n"
+
+
+def host_of(
+    tmp_path: Path, site: Path, user: str | None = None, project: str | None = None, **options: Any
+) -> ProviderHost:
+    """The host of a session over the user's and the project's ``benchhand.toml``, loaded by the real loader."""
+    builtin = tmp_path / "builtin"
+    builtin.mkdir(exist_ok=True)
+    loaded = load(tmp_path, user, project)
+    return ProviderHost(
+        loaded, project_root=tmp_path / "project", builtin_root=builtin, roots=[site], **options
+    )
+
+
+def install_synthetic_providers(tmp_path: Path, site: Path) -> str:
+    """A built-in system provider, a listed uv one, a registered freecad one and a listed one left unselected; the
+    user's file that lists and selects them."""
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha")
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV)
+    register(
+        site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", manifest_text("gamma", environment=FREECAD)
+    )
+    write_manifest(tmp_path / "user" / "delta", "delta")
+    listing = ("beta/benchhand-provider.toml", "delta/benchhand-provider.toml")
+    return settings_text(listing, select=("alpha", "beta", "gamma"))
+
+
+@pytest.fixture
+def nothing_builds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The supervisor's spawn, the environment builder and the pinned-file download fail the test that reaches
+    them."""
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a supervisor was spawned, or an environment built or downloaded")
+
+    monkeypatch.setattr(SupervisedProcess, "__init__", forbidden)
+    for method in ("build", "resolve", "build_resolved"):
+        monkeypatch.setattr(EnvironmentBuilder, method, forbidden)
+    monkeypatch.setattr(builder_module, "download_pinned", forbidden)
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_inspect_of_every_installed_synthetic_provider_starts_no_process_and_runs_no_build_or_download(
+    tmp_path: Path, site: Path
+) -> None:
+    user = install_synthetic_providers(tmp_path, site)
+    warmer = EnvironmentWarmer(EnvironmentBuilder("uv", tmp_path / "cache"), lambda _provider: None)
+    host = host_of(tmp_path, site, user, PROJECT_ONLY, warmer=warmer)
+    inspection = host.inspect()
+    host.close()
+    assert [(entry.name, entry.source, entry.authorization) for entry in inspection.providers] == [
+        ("alpha", Source.BUILTIN, "runnable"),
+        ("beta", Source.SETTINGS, "runnable"),
+        ("gamma", Source.ENTRY_POINT, "runnable"),
+        ("delta", Source.SETTINGS, "unselected"),
+    ]
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_inspect_reports_source_kinds_hooks_needs_cli_findings_authorization_and_availability(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(
+        tmp_path / "builtin" / "alpha", "alpha", hooks=(("solver", "solve"),), cli=("go", "go", "list")
+    )
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=UV, needs=("network",))
+    write_manifest(tmp_path / "user" / "delta", "delta", hooks=(("renderer", "image"),), needs=("freecad",))
+    user = settings_text(("beta/benchhand-provider.toml", "delta/benchhand-provider.toml"), ("alpha", "beta"))
+    inspection = host_of(tmp_path, site, user).inspect()
+    reported = [
+        (
+            entry.name,
+            entry.version,
+            entry.source,
+            entry.label,
+            entry.authorization,
+            entry.kinds,
+            entry.hooks,
+            entry.needs.model_dump(),
+            [item.name for item in entry.cli],
+            [(finding.code, finding.severity.value, finding.action) for finding in entry.findings],
+            entry.environment.availability,
+        )
+        for entry in inspection.providers
+    ]
+    assert reported == [
+        (
+            "alpha",
+            "1.0.0",
+            Source.BUILTIN,
+            "built-in alpha",
+            "runnable",
+            ("cli", "solver"),
+            ("solver/solve", "cli/run", "cli/run", "cli/run"),
+            {"freecad": False, "chromium": False, "network": False},
+            ["list"],
+            [("provider.cli_name_taken", "error", "give each cli entry of the manifest its own name")],
+            "unavailable",
+        ),
+        (
+            "beta",
+            "1.0.0",
+            Source.SETTINGS,
+            "providers.manifests beta/benchhand-provider.toml",
+            "runnable",
+            ("solver",),
+            ("solver/solve",),
+            {"freecad": False, "chromium": False, "network": True},
+            [],
+            [],
+            "unavailable",
+        ),
+        (
+            "delta",
+            "1.0.0",
+            Source.SETTINGS,
+            "providers.manifests delta/benchhand-provider.toml",
+            "unselected",
+            ("renderer",),
+            ("renderer/image",),
+            {"freecad": True, "chromium": False, "network": False},
+            [],
+            [
+                (
+                    "provider.unselected",
+                    "info",
+                    "add delta to providers.select in the project's benchhand.toml",
+                )
+            ],
+            "unavailable",
+        ),
+    ]
+    assert [(finding.code, finding.subject) for finding in inspection.findings] == [
+        ("provider.cli_name_taken", "alpha")
+    ]
+
+
+@dataclasses.dataclass
+class HeldBuilder(EnvironmentBuilder):
+    """A builder whose resolution holds until ``gate`` opens or the warmer cancels it, and then stops."""
+
+    gate: threading.Event = dataclasses.field(default_factory=threading.Event)
+    entered: threading.Event = dataclasses.field(default_factory=threading.Event)
+
+    def resolve(
+        self, request: BuildRequest, *, progress: Any = None, cancel: threading.Event | None = None
+    ) -> ResolvedBuild:
+        self.entered.set()
+        while not self.gate.wait(0.05) and not (cancel is not None and cancel.is_set()):
+            pass
+        raise EnvironmentBuildFailure("the build was stopped", state="stopped")
+
+
+def test_inspect_reports_each_warm_up_state_with_its_progress_apart_from_availability(
+    tmp_path: Path, site: Path
+) -> None:
+    for name in ("alpha", "beta", "gamma", "delta"):
+        write_manifest(tmp_path / "user" / name, name, environment=UV)
+    user = settings_text(
+        tuple(f"{name}/benchhand-provider.toml" for name in ("alpha", "beta", "gamma", "delta"))
+    )
+    stopped = EnvironmentBuildFailure("the build ran out of time", state="stopped")
+    failed = EnvironmentBuildFailure("uv pip sync failed", state="finished")
+
+    def request_of(provider: discovery_module.DiscoveredProvider) -> BuildRequest | None:
+        if provider.name == "beta":
+            raise stopped
+        if provider.name == "gamma":
+            raise failed
+        return BuildRequest(provider.name, ">=3.12", ("synthpkg",)) if provider.name == "alpha" else None
+
+    builder = HeldBuilder("uv", tmp_path / "cache")
+    warmer = EnvironmentWarmer(builder, request_of)
+    host = host_of(tmp_path, site, user, warmer=warmer)
+    try:
+        warmer.start(host.discover())
+        assert builder.entered.wait(WAIT_SECONDS)
+
+        def states() -> list[tuple[str, str, str | None, str, str | None]]:
+            return [
+                (
+                    entry.name,
+                    entry.environment.warm_up,
+                    entry.environment.progress,
+                    entry.environment.availability,
+                    None if entry.environment.failure is None else entry.environment.failure.message,
+                )
+                for entry in host.inspect().providers
+            ]
+
+        expected = [
+            ("alpha", "running", "resolving", "unavailable", None),
+            ("beta", "stopped", None, "unavailable", "the build ran out of time"),
+            ("gamma", "finished", None, "unavailable", "uv pip sync failed"),
+            ("delta", "missing", None, "unavailable", None),
+        ]
+        assert wait_until(lambda: states() == expected), states()
+    finally:
+        builder.gate.set()
+        host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_inspect_lists_each_unauthorized_location_with_its_reason_and_fix_and_opens_no_file_there(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evil = write_manifest(tmp_path / "project" / "evil", "evil")
+    outside = write_manifest(tmp_path / "outside", "outside")
+    write_manifest(tmp_path / "user" / "ok", "ok")
+    user = listed("ok/benchhand-provider.toml", "../outside/benchhand-provider.toml")
+    host = host_of(tmp_path, site, user, PROJECT_ONLY)
+    OPENED.clear()
+    real_open = builtins.open
+
+    def recording(file: Any, *args: Any, **kwargs: Any) -> Any:
+        OPENED.append(os.fspath(file) if not isinstance(file, int) else str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", recording)
+    monkeypatch.setattr(io, "open", recording)
+    inspection = host.inspect()
+    monkeypatch.undo()
+    assert [entry.name for entry in inspection.providers] == ["ok"]
+    assert [
+        (item.location.location, item.location.display, item.location.reason.value, item.fix)
+        for item in inspection.unauthorized
+    ] == [
+        (
+            "../outside/benchhand-provider.toml",
+            "<user-config>/benchhand.toml",
+            "outside-root",
+            "correct the location in providers.manifests of the user's benchhand.toml",
+        ),
+        (
+            "evil/benchhand-provider.toml",
+            "benchhand.toml",
+            "project-only",
+            "add the location to providers.manifests in the user's benchhand.toml",
+        ),
+    ]
+    assert any(path.endswith("ok/benchhand-provider.toml") for path in OPENED)
+    unread = {str(evil.resolve()), str(outside.resolve())}
+    assert [path for path in OPENED if os.path.realpath(path) in unread] == []
+
+
+def group_gone(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+@pytest.mark.parametrize("resident", [True, False], ids=["resident", "non-resident"])
+def test_inspect_then_host_close_leaves_no_provider_process_running(
+    tmp_path: Path, site: Path, pids: Any, resident: bool
+) -> None:
+    write_manifest(
+        tmp_path / "user" / "echo",
+        "echo",
+        hooks=(),
+        cli=("probe",),
+        command=(sys.executable, str(ECHO_PROVIDER)),
+        resident=resident,
+    )
+    host = host_of(tmp_path, site, listed("echo/benchhand-provider.toml"))
+    try:
+        assert [entry.name for entry in host.inspect().providers] == ["echo"]
+        lease = host.lease("echo")
+        out = tmp_path / "project" / "out"
+        params = {
+            "projectRoot": str(tmp_path / "project"),
+            "outDir": str(out),
+            "input": {"command": "probe", "args": []},
+        }
+        outcome = lease.call("cli/run", params).result(WAIT_SECONDS)
+        assert outcome.coverage == "pass", outcome.failure
+        assert lease.identity is not None
+        supervisor = lease.identity.pid
+        pids.known.append(supervisor)
+        if resident:
+            lease.release()
+        assert running(supervisor)
+        assert not group_gone(supervisor)
+    finally:
+        host.close()
+    assert wait_until(lambda: not running(supervisor), WAIT_SECONDS)
+    assert wait_until(lambda: group_gone(supervisor), WAIT_SECONDS)
+    after = host.lease("echo")
+    assert after.failure is not None
+    assert after.failure.code == "infra.provider.exited"
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_host_lease_on_a_uv_or_freecad_provider_starts_nothing_and_its_calls_are_unknown(
+    tmp_path: Path, site: Path
+) -> None:
+    user = install_synthetic_providers(tmp_path, site)
+    host = host_of(tmp_path, site, user)
+    try:
+        for name, kind in (("beta", "uv"), ("gamma", "freecad")):
+            outcome = host.lease(name).call("solver/solve", {}).result(WAIT_SECONDS)
+            assert outcome.coverage == "unknown"
+            assert outcome.failure is not None
+            assert outcome.failure.code == "infra.provider.environment_failed"
+            assert (
+                outcome.failure.message
+                == f"the host can't start a {kind} provider yet, so {name} isn't started"
+            )
+    finally:
+        host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_host_lease_on_an_unselected_or_unknown_name_holds_no_provider(tmp_path: Path, site: Path) -> None:
+    user = install_synthetic_providers(tmp_path, site)
+    host = host_of(tmp_path, site, user)
+    try:
+        unselected, unknown = host.lease("delta"), host.lease("omega")
+        assert unselected.failure is not None
+        assert (unselected.failure.code, unselected.failure.fix) == (
+            "provider.unselected",
+            "add delta to providers.select in the project's benchhand.toml",
+        )
+        assert unknown.failure is not None
+        assert (unknown.failure.code, unknown.failure.message) == (
+            "provider.hook_missing",
+            "no runnable provider is named omega",
+        )
+        assert unknown.call("solver/solve", {}).result(WAIT_SECONDS).coverage == "unknown"
+    finally:
+        host.close()
