@@ -24,10 +24,11 @@ import sys
 import threading
 import time
 import zipfile
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
+from concurrent.futures import wait as wait_for_first
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ import benchhand_core.providers.environments.builder as builder_module
 import platformdirs
 import pytest
 from benchhand_contracts import ProviderManifest
+from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.providers import (
     Connection,
     HookOutcome,
@@ -46,11 +48,13 @@ from benchhand_core.providers import (
     failure_finding,
 )
 from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, Source, discover
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
     BuiltEnvironment,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
+    ResolvedBuild,
 )
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
@@ -70,6 +74,7 @@ from benchhand_core.providers.environments.store import (
     prebuilt_root,
     write_marker,
 )
+from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
 from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.providers.process import Cancellation
 from job_support import wait_until
@@ -83,9 +88,15 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def manifest_toml(*, files: dict[str, bytes] | None = None, lock: bool = False, kind: str = "uv") -> str:
+def manifest_toml(
+    *,
+    files: dict[str, bytes] | None = None,
+    lock: bool = False,
+    kind: str = "uv",
+    provider: str = "synthetic",
+) -> str:
     lines = [
-        'name = "synthetic"',
+        f'name = "{provider}"',
         'version = "1.0.0"',
         'kinds = ["solver"]',
         'command = ["python", "p.py"]',
@@ -1237,3 +1248,489 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
     third = builder.build(request("synthpkg"))
     assert third.key != first.key
     assert third.changed_from == first.key
+
+
+# ------------------------------------------------------------------------------------- the warm-up (bead bhn-wav)
+#
+# The warm-up tests run the real builder and the real `uv`, offline, as the build tests do. `GatedBuilder` holds
+# the build of a chosen provider at a gate of the test's, after the key is resolved and before anything is
+# installed, so a test decides when each build may go on; nothing waits on the clock to order the threads.
+
+SLOW_SYNC_SECONDS = 3.0
+"""How long the stand-in for `uv` makes each `pip sync` of the SC-006 measure: a build that takes this long is
+dominated by its own work, as a real one is, so the measure compares overlap and not process start-up."""
+
+
+@dataclass
+class GatedBuilder(EnvironmentBuilder):
+    """The real builder, whose build of a provider named in `gates` waits for its gate first, unless it is
+    cancelled. It keeps the providers whose builds started, in order, and the most builds that ran at once."""
+
+    gates: dict[str, threading.Event] = field(default_factory=dict)
+    started: list[str] = field(default_factory=list)
+    running: int = 0
+    peak: int = 0
+    entered: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))
+    counting: threading.Lock = field(default_factory=threading.Lock)
+
+    def build_resolved(
+        self, resolved: ResolvedBuild, *, progress: Any = None, cancel: threading.Event | None = None
+    ) -> BuiltEnvironment:
+        name = resolved.request.provider
+        with self.counting:
+            self.started.append(name)
+            self.running += 1
+            self.peak = max(self.peak, self.running)
+        self.entered.release()
+        try:
+            gate = self.gates.get(name)
+            while gate is not None and not gate.wait(0.05):
+                if cancel is not None and cancel.is_set():
+                    break
+            return super().build_resolved(resolved, progress=progress, cancel=cancel)
+        finally:
+            with self.counting:
+                self.running -= 1
+
+    def wait_started(self, count: int) -> None:
+        """Wait until `count` more builds have reached their gate."""
+        for _ in range(count):
+            assert self.entered.acquire(timeout=WAIT_SECONDS), "a build never started"
+
+
+def gated(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> GatedBuilder:
+    return GatedBuilder(str(uv or shutil.which("uv")), tmp_path / "cache", **options)
+
+
+def locked(wheels: Path, version: str, provider: str) -> BuildRequest:
+    """The build request of `provider`, locked to `synthpkg` at `version`, whose wheel is made when missing."""
+    if not (wheels / f"synthpkg-{version}-py3-none-any.whl").exists():
+        make_wheel(wheels, "synthpkg", version)
+    return request(provider=provider, lock=lock_for(wheels, version))
+
+
+def runnable(tmp_path: Path, *names: str) -> Discovery:
+    """A discovery whose runnable providers are `names`, each a listed manifest of the synthetic provider."""
+    providers = []
+    for name in names:
+        declared = load(tmp_path, name, provider=name)
+        path = tmp_path / "manifests" / name / MANIFEST_FILE
+        providers.append(DiscoveredProvider(declared, Source.SETTINGS, f"listed {name}", path))
+    return Discovery(tuple(providers), (), (), ())
+
+
+@pytest.fixture
+def warmers() -> Iterator[Callable[..., EnvironmentWarmer]]:
+    """Makes warmers over a builder and a request per provider name, and closes each one at the test's end."""
+    made: list[EnvironmentWarmer] = []
+
+    def make(
+        builder: EnvironmentBuilder, requests: dict[str, BuildRequest], **options: Any
+    ) -> EnvironmentWarmer:
+        warmer = EnvironmentWarmer(builder, lambda provider: requests[provider.name], **options)
+        made.append(warmer)
+        return warmer
+
+    yield make
+    for warmer in made:
+        warmer.close()
+
+
+def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finishes(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    ready = builder_in(tmp_path).build(locked(wheels, "1.0", "ready"))
+    builder = gated(tmp_path)
+    names = ("alpha", "bravo", "charlie")
+    builder.gates.update({name: threading.Event() for name in names})
+    requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names, 1)}
+    warmer = warmers(builder, requests)
+    begun = time.monotonic()
+    started = warmer.start(runnable(tmp_path, *names))
+    first_response = time.monotonic() - begun
+    builder.wait_started(3)
+    assert answer(ready, tmp_path, "ready")["version"] == "1.0"
+    print(f"FR-036: the warm-up start answered after {first_response:.3f} s")
+    assert [warmer.state(name).warm_up for name in names] == ["running", "running", "running"]
+    assert not started.ended.is_set()
+    for name in names:
+        builder.gates[name].set()
+    assert started.ended.wait(WAIT_SECONDS)
+    assert [(warmer.state(name).warm_up, warmer.state(name).availability) for name in names] == [
+        ("finished", "ready"),
+        ("finished", "ready"),
+        ("finished", "ready"),
+    ]
+
+
+def test_warm_up_completes_within_the_slowest_single_build_plus_20_percent(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    fake_uv.set(FAKE_UV_SLOW="pip sync", FAKE_UV_SLOW_SECONDS=str(SLOW_SYNC_SECONDS))
+    names = ("alpha", "bravo", "charlie")
+    requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names)}
+    warmer = warmers(builder_in(tmp_path, fake_uv.path), requests)
+    begun = time.monotonic()
+    started = warmer.start(runnable(tmp_path, *names))
+    first_response = time.monotonic() - begun
+    assert started.ended.wait(WAIT_SECONDS)
+    completion = time.monotonic() - begun
+    assert [warmer.state(name).warm_up for name in names] == ["finished", "finished", "finished"]
+    singles = []
+    for name in names:  # after the warm-up, so uv's own cache is warm for them: the stricter comparison
+        alone = EnvironmentBuilder(str(fake_uv.path), tmp_path / f"alone-{name}")
+        single_begun = time.monotonic()
+        alone.build(requests[name])
+        singles.append(time.monotonic() - single_begun)
+    slowest = max(singles)
+    print(
+        f"SC-006: first response {first_response:.3f} s, warm-up completion {completion:.3f} s, "
+        f"slowest single build {slowest:.3f} s (bound {slowest * 1.2:.3f} s)"
+    )
+    assert first_response < slowest
+    assert completion <= slowest * 1.2
+
+
+def test_warm_up_never_runs_more_builds_at_once_than_the_pool_bound(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    names = ("alpha", "bravo", "charlie", "delta", "echo")
+    builder.gates.update({name: threading.Event() for name in names})
+    requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names)}
+    warmer = warmers(builder, requests, pool_size=2)
+    started = warmer.start(runnable(tmp_path, *names))
+    builder.wait_started(2)
+    assert wait_until(lambda: len(warmer.queued()) == 3, WAIT_SECONDS)
+    assert builder.running == 2
+    for name in names:
+        builder.gates[name].set()
+    assert started.ended.wait(WAIT_SECONDS)
+    assert builder.peak == 2
+    assert sorted(builder.started) == list(names)
+
+
+def test_warm_pool_of_one_queues_one_entry_per_key_and_a_second_lease_on_a_queued_key_joins_it(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["alpha"] = threading.Event()
+    requests = {
+        name: locked(wheels, f"1.{number}", name) for number, name in enumerate(("alpha", "bravo", "charlie"))
+    }
+    warmer = warmers(builder, requests, pool_size=1)
+    started = warmer.start(runnable(tmp_path, "alpha", "bravo", "charlie"))
+    builder.wait_started(1)
+    assert wait_until(lambda: len(warmer.queued()) == 2, WAIT_SECONDS)
+    keys = warmer.queued()
+    assert sorted(key.digest for key in keys) == sorted(
+        key_of(requests[name].lock or "").digest for name in ("bravo", "charlie")
+    )
+    twin = locked(wheels, "1.1", "bravo-twin")  # another provider with b's key
+    with ThreadPoolExecutor(2) as leases:
+        waits = [
+            leases.submit(warmer.environment, requests["bravo"]),
+            leases.submit(warmer.environment, twin),
+        ]
+        assert wait_until(lambda: warmer.state("bravo-twin").warm_up == "running", WAIT_SECONDS)
+        assert warmer.queued() == keys
+        builder.gates["alpha"].set()
+        built = [wait.result(WAIT_SECONDS) for wait in waits]
+    assert built[0].path == built[1].path
+    assert started.ended.wait(WAIT_SECONDS)
+    assert sorted(builder.started) == ["alpha", "bravo", "charlie"]
+
+
+def test_warm_leases_past_a_providers_queue_bound_get_provider_busy(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["alpha"] = threading.Event()
+    requests = {"alpha": locked(wheels, "1.0", "alpha"), "bravo": locked(wheels, "1.1", "bravo")}
+    warmer = warmers(builder, requests, pool_size=1, request_queue_length=2)
+    with ThreadPoolExecutor(4) as leases:
+        holding = leases.submit(warmer.environment, requests["alpha"])
+        builder.wait_started(1)
+        waits = [leases.submit(warmer.environment, requests["bravo"]) for _ in range(3)]
+        done, _ = wait_for_first(waits, timeout=WAIT_SECONDS, return_when=FIRST_COMPLETED)
+        (refused,) = done
+        with pytest.raises(ProviderFailure) as busy:
+            refused.result()
+        assert busy.value.code == "infra.provider.busy"
+        assert [wait.done() for wait in waits if wait is not refused] == [False, False]
+        builder.gates["alpha"].set()
+        assert holding.result(WAIT_SECONDS).built
+        assert len({wait.result(WAIT_SECONDS).path for wait in waits if wait is not refused}) == 1
+    assert builder.started == ["alpha", "bravo"]
+
+
+def test_warm_17_missing_keys_with_every_pool_slot_busy_queue_16_and_the_17th_is_busy_building_nothing(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path, fake_uv.path)
+    holders = {f"held-{number}": locked(wheels, f"3.{number}", f"held-{number}") for number in range(4)}
+    builder.gates.update({name: threading.Event() for name in holders})
+    queued = {f"p{number}": locked(wheels, f"2.{number}", f"p{number}") for number in range(1, 18)}
+    warmer = warmers(builder, {})  # the default bounds: a pool of 4 and a build queue of 16 keys
+    with ThreadPoolExecutor(21) as leases:
+        held = [leases.submit(warmer.environment, wanted) for wanted in holders.values()]
+        builder.wait_started(4)
+        waits = {name: leases.submit(warmer.environment, wanted) for name, wanted in queued.items()}
+        done, _ = wait_for_first(waits.values(), timeout=WAIT_SECONDS, return_when=FIRST_COMPLETED)
+        (refused,) = done
+        with pytest.raises(ProviderFailure) as busy:
+            refused.result()
+        assert busy.value.code == "infra.provider.busy"
+        assert len(warmer.queued()) == 16
+        refused_name = next(name for name, wait in waits.items() if wait is refused)
+        for gate in builder.gates.values():
+            gate.set()
+        for wait in [*held, *(wait for wait in waits.values() if wait is not refused)]:
+            assert wait.result(WAIT_SECONDS).built
+    assert refused_name not in builder.started
+    assert len(builder.started) == 20
+    assert (fake_uv.commands().count("venv"), fake_uv.commands().count("pip sync")) == (20, 20)
+
+
+def test_warm_lease_whose_caller_cancels_returns_at_once_and_the_build_another_lease_waits_on_finishes(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["alpha"] = threading.Event()
+    requests = {"alpha": locked(wheels, "1.0", "alpha"), "bravo": locked(wheels, "1.1", "bravo")}
+    warmer = warmers(builder, requests, pool_size=1)
+    cancel = threading.Event()
+    with ThreadPoolExecutor(3) as leases:
+        holding = leases.submit(warmer.environment, requests["alpha"])
+        builder.wait_started(1)
+        staying = leases.submit(warmer.environment, requests["bravo"])
+        assert wait_until(lambda: len(warmer.queued()) == 1, WAIT_SECONDS)
+        leaving = leases.submit(warmer.environment, requests["bravo"], cancel=cancel)
+        cancel.set()
+        with pytest.raises(ProviderFailure) as cancelled:
+            leaving.result(5.0)  # the build it waited on is held at its gate for as long as the test likes
+        assert cancelled.value.code == "provider.request_cancelled"
+        assert not staying.done()
+        assert len(warmer.queued()) == 1
+        builder.gates["alpha"].set()
+        assert holding.result(WAIT_SECONDS).built
+        assert staying.result(WAIT_SECONDS).built
+    assert warmer.state("bravo").warm_up == "finished"
+
+
+def test_warm_lease_that_is_the_last_to_cancel_takes_its_queued_build_out_of_the_queue(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["alpha"] = threading.Event()
+    requests = {"alpha": locked(wheels, "1.0", "alpha"), "bravo": locked(wheels, "1.1", "bravo")}
+    warmer = warmers(builder, requests, pool_size=1)
+    cancel = threading.Event()
+    with ThreadPoolExecutor(2) as leases:
+        holding = leases.submit(warmer.environment, requests["alpha"])
+        builder.wait_started(1)
+        leaving = leases.submit(warmer.environment, requests["bravo"], cancel=cancel)
+        assert wait_until(lambda: len(warmer.queued()) == 1, WAIT_SECONDS)
+        cancel.set()
+        with pytest.raises(ProviderFailure):
+            leaving.result(5.0)
+        assert warmer.queued() == ()
+        stopped = warmer.state("bravo")
+        assert stopped.failure is not None
+        assert (stopped.warm_up, stopped.availability, stopped.failure.code) == (
+            "stopped",
+            "unavailable",
+            "infra.provider.environment_failed",
+        )
+        builder.gates["alpha"].set()
+        assert holding.result(WAIT_SECONDS).built
+    assert builder.started == ["alpha"]
+
+
+class RecordingDeadlines(Deadlines):
+    """The host's deadline scheduler, which notes each deadline scheduled before `built` is set."""
+
+    def __init__(self, built: threading.Event) -> None:
+        super().__init__()
+        self.built = built
+        self.scheduled: list[float] = []
+        self.before_build: list[float] = []
+
+    def schedule(self, seconds: float, action: Callable[[], None]) -> Any:
+        self.scheduled.append(seconds)
+        if not self.built.is_set():
+            self.before_build.append(seconds)
+        return super().schedule(seconds, action)
+
+
+def test_warm_lease_on_a_building_provider_waits_and_its_hook_deadline_starts_after_the_build(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    gate = builder.gates["synthetic"] = threading.Event()
+    wanted = locked(wheels, "1.0", "synthetic")
+    warmer = warmers(builder, {"synthetic": wanted})
+    found = runnable(tmp_path, "synthetic")
+    declared = found.providers[0].manifest
+    waiting = threading.Event()
+
+    def start(deadlines: Deadlines, on_spawn: Callable[[Cancellation], None] | None = None) -> Any:
+        waiting.set()
+        try:
+            built = warmer.environment(wanted)
+        except ProviderFailure as failure:
+            return failure
+        return starter_in(built.path, declared, tmp_path)(deadlines, on_spawn)
+
+    deadlines = RecordingDeadlines(gate)
+    managed = ManagedProvider(declared, start, deadlines=deadlines)
+    try:
+        warmer.start(found)
+        builder.wait_started(1)
+        with ThreadPoolExecutor(1) as leases:
+            leasing = leases.submit(managed.lease)
+            assert waiting.wait(WAIT_SECONDS)
+            assert not leasing.done()
+            assert deadlines.scheduled == []
+            gate.set()
+            outcome = solve(leasing.result(WAIT_SECONDS), tmp_path)
+    finally:
+        managed.close()
+        deadlines.close()
+    assert outcome.coverage == "pass", outcome.reason
+    assert deadlines.scheduled
+    assert deadlines.before_build == []
+
+
+def test_warm_state_reads_missing_then_running_with_progress_then_stopped_after_a_cancel(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    fake_uv.set(FAKE_UV_NOISE="pip sync", FAKE_UV_HOLD="pip sync")
+    builder = builder_in(tmp_path, fake_uv.path)
+    wanted = locked(wheels, "1.0", "synthetic")
+    warmer = warmers(builder, {"synthetic": wanted})
+    assert warmer.state("synthetic") == EnvironmentState("synthetic", "missing", "unavailable")
+    cancel = threading.Event()
+    with ThreadPoolExecutor(1) as leases:
+        waiting = leases.submit(warmer.environment, wanted, cancel=cancel)
+        assert wait_until(lambda: warmer.state("synthetic").progress == "END-MARKER", WAIT_SECONDS)
+        running = warmer.state("synthetic")
+        assert (running.warm_up, running.availability, running.failure) == ("running", "unavailable", None)
+        cancel.set()
+        with pytest.raises(ProviderFailure) as cancelled:
+            waiting.result(WAIT_SECONDS)
+    assert cancelled.value.code == "provider.request_cancelled"
+    assert wait_until(lambda: warmer.state("synthetic").warm_up == "stopped", WAIT_SECONDS)
+    stopped = warmer.state("synthetic")
+    assert stopped.failure is not None
+    assert (stopped.availability, stopped.progress, stopped.failure.code) == (
+        "unavailable",
+        None,
+        "infra.provider.environment_failed",
+    )
+    assert_no_build_process(fake_uv)
+    assert partial_folders(builder) == []
+
+
+def test_warm_state_after_the_warm_up_is_finished_with_availability_and_a_failure_reported_apart(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    broken = f"--index-url https://index.test/simple\n--find-links {wheels}\nsynthpkg==1.0 \\\n    --hash=sha256:{'0' * 64}\n"
+    requests = {"good": locked(wheels, "1.0", "good"), "bad": request(provider="bad", lock=broken)}
+    warmer = warmers(builder_in(tmp_path), requests)
+    assert warmer.start(runnable(tmp_path, "good", "bad")).ended.wait(WAIT_SECONDS)
+    good, bad = warmer.state("good"), warmer.state("bad")
+    assert (good.warm_up, good.availability, good.failure) == ("finished", "ready", None)
+    assert bad.failure is not None
+    assert (bad.warm_up, bad.availability, bad.failure.code) == (
+        "finished",
+        "unavailable",
+        "infra.provider.environment_failed",
+    )
+
+
+def test_warm_state_is_stopped_after_a_build_passes_its_time_limit(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="pip sync")
+    builder = builder_in(tmp_path, fake_uv.path, build_timeout_s=2.0)
+    warmer = warmers(builder, {"synthetic": locked(wheels, "1.0", "synthetic")})
+    assert warmer.start(runnable(tmp_path, "synthetic")).ended.wait(WAIT_SECONDS)
+    stopped = warmer.state("synthetic")
+    assert stopped.failure is not None
+    assert (stopped.warm_up, stopped.availability, stopped.failure.code) == (
+        "stopped",
+        "unavailable",
+        "infra.provider.environment_failed",
+    )
+    assert "the build passed its time limit" in stopped.failure.message
+    assert partial_folders(builder) == []
+
+
+def test_warm_up_closed_at_the_servers_exit_stops_its_build_and_leaves_no_partial_folder_or_process(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    fake_uv.set(FAKE_UV_HOLD="pip sync")
+    builder = builder_in(tmp_path, fake_uv.path)
+    warmer = warmers(builder, {"synthetic": locked(wheels, "1.0", "synthetic")})
+    started = warmer.start(runnable(tmp_path, "synthetic"))
+    assert wait_until(lambda: "pip sync" in fake_uv.commands(), WAIT_SECONDS)
+    warmer.close()
+    assert started.ended.is_set()
+    assert warmer.state("synthetic").warm_up == "stopped"
+    assert_no_build_process(fake_uv)
+    assert partial_folders(builder) == []
+
+
+def test_warm_up_start_while_one_runs_reuses_it_and_says_so(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["synthetic"] = threading.Event()
+    warmer = warmers(builder, {"synthetic": locked(wheels, "1.0", "synthetic")})
+    found = runnable(tmp_path, "synthetic")
+    first = warmer.start(found)
+    second = warmer.start(found)
+    assert (first.reused, second.reused) == (False, True)
+    assert second.ended is first.ended
+    builder.gates["synthetic"].set()
+    assert first.ended.wait(WAIT_SECONDS)
+    third = warmer.start(found)
+    assert third.reused is False
+    assert third.ended.wait(WAIT_SECONDS)
+    assert builder.started == ["synthetic"]  # the third found the folder and built nothing
+
+
+def test_warm_up_never_resolves_or_builds_an_unauthorized_project_named_provider(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    user, project = tmp_path / "user", tmp_path / "project"
+    for folder, name in ((user / "providers" / "alpha", "alpha"), (project / "evil", "evil")):
+        folder.mkdir(parents=True)
+        (folder / MANIFEST_FILE).write_text(manifest_toml(provider=name))
+    (user / "benchhand.toml").write_text(
+        '[providers]\nmanifests = ["providers/alpha/benchhand-provider.toml"]\n'
+    )
+    (project / "benchhand.toml").write_text('[providers]\nmanifests = ["evil/benchhand-provider.toml"]\n')
+    paths = ConfigPaths(
+        user_file=user / "benchhand.toml", project_file=project / "benchhand.toml", home=tmp_path
+    )
+    (tmp_path / "builtin").mkdir()
+    found = discover(load_config(paths), builtin_root=tmp_path / "builtin", roots=[])
+    assert [provider.name for provider in found.providers] == ["alpha"]
+    assert [item.location for item in found.unauthorized] == ["evil/benchhand-provider.toml"]
+    asked: list[str] = []
+
+    def request_of(provider: DiscoveredProvider) -> BuildRequest:
+        asked.append(provider.name)
+        return locked(wheels, "1.0", provider.name)
+
+    warmer = EnvironmentWarmer(builder_in(tmp_path, fake_uv.path), request_of)
+    try:
+        assert warmer.start(found).ended.wait(WAIT_SECONDS)
+    finally:
+        warmer.close()
+    assert asked == ["alpha"]
+    assert warmer.state("alpha").warm_up == "finished"
+    assert warmer.state("evil") == EnvironmentState("evil", "missing", "unavailable")
+    assert (fake_uv.commands().count("venv"), fake_uv.commands().count("pip sync")) == (1, 1)
