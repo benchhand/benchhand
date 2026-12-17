@@ -31,7 +31,7 @@ from benchhand_core.record.evidence.obligations import (
     uncovered_route,
 )
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOT, entry_paths
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
@@ -97,6 +97,9 @@ class EntryContext:
     expected: Mapping[str, Obligation]
     built: BuiltVersion
     today: date
+    # what each accepted packet credits, by its bundle and obligation: the results its outcomes added to the
+    # assessment (`packets.read_outcomes`), after the level, record-family and staleness rules
+    checks: Mapping[str, Mapping[str, str]]
 
 
 @dataclass(frozen=True)
@@ -225,21 +228,83 @@ def _cited(entry: JsonMap) -> list[tuple[str, object]]:
     return [(str(path), sha) for path, sha in claimed]
 
 
+def entry_citations(entry: JsonMap) -> tuple[list[str], list[str]]:
+    """The paths an entry's result rests on, its artifacts, its bundle and the bundle's manifest, and the files its
+    sources cite below design/, which give a fact or criterion its provenance (`paths.entry_paths`)."""
+    backing, context = entry_paths(entry)
+    bundle = mapping(entry.get("bundle")).get("path")
+    return [*backing, *([f"{bundle}/{MANIFEST}"] if isinstance(bundle, str) else [])], context
+
+
+def _stale_bundle_cited(entry: JsonMap, ctx: EntryContext) -> str | None:
+    """The first bundle the reader found stale (`BuiltVersion.stale_bundles`) that the entry cites, by its bundle or
+    a file below it, where it is read (`_read_at`), or None. Only the built version's own bundles are read, so only
+    they can be found stale."""
+    cited = [path for path, _ in _cited(entry)]
+    if isinstance(entry.get("bundle"), Mapping):
+        cited.append(str(entry["bundle"].get("path")))
+    read = _read_at(cited, ctx)
+    return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, read))), None)
+
+
+def _read_at(paths: Sequence[str], ctx: EntryContext) -> list[str]:
+    """Where the reader reads each cited path: a design/ path of a legacy record at its place under hw/
+    (`BuiltVersion.from_legacy`), so design/checks/... is judged as the check it reads."""
+    return [documents.legacy(path) for path in paths] if ctx.built.from_legacy else list(paths)
+
+
+def _stale_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """The refusal of an entry that cites a stale bundle (`_stale_bundle_cited`), or a path that goes through a link
+    or is named by another spelling than its own (`BuiltVersion.unstored_citations`), or None. Sealing writes only
+    regular files and folders by their own names, so such a path can't be tied to the check it may name. A hard link
+    is no link here: a citation of a file hard-linked out of a check isn't tied to it (an accepted P3 gap, ADR-0026)."""
+    ident, stale, unstored = entry.get("id"), _stale_bundle_cited(entry, ctx), ctx.built.unstored_citations
+    linked = next((path for paths in entry_citations(entry) for path in paths if path in unstored), None)
+    if stale is not None:
+        message, shown = f"{ident} cites {stale}, whose sealed content can't be confirmed", "a stale bundle"
+    elif linked is not None:
+        message = f"{ident} cites {linked}, which {unstored[linked]}, so what it names can't be confirmed"
+        shown = "a path by a link or another spelling"
+    else:
+        return None
+    finding = entry_finding("evidence.hash_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites {shown}",), (finding,))
+
+
 def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """A cited bundle whose manifest reads with another sha256 than the entry cites, or does not read, is not the
-    bundle the entry names: whatever its result, the entry credits nothing (FR-034, FR-039)."""
+    """A cited bundle whose sealed content can't be confirmed, or whose manifest reads with another sha256 than
+    the entry cites, or does not read, is not the bundle the entry names: whatever its result, the entry credits
+    nothing (FR-034, FR-039). A citation that matches the manifest of a stale bundle is refused too, so the ledger
+    never credits a bundle the reader refused (ADR-0026, amendment of 2026-12-16)."""
+    ident = entry.get("id")
     found = citation_mismatch(entry, ctx.built.files)
     if found is None:
-        return None
-    ident = entry.get("id")
+        return _stale_citation(entry, index, ctx)
     finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
     shown = "does not match" if found.read is not None else "that does not read"
     return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
 
 
+def _foreign_check(ident: object, index: int, cited: Sequence[str], label: str) -> EntryJudgement | None:
+    """The refusal of an entry that cites a check bundle of another version than the built `label`, by its bundle
+    or a file below it, or None. The reader re-hashes only the built version's check bundles (`_stale_citation`),
+    so another version's seal can't be confirmed, and no impact decision makes up for that."""
+    checks = f"{SEALED_ROOT}/checks/"
+    found = sorted(p for p in cited if p.startswith(checks) and owning_version(p) not in (None, label))
+    if not found:
+        return None
+    message = (
+        f"{ident} cites {found[0]}, a check bundle of {owning_version(found[0])}: only the built {label}'s check "
+        "bundles are re-hashed against their seal"
+    )
+    finding = entry_finding("evidence.hash_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a check bundle of another version",), (finding,))
+
+
 def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """Cited bytes that changed make the evidence stale; evidence sealed for another version needs an
-    approving impact decision (evidence.py:991-1005)."""
+    """Cited bytes that changed make the evidence stale; a check bundle of another version credits nothing
+    (`_foreign_check`); other evidence sealed for another version needs an approving impact decision
+    (evidence.py:991-1005)."""
     ident, label = entry.get("id"), ctx.built.label
     claimed = _cited(entry)
     files = ctx.built.files
@@ -249,6 +314,10 @@ def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | No
     cited = [path for path, _ in claimed]
     if isinstance(entry.get("bundle"), Mapping):
         cited.append(str(entry["bundle"].get("path")))
+    cited = _read_at(cited, ctx)
+    refused = _foreign_check(ident, index, cited, label)
+    if refused is not None:
+        return refused
     foreign = sorted({owner for path in cited if (owner := owning_version(path)) not in (None, label)})
     decisions = items(entry.get("decisions"))
     if foreign and not (decisions and all(ctx.record.approves(d) for d in decisions)):
@@ -291,6 +360,68 @@ def _physical_gap(entry: JsonMap) -> list[str]:
     return [name for name in PHYSICAL_FIELDS if not physical.get(name)]
 
 
+def _check_backed(path: str) -> bool:
+    """Whether the backing citation `path` may rest on a check: it lies in the checks folder (SEALED_ROOT/checks)."""
+    checks = f"{SEALED_ROOT}/checks"
+    return path == checks or path.startswith(f"{checks}/")
+
+
+def _assessed(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
+    """Why the assessment credits no pass of `obligation` to the check bundle `bundle` (`EntryContext.checks`), or
+    None when it does. A stale outcome, one the packet rules drop, and a refused packet credit nothing."""
+    assessed = ctx.checks.get(bundle)
+    if assessed is None:
+        read = any(packet.bundle == bundle for packet in ctx.built.packets)
+        return f"the packet of {bundle} was refused" if read else f"no packet of {bundle} was read"
+    shown = assessed.get(obligation)
+    return None if shown == "pass" else f"{bundle} shows {shown or 'no outcome'}"
+
+
+def _uncredited(path: str, obligation: str, ctx: EntryContext) -> str | None:
+    """Why the check bundle hw/checks/<V>/<S> the backing citation `path` is or lies below credits no pass of
+    `obligation`, or None when it does or `path` lies in no check (`_check_backed`), judged where it is read."""
+    [path] = _read_at([path], ctx)
+    if not _check_backed(path):
+        return None
+    bundle = "/".join(path.split("/")[:4])
+    return _assessed(bundle, obligation, ctx) if bundle.count("/") == 3 else f"no packet of {path} was read"
+
+
+def _unshown_pass(
+    entry: JsonMap, index: int, obligation: Obligation, ctx: EntryContext
+) -> EntryJudgement | None:
+    """The refusal of a pass whose artifacts or bundle rest on a check the assessment credits no pass of the target
+    obligation to, or None. The row's result is never credited over the packet's (audit bhn-wg954 G6)."""
+    ident = entry.get("id")
+    backing, _ = entry_citations(entry)
+    for path in backing:
+        shown = _uncredited(path, obligation.id, ctx)
+        if shown is None:
+            continue
+        message = f"{ident} claims pass for {obligation.id}, but {shown}"
+        finding = entry_finding("evidence.result_mismatch", index, message, obligation.id)
+        return EntryJudgement("unknown", (f"{ident} claims a pass its check does not show",), (finding,))
+    return None
+
+
+def untargeted_judgement(
+    entry: JsonMap, index: int, judged: EntryJudgement, ctx: EntryContext
+) -> EntryJudgement:
+    """What an entry that matched no target shows: a pass whose artifacts or bundle rest on a check
+    (`_check_backed`) is refused, since no obligation ties it to an outcome the check's packet credits (audit
+    bhn-wg954 G6); anything else is its judgement. A source's provenance alone backs no result."""
+    backing, _ = entry_citations(entry)
+    checked = (
+        [path for path in _read_at(backing, ctx) if _check_backed(path)] if judged.result == "pass" else []
+    )
+    if not checked:
+        return judged
+    ident = entry.get("id")
+    message = f"{ident} claims pass citing {checked[0]}, but targets no obligation its packet could show"
+    finding = entry_finding("evidence.result_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} claims a pass its check does not show",), (finding,))
+
+
 def credit(
     entry: JsonMap, index: int, judged: EntryJudgement, obligation: Obligation, ctx: EntryContext
 ) -> EntryJudgement:
@@ -329,4 +460,6 @@ def credit(
     if judged.result == "waived":
         # the waiver must stand for this target and the requirements that govern it, not the entry's alone
         return _waived(entry, index, obligation, ctx)
+    if judged.result == "pass":
+        return _unshown_pass(entry, index, obligation, ctx) or judged
     return judged

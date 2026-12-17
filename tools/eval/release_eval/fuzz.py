@@ -374,7 +374,10 @@ class FuzzCell:
         def reproduces(value: Any) -> bool:
             if self.deadline is not None and self.deadline.passed:
                 raise CapReached
-            found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
+            try:
+                found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
+            except (KeyError, ValueError, TypeError):
+                return False  # a simpler input the cell can't read, such as one without its ordering, is no repro
             return found is not None and found.crash_class == failure.crash_class
 
         return reproduces

@@ -91,7 +91,7 @@ def _whole_file(code: str, file: str, message: str) -> LoadIssue:
 def _alias_issue(file: str, alias: yaml.AliasEvent) -> LoadIssue:
     line, column = alias.start_mark.line + 1, alias.start_mark.column + 1
     message = "this file uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
-    return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message)
+    return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, "", message)
 
 
 def _depth_issue(file: str) -> LoadIssue:
@@ -172,9 +172,9 @@ def bounded_excerpt(issue: LoadIssue, limits: FlowLimits) -> LoadIssue:
     end, as at the end of an expression whose trailing spaces the excerpt drops, puts the caret just after the
     excerpt's last character rather than padding out to it; the issue's column stays the absolute one. The
     excerpt's literals are elided before the cut, so the cut can't show any of their content. An issue without an
-    excerpt is given back as it is."""
+    excerpt carries no caret: nothing renders it, and its column on a long line would be unbounded."""
     if issue.excerpt is None:
-        return issue
+        return replace(issue, caret="")
     width = limits.excerpt_max_chars
     at = (issue.column or 1) - 1
     start = min(max(at - width // 2, 0), max(len(issue.excerpt) - width, 0))

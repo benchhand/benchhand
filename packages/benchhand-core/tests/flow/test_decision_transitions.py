@@ -274,7 +274,7 @@ def test_a_decision_the_reader_refuses_never_approves_and_names_why(lamp_arm: Pa
     findings = validate(lamp_arm)
 
     refused = [item for item in findings if item.path == ONE]
-    assert [(item.code, item.pointer) for item in refused] == [("record.schema", "/kind")]
+    assert [(item.code, item.pointer) for item in refused] == [("record.schema", "/status")]
     assert "record/decision.schema.json" in refused[0].message
     cited = [item for item in findings if item.path == "design/product.yaml"]
     assert [(item.code, item.pointer) for item in cited] == [("decision.reference", "/flow/profile/decision")]

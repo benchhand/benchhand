@@ -353,6 +353,24 @@ def test_a_folder_renamed_by_spec_004s_start_fails_each_step_with_build_gone_and
     assert completed_builds(layout) == []
 
 
+def test_a_folder_moved_away_between_the_rename_and_the_folder_sync_is_build_gone(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = BuildWriter.start(layout, "job-1")
+    real = atomic.sync_folder
+
+    def moved_then_sync(folder: Path) -> None:
+        (layout.staging / "job-1").rename(
+            layout.removing_build("job-1")
+        )  # spec 004's start, after the rename
+        real(folder)
+
+    monkeypatch.setattr(atomic, "sync_folder", moved_then_sync)
+    with pytest.raises(StagingError) as caught:
+        writer.write_output("late.txt", b"x")
+    assert caught.value.code == "staging.build_gone"
+
+
 def test_a_folder_removed_while_the_build_was_hashing_is_found_gone_under_the_lock(
     layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:

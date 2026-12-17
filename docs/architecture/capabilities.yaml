@@ -181,18 +181,6 @@ open_questions:
     pointers:
       - docs/adr/0022-hazards-risk-assessment.md:11
       - docs/design-plan.md:699
-  - id: bounded-results
-    blocking: true
-    owner: project-owner
-    decision_needed: 'Whether to accept the bounded envelope with
-      truncated, estimate and a retrieve handle.'
-    origin: catalogue
-    question: The CAD-libraries study (lane 8, adoption item 1) proposes
-      a bounded envelope with `truncated`, `estimate` and a `retrieve`
-      handle. The envelope contract has none of them, and no tool
-      that retrieves a saved result is named.
-    pointers:
-      - contracts/envelope/envelope.tsp:18
   - id: sketch-mode-checks
     blocking: false
     owner: project-owner
@@ -451,7 +439,7 @@ capabilities:
       entry skills/cad-record/scripts/evidence.py).
       The owner decided on 2026-11-28 that a freeze requires
       evidence_sha256 and is refused when the assessment refuses
-      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md:74).'
+      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).'
     owner:
       - packages/benchhand-core
     contracts:
@@ -546,7 +534,7 @@ capabilities:
       or releases is checked against flow.stage, and that a freeze requires
       evidence_sha256 and is refused when the assessment refuses
       (docs/specs/flow-engine.md REQ-23 and REQ-24,
-      docs/contract/flow.md:73-74).
+      docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
     adrs:
       - 3
       - 14
@@ -697,7 +685,7 @@ capabilities:
     note: The engine supplies the citation of the interval-acceptance
       decision from the record, and TransitionRequest has no field
       for it; the owner decided this on 2026-11-27
-      (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
+      (docs/phases/phase-0-1.md:132, docs/contract/flow.md#gate-decisions).
   - id: scoped-reapproval
     title: Scoped approvals and changed-since-approval
     purpose: A human-gate approval records the items it covers with
@@ -728,8 +716,8 @@ capabilities:
       (docs/phases/phase-0-1.md:133,
       docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on
       2026-11-28 how the confirmation is recorded, and that freeze and
-      release are refused until then (docs/specs/approvals.md REQ-17 and
-      REQ-18, docs/contract/flow.md:88-89).
+      release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
+      REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
   - id: result-envelope
     title: Result envelope and next actions
     purpose: 'Every tool returns one envelope as structuredContent:
@@ -1427,7 +1415,7 @@ capabilities:
       - validate-surface
     note: The owner decided on 2026-11-28 that building and checking run at any
       stage, so these tools are not checked against flow.stage
-      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
     adrs:
       - 7
       - 17
@@ -1703,7 +1691,7 @@ capabilities:
       - existing-equipment
     note: The owner decided on 2026-11-28 that building and checking run at any
       stage, so model.build is not checked against flow.stage
-      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+      (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
       Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4)
       that model.build writes its verified outputs into spec 003's staging
       folder and spec 003's seal moves them, which resolves artifact-placement.
@@ -2178,7 +2166,7 @@ capabilities:
     note: The owner decided on 2026-11-28 that a release is checked against
       flow.stage and that a freeze requires evidence_sha256
       (docs/specs/flow-engine.md REQ-23 and REQ-24,
-      docs/contract/flow.md:73-74).
+      docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
     adrs:
       - 17
       - 23
@@ -2682,16 +2670,23 @@ capabilities:
       - 13
   - id: sheet-metal-unfold
     title: Sheet-metal unfold
-    purpose: Unfold a sheet-metal part with the SheetMetal addon through
-      cad-app/unfold into a flat STEP, a DXF and a bend table, with
-      K-factors per thickness from the supplier capability profile,
-      and compare them with the manufacturing build. A trial behind
+    purpose: Unfold a sheet-metal part with flatmat, pinned exactly,
+      through cad-app/unfold into a DXF and a bend table with the flat
+      size and area, and a flat STEP when the request asks for one, with
+      K-factors per thickness from the supplier capability profile, and
+      compare them with the manufacturing build. A part flatmat refuses
+      is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal
+      is the oracle for the golden fixtures. A trial behind
       process.sheet_forming.*.
     layer: providers
     container: containers.md:freecadProvider
     phase: 4
     status: planned
     scope: baseline
+    note: The engine moved from the SheetMetal addon to flatmat on
+      2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). No
+      provider runs flatmat yet; the container and owner stay the FreeCAD
+      provider's until the provider that runs it is chosen.
     source:
       kind: plan
       ref: docs/design-plan.md:665
@@ -2701,9 +2696,10 @@ capabilities:
     contracts:
       - provider/protocol.schema.json#/$defs/CadAppUnfoldParams
       - provider/protocol.schema.json#/$defs/CadAppUnfoldResult
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldInput
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldOutput
     depends_on:
       - freecad-runtime
-      - freecad-environment-pins
       - supplier-calibration
       - process-checks
     adrs:
@@ -2713,8 +2709,9 @@ capabilities:
     title: FreeCAD addon pins and Python lock
     purpose: 'The provider manifest''s environment.freecad gains addons:
       [{url, commit}] and a hashed lock of pure-Python dependencies,
-      so addon generators and the SheetMetal unfolder (which needs networkx)
-      run pinned.'
+      so addon generators such as Fasteners and FCGear run pinned. The
+      SheetMetal unfolder, which needed networkx, left the production
+      manifest on 2026-12-16 (CAD-libraries D-45 as amended).'
     layer: contracts
     container: containers.md:freecadProvider
     phase: 2
@@ -2887,11 +2884,11 @@ capabilities:
     layer: mcp-surface
     container: containers.md:surface
     phase: 3
-    status: proposed
+    status: planned
     scope: deferred
     source:
-      kind: study
-      ref: lane8-agentcad.md section 6, items 1 and 2
+      kind: contract
+      ref: contracts/envelope/envelope.tsp:92
     owner:
       - packages/benchhand
       - contracts
@@ -2900,8 +2897,13 @@ capabilities:
     depends_on:
       - result-envelope
       - job-service
-    open_questions:
-      - bounded-results
+    note: Open question bounded-results resolved for this capability by
+      spec 008 (owner clarify and 008-Q3, 2026-11-28). The envelope
+      carries truncated with the left-out counts and the handle that
+      result.retrieve takes. The cut applies on the MCP surface only,
+      bound() keeps the outcome whole and shortens the findings and the
+      payload lists their contract marks x-bounded, and the whole result
+      stays in the session's result store.
     adrs:
       - 18
   - id: docs-index
@@ -3307,15 +3309,15 @@ tools:
   - name: flow.guide
     capability: guide-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: flow/guide.schema.json
+    output: flow/guide.schema.json#/$defs/GuidePayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:309
+      kind: contract
+      ref: contracts/flow/guide.tsp:25
   - name: flow.record_decision
     capability: decision-records
     access: write
@@ -3327,10 +3329,10 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: docs/contract/flow.md:62
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
     note: The owner dropped it on 2026-11-27 for flow.transition, which
       records a human-gate decision as its approval
-      (docs/contract/flow.md:62).
+      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
   - name: flow.record_provisional
     capability: decision-records
     access: write
@@ -3342,9 +3344,9 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: docs/contract/flow.md:62
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
     note: The owner dropped it on 2026-11-27 for flow.transition, whose
-      provisional step the engine records itself (docs/contract/flow.md:62).
+      provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
       The envelope example names flow.transition since envelope/envelope
       0.4.1 (spec 012, FR-003).
   - name: flow.advance
@@ -3363,7 +3365,7 @@ tools:
       - docs/design-plan.md:37
       - docs/design-plan.md:161
     note: The owner dropped it on 2026-11-27 for flow.transition
-      (docs/contract/flow.md:62). The interpreter is the normal writer of
+      (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of
       flow.stage; the prototype agent wrote it by hand.
   - name: flow.transition
     capability: flow-engine
@@ -3376,7 +3378,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: docs/contract/flow.md:62
+      ref: docs/contract/flow.md#decided-2026-11-27-one-transition-tool
     note: The one tool that moves the flow, flow.transition {to?, version?,
       decision?, approval?, listing_sha256?}. Its request is
       TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
@@ -3517,15 +3519,15 @@ tools:
   - name: record.validate
     capability: record-validate
     access: read
-    input: not yet defined
-    output: common/finding.schema.json
+    input: validation/tools.schema.json#/$defs/RecordValidateInput
+    output: tool/descriptor.schema.json#/$defs/NoPayload
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: validate.py
+      kind: contract
+      ref: contracts/validation/tools.tsp:23
     replaces:
       - validate.py
     open_questions:
@@ -3619,15 +3621,15 @@ tools:
   - name: record.write_decision
     capability: record-ops
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: record/write-decision.schema.json
+    output: record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: specs/012-decisions-approvals/spec.md:569
+      kind: contract
+      ref: contracts/record/write-decision.tsp:19
     note: 'Writes and updates a design decision (retitle, status change,
       supersede) through spec 012''s decision writer; flow.transition writes
       the gate decisions. Owner: the Phase 3 typed record operations spec,
@@ -3679,29 +3681,29 @@ tools:
   - name: evidence.assess
     capability: evidence-assessment
     access: read
-    input: not yet defined
+    input: validation/tools.schema.json#/$defs/EvidenceAssessInput
     output: record/evidence-assessment.schema.json
     envelope: sync-or-job
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: evidence.py
+      kind: contract
+      ref: contracts/validation/tools.tsp:39
     replaces:
       - evidence.py check
   - name: evidence.digest
     capability: evidence-assessment
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: validation/tools.schema.json#/$defs/EvidenceDigestInput
+    output: validation/tools.schema.json
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: evidence.py
+      kind: contract
+      ref: contracts/validation/tools.tsp:55
     replaces:
       - evidence.py digest
   - name: selection.assess
@@ -4448,6 +4450,22 @@ tools:
       ref: specs/011-tool-contract-middleware/spec.md:503
     note: Snapshots the record and the latest build outputs into
       .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
+  - name: version.verify
+    capability: version-snapshots
+    access: read
+    input: version/verify.schema.json
+    output: version/verify.schema.json#/$defs/VersionVerifyPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/verify.tsp:17
+    note: Re-hashes the sealed bundles of one version, the named one
+      or else the latest sealed one, against their manifests (ADR-0026,
+      cut 7). A whole-history pass needs the job path (spec 011,
+      FR-011). Spec 003 owns its behaviour.
   - name: result.retrieve
     capability: bounded-results
     access: read

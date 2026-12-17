@@ -32,13 +32,14 @@ class CarriedCheck(ContractModel):
     """
 
 
-class BenchhandSealIntentSealJsonProvisional(ContractModel):
+class SealIntent(ContractModel):
     """
     Provisional: a seal intent, .benchhand/staging/<job-id>/seal.json. A seal writes it under the staged build's exclusive fence, before its commit point: to a temporary file, synced, renamed into place, with the folder synced. It names the version the seal publishes by its label and its version digest, the sha256 of the raw bytes of the version's manifest.json, and the staged build it seals by its build digest, the sha256 of the build's build.json in RFC 8785 canonical JSON. The two digests are different values. It lists the staged checks the seal chose to carry, so recovery completes an interrupted seal from the intent alone. The seal's staging cleanup removes it before the build. It is never sealed and never cited. That carried is sorted by kind, then by subject, and names each kind and subject pair once, is a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand seal intent (seal.json), provisional",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

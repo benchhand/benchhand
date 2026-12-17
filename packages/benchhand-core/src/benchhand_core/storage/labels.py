@@ -38,11 +38,11 @@ from pathlib import Path
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleKind,
+    BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.label_claim_schema import (
-    BenchhandLabelClaimVSha12ClaimJsonProvisional as LabelClaim,
+    LabelClaim,
 )
 
 from benchhand_core.middleware.digest import canonical_json
@@ -303,10 +303,31 @@ def check_label_collisions_reading(layout: ProjectLayout) -> CollisionCheck:
     return CollisionCheck(findings, reads)
 
 
+def claimed_manifest_digests(layout: ProjectLayout) -> dict[str, frozenset[str]]:
+    """The version digests that the claim files name, by label: the sha256 of the raw bytes of the manifest each
+    claim seals. A claim computed from a folder is no claim file and names none. Nothing is written."""
+    claims = _claim_seals(layout, _names(layout.sealed(BundleKind.versions)), None)
+    return {label: frozenset(seal.claim.manifest_sha256 for seal in held) for label, held in claims.items()}
+
+
 def claimed_build_digests(layout: ProjectLayout) -> frozenset[str]:
     """The build digests that a seal of some label names: each valid claim file's, and each version folder's own when no
     claim file names it (FR-060). A staged build with one of these digests is sealed already. Nothing is written."""
     return frozenset(seal.claim.build_digest for held in _seals(layout, None).values() for seal in held)
+
+
+def unclaimed_versions(layout: ProjectLayout) -> frozenset[str]:
+    """The labels whose version folder stands in `sealed/versions/` and that no valid claim file names: a seal that
+    published the version and stopped before its claim (FR-060). Whether a claim's digest matches its folder is
+    `check_label_collisions`'s. Only reads."""
+    names = _names(layout.sealed(BundleKind.versions))
+    claimed = _claim_seals(layout, names, None)
+    versions = layout.sealed(BundleKind.versions)
+    return frozenset(
+        name
+        for name in names
+        if _is_label(layout, name) and name not in claimed and (versions / name).is_dir()
+    )
 
 
 def check_label_collisions(layout: ProjectLayout) -> list[Finding]:

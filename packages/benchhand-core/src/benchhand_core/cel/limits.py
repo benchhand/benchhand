@@ -23,13 +23,13 @@ MAX_EXPRESSION_DEPTH = 32
 parser refuses deeper nesting ("Expression recursion limit exceeded. limit: 32"), and the host reports that refusal
 as ``cel.limit.exceeded``, so the bound and the parser can't disagree (bhn-ronp; FR-048 had 64)."""
 COMPILE_TIMEOUT_SECONDS = 10
-"""The longest one compile may run, in seconds. Bound for the spec 002 compile pipeline (FR-049), not built yet."""
+"""The longest one compile may run, in seconds, ``compile.py``'s bound (FR-048)."""
 MAX_OUTPUT_BYTES = 1_048_576
-"""The most the compile tool may write to its output, in bytes: 1 MiB. Bound for the spec 002 compile pipeline
-(FR-049), not built yet."""
+"""The most the compile tool may write to its output, in bytes: 1 MiB, ``compile.py``'s bound (FR-048)."""
 MAX_ERROR_BYTES = 65_536
-"""The most the compile tool may write to its error stream, in bytes: 64 KiB. Bound for the spec 002 compile
-pipeline (FR-049), not built yet."""
+"""The most of the compile tool's error stream the host keeps, in bytes: 64 KiB (FR-048). ``compile.py`` keeps none:
+it sends the stream to ``/dev/null`` unread, so the compile goes on however much the tool writes, and no finding
+can carry it (FR-049)."""
 MAX_AUTHORED_TEXT_BYTES = 1024
 """The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's
-message. Bound for the spec 002 compile pipeline (FR-049), not built yet."""
+message. ``rule_lists.authored_text`` cuts an explanation's result at it (FR-049)."""

@@ -30,7 +30,7 @@ from benchhand_core.record.selection.reader import read_typed
 from benchhand_core.record.selection.rules.context import SelectionDocument, context
 from benchhand_core.record.selection.rules.decisions import judge
 
-SelectionAssessment = assessment.BenchhandSelectionAssessmentSelectionAssessPayloadProvisional
+SelectionAssessment = assessment.SelectionAssessment
 MissingFact = assessment.MissingFact1 | assessment.MissingFact2
 
 _UNHASHED = "0" * 64  # the draft's report_sha256, replaced once the payload without it is hashed
@@ -58,13 +58,12 @@ def _recorded(record: Record) -> assessment.RecordedSelection:
 
 
 def _missing_fact(name: str, fact: JsonMap, questions: dict[str, JsonMap]) -> MissingFact:
-    """One unknown use-case fact with the question that tracks it and that question's flags. A question id
-    that names no question could change anything, so both flags are set (fail closed)."""
+    """One unknown use-case fact with the question that tracks it and that question's flags. A fact no
+    question tracks, or whose question id names no question, could change anything, so both flags are set
+    (fail closed)."""
     ident = fact.get("question")
     if not ident:
-        # STUB(bhn-299p8): the contract can't say that a fact no question tracks could change the choice or
-        # safety; `ready` is false for it all the same, so every recommendation stays conditional.
-        return assessment.MissingFact2(fact=name, material_to_choice=False, safety_relevant=False)
+        return assessment.MissingFact2(fact=name, material_to_choice=True, safety_relevant=True)
     question = questions.get(str(ident))
     material, safety = (
         (True, True)

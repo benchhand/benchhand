@@ -48,7 +48,7 @@ class RecordedSelection(ContractModel):
 
 class MissingFact1(ContractModel):
     """
-    A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+    A use-case fact the record doesn't hold, with the question that tracks it and that question's flags. A fact no question tracks has no flags to read, so it could change the choice and safety: both flags are true (FR-008, FR-066)
     """
 
     model_config = ConfigDict(
@@ -72,7 +72,7 @@ class MissingFact1(ContractModel):
 
 class MissingFact2(ContractModel):
     """
-    A use-case fact the record doesn't hold, with the question that tracks it. A fact material to the choice or relevant to safety always names its question (FR-008)
+    A use-case fact the record doesn't hold, with the question that tracks it and that question's flags. A fact no question tracks has no flags to read, so it could change the choice and safety: both flags are true (FR-008, FR-066)
     """
 
     model_config = ConfigDict(
@@ -84,11 +84,11 @@ class MissingFact2(ContractModel):
     The use-case fact path, such as environment.temperature
     """
     question: Annotated[str | None, Field(pattern="^Q-[0-9]{3}$")] = None
-    material_to_choice: Literal[False]
+    material_to_choice: Literal[True]
     """
     true when the fact could change the material or process choice
     """
-    safety_relevant: Literal[False]
+    safety_relevant: Literal[True]
     """
     true when the fact could change safety
     """
@@ -223,13 +223,14 @@ class SelectionDecision(ContractModel):
     recommendation: SelectionRecommendation
 
 
-class BenchhandSelectionAssessmentSelectionAssessPayloadProvisional(ContractModel):
+class SelectionAssessment(ContractModel):
     """
     Provisional: the payload of selection.assess, computed from the record and never stored (spec 013, FR-007, FR-008, FR-050). One decision per part, each candidate's result per hard constraint and requirement, the use-case facts still missing with their questions, the recommendation and the findings. input_sha256 is the digest of the record values the assessment read; report_sha256 is the digest of this payload with report_sha256 left out, which a confirmation takes as the reviewed digest. Decisions are sorted by part, candidates by id and evaluations by subject id: a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand selection assessment (selection.assess payload), provisional",
         populate_by_name=True,
     )
     input_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
@@ -246,7 +247,7 @@ class BenchhandSelectionAssessmentSelectionAssessPayloadProvisional(ContractMode
     """
     One decision per part
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     """
     In spec 008's order
     """

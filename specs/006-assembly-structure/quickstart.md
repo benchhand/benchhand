@@ -87,8 +87,8 @@ example:
   `assembly.sub_build_not_installed`;
 - a cure temperature with no datasheet source gives `assembly.cure_unsourced`;
 - an existing part as a `fasten`'s `part` gives `existing.installed`;
-- a rotated receiver with an assembly-axis direction gives the `assembly.direction_frame` warning, naming the step
-  and the frame.
+- a rotated receiver with an assembly-axis direction gives no finding: the frame check is IR-220's access check
+  (FR-028, research R14).
 
 ## 5. The assembly evidence (B5; FR-020, FR-021, FR-026, FR-027, FR-029, FR-049)
 
@@ -122,8 +122,10 @@ epic's notes hold the three conversions and the two splices for a future apply.
 
 At the phase review, copy the test project's record into a `mktemp -d` folder, check that no symlink in the copy
 resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the
-three conversions included. Then validate the copy. Expect 0 assembly errors, and the original record's tree
-hash unchanged. The phase document records the commands and exit codes, with no project data or counts.
+three conversions included. Then validate the copy. Expect 0 errors: the gate counts every error-severity
+finding except `decision.reference`, so a record validate never read or an assembly document that fails its
+schema fails the run. Expect the original record's tree hash unchanged. The phase document records the
+commands and exit codes, with no project data or counts.
 
 The containment check fails closed. It prints the number of symlinks that resolve outside the folder and exits
 0 only when that number is 0. A dangling link, a link loop or an unreadable folder stops it with a non-zero

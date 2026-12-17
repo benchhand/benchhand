@@ -169,7 +169,7 @@ export type Quantity1 = {
 /**
  * The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
  */
-export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
+export interface EvidenceAssessment {
   /**
    * A built version label
    */
@@ -196,7 +196,7 @@ export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
   facets: {
     [k: string]: Facets;
   };
-  findings: BenchhandFinding[];
+  findings: Finding[];
   /**
    * producer findings of severity critical whose outcome is fail or unknown and that no disposition settles
    */
@@ -206,6 +206,10 @@ export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
    */
   complete: boolean;
   acceptance: AcceptanceFormed | AcceptanceRefused;
+  /**
+   * The result rows the assessment let through on an accepted unknown (spec 001, FR-071): an obligation of a sealed result bundle whose row reads unknown, covered by an accepted_not_verified disposition whose decision accepts that exact row. The obligation's status still reads unknown. Absent when no row is let through
+   */
+  accepted_not_verified?: AcceptedRow[];
 }
 export interface ObligationStatus {
   obligation: Obligation;
@@ -283,11 +287,11 @@ export interface Facets {
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;
@@ -378,4 +382,14 @@ export interface AcceptanceRefused {
    * why the inventory cannot be formed: a missing, linked, escaping or refused path
    */
   reason: string;
+}
+/**
+ * One result row an accepted_not_verified disposition covers: the sealed result bundle and the obligation in it
+ */
+export interface AcceptedRow {
+  bundle: string;
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation: string;
 }

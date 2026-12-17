@@ -103,4 +103,5 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   - `flow.max_activation_entries` and `flow.settled_retention_days` (security cut S23): an activation list has no entry bound (001 FR-063), and no settled commit is left to prune;
   - `rules.max_walk_entries`, `rules.max_walk_depth` and `rules.max_lists`: the walk of `rules compile` has no entry, depth or list-count bound (009 FR-069);
   - `audit.budget_bytes` and `audit.lock_wait_ms`.
+- **A key added after the cut (owner decision 2026-12-14, bead bhn-kbhak):** `record.yaml_max_bytes`, the most bytes of one record YAML file the host parses. Default 1 MiB (1,048,576), minimum 1,024, ceiling the fixed 4 MiB text-read cap. A larger file is refused with `record.too_large`, naming the file and the limit. Other record files (CSV, Markdown) keep the fixed cap.
 - **Keys that stay settings** include `record.quote_max_chars`, `assembly.max_depth`, the `chain.*` argument caps, the provider hook timeouts, and `jobs.writer_wait_ms` and `jobs.writer_hold_ms`, which bound waits.

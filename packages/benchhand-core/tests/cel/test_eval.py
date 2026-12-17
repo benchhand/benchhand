@@ -22,8 +22,8 @@ import pytest
 import yaml
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.cel.scope_schema import (
-    BenchhandCelRuleScopeFileProvisional,
     OmittedField,
+    RuleScopeFile,
     ScopeDeclaration,
     ScopeSlot,
     ScopeVariable,
@@ -50,7 +50,7 @@ from benchhand_core.cel.findings import (
 )
 from benchhand_core.cel.host import (
     EVAL_FAILED_MESSAGE,
-    EXPLANATION_UNBOUND_MESSAGE,
+    EXPLANATION_TYPE_MESSAGE,
     ITERATION_BUDGET_MESSAGE,
     OUTPUT_TYPE_MESSAGE,
     SLOT_MISMATCH,
@@ -77,7 +77,7 @@ _Field = descriptor_pb2.FieldDescriptorProto
 
 def _declarations() -> list[ScopeDeclaration]:
     text = (REPO_ROOT / "contracts" / "cel" / "scopes.yaml").read_text(encoding="utf-8")
-    return BenchhandCelRuleScopeFileProvisional.model_validate(yaml.safe_load(text)).scopes
+    return RuleScopeFile.model_validate(yaml.safe_load(text)).scopes
 
 
 SLOTS = {ScopeSlot.void_scope: VOID, ScopeSlot.rigor: RIGOR, ScopeSlot.stage_check: STAGE_CHECK}
@@ -660,7 +660,7 @@ def test_eval_refuses_a_scope_without_its_packaged_declaration(profiles: Path) -
     assert spy.calls == []
     [finding] = refused.value.findings
     assert finding.code == PROFILE_INVALID
-    assert f"{VOID}{DECLARATION_SUFFIX}" in finding.message
+    assert finding.host_path == f"benchhand_contracts/cel/{VOID}{DECLARATION_SUFFIX}"
 
 
 @pytest.mark.parametrize(
@@ -972,9 +972,10 @@ def test_primitive_variable_cant_be_swapped_for_another_node_of_its_type(
     assert list(inspect.signature(CelHost).parameters) == ["scopes", "max_artifact_bytes"]
     public = {name: member for name, member in vars(CelHost).items() if not name.startswith("_")}
     assert {name: list(inspect.signature(member).parameters) for name, member in public.items()} == {
-        "load": ["self", "scope"],
+        "load": ["self", "scope", "opener", "reads"],
         "check": ["self", "scope", "expression"],
         "program": ["self", "scope", "checked"],
+        "prepare": ["self", "program", "activation"],
         "eval": ["self", "program", "activation"],
         "constant": ["self", "scope", "checked"],
         "identity": ["self", "scope"],
@@ -1057,26 +1058,36 @@ def test_eval_unknown_checked_list_of_int(host: CelHost) -> None:
     assert _unknown(host.eval(program, _rigor())).message == OUTPUT_TYPE_MESSAGE
 
 
-def test_eval_explanation_fails_closed(host: CelHost) -> None:
-    """Pinned until ``bhn-jyf5`` binds explanation evaluation: a rigor explanation's ``string`` program gives
-    UNKNOWN rather than the explanation's text."""
+def test_eval_explanation_gives_its_text(host: CelHost) -> None:
+    """A rigor explanation's ``string`` program is evaluated on the activation and gives its text (FR-029), though the
+    rigor slot's output is a ``list(string)``."""
     program = _bundle_program(host, RIGOR, "'rigor is ' + policy.rigor", ProgramRole.explanation)
 
-    assert _unknown(host.eval(program, _rigor())).message == EXPLANATION_UNBOUND_MESSAGE
+    assert host.eval(program, _rigor()) == Evaluation("rigor is standard", None)
+
+
+def test_eval_explanation_that_is_no_string_fails_closed(host: CelHost) -> None:
+    """An explanation program's checked type must be ``string``: the rigor slot's own ``list(string)`` isn't
+    accepted for it, as it is for the output."""
+    program = _bundle_program(host, RIGOR, "['rigor']", ProgramRole.explanation)
+
+    assert _unknown(host.eval(program, _rigor())).message == EXPLANATION_TYPE_MESSAGE
+    output = _bundle_program(host, RIGOR, "['rigor']", ProgramRole.output)
+    assert host.eval(output, _rigor()) == Evaluation(("rigor",), None)
 
 
 @pytest.mark.parametrize("slot", [ScopeSlot.dispatch, ScopeSlot.fidelity], ids=["dispatch", "fidelity"])
-def test_eval_explanation_fails_closed_on_a_string_slot(profiles: Path, slot: ScopeSlot) -> None:
-    """A dispatch or fidelity slot's output is a ``string``, as an explanation's is, so only the program's role
-    keeps an explanation, such as one giving ``"unknown"``, from being read as the output."""
+def test_eval_explanation_on_a_string_slot_gives_text_not_the_output(profiles: Path, slot: ScopeSlot) -> None:
+    """A dispatch or fidelity slot's output is a ``string``, as an explanation's is: each program gives its own
+    text, and a caller reads the role it holds, never the other's."""
     [void] = [scope for scope in _declarations() if scope.name == VOID]
     string_host = _host_with(profiles, void.model_copy(update={"slot": slot}), {slot: VOID})
     activation = _void()
 
     output = _bundle_program(string_host, VOID, "'unknown'", ProgramRole.output)
     assert string_host.eval(output, activation) == Evaluation("unknown", None)
-    explanation = _bundle_program(string_host, VOID, "'unknown'", ProgramRole.explanation)
-    assert _unknown(string_host.eval(explanation, activation)).message == EXPLANATION_UNBOUND_MESSAGE
+    explanation = _bundle_program(string_host, VOID, "'no handler'", ProgramRole.explanation)
+    assert string_host.eval(explanation, activation) == Evaluation("no handler", None)
 
 
 @pytest.mark.parametrize(

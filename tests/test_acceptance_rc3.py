@@ -43,7 +43,7 @@ import benchhand_core
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
+    ToolDescriptor,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
@@ -59,7 +59,7 @@ NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 
 def one_tool_chain(name, mode, body, **descriptor):
     bound = BoundTool(
-        BenchhandToolDescriptorProvisional(
+        ToolDescriptor(
             name=name,
             title=name,
             description=f"The rc.3 acceptance tool {name}.",

@@ -64,11 +64,13 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
 from benchhand_core.storage import lock as lock_module
+from process_support import expect_line
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
 TODAY = datetime.date(2026, 12, 4)
+YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
 COMMITMENT_GATES = ("brief", "layout_freeze", "design_freeze", "release")
 LEGACY_GATES = (
     "intent",
@@ -257,6 +259,45 @@ def test_a_policy_file_over_the_fixed_text_read_cap_gives_one_limit_finding(
     assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
     assert f"{MAX_TEXT_BYTES} bytes" in finding.message
     assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+def test_a_policy_file_past_the_record_yaml_limit_and_under_the_text_cap_gives_record_too_large(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """A policy file is a record YAML file, so `record.yaml_max_bytes` bounds its read (bead bhn-kbhak)."""
+    head = "policy_version: 1\n"
+    _write_policy(lamp_arm, head + "#" + "x" * (YAML_LIMIT - len(head) - 1) + "\n")
+    assert (lamp_arm / POLICY).stat().st_size == YAML_LIMIT + 1
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path, finding.subject) == (
+        "record.too_large",
+        POLICY,
+        "record.yaml_max_bytes",
+    )
+
+
+def test_a_policy_file_between_the_two_bounds_is_refused_before_it_is_read(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 3 MiB policy file is past `record.yaml_max_bytes` and under the text-read cap: its size is checked
+    against both before a byte of it is read, so the read never takes it whole (bead bhn-kbhak)."""
+    _write_policy(lamp_arm, "policy_version: 1\n" + "#" * (3 * YAML_LIMIT) + "\n")
+    read_sizes: list[int] = []
+    real_read = os.read
+
+    def read(fd: int, size: int) -> bytes:
+        data = real_read(fd, size)
+        read_sizes.append(len(data))
+        return data
+
+    monkeypatch.setattr(os, "read", read)
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path) == ("record.too_large", POLICY)
+    assert max(read_sizes, default=0) < YAML_LIMIT
 
 
 def test_a_policy_file_deeper_than_the_fixed_yaml_depth_gives_one_limit_finding(
@@ -1032,8 +1073,7 @@ def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_befo
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
             before = _tree(lamp_arm)
             outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
             after = _tree(lamp_arm)

@@ -45,11 +45,6 @@ SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
 it (``limit_refusals``); the layer below gives only the value a reporter shows."""
 SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
 """A ``--limit`` naming no entry."""
-# STUB(bhn-ut5o): each consumer still reads its entry's default, so the CLI edge refuses a command whose value in
-# force for a limit isn't its default, with this code, until each one reads its resolved value.
-SETTINGS_LIMIT_NOT_APPLIED = "settings.limit_not_applied"
-"""A limit whose value in force isn't its default, which benchhand can't apply yet. Its message names the limit,
-never a value or a path."""
 
 CLI_DISPLAY = "--limit"
 """How a finding names the command line as a source."""

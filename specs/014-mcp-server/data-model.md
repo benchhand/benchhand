@@ -131,9 +131,12 @@ The five `server.*` values in force, and the chain's enforced argument bound the
   `--project` binds at start. It fixes the SDK's HTTP body cap and the worker pool's size, and a failed cross-check
   of a user or `--limit` value is a start error (FR-038).
 - **At a later binding** (a root, the working directory or `project.open`): resolved again with the bound project's
-  file as the project layer. A project only lowers (FR-040). A project value that is out of range, or that breaks
-  the FR-038 cross-check, is ignored for that limit with `settings.limit_out_of_range`, and the startup value
-  stays. The new budget and the binding are swapped in one SessionState (research R12).
+  file as the project layer. A project's value outside the entry's minimum or ceiling, or of the wrong type, is
+  refused by the loader's one gate (spec 009 FR-073) with its finding; no new budget is swapped, so the startup
+  budget stays. A project value that breaks the FR-038 cross-check is ignored for that limit with
+  `settings.limit_out_of_range`, and the startup value stays. A project's value within its ceiling applies (FR-040), except that `server.max_request_bytes` and
+  `server.max_in_flight_calls` never exceed their startup values. The new budget and
+  the binding are swapped in one SessionState (research R12).
 
 ### JobThread
 

@@ -403,3 +403,118 @@ def test_a_supervisor_that_never_reports_fails_the_start_within_the_deadline(
     with pytest.raises(TimeoutError, match="reported nothing"):
         SupervisedProcess(python("pass"), cwd=tmp_path, env=os.environ, output=None)
     assert time.monotonic() - started < STARTUP_SECONDS
+
+
+class _SupervisorStandIn:
+    """Enough of a Popen for `kill()` and the start failure: running until signalled."""
+
+    returncode: int | None = None
+
+    def send_signal(self, _signal: int) -> None:
+        self.returncode = -9
+
+    def wait(self, timeout: float | None = None) -> int:  # noqa: ARG002 - the Popen signature
+        self.returncode = -9
+        return -9
+
+
+def test_a_kill_during_the_start_read_never_lets_the_start_read_a_reused_descriptor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `kill()` that `on_spawn` runs while the start waits may close the status fd. Between `select` and
+    `read` the fd number is closed and reused by an unrelated pipe holding "started": the start must end in a
+    defined failure and leave that pipe unread. (Without the lock the start read it and succeeded.)"""
+    from benchhand_core.jobs import process as process_module
+
+    real_select = select.select
+    gap = threading.Event()  # the start is between select and read
+    closed = threading.Event()  # the fd was closed and its number reused
+
+    def select_then_wait(
+        readers: list[int], writers: list[int], errors: list[int], timeout: float | None = None
+    ) -> tuple[list[int], list[int], list[int]]:
+        real_select(readers, writers, errors, 0)
+        gap.set()
+        closed.wait(0.05)  # a killer that is not held by the start closes within this
+        return readers, [], []  # the supervisor's report: readable
+
+    monkeypatch.setattr(
+        process_module, "select", type("Select", (), {"select": staticmethod(select_then_wait)})
+    )
+    for _ in range(40):
+        gap.clear()
+        closed.clear()
+        status_read, status_write = os.pipe()
+        os.close(status_write)  # a report that ended: what the start reads when nothing else is
+        process = object.__new__(SupervisedProcess)
+        process.command = ("never-run",)
+        process._popen = _SupervisorStandIn()  # type: ignore[assignment]  # noqa: SLF001
+        process._status_fd = status_read  # noqa: SLF001
+        process._status_buffer = b""  # noqa: SLF001
+        process._status_lock = threading.Lock()  # noqa: SLF001
+        other_read, other_write = os.pipe()
+        os.write(other_write, b"started\n")
+
+        def killer(
+            fd: int = status_read, victim: SupervisedProcess = process, reuse: int = other_read
+        ) -> None:
+            gap.wait(5)
+            victim.kill()
+            os.dup2(reuse, fd)  # the number is reused by the unrelated pipe
+            closed.set()
+
+        thread = threading.Thread(target=killer)
+        thread.start()
+        with pytest.raises(OSError, match="ended with status"):
+            process._await_start()  # noqa: SLF001
+        thread.join(5)
+        assert not thread.is_alive()
+        assert select.select([status_read], [], [], 0)[0] == [status_read], "the reused descriptor was read"
+        for fd in {status_read, other_read, other_write}:
+            os.close(fd)
+
+
+def test_a_kill_of_a_supervisor_that_stalls_signals_only_the_supervisor_and_its_anchor_ends_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The supervisor stops itself once the command runs, so it never acts on the kill. The owner signals the
+    supervisor's pid alone: the group id is not its to signal, as the supervisor reaps the anchor that pins it before
+    it joins its log writer. The anchor ends the group on its next poll, after the kill returned (the accepted gap)."""
+    from benchhand_core.jobs import process as process_module
+
+    wrapper, marker = tmp_path / "wrapper.py", tmp_path / "command.pid"
+    wrapper.write_text(
+        "import os, runpy, signal, sys\n"
+        f"scope = runpy.run_path({str(process_module.SUPERVISOR_SCRIPT)!r}, run_name='under_test')\n"
+        "globals_ = scope['supervise'].__globals__\n"
+        "report = globals_['_report']\n"
+        "def stalling(fd, line):\n"
+        "    report(fd, line)\n"
+        "    if line == 'started':\n"
+        "        os.kill(os.getpid(), signal.SIGSTOP)\n"
+        "globals_['_report'] = stalling\n"
+        "args = sys.argv[1:]\n"
+        "scope['supervise'](int(args[0]), float(args[1]), int(args[2]), scope['Start'](args[3], args[4:]))\n"
+    )
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
+    monkeypatch.setattr(process_module, "STOP_MARGIN_SECONDS", 0.3)
+    command = python(
+        "import os, time\n"
+        f"temporary = {str(marker)!r} + '.tmp'\n"
+        "open(temporary, 'w').write(str(os.getpid()))\n"
+        f"os.replace(temporary, {str(marker)!r})\n"  # the marker appears whole, or not at all
+        "time.sleep(60)"
+    )
+    signalled: list[int] = []
+    monkeypatch.setattr(os, "killpg", lambda group, sig: signalled.append(group))
+    process = SupervisedProcess(command, cwd=tmp_path, env=os.environ, output=None)
+    assert wait_until(marker.exists, STARTUP_SECONDS)
+    pid = int(marker.read_text())
+    try:
+        assert process.kill() == -signal.SIGKILL
+        assert signalled == [], "the owner signalled a process group"
+        monkeypatch.undo()
+        assert wait_until(lambda: not running(pid), STARTUP_SECONDS), "the anchor left the group running"
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)

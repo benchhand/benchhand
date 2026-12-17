@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import hashlib
 import json
 import os
 import shutil
 import sqlite3
 import subprocess
+import sys
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -30,12 +34,14 @@ from benchhand_core.storage import bundles, cleanup, seal, staged_results, stagi
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
+from benchhand_core.storage.state import _SIDECAR_SUFFIXES, StateUnavailable, storage_registry
 from benchhand_core.storage.verify import verify_bundle
+from benchhand_core.storage.version_verify import verify_versions
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
@@ -175,7 +181,17 @@ def test_a_seal_publishes_the_version_with_its_record_build_build_json_and_manif
     ]
     raw = (version / "manifest.json").read_bytes()
     manifest = json.loads(raw)
-    assert sorted(manifest) == ["binaries", "build_digest", "files", "kind", "parts", "path", "version"]
+    assert sorted(manifest) == [
+        "binaries",
+        "build_digest",
+        "carried",
+        "files",
+        "kind",
+        "parts",
+        "path",
+        "version",
+    ]
+    assert manifest["carried"] == []
     assert manifest["build_digest"] == _jcs_sha256((version / "build.json").read_bytes()) == digest
     assert sorted(manifest["files"]) == [
         "build.json",
@@ -1058,6 +1074,43 @@ def test_carry_lists_a_kind_and_subject_once_with_the_sealed_build_first(layout:
     assert outcome.not_carried == ()
 
 
+def test_the_version_manifest_lists_each_carried_check_by_kind_and_subject_and_no_other(
+    layout: ProjectLayout,
+) -> None:
+    older = _build(layout, "job-0", minute=0, result=False)
+    digest = _build(layout, "job-1", minute=1, result=False)
+    _check(layout, digest, "LMP-0001")
+    _check(layout, digest, "assembly", kind=BundleKind.analysis)
+    _check(layout, older, "LMP-0002", job_id="job-0")
+
+    outcome = _sealed(seal.seal(layout))
+
+    manifest = json.loads((layout.sealed_version("v1") / "manifest.json").read_bytes())
+    assert manifest["carried"] == [
+        {"kind": "analysis", "subject": "assembly"},
+        {"kind": "checks", "subject": "LMP-0001"},
+    ]
+    assert [(e.kind.value, e.subject) for e in outcome.carried] == [
+        ("analysis", "assembly"),
+        ("checks", "LMP-0001"),
+    ]
+
+
+def test_version_verify_reports_a_check_folder_removed_from_a_completed_version(
+    layout: ProjectLayout,
+) -> None:
+    digest = _build(layout, result=False)
+    _check(layout, digest, "LMP-0001")
+    _sealed(seal.seal(layout))
+    assert verify_versions(layout) == ()
+
+    shutil.rmtree(layout.sealed(BundleKind.checks) / "v1/LMP-0001")
+
+    assert [(f.code, f.severity.value, f.path) for f in verify_versions(layout)] == [
+        ("version.file_missing", "error", ".benchhand/sealed/checks/v1/LMP-0001/manifest.json")
+    ]
+
+
 def test_carry_reruns_no_check_and_adds_no_staged_result(
     layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1172,7 +1225,7 @@ def _staging_bytes(layout: ProjectLayout) -> int:
     return sum(path.stat().st_size for path in layout.staging.rglob("*") if path.is_file())
 
 
-def _codes(outcome: SealOutcome) -> list[str]:
+def _outcome_codes(outcome: SealOutcome) -> list[str]:
     return [finding.code for finding in outcome.findings]
 
 
@@ -1191,19 +1244,83 @@ def _seal_with_a_build_completing_after_the_claim(layout: ProjectLayout) -> Seal
             return _sealed(seal.seal(layout, lock=lock))
 
 
-def test_cleanup_removes_the_sealed_and_earlier_builds_and_keeps_a_later_build_and_a_running_job(
+def test_cleanup_removes_the_sealed_and_earlier_builds_and_keeps_a_later_build(
     layout: ProjectLayout,
 ) -> None:
     """SC-012, FR-058, FR-064."""
     _build(layout, "job-0", minute=0)
     _build(layout, "job-1", minute=1)
-    BuildWriter.start(layout, "job-running")
 
     outcome = _seal_with_a_build_completing_after_the_claim(layout)
 
     assert outcome.staging_removed == ("job-0", "job-1")
-    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-3", "job-running"]
-    assert "storage.cleanup_failed" not in _codes(outcome)
+    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-3"]
+    assert "storage.cleanup_failed" not in _outcome_codes(outcome)
+
+
+def test_cleanup_keeps_a_running_job_folder(layout: ProjectLayout) -> None:
+    """FR-058: a folder without `build.json` is a running job's, and the cleanup keeps it."""
+    BuildWriter.start(layout, "job-0")
+    _build(layout, "job-1", minute=1)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert outcome.staging_removed == ("job-1",)
+    assert sorted(path.name for path in layout.staging.iterdir()) == ["job-0"]
+
+
+def _lock_is_free(layout: ProjectLayout) -> bool:
+    """Whether a new open of the lock file can take the project lock at once; an `flock` on a second open file is
+    refused while the seal holds the first, in this process too."""
+    fd = os.open(layout.root / LOCK_PATH, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return True
+    finally:
+        os.close(fd)
+
+
+def test_cleanup_and_collection_run_under_the_seal_lock_which_is_released_after_them(
+    layout: ProjectLayout,
+) -> None:
+    """FR-060, FR-068, FR-069: the seal holds the project lock through its staging cleanup and its collection."""
+    _build(layout, "job-1")
+    free: list[tuple[str, bool]] = []
+    real_remove, real_collect = cleanup._remove, cleanup.collect
+
+    def remove(*arguments: Any) -> None:
+        free.append(("remove", _lock_is_free(layout)))
+        real_remove(*arguments)
+
+    def collect(*arguments: Any) -> Any:
+        free.append(("collect", _lock_is_free(layout)))
+        return real_collect(*arguments)
+
+    with mock.patch.object(cleanup, "_remove", remove), mock.patch.object(cleanup, "collect", collect):
+        _sealed(seal.seal(layout))
+
+    assert free == [("remove", False), ("collect", False)]
+    assert _lock_is_free(layout)
+
+
+def test_cleanup_reports_a_state_database_the_seal_found_unavailable_once(layout: ProjectLayout) -> None:
+    """FR-068: the carry judgement and then the collection open the state database; an unavailable database is
+    reported once, as the judgement found it."""
+    digest = _build(layout, "job-1", result=False)
+    _check(layout, digest, "LMP-0001")
+    for name in STATE_FILES:
+        (layout.machine / name).unlink(missing_ok=True)
+    layout.state_database.mkdir()
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert [(f.code, f.severity.value, f.path) for f in outcome.findings if f.code.startswith("state.")] == [
+        ("state.unavailable", "info", ".benchhand/state.sqlite")
+    ]
 
 
 def test_cleanup_reports_the_bytes_left_under_staging(layout: ProjectLayout) -> None:
@@ -1361,3 +1478,194 @@ def test_cleanup_failure_leaves_the_intent_when_the_claim_cannot_be_synced(layou
     assert _warnings(outcome) == [("storage.cleanup_failed", "warning")]
     assert intent.read_bytes() == b"{}"
     assert outcome.staging_removed == ()
+
+
+# Seal races (bhn-phpm; SC-008, FR-008, FR-069), each seal in a process of its own, round after round. There are
+# no leases: the project lock alone decides which seal publishes. In each round the holder pauses its seal at the
+# version's publish, still under the lock, and the contender seals then, so the two always overlap.
+
+SEAL_IN_PROCESS = Path(__file__).parent.parent / "fixtures/seal_in_process.py"
+RACE_ROUNDS = 20
+RACE_WAIT_SECONDS = 60.0
+REAP_SECONDS = 10.0
+HOLDER = "holder"
+CONTENDER = "contender"
+CONTENDER_POLLED_SECONDS = 0.4
+"""Most of the 0.5 s lock wait `seal_in_process.py` gives the contender: it polled the flock while the holder held."""
+WINNER_WARNINGS = frozenset({"ignores.restored", "storage.durability_unconfirmed"})
+"""What a winner may also report: each managed file restored at the first seal, and a folder sync that failed."""
+STATE_FILES = ("state.sqlite", *("state.sqlite" + suffix for suffix in _SIDECAR_SUFFIXES))
+
+
+@contextlib.contextmanager
+def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[dict[str, subprocess.Popen[bytes]]]:
+    """The holder and the contender, two processes of `seal_in_process.py` on `layout`, stopped on leaving."""
+    children: dict[str, subprocess.Popen[bytes]] = {}
+    try:
+        for name in (HOLDER, CONTENDER):
+            config = {
+                "root": str(layout.root),
+                "folder": str(folder),
+                "name": name,
+                "rounds": RACE_ROUNDS,
+                "role": name,
+            }
+            children[name] = subprocess.Popen([sys.executable, str(SEAL_IN_PROCESS), json.dumps(config)])
+        yield children
+    finally:
+        _stop(children)
+
+
+def _stop(children: dict[str, subprocess.Popen[bytes]]) -> None:
+    """Kill every child started, then reap each within `REAP_SECONDS`; any left unreaped fails the test after the
+    last wait. A child already reaped is left as it is."""
+    for child in children.values():
+        child.kill()
+    unreaped: list[str] = []
+    for name, child in children.items():
+        try:
+            child.wait(timeout=REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            unreaped.append(name)
+    assert unreaped == [], f"not reaped within {REAP_SECONDS} s: {unreaped}"
+
+
+def _wait_for(marker: Path, child: subprocess.Popen[bytes], name: str, number: int) -> None:
+    """Wait for the `marker` the `name` process makes in round `number`, failing at once should that process exit."""
+    deadline = time.monotonic() + RACE_WAIT_SECONDS
+    while not marker.exists():
+        if child.poll() is not None:
+            assert marker.exists(), (
+                f"round {number}: the {name} exited ({child.returncode}) before {marker.name}"
+            )
+        assert time.monotonic() < deadline, f"round {number}: no {marker.name} within {RACE_WAIT_SECONDS} s"
+        time.sleep(0.005)
+
+
+def _answer(
+    folder: Path, children: dict[str, subprocess.Popen[bytes]], name: str, number: int
+) -> dict[str, Any]:
+    result = folder / f"result-{name}-{number}.json"
+    _wait_for(result, children[name], name, number)
+    return json.loads(result.read_text())
+
+
+def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int) -> tuple[Any, Any]:
+    """Round `number`: the holder seals and pauses at its publish, holding the project lock; the contender seals
+    then, and the holder goes on once the contender has answered. What the holder and the contender answered."""
+    for name in (HOLDER, CONTENDER):
+        _wait_for(folder / f"ready-{name}-{number}", children[name], name, number)
+    (folder / f"go-{HOLDER}-{number}").touch()
+    _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
+    (folder / f"go-{CONTENDER}-{number}").touch()
+    contender = _answer(folder, children, CONTENDER, number)
+    assert not (folder / f"result-{HOLDER}-{number}.json").exists()
+    (folder / f"release-{number}").touch()
+    return _answer(folder, children, HOLDER, number), contender
+
+
+def _assert_refused_busy_while_held(contender: dict[str, Any]) -> None:
+    assert contender["refused"] == ["storage.busy"]
+    assert contender["elapsed"] >= CONTENDER_POLLED_SECONDS
+
+
+def _codes(winner: dict[str, Any]) -> list[str]:
+    """The winner's finding codes but the `WINNER_WARNINGS`."""
+    return [code for code in winner["findings"] if code not in WINNER_WARNINGS]
+
+
+@contextlib.contextmanager
+def _state_database_unavailable(
+    layout: ProjectLayout, children: dict[str, subprocess.Popen[bytes]]
+) -> Iterator[None]:
+    """`state.sqlite` and its sidecars moved aside and a folder at its path, so that no process can open the
+    database, whoever it runs as; the opening is checked to say so. On leaving, each file moved goes back; on a
+    failure the `children` are stopped first, so that none sees the database come back."""
+    aside = layout.machine / "state-aside"
+    aside.mkdir()
+    moved: list[str] = []
+    try:
+        for name in STATE_FILES:
+            if (layout.machine / name).exists():
+                (layout.machine / name).rename(aside / name)
+                moved.append(name)
+        layout.state_database.mkdir()
+        assert isinstance(storage_registry().open(layout).state, StateUnavailable)
+        yield
+    except BaseException:
+        _stop(children)
+        raise
+    finally:
+        if layout.state_database.is_dir():
+            layout.state_database.rmdir()
+        for name in moved:
+            (aside / name).rename(layout.machine / name)
+        aside.rmdir()
+
+
+def _assert_no_version_overwritten_or_unverified(layout: ProjectLayout, published: dict[str, str]) -> None:
+    """Each label `v1` to `v<RACE_ROUNDS>` holds the manifest its one winner published, and every version verifies."""
+    labels = [f"v{number}" for number in range(1, RACE_ROUNDS + 1)]
+    assert sorted(published) == sorted(labels)
+    assert [entry for entry in _versions(layout) if not entry.endswith(".claim.json")] == sorted(labels)
+    assert {
+        label: hashlib.sha256(
+            (layout.sealed_root / "versions" / label / "manifest.json").read_bytes()
+        ).hexdigest()
+        for label in labels
+    } == published
+    assert verify_versions(layout) == ()
+
+
+def test_race_a_seal_while_another_holds_the_lock_is_refused_busy_and_each_label_is_published_once(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "race"
+    folder.mkdir()
+    published: dict[str, str] = {}
+    refusals: list[list[str]] = []
+    with _sealers(layout, folder) as children:
+        for number in range(1, RACE_ROUNDS + 1):
+            digest = _build(layout, f"job-{number}", minute=number, result=False)
+            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+
+            winner, contender = _race(folder, children, number)
+
+            _assert_refused_busy_while_held(contender)
+            assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+                f"v{number}",
+                ["LMP-0001"],
+                [],
+                [],
+            )
+            published[winner["version"]] = winner["manifest_sha256"]
+            refusals.append(contender["refused"])
+
+    assert [refused for refused in refusals if "version.label_taken" in refused] == []
+    _assert_no_version_overwritten_or_unverified(layout, published)
+
+
+def test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavailable_publishes_each_label_once(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "race"
+    folder.mkdir()
+    published: dict[str, str] = {}
+    with _sealers(layout, folder) as children:
+        for number in range(1, RACE_ROUNDS + 1):
+            digest = _build(layout, f"job-{number}", minute=number, result=False)
+            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+
+            with _state_database_unavailable(layout, children):
+                winner, contender = _race(folder, children, number)
+
+            _assert_refused_busy_while_held(contender)
+            assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+                f"v{number}",
+                [],
+                [["LMP-0001", "writer_unverified"]],
+                ["state.unavailable"],
+            )
+            published[winner["version"]] = winner["manifest_sha256"]
+
+    _assert_no_version_overwritten_or_unverified(layout, published)

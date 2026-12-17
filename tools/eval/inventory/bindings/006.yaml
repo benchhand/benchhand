@@ -406,8 +406,8 @@
     given: a receiver placed with a rotation and a step whose direction
       is an assembly axis but not a receiver axis
     when: validate runs
-    then: it gives a warning that names the step and the frame.
-  bound_sha256: 25ceaabb49bb3e27a9dc5271711fc67ad7fc0269edc9af6f7b13c2af22b81bb9
+    then: there is no finding (FR-028, amended 2026-12-14).
+  bound_sha256: c0b1705ac99af132c84e43a5791a3b7540a51077f074a36045254d94d39e0f0c
 
 - id: S006-EDGE-1-184375
   kind: simple
@@ -732,8 +732,8 @@
 
 - id: S006-FR-028
   kind: cited
-  test: packages/benchhand-core/tests/record/test_record_validate.py::test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver
-  bound_sha256: d838048d51c26783a6c0e1d09e4a9f9014c40837677b247c81fb0afe4e2f3b43
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_an_assembly_frame_direction_of_a_rotated_receiver_gives_no_warning
+  bound_sha256: 6cb08263773c189d248162c7437afa4081d8b85ea94b4bc1e4f51a202116b77d
 
 - id: S006-FR-029
   kind: simple

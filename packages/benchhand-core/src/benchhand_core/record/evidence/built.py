@@ -32,6 +32,32 @@ class Packet:
     data: Mapping[str, Any]
 
 
+# The folder name of a version's full check bundle, hw/checks/<V>/full.
+FULL_CHECK_BUNDLE = "full"
+
+
+class BundleKind(StrEnum):
+    """What a check bundle is by its folder name alone, since a stale bundle's packet is not read: the version's
+    `full` check, a `fast` check named by a check id, or a `partial` one, any other name (such as LMP-0001)."""
+
+    full = "full"
+    fast = "fast"
+    partial = "partial"
+
+
+@dataclass(frozen=True)
+class StaleBundle:
+    """A check bundle under hw/checks/<V>/ whose sealed content can't be confirmed: refused as packet.invalid, and
+    a fact every consumer fails closed on, never a bundle with no packet (ADR-0026, amendment of 2026-12-16)."""
+
+    path: str
+    kind: BundleKind
+
+    def holds(self, path: str) -> bool:
+        """Whether the project path `path` is this bundle or a file below it."""
+        return path == self.path or path.startswith(f"{self.path}/")
+
+
 @dataclass(frozen=True)
 class ChangedSinceBuild:
     """The dependency domains that changed per subject key between the built record and the current one."""
@@ -75,12 +101,21 @@ class BuiltVersion:
     # expected and outcomes), valid or not: the inventory holds them all (evidence.py:1207 collects them
     # before packet_problems refuses any)
     bound_bundles: tuple[str, ...] = ()
+    # every check bundle under hw/checks/<V>/ whose sealed content can't be confirmed, with its kind: a manifest
+    # that does not read or is bound to another build, a result.json that is missing, unreadable, past the text cap
+    # or no JSON, a listed file that is missing (but an absent binary), unreadable or changed, or a link or a name
+    # spelled otherwise. Each is refused as packet.invalid, and every consumer fails closed on it, never reading it
+    # as a bundle with no packet (ADR-0026, amendment of 2026-12-16)
+    stale_bundles: tuple[StaleBundle, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
     # a finding for each input beside the inventory that exists and does not read (a model source, a folder of
     # guideline sets): the assessment reports them, and no acceptance digest is formed beside them
     unread_inputs: tuple[Finding, ...] = ()
     files: Mapping[str, FileState] = field(default_factory=dict)
     path_verdicts: Mapping[PathQuery, Verdict] = field(default_factory=dict)
+    # each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    # spelling than its own, with why (`FileSource.unstored`): the entry is refused (audit bhn-wg954 G6)
+    unstored_citations: Mapping[str, str] = field(default_factory=dict)
     # the current guideline catalog (the project's sets over the shipped ones) the `source` fingerprints
     # resolve through; `guideline_catalog_missing` when the build copied shipped sets but none are read now,
     # and then `catalog_missing_subjects` are the subject keys whose `source` resolves a guideline set in

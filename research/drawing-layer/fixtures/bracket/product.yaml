@@ -1,0 +1,25 @@
+# The blocks of design/product.yaml that a part drawing reads:
+# the identity (its legal_owner is the ISO 7200 legal owner), the
+# general tolerance and the drawing defaults. Each block is
+# validated by its generated model.
+---
+identity:
+  legal_owner: Bracket Works B.V.
+general_tolerance: ISO 2768-m
+drawing:
+  definition: model_and_drawing
+  projection: first_angle
+  standards:
+    dimensioning: ISO 129-1
+    tolerancing: ISO 1101
+  default_sheet:
+    sizes:
+      - A3
+  tolerance_policies:
+    sheet_general:
+      kind: standard
+      standard: ISO 2768-1:1989
+      class: m
+      applies_to:
+        - sheet_forming
+  general_tolerance_policy: sheet_general

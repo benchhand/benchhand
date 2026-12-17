@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import re
 import shutil
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -33,6 +35,7 @@ _SLOT_MODELS = {
     ScopeSlot.edge_guard: "EdgeActivation",
     ScopeSlot.void_scope: "VoidScopeActivation",
     ScopeSlot.stage_check: "StageCheckActivation",
+    ScopeSlot.approval_scope_selector: "ReapprovalScopeActivation",
 }
 _ERROR = re.compile(r"ERROR: <input>:(\d+):(\d+): ")
 
@@ -133,3 +136,21 @@ def lamp_arm(tmp_path: Path) -> Path:
     root = tmp_path / "lamp-arm"
     convert(LAMP_ARM_HW, root)
     return root
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool, built once from tools/celcheck/ into a folder of the session. A missing `go` skips locally;
+    in CI it fails, so the cases can't drop out unseen."""
+    if shutil.which("go") is None:
+        if os.environ.get("CI"):
+            pytest.fail("go not installed: the project-list cases need the compile tool, and CI installs go")
+        pytest.skip("go not installed: run `mise install` to build the compile tool")
+    out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
+        cwd=REPOSITORY / "tools" / "celcheck",
+        env={**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"},
+        check=True,
+    )
+    return out

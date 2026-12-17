@@ -26,6 +26,10 @@ extend-exclude = [
   "tools/probe/runs/",
   # Recorded experiment output; its inputs misspell field names on purpose to see how each evaluator fails.
   "research/",
+  # A copy of the research suite, whose expressions hold string fragments like 'fo' and 'ba'.
+  "tests/fixtures/cel/spec-simple/suite.json",
+  # A copy of the test project's record, kept verbatim (tests/record/test_bom_quantity_real_record.py).
+  "packages/benchhand-core/tests/record/real_record_fixtures/",
   "tools/equiv/results/",
 ]
 
@@ -40,6 +44,10 @@ extend-ignore-re = [
   "\\bsweep\\.ful\\b",
   "\\bS[0-9]{3}-EDGE-[0-9]+-[0-9a-f]{6}\\b",
 ]
+
+[default.extend-identifiers]
+# typeshed's name for a writable buffer type (_typeshed.WriteableBuffer).
+WriteableBuffer = "WriteableBuffer"
 
 [default.extend-words]
 # PN is a part number, PN-prefixed ids and `pn` as its short name.

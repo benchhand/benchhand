@@ -326,6 +326,25 @@ def test_the_cap_passing_during_triage_keeps_the_input_as_found_with_no_rerun(tm
     assert (reproducer["input"], reproducer["reruns"]) == ([1, 2, 3, 4], None)
 
 
+def test_a_shrink_step_the_cell_can_t_read_leaves_the_original_failure_reported(tmp_path: Path) -> None:
+    """F8's check reads ``value["ordering"]``; the shrinker drops it, and halves ``"random"`` into no ordering."""
+    found = {"ordering": "random", "delay": 0.5}
+
+    def check(value: Any, index: int) -> Judged:
+        ordering = value["ordering"]
+        if ordering not in ("before", "during", "after", "random"):
+            raise ValueError(ordering)
+        return judged(index, failed=True)
+
+    cell = cell_of(BudgetCounter(), CELL, 1, check)
+    cell.generate(st.just(found))
+
+    written = cell.finish(tmp_path)
+
+    reproducer = json.loads(written[0].read_text())["reproducers"][0]
+    assert reproducer["input"] == {"ordering": "random"}
+
+
 # A cell that skips unobserved examples
 
 

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
 )
 
@@ -20,8 +22,13 @@ const gateScope = "flow.gate"
 
 // runTool runs the tool's entry point and returns its exit code, standard output and standard error.
 func runTool(args ...string) (int, string, string) {
+	return runToolWithInput("", args...)
+}
+
+// runToolWithInput runs the tool with stdin as its standard input.
+func runToolWithInput(stdin string, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(args, &stdout, &stderr)
+	code := run(args, strings.NewReader(stdin), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -154,25 +161,126 @@ func TestCompileAndVerifyRefuseABadProfileBeforeAnythingElse(t *testing.T) {
 	}
 }
 
-// compile and verify aren't built, so a good profile gives exit 2 and no output: never a pass.
-func TestCompileAndVerifyOfAGoodProfileAreInfrastructureErrorsUntilBuilt(t *testing.T) {
-	path := scopeCopy(t, unchanged, unchangedBytes)
+const (
+	refusalFixtures  = "../../tests/fixtures/cel/policy-refusals"
+	explanationCases = "../../tests/fixtures/cel/explanations"
+	yamlRefusals     = "../../tests/fixtures/cel/yaml-refusals"
+)
+
+type fixtureCase struct {
+	File   string `yaml:"file"`
+	Kind   string `yaml:"kind"`
+	Code   string `yaml:"code"`
+	Line   int    `yaml:"line"`
+	Column int    `yaml:"column"`
+	At     []struct {
+		Line   int `yaml:"line"`
+		Column int `yaml:"column"`
+	} `yaml:"at"`
+}
+
+func fixtureCases(t *testing.T, dir string) []fixtureCase {
+	t.Helper()
+	var file struct {
+		Cases []fixtureCase `yaml:"cases"`
+	}
+	if err := yaml.Unmarshal(mustRead(t, filepath.Join(dir, "cases.yaml")), &file); err != nil || len(file.Cases) == 0 {
+		t.Fatalf("%s: %d cases, %v", dir, len(file.Cases), err)
+	}
+	return file.Cases
+}
+
+// Each refusal fixture exits 1 with its code and the file, line and column it refuses, and no bundle.
+func TestCompileExitsOneForEachRefusalFixtureWithItsCodeFileLineAndColumn(t *testing.T) {
+	for _, c := range fixtureCases(t, refusalFixtures) {
+		t.Run(c.File, func(t *testing.T) {
+			scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
+			list := filepath.Join(refusalFixtures, c.File+".celpolicy")
+			code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
+			}
+			findings := findingLines(t, stdout)
+			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || !atPosition(findings[0], c.Line, c.Column) {
+				t.Fatalf("findings %s; want one %s at %s:%d:%d", stdout, c.Code, list, c.Line, c.Column)
+			}
+		})
+	}
+}
+
+// A list that isn't YAML exits 1 with one finding at the parser's line, or at no line when it names none, and
+// never a column.
+func TestCompileExitsOneForAListThatIsNotYAMLAtTheParsersLineOnly(t *testing.T) {
+	for _, c := range fixtureCases(t, yamlRefusals) {
+		t.Run(c.File, func(t *testing.T) {
+			scope := filepath.Join(celPackageData, "rule_list."+c.Kind+".profile.json")
+			list := filepath.Join(yamlRefusals, c.File+".celpolicy")
+			code, stdout, stderr := runTool("compile", "--scope", scope, "--kind", c.Kind, list)
+			if code != 1 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr)
+			}
+			findings := findingLines(t, stdout)
+			if len(findings) != 1 || !namesFile(findings[0], c.Code, list) || findings[0].Column != nil {
+				t.Fatalf("findings %s; want one %s at %s with no column", stdout, c.Code, list)
+			}
+			if line := findings[0].Line; (c.Line == 0) != (line == nil) || (line != nil && int(*line) != c.Line) {
+				t.Fatalf("line %v, want %d (0 for none)", line, c.Line)
+			}
+		})
+	}
+}
+
+func namesFile(finding contracts.Finding, code, path string) bool {
+	return string(finding.Code) == code && finding.HostPath != nil && *finding.HostPath == path
+}
+
+func atPosition(finding contracts.Finding, line, column int) bool {
+	return finding.Line != nil && int(*finding.Line) == line && finding.Column != nil && int(*finding.Column) == column
+}
+
+// A list with some explanations is refused with its code and one finding per unexplained choice.
+func TestCompileExitsOneForAListWithSomeExplanations(t *testing.T) {
+	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
+	list := filepath.Join(explanationCases, "dispatch-final-explained.celpolicy")
+	code, stdout, _ := runTool("compile", "--scope", scope, "--kind", "dispatch", list)
+	findings := findingLines(t, stdout)
+	if code != 1 || len(findings) != 2 || findings[0].Code != "cel.policy.explanation" || findings[1].Code != "cel.policy.explanation" {
+		t.Fatalf("exit %d, stdout %q", code, stdout)
+	}
+}
+
+// A kind other than the scope's slot, and a list that can't be read, are the caller's errors: exit 2.
+func TestCompileWithTheWrongKindOrAMissingListIsAnInfrastructureError(t *testing.T) {
+	scope := filepath.Join(celPackageData, "rule_list.dispatch.profile.json")
+	list := filepath.Join(explanationCases, "dispatch-all-explained.celpolicy")
 	for _, args := range [][]string{
-		{"compile", "--scope", path, "--kind", "dispatch", "list.celpolicy"},
-		{"verify", "--scope", path, "list.celpolicy"},
+		{"compile", "--scope", scope, "--kind", "fidelity", list},
+		{"compile", "--scope", scope, list},
+		{"compile", "--scope", scope, "--kind", "dispatch", filepath.Join(t.TempDir(), "absent.celpolicy")},
 	} {
-		code, stdout, stderr := runTool(args...)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, args[0]+" isn't built yet") {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", args[0], code, stdout, stderr)
+		if code, stdout, _ := runTool(args...); code != 2 || stdout != "" {
+			t.Errorf("%v: exit %d, stdout %q; want exit 2 and no stdout", args, code, stdout)
 		}
 	}
 }
 
 func TestCheckAcceptsAnExpressionOfTheScope(t *testing.T) {
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
-	code, stdout, stderr := runTool("check", "--scope", path, "gate.stage == 'x' || [1, 2, 3].last() == optional.of(3)")
+	code, stdout, stderr := runTool("check", "--scope", path, "gate.stage == 'x' || optional.of(3).optFlatMap(x, optional.of(x + 1)).value() == 4")
 	if code != 0 || stdout != "" || stderr != "" {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want a silent 0", code, stdout, stderr)
+	}
+}
+
+// assertExpressionFinding holds that a standalone expression's finding has no file to name: no path, host_path, line
+// or column, and the scope as its subject. Its position is in its message.
+func assertExpressionFinding(t *testing.T, found contracts.Finding) {
+	t.Helper()
+	if deref(found.Subject) != gateScope {
+		t.Errorf("finding %+v names no scope %s", found, gateScope)
+	}
+	if found.Path != nil || found.HostPath != nil || found.Line != nil || found.Column != nil {
+		t.Errorf("finding %+v names a file or a position in a field, though the expression has no file", found)
 	}
 }
 
@@ -187,9 +295,7 @@ func TestCheckRefusesAnUndeclaredNameAtItsPosition(t *testing.T) {
 	if len(findings) != 1 || findings[0].Code != "cel.check.failed" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
-	if findings[0].Subject == nil || *findings[0].Subject != gateScope || findings[0].Line != nil || findings[0].Path != nil {
-		t.Fatalf("finding %+v names no subject or a location beside no path", findings[0])
-	}
+	assertExpressionFinding(t, findings[0])
 }
 
 func TestMissingManifestAndUsageErrorsAreInfrastructureErrors(t *testing.T) {
@@ -297,6 +403,7 @@ func TestCheckRefusesAnExpressionOfAnotherTypeThanItsSlot(t *testing.T) {
 	if len(findings) != 1 || findings[0].Code != "cel.check.output_type" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
+	assertExpressionFinding(t, findings[0])
 }
 
 // Each kind of slot has its own output type: a list of strings, a string, and bool.
@@ -329,11 +436,11 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken p
 // nor a refusal exit 1 without its finding.
 func TestAFailedWriteOfOutputIsAnInfrastructureError(t *testing.T) {
 	var stderr bytes.Buffer
-	if code := run([]string{"version"}, failingWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "broken pipe") {
+	if code := run([]string{"version"}, strings.NewReader(""), failingWriter{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "broken pipe") {
 		t.Errorf("version: exit %d, stderr %q; want exit 2 naming the write error", code, stderr.String())
 	}
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
-	if code := run([]string{"check", "--scope", path, "nothing_here"}, failingWriter{}, &stderr); code != 2 {
+	if code := run([]string{"check", "--scope", path, "nothing_here"}, strings.NewReader(""), failingWriter{}, &stderr); code != 2 {
 		t.Errorf("a refusal: exit %d, want 2", code)
 	}
 }

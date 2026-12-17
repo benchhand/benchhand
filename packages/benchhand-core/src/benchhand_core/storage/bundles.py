@@ -49,9 +49,9 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleKind,
+    BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
@@ -362,7 +362,7 @@ def _exists(staged: StagedBundle) -> BundleRefusedError:
         code,
         staged.path,
         f"Something already stands at {staged.path}, so the bundle wasn't published.",
-        "Leave it as it is. A leftover empty folder is removed by hand, see the bundles module.",
+        "Leave it is. A leftover empty folder is removed by hand, see the bundles module.",
     )
 
 
@@ -423,8 +423,16 @@ def publish_bundle(
 def read_manifest(folder: Path) -> BundleManifest | None:
     """The manifest of the bundle at `folder`, or None where `manifest.json` is missing, too large, or isn't one."""
     try:
-        return BundleManifest.model_validate_json(read_regular(folder / MANIFEST, MANIFEST_CAP))
-    except (OSError, ValueError):
+        return parse_manifest(read_regular(folder / MANIFEST, MANIFEST_CAP))
+    except OSError:
+        return None
+
+
+def parse_manifest(data: bytes) -> BundleManifest | None:
+    """The manifest the bytes `data` of a `manifest.json` hold, None where they aren't one."""
+    try:
+        return BundleManifest.model_validate_json(data)
+    except ValueError:
         return None
 
 

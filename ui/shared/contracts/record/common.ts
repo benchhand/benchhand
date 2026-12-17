@@ -395,7 +395,7 @@ export type GateId = string;
 /**
  * Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references.
  */
-export interface DefinitionsSharedByEveryBenchhandRecordDocument {
+export interface Common {
   [k: string]: unknown;
 }
 export interface Money {

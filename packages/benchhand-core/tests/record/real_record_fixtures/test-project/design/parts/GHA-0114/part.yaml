@@ -1,0 +1,339 @@
+PN: GHA-0114
+rev: X1
+title: Threaded bearing retaining ring, class S
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target:
+make_buy: make
+decisions:
+- DR-006
+- DR-042
+- DR-047
+- DR-057
+intent:
+  functions:
+  - function: structural
+    description: Holds the 6808DD outer race against the GHA-0002 lip toward the counterweight end (IF-011); screwed hand tight by its knurled flange into the ring's
+      internal thread (IF-030) so the outer race has no axial play, and locked by its flexure pawl in one of the ring's 36 lock slots; released for service only,
+      with a small flat screwdriver that lifts the lift lip of the pawl tab from below, held upright against the ring OD (DR-057)
+    requirements:
+    - REQ-002
+    - REQ-009
+  - function: locating
+    description: Its bore passes the s-ring push tube to the inner race and the C-ring GHA-0003 to the collar groove
+    requirements:
+    - REQ-009
+  - function: other
+    description: Knurled grip on the flange rim, so the ring is turned in by hand to about 0.5 N m and the next lock click without the spanner GHA-0116 (DR-057)
+    requirements:
+    - REQ-004
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-002
+    - REQ-004
+    - REQ-005
+    - REQ-009
+    loads:
+    - harness_weight
+    - harness_snag_pull
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+  - id: race_contact
+    feature: race_face
+    role: locating
+    interfaces: [IF-011]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: race_face_flatness
+    criteria:
+    - id: race_face_flatness
+      property: flatness
+      operator: '<='
+      value: 0.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 race face on the 6808DD outer race (detail-ring-thread, IF-011)
+        reason: The race face clamps the outer race against the GHA-0002 lip; a high spot or an elephant-foot lip tilts the ring on the race and uses up the 0.4
+          mm flange gap the stack case if-011-race-axial keeps, so the face is held as flat as the lip.
+  - id: thread
+    feature: thread_crest
+    role: fastener
+    interfaces: [IF-030]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: thread_check
+    criteria:
+    - id: thread_major_diameter
+      property: diameter
+      operator: between
+      value: [53.5, 54.5]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 thread, P3 94 deg, 0.5 mm radial allowance (detail-ring-thread, IF-030)
+        reason: Crest 54.0 = the GHA-0002 thread root 55.0 less 2 x 0.5 allowance, with the +/-0.5 mm print band (DR-042); at 54.5 against a ring root of 54.5
+          the flanks meet line to line and still assemble, at 53.5 against a ring crest of 53.1 the radial engagement is 0.2 mm.
+  - id: thread_minor
+    feature: thread_root
+    role: fastener
+    interfaces: [IF-030]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: thread_check
+    criteria:
+    - id: thread_minor_diameter
+      property: diameter
+      operator: between
+      value: [51.1, 52.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 thread, P3 94 deg, 0.5 mm radial allowance (detail-ring-thread, IF-030)
+        reason: Root 51.6 = the GHA-0002 thread crest 52.6 less 2 x 0.5 allowance, with the +/-0.5 mm print band (DR-042)
+  - id: flange_gap
+    feature: flange_underside
+    role: locating
+    interfaces: [IF-011]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: height_check
+    criteria:
+    - id: race_face_to_flange
+      property: plane_separation
+      operator: between
+      value: [5.5, 5.7]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: stack case if-011-race-axial (detail-ring-thread)
+        reason: 'The flange underside stands 5.6 above the race face and the conical thread run-out face under it 5.45 (at the thread root) to 5.55 (at the crest),
+          so with the ring seated on the outer race the run-out face, nearest the GHA-0002 ring end, clears it by about 0.29 mm at nominal and 0.07 mm at the low
+          corner (outer race width 7.0 0/-0.12, both prints +/-0.1 in Z) and the flange underside by 0.4: the ring always clamps the race, never the ring end.'
+  - id: pawl
+    feature: pawl_tooth_bottom
+    role: locating
+    interfaces: [IF-030]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: pawl_check
+    criteria:
+    - id: tooth_below_flange
+      property: plane_separation
+      operator: between
+      value: [0.9, 1.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 pawl in the GHA-0002 lock slots (detail-ring-thread, IF-030)
+        reason: 'The tooth hangs 1.0 below the flange: it overlaps the slot walls by 0.6 mm at nominal (0.5 at the high stack corner, 0.82 at the low one) and clears
+          the 1.0 mm deep slot floor by 0.18 mm at the low corner, so the lock holds without carrying the race load.'
+  - id: knurl
+    feature: knurl_crest
+    role: other
+    requirements: [REQ-004]
+    dimension_state: as_manufactured
+    inspection: knurl_check
+    criteria:
+    - id: knurl_crest_diameter
+      property: diameter
+      operator: between
+      value: [59.9, 60.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 knurl (detail-retring-s, DR-057) against the GHA-0005 hanger plate edge at the +90 deg hinge stop
+        reason: 'Crest 60.4 with the +/-0.5 mm print band (DR-042). At the +90 deg stop the hanger plate edge stands 31.5 from the ring axis (GHA-0005 plate_hy 7
+          above the hinge axis), so the crest keeps 1.3 mm to it at nominal and 1.05 mm at 60.9; the top face stays at y 48.3, which keeps the 1.1 mm to the tie
+          tab of the v29 sweep. At 59.9 the crest still stands 0.45 mm proud of the GHA-0002 OD for the fingertips.'
+  - id: release
+    feature: lift_lip_od
+    role: other
+    interfaces: [IF-030]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: release_check
+    criteria:
+    - id: lift_lip_diameter
+      property: diameter
+      operator: between
+      value: [59.9, 60.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 lift lip and pawl arm (detail-retring-s, DR-057, ASM-015)
+        reason: 'The lip OD is the knurl crest, 60.4 with the +/-0.5 mm print band: it stands 0.7 mm out over the 59.0 GHA-0002 OD for a screwdriver tip at nominal
+          (0.45 at 59.9) and keeps 1.05 mm to the hanger plate at the +90 deg stop at 60.9. Lifting the lip 1.01 mm takes the tooth 0.05 clear of the slot walls at
+          the low stack corner, where it engages 0.82 mm, at an arm root strain of 0.39 %; the strain reaches the 1.0 % of ASM-015 only at a 2.57 mm lift (arm 20 mm
+          to the tooth, 21.5 mm to the lip centre, 1.2 thick).'
+    - id: lift_lip_width
+      property: plane_separation
+      operator: between
+      value: [2.1, 3.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 lift lip (detail-retring-s, DR-057)
+        reason: 'Lip 2.6 wide with the +/-0.5 mm print band: at 2.1 it still seats a 2 mm screwdriver blade under it, and it stands out over the ring OD only at the
+          pawl tab; it leaves 0.4 to the tooth face and 0.6 of tab before the tip slot.'
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      rotation:
+        axis: [1, 0, 0]
+        angle_deg: -90
+      note: >-
+        Proposed by detail-ring-thread and approved by the user at the provisional DETAIL gate (DR-048). Top face (y 48.3) on the bed and the ring axis along the
+        build direction: the flange and the pawl arm are the first layers, the pawl tooth stands up on the arm, the thread flanks lean 43 deg from the build axis,
+        the start chamfer and the seal relief face 45 deg, and the race face is the last, upward face. The pawl arm is cut free by vertical slots only and the four
+        spanner notches are open at the flange rim, so nothing bridges or needs support. DR-057 (detail-retring-s) keeps this orientation: the straight knurl
+        ribs and the lift lip stand along the build direction from the bed face and their crest chamfers face 45 deg, so the support plan stays none.
+      decision: DR-048
+    supports:
+      strategy: none
+    post_processing:
+    - trim any elephant-foot lip at the flange top edge, on the knurl crests and on the lift lip, clear any strings from the two pawl slots and the knurl grooves
+      so the arm lifts freely, and deburr the thread start; never sand the race face
+    inspection:
+    - id: race_face_flatness
+      feature: race_face
+      method: Lay the race face on a flat plate and feel for a gap under it at four places 90 deg apart
+      instrument: flat plate and 0.1 mm feeler gauge
+      state: as_manufactured
+    - id: thread_check
+      feature: thread_crest
+      method: Measure the crest diameter at two clockings 90 deg apart and the root diameter between two teeth; then screw the ring into its GHA-0002 by hand
+        before s-bearing, without the bearing; it turns in by hand down to the race seat and out again
+      instrument: calipers
+      state: as_manufactured
+    - id: height_check
+      feature: flange_underside
+      method: Measure from the race face to the flange underside next to the thread at three places
+      instrument: calipers depth rod or height gauge
+      state: as_manufactured
+    - id: pawl_check
+      feature: pawl_tooth_bottom
+      method: Measure the tooth below the flange underside; lift the pawl about 1 mm at its lift lip with a small flat screwdriver and let go, it springs back
+        flat into the flange plane
+      instrument: calipers
+      state: as_manufactured
+    - id: knurl_check
+      feature: knurl_crest
+      method: Measure the knurl across two opposite crests at two clockings 90 deg apart; run a fingertip round the knurl and feel for strings or a lip in the
+        grooves
+      instrument: calipers
+      state: as_manufactured
+    - id: release_check
+      feature: lift_lip_od
+      method: Measure the lift lip across its two sides and its outside diameter with the opposite knurl crest; with the ring in its GHA-0002, set a 2 mm flat
+        screwdriver tip under the lip against the ring OD and lift about 1 mm, the tooth leaves its lock slot and springs back when let go
+      instrument: calipers and a 2 mm flat screwdriver
+      state: as_manufactured
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: retainer_top, role: plane}
+    B: {feature: retainer_bore, role: axis}
+    C: {feature: pawl_tooth_face, role: plane}
+  coordinate_frame:
+    origin:
+      intersection: [A, B]
+    y: {normal_to: A}
+    x: {normal_to: C}
+  views:
+  - {id: principal, kind: orthographic, normal_to: A}
+  - {id: front, kind: orthographic, normal_to: C}
+  - {id: pawl_side, kind: orthographic, normal_to: pawl_tooth_outer}
+  features:
+    bore_chamfer: {size: general, presentation: general_note}
+    flange_chamfer: {size: general, presentation: general_note}
+    flange_od: {size: general}
+    flange_underside: {size: general}
+    knurl_crest: {size: general}
+    knurl_end: {profile: controlled_model, profile_tolerance_mm: 0.5}
+    knurl_flank: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    knurl_root: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    lift_lip_far: {size: general}
+    lift_lip_near: {size: general}
+    lift_lip_od: {size: general}
+    pawl_arm_inner: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    pawl_slot_inner: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    pawl_slot_root: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    pawl_tip_slot: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    pawl_tooth_bottom: {size: general}
+    pawl_tooth_face: {size: general}
+    pawl_tooth_nose: {size: general}
+    pawl_tooth_ramp: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    pawl_tooth_inner: {size: general}
+    pawl_tooth_outer: {size: general}
+    race_face: {size: general}
+    race_relief: {size: general}
+    retainer_bore: {size: general}
+    retainer_top: {size: general}
+    runout_face: {size: general}
+    spanner_notch_wall: {profile: controlled_model, profile_tolerance_mm: 0.5}
+    thread_chamfer: {size: general}
+    thread_crest: {size: general}
+    thread_flank: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    thread_root: {size: general}
+  dimensions:
+  - {id: bore_chamfer_size, operation: chamfer, features: [bore_chamfer], tolerance: {deviation_mm: [-0.1, 0.1]}}
+  - {id: flange_chamfer_size, operation: chamfer, features: [flange_chamfer], tolerance: {deviation_mm: [-0.1, 0.1]}}
+  - {id: runout_break_1, operation: chamfer, features: [runout_face], tolerance: {deviation_mm: [-0.05, 0.1]}}
+  - {id: runout_break_2, operation: chamfer, features: [runout_face], tolerance: {deviation_mm: [-0.05, 0.1]}}
+  - {id: pawl_face_location, operation: location, features: [pawl_tooth_face], tolerance: {deviation_mm: [-0.5, 0.5]}}
+  - {id: thread_length, operation: length, features: [thread_crest], tolerance: {deviation_mm: [-0.5, 0.5]}}
+  - {id: pawl_slot_radius, operation: radius, features: [pawl_slot_inner], tolerance: {deviation_mm: [-0.25, 0.25]}}
+  - {id: pawl_arm_radius, operation: radius, features: [pawl_arm_inner], tolerance: {deviation_mm: [-0.25, 0.25]}}
+  - {id: lift_lip_width, operation: plane_separation, features: [lift_lip_near, lift_lip_far], tolerance: {deviation_mm: [-0.5, 0.5]}}
+  - {id: pawl_tooth_width, operation: plane_separation, features: [pawl_tooth_inner, pawl_tooth_outer], tolerance: {deviation_mm: [-0.25, 0.25]}}
+  - {id: pawl_tooth_flat, operation: width, features: [pawl_tooth_face, pawl_tooth_ramp], at: pawl_tooth_bottom, tolerance: {deviation_mm: [-0.1, 0.1]}}
+  - {id: pawl_ramp_angle, operation: angle, features: [pawl_tooth_ramp, pawl_tooth_face]}
+  - {id: pawl_nose_size, operation: chamfer, features: [pawl_tooth_nose], tolerance: {deviation_mm: [-0.1, 0.1]}}
+  edges:
+    external: [-0.2, 0.1]
+    internal: [-0.1, 0.2]
+  surface_texture: {open: No surface texture requirement is stated (product use_case accuracy.surface_finish is not applicable) and no as-printed roughness of
+      ASA on the owner's H2D is measured; set it from a print trial.}
+  notes:
+  - {kind: finish, text: 'As printed, no coating. Trim any elephant-foot lip at the flange top edge, on the knurl crests and on the lift lip, clear strings from the
+      two pawl slots and the knurl grooves so the arm lifts freely, and deburr the thread start; never sand the race face.'}
+  - {kind: process, text: 'FDM on the owner''s Bambu Lab H2D (capability bambu_h2d_owner), top face on the bed with the ring axis along the build direction (orientation
+      approved at the DETAIL gate, DR-048), no supports; the knurl ribs and the lift lip stand along the build direction; every ledge on the 0.2 mm layer grid.'}
+  - {kind: material, text: 'ASA, generic unfilled (material profile asa_generic_fdm); brand and grade not selected (Q-018).'}
+  - {kind: general, text: 'External thread, non-standard, given as a profile (no designation): single start, right hand, pitch 3, 94 deg included angle (47 deg flanks
+      to the radial plane), crest (major) diameter 54.0 +/-0.5, root (minor) diameter 51.6 +/-0.5, crest and root flats 0.21, from the 45 deg start chamfer 0.2 above
+      the race face to the conical run-out under the flange; 3.15 mm engaged with GHA-0002 at the pitch line below its lock slots (IF-030). The part.yaml critical-surface
+      criteria govern; every size applies as printed.'}
+  - {kind: general, text: 'Straight knurl on the flange rim (DR-057): 72 positions at 5 deg, crest diameter 60.4, grooves 0.5 deep with 1.0 flat floors and 1.0 flat
+      crests, over the full 1.2 flange height with 0.2 crest chamfers; plain over the pawl sector and with a whole rib beside each rim notch. Lift lip on the
+      pawl tab: 2.6 wide, out to the knurl crest diameter over the full flange height, lifted from below with a 2 mm flat screwdriver for service only. The
+      part.yaml critical-surface criteria govern.'}
+  manufacturing:
+    build_direction: {normal_to: A}
+    interface_condition: as_printed
+    post_processing: [trim any elephant-foot lip at the top edges of the flange and the knurl and on the lift lip, clear strings from the pawl slots and the knurl
+        grooves, deburr the thread start]
+    inspection_stage: after printing, before assembly
+  sheet:
+    sizes: [A3, A2]
+    orientation: landscape
+    scale: '2:1'
+    multi_sheet: true
