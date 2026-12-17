@@ -52,6 +52,7 @@ from benchhand_core.storage.inside import (
     PathOutsideRootError,
     inside,
     read_regular,
+    resolve_refusing_loops,
 )
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
@@ -340,10 +341,10 @@ def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
         folder = database.parent.relative_to(root).parts
         return _Location(root, root, folder, database.name, None, b"")
     try:
-        root = layout.root.resolve()
+        root = resolve_refusing_loops(layout.root)
         # One resolved path for the containment check and the open, so a link followed by `..` can't pass
         # the check as one folder and open as another.
-        anchor = state_dir.resolve()
+        anchor = resolve_refusing_loops(state_dir)
     except (OSError, RuntimeError):
         # The error names host paths, so the finding doesn't carry it (FR-065).
         message = "The project path or the state directory can't be resolved, so no database was opened."
