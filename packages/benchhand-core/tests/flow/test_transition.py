@@ -1440,6 +1440,22 @@ def test_a_provisional_step_carrying_an_approval_is_refused(
     assert _project(lamp_arm) == before
 
 
+def test_a_provisional_step_that_names_no_version_is_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _staged_record(lamp_arm)
+    _derived_checks(monkeypatch, ["assembly"])
+    before = _project(lamp_arm)
+
+    result = transition(_state(lamp_arm, intent_flow), to=Stage.parts)
+
+    _refused_with(result, stage="layout")
+    assert [(f.code, f.pointer) for f in result.findings] == [
+        ("approval.provisional_version_missing", "/version")
+    ]
+    assert _project(lamp_arm) == before
+
+
 def test_a_provisional_step_on_a_version_whose_full_check_failed_is_refused(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
