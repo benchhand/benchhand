@@ -191,7 +191,8 @@ def test_legacy_record_link_to_the_version_manifest_outside_hw_is_refused_with_s
     assert anchor.severity.value == "error"
 
 
-def test_legacy_record_link_to_a_check_result_inside_hw_is_read(lamp_arm: Path) -> None:
+def test_legacy_record_link_to_a_check_result_inside_hw_is_stale(lamp_arm: Path) -> None:
+    """Sealing writes only regular files, so a check whose result.json is a link, even one inside hw/, is stale."""
     root = _frozen(lamp_arm)
     result = root / "hw/checks/v1/cad/result.json"
     copy = root / "hw/result-copy.json"
@@ -200,9 +201,15 @@ def test_legacy_record_link_to_a_check_result_inside_hw_is_read(lamp_arm: Path) 
     result.symlink_to(copy)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert built.packet_findings == ()
-    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
-    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+    [finding] = built.packet_findings
+    assert (finding.code, finding.message) == (
+        "packet.invalid",
+        "hw/checks/v1/cad: stale: hw/checks/v1/cad/result.json goes through a link",
+    )
+    assert ([packet.bundle for packet in built.packets], [s.path for s in built.stale_bundles]) == (
+        [],
+        ["hw/checks/v1/cad"],
+    )
 
 
 def test_legacy_record_link_to_a_check_result_outside_hw_is_a_refused_packet_and_no_digest(

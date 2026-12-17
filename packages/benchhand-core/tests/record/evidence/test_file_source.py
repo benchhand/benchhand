@@ -224,8 +224,8 @@ class EditingWhileRead:
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
 
-    def identities(self, path: str, /) -> Any:
-        return self.inner.identities(path)
+    def unstored(self, path: str, /) -> str | None:
+        return self.inner.unstored(path)
 
 
 def test_an_edit_made_during_the_assessment_changes_nothing(project: Path) -> None:
@@ -461,8 +461,8 @@ class Unreadable:
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
 
-    def identities(self, path: str, /) -> Any:
-        return self.inner.identities(path)
+    def unstored(self, path: str, /) -> str | None:
+        return self.inner.unstored(path)
 
 
 def unreadable_model_findings(assessment: dict[str, Any]) -> list[dict[str, Any]]:

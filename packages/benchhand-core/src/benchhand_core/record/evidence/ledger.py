@@ -236,29 +236,38 @@ def entry_citations(entry: JsonMap) -> tuple[list[str], list[str]]:
     return [*backing, *([f"{bundle}/{MANIFEST}"] if isinstance(bundle, str) else [])], context
 
 
-def _collected(path: str, ctx: EntryContext) -> tuple[str, ...]:
-    """The check bundles the reader collected that the cited `path` names, matched by filesystem identity
-    (`BuiltVersion.check_bundles`): the bundles of the nearest of what `path` resolves to and the folders above it
-    that collection visited or read. A link, another case or another Unicode form names the same bundle."""
-    index = ctx.built.check_bundles
-    chain = ctx.built.citation_identities.get(path, ())
-    return next((index[identity] for identity in chain if identity in index), ())
-
-
 def _stale_bundle_cited(entry: JsonMap, ctx: EntryContext) -> str | None:
-    """The first bundle the reader found stale (`BuiltVersion.stale_bundles`) that any path the entry cites names
-    (`_collected`), its sources included, or None. A path that can't be identified names no bundle."""
-    stale = {bundle.path for bundle in ctx.built.stale_bundles}
+    """The first bundle the reader found stale (`BuiltVersion.stale_bundles`) that the entry cites, by its bundle or
+    a file below it, or None. Only the built version's own bundles are read, so only they can be found stale."""
+    cited = [path for path, _ in _cited(entry)]
+    if isinstance(entry.get("bundle"), Mapping):
+        cited.append(str(entry["bundle"].get("path")))
+    return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, cited))), None)
+
+
+def _unstored_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """The refusal of an entry citing a path that goes through a link or is named by another spelling than its own
+    (`BuiltVersion.unstored_citations`), or None. Sealing writes only regular files and folders by their own names,
+    so such a path can't be tied to the check it may name, and the entry credits nothing whatever its result. A
+    hard link is no link here: a citation of a file hard-linked out of a check isn't tied to it (an accepted P3
+    gap, ADR-0026)."""
     backing, context = entry_citations(entry)
-    found = (bundle for path in [*backing, *context] for bundle in _collected(path, ctx) if bundle in stale)
-    return next(found, None)
+    unstored = ctx.built.unstored_citations
+    found = next((path for path in [*backing, *context] if path in unstored), None)
+    if found is None:
+        return None
+    ident = entry.get("id")
+    message = f"{ident} cites {found}, which {unstored[found]}, so what it names can't be confirmed"
+    finding = entry_finding("evidence.hash_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a path by a link or another spelling",), (finding,))
 
 
 def _stale_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """The refusal of an entry that cites a stale bundle (`_stale_bundle_cited`), or None when it cites none."""
+    """The refusal of an entry that cites a stale bundle (`_stale_bundle_cited`) or a path by a link or another
+    spelling (`_unstored_citation`), or None when it cites neither."""
     stale = _stale_bundle_cited(entry, ctx)
     if stale is None:
-        return None
+        return _unstored_citation(entry, index, ctx)
     ident = entry.get("id")
     message = f"{ident} cites {stale}, whose sealed content can't be confirmed"
     finding = entry_finding("evidence.hash_mismatch", index, message)
@@ -353,11 +362,10 @@ def _physical_gap(entry: JsonMap) -> list[str]:
     return [name for name in PHYSICAL_FIELDS if not physical.get(name)]
 
 
-def _check_backed(path: str, ctx: EntryContext) -> bool:
-    """Whether the backing citation `path` may rest on a check: it names a bundle collection read, lies below the
-    checks folder (SEALED_ROOT/checks), or can't be identified, and so matches no packet."""
-    chain = ctx.built.citation_identities.get(path, ())
-    return not chain or bool(_collected(path, ctx)) or ctx.built.checks_folder in chain
+def _check_backed(path: str) -> bool:
+    """Whether the backing citation `path` may rest on a check: it lies in the checks folder (SEALED_ROOT/checks)."""
+    checks = f"{SEALED_ROOT}/checks"
+    return path == checks or path.startswith(f"{checks}/")
 
 
 def _assessed(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
@@ -372,14 +380,12 @@ def _assessed(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
 
 
 def _uncredited(path: str, obligation: str, ctx: EntryContext) -> str | None:
-    """Why the check the backing citation `path` rests on credits no pass of `obligation`, or None when it does or
-    `path` rests on no check (`_check_backed`)."""
-    if not ctx.built.citation_identities.get(path):
-        return f"{path} can't be identified"
-    bundles = _collected(path, ctx)
-    if not bundles:
-        return f"no packet of {path} was read" if _check_backed(path, ctx) else None
-    return next((shown for bundle in bundles if (shown := _assessed(bundle, obligation, ctx))), None)
+    """Why the check bundle hw/checks/<V>/<S> the backing citation `path` is or lies below credits no pass of
+    `obligation`, or None when it does or `path` lies in no check (`_check_backed`)."""
+    if not _check_backed(path):
+        return None
+    bundle = "/".join(path.split("/")[:4])
+    return _assessed(bundle, obligation, ctx) if bundle.count("/") == 3 else f"no packet of {path} was read"
 
 
 def _unshown_pass(
@@ -406,7 +412,7 @@ def untargeted_judgement(
     (`_check_backed`) is refused, since no obligation ties it to an outcome the check's packet credits (audit
     bhn-wg954 G6); anything else is its judgement. A source's provenance alone backs no result."""
     backing, _ = entry_citations(entry)
-    checked = [path for path in backing if _check_backed(path, ctx)] if judged.result == "pass" else []
+    checked = [path for path in backing if _check_backed(path)] if judged.result == "pass" else []
     if not checked:
         return judged
     ident = entry.get("id")

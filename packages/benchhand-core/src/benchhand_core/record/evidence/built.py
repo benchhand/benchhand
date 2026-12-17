@@ -20,10 +20,6 @@ from benchhand_core.record.evidence.guidelines import GuidelineCatalog
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.finding import Finding
 
-# What a file or folder is, whatever path names it: (st_dev, st_ino) of the working tree's file, links followed, or,
-# for a source with no filesystem, its normalized project path.
-FileIdentity = tuple[int, int] | str
-
 
 @dataclass(frozen=True)
 class Packet:
@@ -107,9 +103,10 @@ class BuiltVersion:
     bound_bundles: tuple[str, ...] = ()
     # every check bundle under hw/checks/<V>/ whose sealed content can't be confirmed, with its kind: a manifest
     # that does not read or is bound to another build, a result.json that is missing, unreadable, past the text cap
-    # or no JSON, or a listed file that is missing (but an absent binary), unreadable or changed. Each is refused as
-    # packet.invalid, and every consumer fails closed on it, never reading it as a bundle with no packet (ADR-0026,
-    # amendment of 2026-12-16)
+    # or no JSON, a listed file that is missing (but an absent binary), unreadable or changed, or a folder or file that
+    # is a link or is named by another spelling than its own (sealing writes only regular files and folders). Each is
+    # refused as packet.invalid, and every consumer fails closed on it, never reading it as a bundle with no packet
+    # (ADR-0026, amendment of 2026-12-16)
     stale_bundles: tuple[StaleBundle, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
     # a finding for each input beside the inventory that exists and does not read (a model source, a folder of
@@ -117,14 +114,9 @@ class BuiltVersion:
     unread_inputs: tuple[Finding, ...] = ()
     files: Mapping[str, FileState] = field(default_factory=dict)
     path_verdicts: Mapping[PathQuery, Verdict] = field(default_factory=dict)
-    # the check bundles of the version, by the identity of each bundle folder collection visited and of each file it
-    # read in one (a file linked into two bundles names both), and the identity of the checks folder
-    # (SEALED_ROOT/checks): what a ledger citation is matched against, however it spells the path (audit bhn-wg954 G6)
-    check_bundles: Mapping[FileIdentity, tuple[str, ...]] = field(default_factory=dict)
-    checks_folder: FileIdentity | None = None
-    # each path a ledger entry cites (its artifacts, bundle and bundle manifest, and sources below design/): the
-    # identity of what it names, then of each folder above that, up to the project root; none when it can't be found
-    citation_identities: Mapping[str, tuple[FileIdentity, ...]] = field(default_factory=dict)
+    # each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    # spelling than its own, with why (`FileSource.unstored`): the entry is refused (audit bhn-wg954 G6)
+    unstored_citations: Mapping[str, str] = field(default_factory=dict)
     # the current guideline catalog (the project's sets over the shipped ones) the `source` fingerprints
     # resolve through; `guideline_catalog_missing` when the build copied shipped sets but none are read now,
     # and then `catalog_missing_subjects` are the subject keys whose `source` resolves a guideline set in

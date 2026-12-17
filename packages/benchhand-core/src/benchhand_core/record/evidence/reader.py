@@ -56,7 +56,6 @@ from benchhand_core.record.evidence.built import (
     BundleKind,
     ChangedSinceBuild,
     DigestRefusal,
-    FileIdentity,
     FileState,
     NotComputed,
     Packet,
@@ -228,7 +227,7 @@ def _unsealed_member(
     """Why a check bundle's files do not match its manifest, or None when they do (evidence.py:1185-1204): the
     result.json bytes read for the packet must be the ones `files` lists, and every other listed file must be there
     with its listed sha256, streamed whatever its size, but a binary (`binaries`) the clone lacks, which no gate
-    reads. Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
+    reads, and no link (`_unsealed_spelling`). Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
     (FR-039). A listed file that does not read raises its OSError; a refused path its LegacyPathRefusedError."""
     files: dict[str, str] = manifest.data["files"]
     hashed[f"{bundle}/result.json"] = FileState(sha256=hashlib.sha256(result).hexdigest())
@@ -249,7 +248,18 @@ def _unsealed_member(
         hashed[f"{bundle}/{key}"] = FileState(sha256=actual)
         if actual != sha256:
             return f"stale: {key} changed after it was sealed"
+        if (linked := _unsealed_spelling(source, [f"{bundle}/{key}"])) is not None:
+            return linked
     return None
+
+
+def _unsealed_spelling(source: FileSource, paths: list[str]) -> str | None:
+    """Why a sealed check bundle holds what sealing never writes, which only regular files and folders by their own
+    names: the first of `paths` that goes through a link or is named by another spelling (`FileSource.unstored`),
+    or None."""
+    return next(
+        (f"stale: {path} {why}" for path in paths if (why := source.unstored(path)) is not None), None
+    )
 
 
 def _parsed_packet(raw: bytes) -> tuple[Any, str | None]:
@@ -315,8 +325,6 @@ class _Collection:
     members: dict[str, FileState] = field(default_factory=dict)
     # each check bundle whose sealed content can't be confirmed: refused, and never read as having no packet
     stale: list[StaleBundle] = field(default_factory=list)
-    # each bundle folder below the version's checks folder that collection visited, refused or not
-    visited: list[str] = field(default_factory=list)
 
     def refuse(self, finding: Finding, kind: DigestRefusal, unread: str | None = None) -> None:
         self.findings.append(finding)
@@ -369,7 +377,8 @@ def _collect_sealed(
     source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
     """Collect the sealed bundle `bundle`, one holding a manifest.json: stale unless its manifest reads, binds it to
-    this build and every file it lists matches, and its result.json parses."""
+    this build and every file it lists matches, nothing in it is a link or named by another spelling, and its
+    result.json parses."""
     result = f"{bundle}/result.json"
     manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
     if manifest is None:
@@ -382,7 +391,9 @@ def _collect_sealed(
     if raw is None:
         found.refuse_stale(bundle, str(problem), DigestRefusal.MALFORMED, result)
         return
-    problem = _unsealed_member(source, bundle, manifest, raw, found.members)
+    problem = _unsealed_spelling(source, [bundle, f"{bundle}/{MANIFEST}", result]) or _unsealed_member(
+        source, bundle, manifest, raw, found.members
+    )
     if problem is not None:
         found.refuse_stale(bundle, problem, DigestRefusal.UNSEALED, result)
         return
@@ -425,7 +436,6 @@ def _collect(source: FileSource, version: str, version_sha: str) -> _Collection:
         found.refuse(Finding.model_validate(packet), DigestRefusal.UNSEALED, checks)
     for name in names:
         bundle = f"{checks}/{name}"
-        found.visited.append(bundle)
         try:
             _collect_bundle(source, bundle, version, version_sha, found)
         except LegacyPathRefusedError as error:
@@ -885,24 +895,11 @@ def version_digest_from(source: FileSource, record: Record, version: str) -> Ver
         return VersionDigest(refusal=DigestRefusal.MALFORMED)
 
 
-def _check_bundles(source: FileSource, found: _Collection) -> dict[FileIdentity, tuple[str, ...]]:
-    """The identity (`FileSource.identities`) of each bundle folder collection visited, of its result.json and
-    manifest.json, and of each file it hashed in one, by the bundles it is in: what a ledger citation is matched
-    against (`BuiltVersion.check_bundles`). A path that can't be identified adds nothing."""
-    read = [*found.members, *found.manifests]
-    index: dict[FileIdentity, tuple[str, ...]] = {}
-    for bundle in found.visited:
-        held = {bundle, f"{bundle}/result.json", f"{bundle}/{MANIFEST}"}
-        held.update(path for path in read if path.startswith(f"{bundle}/"))
-        for identity in {source.identities(path)[:1] for path in held} - {()}:
-            index[identity[0]] = tuple(dict.fromkeys((*index.get(identity[0], ()), bundle)))
-    return index
-
-
-def _citation_identities(source: FileSource, record: RecordView) -> dict[str, tuple[FileIdentity, ...]]:
-    """The identities (`FileSource.identities`) of each path a ledger entry cites (`ledger.entry_citations`)."""
+def _unstored_citations(source: FileSource, record: RecordView) -> dict[str, str]:
+    """Why each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    spelling than its own does (`FileSource.unstored`)."""
     cited = {path for entry in record.evidence for paths in entry_citations(entry) for path in paths}
-    return {path: source.identities(path) for path in sorted(cited)}
+    return {path: why for path in sorted(cited) if (why := source.unstored(path)) is not None}
 
 
 def _built_version(
@@ -942,9 +939,7 @@ def _built_version(
         unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,
         path_verdicts=verdicts,
-        check_bundles=_check_bundles(source, collected),
-        checks_folder=next(iter(source.identities(f"{SEALED_ROOT}/checks")), None),
-        citation_identities=_citation_identities(source, view(record)),
+        unstored_citations=_unstored_citations(source, view(record)),
         guidelines=guidelines,
         guideline_catalog_missing=catalog_missing,
         catalog_missing_subjects=affected,
