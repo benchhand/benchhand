@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.rules import run_limits
 from benchhand_core.record.validate import validate
 
 ASSEMBLY = "design/assembly.yaml"
@@ -251,6 +252,7 @@ def test_a_joint_whose_end_does_not_resolve_gets_no_torque_finding(lamp_arm: Pat
     joint(lamp_arm, "J-004", child="LMP-0099")
     findings = validate(lamp_arm)
     reference = [item for item in findings if item.code == "assembly.joint_reference"]
+    assert summary(reference) == [("assembly.joint_reference", ERROR, None)]
     assert [item.pointer for item in reference] == ["/joints/3/child"]
     # J-004 is skipped, so the ring J-010 on its child is never reached; J-005 and its ring J-011 still are.
     assert summary([item for item in findings if item.code in TORQUE_CODES]) == undeclared(
@@ -277,9 +279,8 @@ def test_a_malformed_torque_is_the_readers_schema_finding_and_the_rule_stays_sil
     assert [(item.code, item.severity, item.path) for item in blocking(findings)] == [
         ("record.schema", ERROR, ASSEMBLY)
     ]
-    assert [(item.code, item.severity, item.path) for item in torque_skips(lamp_arm)] == [
-        (SKIPPED, Severity.info, ASSEMBLY)
-    ]
+    assert summary(torque_skips(lamp_arm)) == [(SKIPPED, Severity.info, None)]
+    assert [item.path for item in torque_skips(lamp_arm)] == [ASSEMBLY]
 
 
 def test_an_unreadable_product_names_the_torque_check_as_skipped(lamp_arm: Path) -> None:
@@ -287,9 +288,8 @@ def test_an_unreadable_product_names_the_torque_check_as_skipped(lamp_arm: Path)
     (lamp_arm / "design/product.yaml").write_text("flow: [\n", encoding="utf-8")
     assert summary(torque_findings(lamp_arm)) == []
     skipped = torque_skips(lamp_arm)
-    assert [(item.code, item.severity, item.path) for item in skipped] == [
-        (SKIPPED, Severity.info, "design/product.yaml")
-    ]
+    assert summary(skipped) == [(SKIPPED, Severity.info, None)]
+    assert [item.path for item in skipped] == ["design/product.yaml"]
 
 
 def test_an_unreadable_assembly_at_parts_gives_one_skip_and_keeps_the_readers_finding(lamp_arm: Path) -> None:
@@ -297,9 +297,8 @@ def test_an_unreadable_assembly_at_parts_gives_one_skip_and_keeps_the_readers_fi
     (lamp_arm / "design/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert summary([item for item in findings if item.code in TORQUE_CODES]) == []
-    assert [(item.code, item.severity, item.path) for item in torque_skips(lamp_arm)] == [
-        (SKIPPED, Severity.info, ASSEMBLY)
-    ]
+    assert summary(torque_skips(lamp_arm)) == [(SKIPPED, Severity.info, None)]
+    assert [item.path for item in torque_skips(lamp_arm)] == [ASSEMBLY]
     assert [(item.code, item.severity) for item in blocking(findings) if item.path == ASSEMBLY] == [
         ("record.unreadable", ERROR)
     ]
@@ -330,9 +329,8 @@ def test_an_oversize_assembly_at_parts_gives_one_skip_and_no_torque_finding(lamp
     too_deep(lamp_arm)
     findings = validate(lamp_arm)
     assert summary([item for item in findings if item.code in TORQUE_CODES]) == []
-    assert [(item.code, item.severity, item.path) for item in torque_skips(lamp_arm)] == [
-        (SKIPPED, Severity.info, ASSEMBLY)
-    ]
+    assert summary(torque_skips(lamp_arm)) == [(SKIPPED, Severity.info, None)]
+    assert [item.path for item in torque_skips(lamp_arm)] == [ASSEMBLY]
     assert "past its size budget" in torque_skips(lamp_arm)[0].message
 
 
@@ -355,10 +353,23 @@ def test_a_refused_inventory_at_parts_gives_one_skip_and_no_torque_finding(lamp_
     findings = validate(lamp_arm)
     # The stray occurrence belongs to no subassembly, and LMP-0001 now has an explicit occurrence but is also listed
     # under parts: two faults, so the inventory is refused.
-    assert [item.code for item in findings if item.code == "assembly.occurrence"] == [
-        "assembly.occurrence"
-    ] * 2
-    assert summary([item for item in findings if item.code in TORQUE_CODES]) == []
-    assert [(item.code, item.severity, item.path) for item in torque_skips(lamp_arm)] == [
-        (SKIPPED, Severity.info, ASSEMBLY)
+    occurrences = [item for item in findings if item.code == "assembly.occurrence"]
+    assert summary(occurrences) == [
+        ("assembly.occurrence", ERROR, "LMP-0001"),
+        ("assembly.occurrence", ERROR, None),
     ]
+    assert summary([item for item in findings if item.code in TORQUE_CODES]) == []
+    assert summary(torque_skips(lamp_arm)) == [(SKIPPED, Severity.info, None)]
+    assert [item.path for item in torque_skips(lamp_arm)] == [ASSEMBLY]
+
+
+def test_a_quote_is_cut_to_the_bound_in_force(lamp_arm: Path) -> None:
+    stage(lamp_arm, "parts")
+    joint(lamp_arm, "J-001", torque="transmitted")
+    for joint_id in ("J-005", "J-010", "J-011"):
+        joint(lamp_arm, joint_id, torque="none")
+    joint(lamp_arm, "J-004", torque="transmitted", torque_path={"type": "key", "parts": ["@no-key"]})
+    with run_limits.in_force(quote=5):
+        found = torque_findings(lamp_arm)
+    assert summary(found) == [(PART, ERROR, "J-004")]
+    assert found[0].message == 'J-004 torque_path: parts "@no… does not resolve to a modelled occurrence'

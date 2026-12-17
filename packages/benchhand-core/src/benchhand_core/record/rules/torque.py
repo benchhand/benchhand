@@ -24,7 +24,9 @@ from benchhand_contracts.validation import quoted
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import Assembly
+from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Joint, Occurrence
 from benchhand_core.record.store import RecordRead
 
@@ -38,6 +40,8 @@ UNDECLARED = "assembly.torque_undeclared"
 MISSING = "assembly.torque_path_missing"
 PART = "assembly.torque_path_part"
 CHECK = "torque-path check"
+QUOTE_MAX_CHARS = ENTRIES["record.quote_max_chars"].default
+"""The most characters of a quote a finding shows: the default of the registry's entry ``record.quote_max_chars``."""
 REFUSED_REASON = (
     f"{ASSEMBLY} has an occurrence, subassembly or model-frame fault, so a joint end may resolve to a guess"
 )
@@ -118,6 +122,13 @@ def _mentions(assembly: Assembly) -> Counter[str]:
     return names
 
 
+def _quote(ref: str) -> str:
+    """`ref` as JSON text within the quote bound in force, ending in `…` when cut (FR-040)."""
+    bound = run_limits.quote_max_chars(QUOTE_MAX_CHARS)
+    text = quoted(ref) or ""
+    return text if len(text) <= bound else text[: max(bound - 1, 0)] + "…"
+
+
 def _fault(ref: str, placed: Inventory, mentions: Counter[str]) -> str | None:
     """Why `ref` names no single modelled occurrence, or None when it does."""
     if not ref.startswith("@") and mentions[ref] > 1:
@@ -138,7 +149,7 @@ def _path_parts(link: _Link, placed: Inventory, mentions: Counter[str]) -> list[
     if faults:
         ref, why = faults[0]
         more = f" (and {len(faults) - 1} more)" if len(faults) > 1 else ""
-        message = f"{joint.id} torque_path: parts {quoted(ref)} {why}{more}"
+        message = f"{joint.id} torque_path: parts {_quote(ref)} {why}{more}"
         return [_error(PART, message, joint.id, *where)]
     if path.type in HARDWARE and not path.parts:
         message = f"{joint.id} torque_path: a {path.type.value} needs `parts` naming the modelled hardware occurrences"
