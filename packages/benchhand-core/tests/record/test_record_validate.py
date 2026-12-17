@@ -197,6 +197,7 @@ def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(t
     assert validate(at_stage(template, Stage.layout), stage_outputs=late) == []
     assert found(validate(at_stage(template, Stage.release), stage_outputs=late)) == {
         ("record.missing", "design/assembly.yaml", None),
+        ("record.check_skipped", "design/assembly.yaml", None),  # the torque-path check, named once (FR-027)
         NO_PARTS,
     }
 

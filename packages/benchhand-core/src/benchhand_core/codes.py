@@ -202,6 +202,9 @@ _OWN: Mapping[str, str] = {
     "assembly.subassembly_duplicate": "a subassembly id is defined more than once",
     "assembly.subassembly_parent_unknown": "a subassembly's parent names no subassembly",
     "assembly.too_large": "assembly.yaml is past a size bound, so it isn't checked",
+    "assembly.torque_path_missing": "a fixed joint declared transmitted names no torque_path",
+    "assembly.torque_path_part": "a torque path names parts that don't resolve to one modelled occurrence each, or none",
+    "assembly.torque_undeclared": "a revolute, or a fixed joint in a drive train, declares no torque",
     "assembly.unknown_part": "an occurrence names a part number that has no part",
     # bom: the bill of materials
     "bom.level": "a bill of materials line's level doesn't start at 0 or 1, or skips a parent depth",

@@ -51,6 +51,7 @@ from benchhand_core.record.rules.completeness import check as completeness_check
 from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
 from benchhand_core.record.rules.stage_documents import StageOutputs
+from benchhand_core.record.rules.torque import check as torque_check
 from benchhand_core.record.rules.visibility import check as visibility_check
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
 from benchhand_core.storage.labels import check_label_collisions
@@ -104,6 +105,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     if read.interfaces is not None:
         findings.extend(interfaces.existing_check(read.interfaces, read.parts, read.refused_parts, placed))
     findings.extend(retention_check(read, placed))
+    findings.extend(torque_check(read, placed))
     findings.extend(margins_check(read))
     findings.extend(visibility_check(read, placed))
     findings.extend(completeness_check(read, placed, resolved))

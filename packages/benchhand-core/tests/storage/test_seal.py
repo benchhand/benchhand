@@ -16,6 +16,9 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -34,6 +37,7 @@ from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
+from benchhand_core.storage.state import _SIDECAR_SUFFIXES, StateUnavailable, storage_registry
 from benchhand_core.storage.verify import verify_bundle
 from benchhand_core.storage.version_verify import verify_versions
 
@@ -1209,3 +1213,194 @@ def test_carry_refuses_a_result_whose_sealed_manifest_would_pass_the_reader_cap_
     assert [f.code for f in refused.findings] == ["storage.budget_exceeded"]
     assert _tree(layout.staging) == before
     assert _versions(layout) == []
+
+
+# Seal races (bhn-phpm; SC-008, FR-008, FR-069), each seal in a process of its own, round after round. There are
+# no leases: the project lock alone decides which seal publishes. In each round the holder pauses its seal at the
+# version's publish, still under the lock, and the contender seals then, so the two always overlap.
+
+SEAL_IN_PROCESS = Path(__file__).parent.parent / "fixtures/seal_in_process.py"
+RACE_ROUNDS = 20
+RACE_WAIT_SECONDS = 60.0
+REAP_SECONDS = 10.0
+HOLDER = "holder"
+CONTENDER = "contender"
+CONTENDER_POLLED_SECONDS = 0.4
+"""Most of the 0.5 s lock wait `seal_in_process.py` gives the contender: it polled the flock while the holder held."""
+WINNER_WARNINGS = frozenset({"ignores.restored", "storage.durability_unconfirmed"})
+"""What a winner may also report: each managed file restored at the first seal, and a folder sync that failed."""
+STATE_FILES = ("state.sqlite", *("state.sqlite" + suffix for suffix in _SIDECAR_SUFFIXES))
+
+
+@contextlib.contextmanager
+def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[dict[str, subprocess.Popen[bytes]]]:
+    """The holder and the contender, two processes of `seal_in_process.py` on `layout`, stopped on leaving."""
+    children: dict[str, subprocess.Popen[bytes]] = {}
+    try:
+        for name in (HOLDER, CONTENDER):
+            config = {
+                "root": str(layout.root),
+                "folder": str(folder),
+                "name": name,
+                "rounds": RACE_ROUNDS,
+                "role": name,
+            }
+            children[name] = subprocess.Popen([sys.executable, str(SEAL_IN_PROCESS), json.dumps(config)])
+        yield children
+    finally:
+        _stop(children)
+
+
+def _stop(children: dict[str, subprocess.Popen[bytes]]) -> None:
+    """Kill every child started, then reap each within `REAP_SECONDS`; any left unreaped fails the test after the
+    last wait. A child already reaped is left as it is."""
+    for child in children.values():
+        child.kill()
+    unreaped: list[str] = []
+    for name, child in children.items():
+        try:
+            child.wait(timeout=REAP_SECONDS)
+        except subprocess.TimeoutExpired:
+            unreaped.append(name)
+    assert unreaped == [], f"not reaped within {REAP_SECONDS} s: {unreaped}"
+
+
+def _wait_for(marker: Path, child: subprocess.Popen[bytes], name: str, number: int) -> None:
+    """Wait for the `marker` the `name` process makes in round `number`, failing at once should that process exit."""
+    deadline = time.monotonic() + RACE_WAIT_SECONDS
+    while not marker.exists():
+        if child.poll() is not None:
+            assert marker.exists(), (
+                f"round {number}: the {name} exited ({child.returncode}) before {marker.name}"
+            )
+        assert time.monotonic() < deadline, f"round {number}: no {marker.name} within {RACE_WAIT_SECONDS} s"
+        time.sleep(0.005)
+
+
+def _answer(
+    folder: Path, children: dict[str, subprocess.Popen[bytes]], name: str, number: int
+) -> dict[str, Any]:
+    result = folder / f"result-{name}-{number}.json"
+    _wait_for(result, children[name], name, number)
+    return json.loads(result.read_text())
+
+
+def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int) -> tuple[Any, Any]:
+    """Round `number`: the holder seals and pauses at its publish, holding the project lock; the contender seals
+    then, and the holder goes on once the contender has answered. What the holder and the contender answered."""
+    for name in (HOLDER, CONTENDER):
+        _wait_for(folder / f"ready-{name}-{number}", children[name], name, number)
+    (folder / f"go-{HOLDER}-{number}").touch()
+    _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
+    (folder / f"go-{CONTENDER}-{number}").touch()
+    contender = _answer(folder, children, CONTENDER, number)
+    assert not (folder / f"result-{HOLDER}-{number}.json").exists()
+    (folder / f"release-{number}").touch()
+    return _answer(folder, children, HOLDER, number), contender
+
+
+def _assert_refused_busy_while_held(contender: dict[str, Any]) -> None:
+    assert contender["refused"] == ["storage.busy"]
+    assert contender["elapsed"] >= CONTENDER_POLLED_SECONDS
+
+
+def _codes(winner: dict[str, Any]) -> list[str]:
+    """The winner's finding codes but the `WINNER_WARNINGS`."""
+    return [code for code in winner["findings"] if code not in WINNER_WARNINGS]
+
+
+@contextlib.contextmanager
+def _state_database_unavailable(
+    layout: ProjectLayout, children: dict[str, subprocess.Popen[bytes]]
+) -> Iterator[None]:
+    """`state.sqlite` and its sidecars moved aside and a folder at its path, so that no process can open the
+    database, whoever it runs as; the opening is checked to say so. On leaving, each file moved goes back; on a
+    failure the `children` are stopped first, so that none sees the database come back."""
+    aside = layout.machine / "state-aside"
+    aside.mkdir()
+    moved: list[str] = []
+    try:
+        for name in STATE_FILES:
+            if (layout.machine / name).exists():
+                (layout.machine / name).rename(aside / name)
+                moved.append(name)
+        layout.state_database.mkdir()
+        assert isinstance(storage_registry().open(layout).state, StateUnavailable)
+        yield
+    except BaseException:
+        _stop(children)
+        raise
+    finally:
+        if layout.state_database.is_dir():
+            layout.state_database.rmdir()
+        for name in moved:
+            (aside / name).rename(layout.machine / name)
+        aside.rmdir()
+
+
+def _assert_no_version_overwritten_or_unverified(layout: ProjectLayout, published: dict[str, str]) -> None:
+    """Each label `v1` to `v<RACE_ROUNDS>` holds the manifest its one winner published, and every version verifies."""
+    labels = [f"v{number}" for number in range(1, RACE_ROUNDS + 1)]
+    assert sorted(published) == sorted(labels)
+    assert [entry for entry in _versions(layout) if not entry.endswith(".claim.json")] == sorted(labels)
+    assert {
+        label: hashlib.sha256(
+            (layout.sealed_root / "versions" / label / "manifest.json").read_bytes()
+        ).hexdigest()
+        for label in labels
+    } == published
+    assert verify_versions(layout) == ()
+
+
+def test_race_a_seal_while_another_holds_the_lock_is_refused_busy_and_each_label_is_published_once(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "race"
+    folder.mkdir()
+    published: dict[str, str] = {}
+    refusals: list[list[str]] = []
+    with _sealers(layout, folder) as children:
+        for number in range(1, RACE_ROUNDS + 1):
+            digest = _build(layout, f"job-{number}", minute=number, result=False)
+            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+
+            winner, contender = _race(folder, children, number)
+
+            _assert_refused_busy_while_held(contender)
+            assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+                f"v{number}",
+                ["LMP-0001"],
+                [],
+                [],
+            )
+            published[winner["version"]] = winner["manifest_sha256"]
+            refusals.append(contender["refused"])
+
+    assert [refused for refused in refusals if "version.label_taken" in refused] == []
+    _assert_no_version_overwritten_or_unverified(layout, published)
+
+
+def test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavailable_publishes_each_label_once(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "race"
+    folder.mkdir()
+    published: dict[str, str] = {}
+    with _sealers(layout, folder) as children:
+        for number in range(1, RACE_ROUNDS + 1):
+            digest = _build(layout, f"job-{number}", minute=number, result=False)
+            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+
+            with _state_database_unavailable(layout, children):
+                winner, contender = _race(folder, children, number)
+
+            _assert_refused_busy_while_held(contender)
+            assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+                f"v{number}",
+                [],
+                [["LMP-0001", "writer_unverified"]],
+                ["state.unavailable"],
+            )
+            published[winner["version"]] = winner["manifest_sha256"]
+
+    _assert_no_version_overwritten_or_unverified(layout, published)
