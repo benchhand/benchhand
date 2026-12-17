@@ -3137,6 +3137,84 @@ def test_pinned_file_download_through_a_malformed_proxy_url_never_shows_its_pass
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["http://synthuser:#rest@127.0.0.1:3128", "http://synth user:pw@127.0.0.1:3128"],
+    ids=["fragment", "space"],
+)
+def test_pinned_file_download_through_a_proxy_url_with_a_fragment_or_a_space_never_shows_its_userinfo(
+    tmp_path: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    with pytest.raises(DownloadFailed) as raised:
+        download_through(value, tmp_path, files_server, monkeypatch)
+    assert str(raised.value) == "the proxy in https_proxy is not a valid http:// URL"
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    for word in ("synthuser", "synth", "rest"):
+        assert word not in chain_text(raised.value)
+    assert files_server.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://127.0.0.1:3128/path",
+        "http://127.0.0.1:3128?query=1",
+        "http://127.0.0.1:3128/#fragment",
+        "http://bad_host:3128",
+        "http://[not-an-address]:3128",
+        "http://[::1:3128",
+    ],
+)
+def test_pinned_file_proxy_url_with_a_path_query_fragment_or_bad_host_is_refused(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("https_proxy", value)
+    with pytest.raises(DownloadFailed) as raised:
+        _proxy_for("example.org", 443)
+    assert str(raised.value) == "the proxy in https_proxy is not a valid http:// URL"
+    assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["http://127.0.0.1:3128", "http://127.0.0.1:3128/", "http://proxy.example-corp.org", "http://[::1]:3128"],
+)
+def test_pinned_file_plain_proxy_urls_are_accepted(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("https_proxy", value)
+    assert _proxy_for("example.org", 443) is not None
+
+
+@pytest.mark.parametrize(
+    ("entry", "host", "bypassed"),
+    [
+        ("*", "example.org", True),
+        ("*:8443", "example.org", False),  # only a bare * covers everything
+        ("*.example.org", "www.example.org", False),
+        ("[::1", "::1", False),  # a malformed entry covers nothing
+        ("[::1]junk", "::1", False),
+        ("[example.com]", "example.com", False),
+        ("example.com:", "example.com", False),
+        ("example.com:99999999", "example.com", False),
+        ("example.com:0443", "example.com", True),  # a port compares as a number
+        ("example.com:443", "www.example.com", True),
+        ("example.com:8443", "www.example.com", False),
+        ("0.2.1:443", "192.0.2.1", False),  # an IP address matches by address, not as a suffix
+        ("192.0.2.1", "192.0.2.1", True),
+        ("[0:0:0:0:0:0:0:1]", "::1", True),
+        ("::1", "[::1]", True),
+        ("example.com", "notexample.com", False),
+    ],
+)
+def test_pinned_file_no_proxy_entries_match_by_address_or_label_and_a_malformed_one_covers_nothing(
+    monkeypatch: pytest.MonkeyPatch, entry: str, host: str, bypassed: bool
+) -> None:
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:3128")
+    monkeypatch.setenv("no_proxy", entry)
+    assert (_proxy_for(host, 443) is None) is bypassed
+
+
 def test_pinned_file_proxy_repr_shows_neither_the_credentials_nor_the_header_that_holds_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

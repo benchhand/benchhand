@@ -30,6 +30,7 @@ import base64
 import hashlib
 import http.client
 import io
+import ipaddress
 import math
 import os
 import re
@@ -61,6 +62,7 @@ MAX_REDIRECTS = 5
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 USER_AGENT = "benchhand"
 _DIGITS = re.compile(r"[0-9]+")
+_HOST_NAME = re.compile(r"[A-Za-z0-9.-]+")
 _REFUSED = re.compile(r"Tunnel connection failed: ([0-9]{3})")  # the text of ``http.client``'s refusal
 
 
@@ -255,40 +257,81 @@ def _proxy_for(host: str, port: int) -> _Proxy | None:
 
 
 def _parse_proxy(value: str) -> _Proxy | None:
-    """The proxy ``value`` names, or None when it isn't an ``http://`` URL with a host and a port above 0. A bad
-    port raises ``ValueError``, whose text quotes the value."""
+    """The proxy ``value`` names, or None when it isn't a plain ``http://[user:password@]host[:port]`` URL: no
+    space or control character, fragment, query or path, a host that is an IP address or a name of letters, digits,
+    dots and hyphens, and a port above 0. A bad port raises ``ValueError``, whose text quotes the value."""
     parts = urlsplit(value if "://" in value else f"http://{value}")
     port = 80 if parts.port is None else parts.port
-    if parts.scheme != "http" or not parts.hostname or port == 0:
+    plain = not (parts.fragment or parts.query or parts.path not in ("", "/"))
+    if not (plain and parts.scheme == "http" and port != 0 and _is_proxy_host(parts.hostname)):
+        return None
+    if any(char.isspace() or not char.isprintable() for char in value):
         return None
     headers: dict[str, str] = {}
     if parts.username is not None:
         login = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
         headers["Proxy-Authorization"] = "Basic " + base64.b64encode(login.encode()).decode("ascii")
-    return _Proxy(parts.hostname, port, headers)
+    return _Proxy(parts.hostname or "", port, headers)
+
+
+def _is_proxy_host(host: str | None) -> bool:
+    if not host:
+        return False
+    if ":" in host:
+        return isinstance(_address(host), ipaddress.IPv6Address)
+    return _HOST_NAME.fullmatch(host) is not None
+
+
+def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
 
 
 def _bypasses(host: str, port: int, no_proxy: str) -> bool:
-    """Whether ``no_proxy`` (comma-separated entries) covers ``host:port``: ``*``, the host itself or one of its
-    parent domains. An entry with ``:port`` covers only that port of the destination. Brackets around an IPv6
-    address are ignored on both sides."""
+    """Whether ``no_proxy`` (comma-separated entries) covers ``host:port``. A bare ``*`` covers everything. Any
+    other entry is a name or an IP address, an IPv6 one in brackets (or bare when it has no port), with an optional
+    ``:port`` that must be the destination's. IP addresses match by address, names by themselves or as a parent
+    domain at a label boundary. An entry that isn't one of these covers nothing."""
     host = host.strip("[]").lower()
+    destination = _address(host)
     for entry in no_proxy.lower().split(","):
-        name, entry_port = _split_entry(entry.strip())
-        if name == "*" or (name and entry_port in (None, str(port)) and _within(host, name)):
+        entry = entry.strip()
+        if entry == "*":
+            return True
+        if (parsed := _split_entry(entry)) is None or parsed[1] not in (None, port):
+            continue
+        name = parsed[0]
+        named = _address(name)
+        if destination is None and named is None and _within(host, name):
+            return True
+        if destination is not None and destination == named:
             return True
     return False
 
 
-def _split_entry(entry: str) -> tuple[str, str | None]:
-    """A ``no_proxy`` entry as its name, brackets removed, and its port if it has one. A bare IPv6 address has none."""
+def _split_entry(entry: str) -> tuple[str, int | None] | None:
+    """A ``no_proxy`` entry as its name, brackets removed, and its port if it has one; None for a malformed entry."""
     if entry.startswith("["):
-        name, _, rest = entry[1:].partition("]")
-        return name, rest[1:] if rest.startswith(":") else None
+        name, closer, rest = entry[1:].partition("]")
+        if not closer or not isinstance(_address(name), ipaddress.IPv6Address):
+            return None
+        return _entry_port(name, rest[1:] if rest.startswith(":") else (None if rest == "" else "?"))
     if entry.count(":") == 1:
-        name, _, entry_port = entry.partition(":")
-        return name, entry_port
-    return entry, None
+        name, _, port_text = entry.partition(":")
+        return _entry_port(name, port_text)
+    if entry.count(":") > 1 and not isinstance(_address(entry), ipaddress.IPv6Address):
+        return None  # a bare IPv6 address has no port
+    return _entry_port(entry, None)
+
+
+def _entry_port(name: str, port_text: str | None) -> tuple[str, int | None] | None:
+    if not name:
+        return None
+    if port_text is None:
+        return name, None
+    return (name, int(port_text)) if re.fullmatch(r"[0-9]{1,5}", port_text) else None
 
 
 def _within(host: str, name: str) -> bool:
