@@ -46,7 +46,10 @@ gate's step, and one without `to` is refused with `flow.transition.target_ambigu
 ## 5. Scopes and states (B6, B7; US3; FR-024 to FR-033)
 
 An approval of a record with two interfaces and one part records three items. Change one interface, reload the
-record from disk: only that one is `changed_since_approval`, and `flow.stage` is unchanged. The IR-060 test: change
+record from disk: that interface is `changed_since_approval` and so is every item whose fingerprint depends on it
+(spec 007's impact rules: a part follows every interface that names it, and the joints that rest on the interface
+follow it too), and `flow.stage` is unchanged. In the test the two interfaces join things outside the record's
+parts, so the edit moves only that interface. The IR-060 test: change
 an evidence file, reload, and the approval no longer authorises the advance. An approval of a record with none of
 the nine kinds of FR-058 records an empty scope, distinct from a migrated decision with none (FR-057). A deleted part is
 `removed`, and the next gate's confirmation of the removal clears the freeze (FR-056). One reread that changes the
