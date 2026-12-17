@@ -10,7 +10,7 @@ import copy
 import json
 from collections.abc import Callable, Iterator
 from importlib.resources import files
-from typing import Any
+from typing import Any, SupportsIndex
 
 import pytest
 import yaml
@@ -526,7 +526,7 @@ def test_a_property_literally_named_properties_does_not_hide_a_property_names_er
 
 def test_json_pointer_treats_a_str_subclass_key_as_unwritable() -> None:
     class Shifty(str):
-        def replace(self, *_: object) -> str:
+        def replace(self, old: str, new: str, /, count: SupportsIndex = -1) -> str:
             return "other"
 
     assert validation.json_pointer(["a", Shifty("bad"), "c"]) == "/a"
