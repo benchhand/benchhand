@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from typing import Any
 import benchhand_core.providers.discovery as discovery_module
 import benchhand_core.providers.environments.builder as builder_module
 import benchhand_core.providers.process as process_module
+import benchhand_core.providers.residency as residency_module
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -1062,3 +1064,167 @@ def test_host_lease_on_an_unselected_or_unknown_name_holds_no_provider(tmp_path:
         assert unknown.call("solver/solve", {}).result(WAIT_SECONDS).coverage == "unknown"
     finally:
         host.close()
+
+
+SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
+
+
+def echo_host(tmp_path: Path, site: Path) -> ProviderHost:
+    """A host whose one provider is the system-kind echo provider."""
+    command = (sys.executable, str(ECHO_PROVIDER))
+    write_manifest(tmp_path / "user" / "echo", "echo", hooks=(), cli=("probe",), command=command)
+    return host_of(tmp_path, site, listed("echo/benchhand-provider.toml"))
+
+
+def test_host_lease_whose_start_raises_after_the_spawn_is_a_named_failure_and_leaves_no_process(
+    tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spawned: list[process_module.ProviderProcess] = []
+    real_init = process_module.ProviderProcess.__init__
+    real_start = threading.Thread.start
+
+    def recording(self: process_module.ProviderProcess, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **kwargs)
+        spawned.append(self)
+        pids.known.append(self.pid)
+
+    def refusing(self: threading.Thread) -> None:
+        if self.name == "provider-reader":
+            raise RuntimeError("can't start a new thread")
+        real_start(self)
+
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", recording)
+    monkeypatch.setattr(threading.Thread, "start", refusing)
+    host = echo_host(tmp_path, site)
+    try:
+        lease = host.lease("echo")
+    finally:
+        monkeypatch.undo()
+        host.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.spawn_failed",
+        f"can't start the provider {sys.executable!r}: can't start a new thread",
+    )
+    (process,) = spawned
+    assert wait_until(lambda: not running(process.pid), WAIT_SECONDS)
+    assert wait_until(lambda: group_gone(process.pid), WAIT_SECONDS)
+
+
+def test_host_close_that_two_providers_callbacks_run_ends_within_the_close_deadline_and_leaves_no_process(
+    tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    names = ("synth-a", "synth-b")
+    for name in names:
+        folder = tmp_path / name
+        (folder / "release").mkdir(parents=True)
+        config = {"log": str(folder / "received.log"), "release": str(folder / "release"), "reply": one_slot}
+        command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+        write_manifest(
+            tmp_path / "user" / name, name, hooks=(("kernel", "build"),), command=command, resident=True
+        )
+    host = host_of(tmp_path, site, listed(*(f"{name}/benchhand-provider.toml" for name in names)))
+    held_calls, queued_calls, supervisors = [], [], []
+    for name in names:
+        lease = host.lease(name)
+        assert lease.identity is not None, lease.failure
+        supervisors.append(lease.identity.pid)
+        pids.known.append(lease.identity.pid)
+        params = {"projectRoot": "/project", "outDir": f"/project/out/{name}", "input": {"hold": "held"}}
+        held_calls.append(lease.call("kernel/build", params))
+        log = tmp_path / name / "received.log"
+        assert wait_until(lambda log=log: log.exists() and "kernel/build" in log.read_text(), WAIT_SECONDS)
+        queued = lease.call("kernel/build", {**params, "outDir": f"/project/out/{name}-2", "input": {}})
+        assert not queued.done()  # it waits for the one slot
+
+        def close_from_the_callback(name: str = name) -> None:  # on the thread that stops this provider
+            (tmp_path / name / "release" / "held").touch()
+            host.close()
+
+        queued.add_done_callback(close_from_the_callback)
+        queued_calls.append(queued)
+    began = time.monotonic()
+    host.close()
+    elapsed = time.monotonic() - began
+    assert elapsed < 4.0, f"host.close() took {elapsed:.1f} s: two stops waited on each other"
+    for pid in supervisors:
+        assert wait_until(lambda pid=pid: not running(pid) and group_gone(pid), WAIT_SECONDS)
+    assert [call.result(WAIT_SECONDS).coverage for call in held_calls] == ["pass", "pass"]
+    assert [call.result(WAIT_SECONDS).failure.code for call in queued_calls] == [  # type: ignore[union-attr]
+        "infra.provider.exited",
+        "infra.provider.exited",
+    ]
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_inspect_lists_both_manifests_a_name_collision_refused_with_their_hooks_and_the_collision(
+    tmp_path: Path, site: Path
+) -> None:
+    write_manifest(tmp_path / "user" / "one", "twin", hooks=(("solver", "solve"),))
+    write_manifest(tmp_path / "user" / "two", "twin", hooks=(("renderer", "image"),))
+    user = listed("one/benchhand-provider.toml", "two/benchhand-provider.toml")
+    inspection = host_of(tmp_path, site, user).inspect()
+    assert [
+        (
+            entry.name,
+            entry.label,
+            entry.authorization,
+            entry.hooks,
+            entry.environment.warm_up,
+            entry.environment.availability,
+            [(finding.code, finding.severity.value) for finding in entry.findings],
+        )
+        for entry in inspection.providers
+    ] == [
+        (
+            "twin",
+            "providers.manifests one/benchhand-provider.toml",
+            "refused",
+            ("solver/solve",),
+            "missing",
+            "unavailable",
+            [("provider.name_collision", "error")],
+        ),
+        (
+            "twin",
+            "providers.manifests two/benchhand-provider.toml",
+            "refused",
+            ("renderer/image",),
+            "missing",
+            "unavailable",
+            [("provider.name_collision", "error")],
+        ),
+    ]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a folder whatever its mode")
+def test_host_lease_after_close_runs_no_discovery(tmp_path: Path, site: Path) -> None:
+    host = host_of(tmp_path, site)
+    (tmp_path / "builtin").chmod(0o300)  # it can be statted, but listing it raises PermissionError
+    try:
+        host.close()
+        lease = host.lease("alpha")
+    finally:
+        (tmp_path / "builtin").chmod(0o700)
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.exited",
+        "the host closed the provider alpha",
+    )
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_host_lease_on_a_uv_or_freecad_provider_starts_no_thread(tmp_path: Path, site: Path) -> None:
+    host = host_of(tmp_path, site, install_synthetic_providers(tmp_path, site))
+    host.discover()
+    before = set(threading.enumerate())
+    leases = [host.lease("beta"), host.lease("gamma")]
+    started = set(threading.enumerate()) - before
+    host.close()
+    assert started == set()
+    assert [(lease.identity, lease.failure.code) for lease in leases] == [  # type: ignore[union-attr]
+        (None, "infra.provider.environment_failed"),
+        (None, "infra.provider.environment_failed"),
+    ]

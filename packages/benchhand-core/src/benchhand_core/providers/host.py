@@ -8,13 +8,15 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
 - ``discover()`` runs discovery once for the session, from spec 009's loader output, and returns that result after.
 - ``inspect()`` reports every discovered provider and each unauthorized location, and starts nothing (SC-009).
 - ``lease(name)`` gives a lease on a runnable provider. Each provider is one ``ManagedProvider`` for the session,
-  started by its first lease. It never raises: a lease on a name that isn't runnable, or after the close, holds no
-  provider and every call of it is UNKNOWN with the reason.
-- ``close()`` shuts every provider down, resident or not, and closes the warmer.
+  started by its first lease. It never raises: a lease on a name that isn't runnable, on a kind the host can't
+  start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
+- ``close()`` marks every provider closing, then waits for each to shut down, resident or not, and closes the
+  warmer.
 
 A ``system`` provider runs its manifest's command as found on ``PATH``, with no environment built, through
 ``start_provider``, which runs the launch check first (FR-033, FR-074). A ``uv`` or ``freecad`` provider isn't
-started yet: its lease's calls are UNKNOWN with ``infra.provider.environment_failed``, starting nothing.
+started yet: its lease holds no provider, and its calls are UNKNOWN with ``infra.provider.environment_failed``,
+starting nothing, not even a timer thread.
 """
 
 from __future__ import annotations
@@ -87,7 +89,11 @@ class ProviderHost:
         return self._warmer.state(name)
 
     def lease(self, name: str) -> ProviderLease:
-        """A lease on the runnable provider ``name``, starting its process when none is up. Never raises."""
+        """A lease on the runnable provider ``name``, starting its process when none is up. Never raises; after the
+        close it runs no discovery."""
+        with self._lock:
+            if self._closed:
+                return ProviderLease(None, None, closed_failure(name))
         discovery = self.discover()
         with self._lock:
             if self._closed:
@@ -95,18 +101,22 @@ class ProviderHost:
             managed = self._managed.get(name)
             if managed is None:
                 provider = next((each for each in discovery.providers if each.name == name), None)
-                if provider is None:
-                    return ProviderLease(None, None, _not_runnable(discovery, name))
+                refusal = _not_runnable(discovery, name) if provider is None else _unstartable(provider)
+                if provider is None or refusal is not None:
+                    return ProviderLease(None, None, refusal)
                 managed = ManagedProvider(provider.manifest, _starter(provider, self._project_root))
                 self._managed[name] = managed
         return managed.lease()
 
     def close(self) -> None:
-        """Shut every provider down, resident or not, and close the warmer. Later leases hold no provider.
-        Idempotent."""
+        """Shut every provider down, resident or not, and close the warmer. Every provider is marked closing
+        before the close waits on any of them, so a close that a provider's stop runs waits for none. Later leases
+        hold no provider. Idempotent."""
         with self._lock:
             self._closed = True
             managed = list(self._managed.values())
+        for each in managed:
+            each.begin_close()
         for each in managed:
             each.close()
         if self._warmer is not None:
@@ -123,10 +133,20 @@ def _not_runnable(discovery: Discovery, name: str) -> ProviderFailure:
     return provider_failure(HOOK_MISSING, f"no runnable provider is named {name}")
 
 
-def _starter(provider: DiscoveredProvider, project_root: Path) -> Starter:
-    """How the host starts ``provider``: a ``system`` provider's command as written, found on ``PATH``; any other
-    kind gives its failure and starts nothing."""
+def _unstartable(provider: DiscoveredProvider) -> ProviderFailure | None:
+    """Why the host can't start ``provider`` at all, or None for a ``system`` provider, which it can."""
     kind = provider.manifest.environment.kind
+    if kind == "system":
+        return None
+    # STUB(bhn-5lyd): the uv and freecad kinds start once the host builds and finds their environments.
+    return host_failure(
+        PROVIDER_ENVIRONMENT_FAILED,
+        f"the host can't start a {kind} provider yet, so {provider.name} isn't started",
+    )
+
+
+def _starter(provider: DiscoveredProvider, project_root: Path) -> Starter:
+    """How the host starts the ``system`` provider ``provider``: its command as written, found on ``PATH``."""
 
     def start_system(
         *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
@@ -140,14 +160,4 @@ def _starter(provider: DiscoveredProvider, project_root: Path) -> Starter:
             discovered=provider,
         )
 
-    def refuse(
-        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
-    ) -> Connection | ProviderFailure:
-        del deadlines, on_spawn
-        # STUB(bhn-5lyd): the uv and freecad kinds start once the host builds and finds their environments.
-        return host_failure(
-            PROVIDER_ENVIRONMENT_FAILED,
-            f"the host can't start a {kind} provider yet, so {provider.name} isn't started",
-        )
-
-    return start_system if kind == "system" else refuse
+    return start_system

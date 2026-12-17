@@ -272,8 +272,10 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     )
     try:
         connection.start()
-    except ProviderFailure as failure:
+    except Exception as error:  # any failed handoff closes and reaps the group it spawned
         with suppress(Exception):
             connection.close()
-        return failure
+        if isinstance(error, ProviderFailure):
+            return error
+        return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {error}")
     return connection

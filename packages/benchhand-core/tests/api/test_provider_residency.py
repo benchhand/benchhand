@@ -1097,3 +1097,29 @@ def test_residency_a_leased_unfold_dxf_outside_its_out_dir_is_refused_before_it_
     assert outcome.failure.code == "provider.invalid_params"
     assert outcome.failure.pointer == "/input/dxf"
     assert outcome.coverage == "unknown"
+
+
+def test_residency_a_start_that_raises_after_its_spawn_is_a_named_failure_and_its_group_is_gone(
+    tmp_path: Path, pids: Pids
+) -> None:
+    spawned: list[ProviderProcess] = []
+
+    def start(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        spawned.append(ProviderProcess(sleeper, project_root=tmp_path, on_spawn=on_spawn))
+        pids.known.append(spawned[0].pid)
+        raise RuntimeError("the handshake thread can't start")
+
+    managed = ManagedProvider(manifest(resident=True), start)
+    lease = managed.lease()
+    managed.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.spawn_failed",
+        "the provider synthetic failed to start: the handshake thread can't start",
+    )
+    pids.assert_gone(spawned[0].pid)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(spawned[0].pid, 0)

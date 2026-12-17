@@ -10,8 +10,9 @@ warmer holds it. It starts no provider process, installs, downloads and builds n
 location the loader didn't authorize (SC-009). Spec 009's ``env.doctor`` presents it.
 
 - Each discovered provider is reported with its source, kinds, hooks, external needs, kept ``cli`` entries and the
-  findings about it, and whether it is runnable or unselected. An unselected provider carries ``provider.unselected``
-  with the fix of naming it in ``providers.select``.
+  findings about it, and whether it is runnable, unselected or refused by a name collision. An unselected provider
+  carries ``provider.unselected`` with the fix of naming it in ``providers.select``; a refused one carries its
+  ``provider.name_collision``.
 - The environment state is the warm-up state, one of ``missing``, ``running`` with its progress, ``stopped`` or
   ``finished``, and apart from it the availability and the failure (``EnvironmentState``).
 - Each location on the loader's unauthorized list is reported with its reason and its fix.
@@ -37,9 +38,10 @@ from benchhand_core.providers.discovery import (
 )
 from benchhand_core.providers.environments.warmer import EnvironmentState
 
-Authorization = Literal["runnable", "unselected"]
+Authorization = Literal["runnable", "unselected", "refused"]
 """``runnable``: authorized and selected. ``unselected``: authorized, but ``providers.select`` doesn't name it, so
-it is inert (FR-074)."""
+it is inert (FR-074). ``refused``: a name collision refused it (FR-043); its environment reads ``missing`` and
+``unavailable``, whatever the provider of that name that won has."""
 
 StateOf = Callable[[str], EnvironmentState]
 """A provider's environment state by name, read without starting anything."""
@@ -74,8 +76,9 @@ class InspectedLocation:
 
 @dataclass(frozen=True)
 class Inspection:
-    """What ``ProviderHost.inspect()`` returns: the discovered providers, runnable first, then unselected; the
-    unauthorized locations; and every finding of discovery, the refused manifests' included."""
+    """What ``ProviderHost.inspect()`` returns: every discovered manifest, the runnable providers first, then the
+    unselected ones, then those a name collision refused; the unauthorized locations; and every finding of
+    discovery."""
 
     providers: tuple[ProviderInspection, ...]
     unauthorized: tuple[InspectedLocation, ...]
@@ -87,6 +90,7 @@ def inspect_discovery(discovery: Discovery, state_of: StateOf) -> Inspection:
     providers = [
         *(_inspected(each, "runnable", discovery, state_of) for each in discovery.providers),
         *(_inspected(each, "unselected", discovery, state_of) for each in discovery.unselected),
+        *(_inspected(each, "refused", discovery, _not_available) for each in discovery.refused),
     ]
     locations = tuple(InspectedLocation(item, unauthorized_fix(item)) for item in discovery.unauthorized)
     return Inspection(tuple(providers), locations, discovery.findings)
@@ -112,6 +116,10 @@ def _inspected(
         cli=provider.cli,
         findings=tuple(findings),
     )
+
+
+def _not_available(name: str) -> EnvironmentState:
+    return EnvironmentState(name, "missing", "unavailable")
 
 
 def _unselected_finding(name: str) -> Finding:
