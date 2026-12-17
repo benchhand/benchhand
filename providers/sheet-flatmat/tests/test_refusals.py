@@ -136,3 +136,23 @@ def test_the_kit_starts_the_manifests_own_command_with_this_interpreter_for_pyth
         "benchhand_sheet_flatmat",
     ]
     assert launch_command({"command": ["sheet-flatmat", "serve"]}) == ["sheet-flatmat", "serve"]
+
+
+def test_the_scratch_dxf_is_removed_when_closing_its_handle_fails(tmp_path: Path, monkeypatch) -> None:
+    from benchhand_sheet_flatmat import provider
+
+    real_close = os.close
+    handles: list[int] = []
+
+    def failing_close(handle: int) -> None:
+        handles.append(handle)
+        raise OSError("close failed")
+
+    monkeypatch.setattr(provider.os, "close", failing_close)
+    with pytest.raises(OSError, match="close failed"):
+        provider.rendered_dxf(None, str(tmp_path))
+    monkeypatch.undo()
+    for handle in handles:
+        real_close(handle)
+    assert len(handles) == 1
+    assert list(tmp_path.iterdir()) == []

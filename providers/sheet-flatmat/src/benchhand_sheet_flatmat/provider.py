@@ -142,8 +142,8 @@ def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
     """The flat pattern's DXF, canonical. flatmat writes only to a path, so it writes to a fresh name under
     ``out_dir``, made with ``O_EXCL``, which is read back and removed."""
     handle, scratch = tempfile.mkstemp(prefix=".sheet-flatmat-", suffix=".dxf", dir=out_dir)
-    os.close(handle)
     try:
+        os.close(handle)
         flatmat.write_dxf(pattern, scratch, deterministic=True)
         return canonical_dxf(Path(scratch).read_text(encoding="utf-8")).encode()
     finally:
