@@ -29,6 +29,7 @@ from benchhand_contracts.models.provider.settings_schema import (
     ProviderSettings,
 )
 from benchhand_core.config import (
+    REGISTRY,
     SETTINGS_INVALID_VALUE,
     SETTINGS_OUTSIDE_ROOTS,
     SETTINGS_PARSE_ERROR,
@@ -669,3 +670,24 @@ def test_a_file_whose_folders_are_missing_is_a_missing_file_with_no_finding(tmp_
 
     assert loaded.findings == () and loaded.reads == ()
     assert loaded.config.hook_timeout_s == 300
+
+
+def test_no_jobs_table_gives_spec_004s_default_retention(tmp_path: Path) -> None:
+    loaded = load_config(
+        _paths(tmp_path, project="[assembly]\nmax_depth = 8\n"), limit_paths=REGISTRY.key_paths()
+    )
+
+    assert loaded.findings == ()
+    assert loaded.config.jobs is None
+    assert resolve_limits(loaded.layers).values["jobs.journal_retention_days"].value == 30
+
+
+def test_a_jobs_table_sets_the_retention_and_leaves_spec_004s_other_defaults(tmp_path: Path) -> None:
+    loaded = load_config(
+        _paths(tmp_path, project="[jobs]\njournal_retention_days = 14\n"), limit_paths=REGISTRY.key_paths()
+    )
+
+    assert loaded.findings == ()
+    assert loaded.config.jobs is not None
+    assert (loaded.config.jobs.journal_retention_days, loaded.config.jobs.max_running_jobs) == (14, 8)
+    assert resolve_limits(loaded.layers).values["jobs.journal_retention_days"].value == 14
