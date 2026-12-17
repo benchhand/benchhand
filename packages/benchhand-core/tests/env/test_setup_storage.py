@@ -30,6 +30,7 @@ from benchhand_core.env.setup import (
 from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
 from benchhand_core.storage import ProjectLayout, SetupRefused
 from benchhand_core.storage.ignores import restore_managed_files
+from process_support import expect_line
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 _GITIGNORE = (
@@ -436,8 +437,7 @@ def _interrupt_a_record_writer(root: Path, path: str, text: str) -> None:
     command = [sys.executable, "-c", _INTERRUPTED_WRITER, str(root), path, text]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
         finally:
             process.kill()
             process.wait(60)
