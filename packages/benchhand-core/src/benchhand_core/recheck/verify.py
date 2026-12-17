@@ -14,7 +14,8 @@ contract, because its verdict already fails with ``recheck.threshold_missing``),
 from the baseline commit's product record, never from the working tree. The stamp itself is tool state
 outside the record, so it is read from its file. The record files that changed are the paths whose blob id
 differs between the stamp's manifest and the tree: added, edited and deleted. Neither the files' bytes nor their
-``sha256`` are read.
+``sha256`` are read. The one sealed file it reads is the manifest.json of the stamp's version, under hw/versions/,
+from the same tree.
 
 The checks, in this order:
 
@@ -30,7 +31,9 @@ The checks, in this order:
   stamp whose manifest differs from the tree is ``recheck.stamp_stale``, which lists the changed paths in sorted
   order up to ``RECHECK_MAX_CHANGED_INPUTS`` and counts the rest (FR-052). A stamp binds the transition of its
   decision (FR-032): when the tree holds the decision the stamp names and that decision's transition isn't the
-  stamp's, the stamp is ``recheck.stamp_stale`` for it. Below the threshold none of these
+  stamp's, the stamp is ``recheck.stamp_stale`` for it. A stamp whose version digest, ``manifest_sha256``, isn't
+  the sha256 of its version's sealed manifest.json in the tree, or whose version the tree doesn't hold, is
+  ``recheck.stamp_stale`` too. Below the threshold none of these
   three is emitted, because they depend on it. A stamp that is present is read and validated in either case, so
   a malformed one is ``recheck.malformed`` on both sides of the threshold (FR-037).
 
@@ -43,6 +46,7 @@ A failing verdict is the payload with status ``fail`` and its findings. A result
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -61,6 +65,8 @@ from benchhand_core.recheck import limits
 from benchhand_core.recheck.git import READ_LIMIT, GitRefusal, RecheckGit, Snapshot, TrackedFile
 from benchhand_core.recheck.stamp import STAMP_PATH, STRAY_FILE, RecheckStamp
 from benchhand_core.record import documents
+from benchhand_core.record.evidence.digest import MANIFEST
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.store import byte_limit, decision_from_text, document_from_text
@@ -134,8 +140,8 @@ def _verdict(root: Path, mode: RecheckMode) -> RecheckVerdict:
     changes: dict[str, str] = {}
     if required:
         changes = _stamp_findings(stamp, snapshot.files, judged.stage, threshold, findings)
-        if stamp is not None and _other_transition(stamp, transitions):
-            findings.append(_transition_stale(stamp))
+        if stamp is not None:
+            findings.extend(_binding_findings(git, snapshot, stamp, transitions))
     shown = list(changes)[: limits.RECHECK_MAX_CHANGED_INPUTS]
     return RecheckVerdict.model_validate(
         {
@@ -329,6 +335,32 @@ def _other_transition(stamp: RecheckStamp, transitions: dict[str, GateTransition
         return False
     stated = transitions[stamp.decision]
     return stated is None or (stated.from_, stated.to) != (stamp.transition.from_, stamp.transition.to)
+
+
+def _binding_findings(
+    git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp, transitions: dict[str, GateTransition | None]
+) -> list[Finding]:
+    """The ``recheck.stamp_stale`` findings of a stamp that no longer binds its decision's transition or its
+    sealed version."""
+    findings = [_transition_stale(stamp)] if _other_transition(stamp, transitions) else []
+    version_stale = _version_stale(git, snapshot, stamp)
+    return findings if version_stale is None else [*findings, version_stale]
+
+
+def _version_stale(git: RecheckGit, snapshot: Snapshot, stamp: RecheckStamp) -> Finding | None:
+    """The ``recheck.stamp_stale`` finding of a stamp whose version digest, ``manifest_sha256``, isn't the sha256
+    of its version's sealed manifest.json in the judged tree, or whose version that tree doesn't hold; None when it
+    is. The stamp's manifest lists design/ only, so this is the one check that binds the sealed version."""
+    path = f"{SEALED_ROOT}/versions/{stamp.version}/{MANIFEST}"
+    file = None if snapshot.tree is None else git.file_at(snapshot.tree, path)
+    if isinstance(file, GitRefusal):
+        raise _Stop(file.finding())
+    if file is not None and hashlib.sha256(_read(git, file)).hexdigest() == stamp.manifest_sha256:
+        return None
+    message = (
+        f"the recheck stamp's version digest isn't that of the sealed {stamp.version} in the judged tree"
+    )
+    return _finding(STAMP_STALE, message, path=path, action=_RERUN)
 
 
 def _transition_stale(stamp: RecheckStamp) -> Finding:

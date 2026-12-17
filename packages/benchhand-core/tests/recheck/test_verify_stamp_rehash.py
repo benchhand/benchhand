@@ -26,26 +26,25 @@ from recheck_support import APPROVING, DAY, git, make_sealed_project
 _INTERFACES = f"{documents.DESIGN}/interfaces.yaml"
 _SEALED_MANIFEST = "hw/versions/v1/manifest.json"
 
-SEALED_UNCHECKED = (
-    "gap: verify compares only the blobs under design/; the stamp's `manifest_sha256` is never compared with the "
-    "sealed version's manifest.json, so an edit under hw/ after the stamp passes (recheck/stamp.py: 'a sealed "
-    "version doesn't change once built')"
-)
 STAMP_TRUSTED = (
     "gap: verify never re-forms the evidence assessment; a stamp whose manifest was rewritten by hand for an "
     "edited record passes without the assessment `stamp` runs"
 )
 
 
-def _verdict(root: Path) -> RecheckVerdict:
-    result = verify(root, RecheckMode.staged)
+def _verdict(root: Path, mode: RecheckMode = RecheckMode.staged) -> RecheckVerdict:
+    result = verify(root, mode)
     assert isinstance(result, RecheckVerdict), result
     return result
 
 
-def _outcome(root: Path) -> tuple[str, list[str]]:
-    verdict = _verdict(root)
+def _outcome_in(root: Path, mode: RecheckMode) -> tuple[str, list[str]]:
+    verdict = _verdict(root, mode)
     return verdict.status.value, [finding.code for finding in verdict.findings]
+
+
+def _outcome(root: Path) -> tuple[str, list[str]]:
+    return _outcome_in(root, RecheckMode.staged)
 
 
 @pytest.fixture
@@ -91,10 +90,44 @@ def test_a_stamp_rewritten_by_hand_for_an_edited_record_is_refused_as_stamp_stal
     assert _outcome(stamped) == ("fail", [STAMP_STALE])
 
 
-@pytest.mark.xfail(strict=True, reason=SEALED_UNCHECKED)
 def test_a_sealed_version_manifest_edited_after_the_stamp_is_refused_as_stamp_stale(sealed: Path) -> None:
     with (sealed / _SEALED_MANIFEST).open("a") as file:
         file.write("\n")
     git(sealed, "add", _SEALED_MANIFEST)
 
     assert _outcome(sealed) == ("fail", [STAMP_STALE])
+
+
+def test_the_stale_version_digest_finding_names_the_sealed_manifest_and_no_record_input(sealed: Path) -> None:
+    with (sealed / _SEALED_MANIFEST).open("a") as file:
+        file.write("\n")
+    git(sealed, "add", _SEALED_MANIFEST)
+
+    verdict = _verdict(sealed)
+    assert [finding.path for finding in verdict.findings] == [_SEALED_MANIFEST]
+    assert verdict.changed_inputs == []
+
+
+def test_a_sealed_version_manifest_edited_in_the_working_tree_only_still_verifies(sealed: Path) -> None:
+    with (sealed / _SEALED_MANIFEST).open("a") as file:
+        file.write("\n")
+
+    assert _outcome(sealed) == ("pass", [])
+
+
+def test_a_sealed_version_manifest_removed_from_the_index_is_refused_as_stamp_stale(sealed: Path) -> None:
+    git(sealed, "rm", "--cached", "-q", _SEALED_MANIFEST)
+
+    assert _outcome(sealed) == ("fail", [STAMP_STALE])
+
+
+def test_a_sealed_version_manifest_edited_and_committed_after_the_stamp_fails_the_committed_verify(
+    sealed: Path,
+) -> None:
+    git(sealed, "commit", "-q", "-m", "the record at intent, v1 built")
+    assert _outcome_in(sealed, RecheckMode.committed) == ("pass", [])
+    with (sealed / _SEALED_MANIFEST).open("a") as file:
+        file.write("\n")
+    git(sealed, "commit", "-q", "-am", "v1's manifest edited")
+
+    assert _outcome_in(sealed, RecheckMode.committed) == ("fail", [STAMP_STALE])

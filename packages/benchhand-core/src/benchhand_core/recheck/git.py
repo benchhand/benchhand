@@ -202,8 +202,9 @@ class RecheckGit:
         return result.output
 
     def file_at(self, commit: str, path: str) -> TrackedFile | None | GitRefusal:
-        """The blob of the file ``path`` in ``commit``'s tree, which is read with ``read``; None when that tree has
-        no such file. Verify reads the baseline commit's product record this way."""
+        """The blob of the file ``path`` in ``commit``'s tree, or in the tree ``commit`` names, which is read with
+        ``read``; None when that tree has no such file. Verify reads the baseline commit's product record, and the
+        judged tree's sealed version manifest, this way."""
         try:
             files = self._tracked_files(commit, path)
         except _Refused as refused:
