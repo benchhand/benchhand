@@ -14,6 +14,7 @@ Only the reader calls this; the assessment reads the verdicts it returns
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import subprocess
@@ -183,8 +184,20 @@ def _cited_target(root: Path, query: PathQuery, *, from_legacy: bool = False) ->
     itself. With `from_legacy` each spelling below design/ is the file at its place under hw/, where the
     prototype record lies. RuntimeError or OSError when a spelling can't be resolved."""
     place = documents.legacy if from_legacy else str
-    resolved = [(root / place(c)).resolve() for c in cited_candidates(query)]
-    return next((found for found in resolved if found.exists()), (root / place(query.cited)).resolve())
+    resolved = [_resolved(root / place(c)) for c in cited_candidates(query)]
+    return next((found for found in resolved if found.exists()), _resolved(root / place(query.cited)))
+
+
+def _resolved(path: Path) -> Path:
+    """`path` resolved; a link loop is an OSError. Python 3.12 raised RuntimeError for one and 3.13 returns the
+    path unresolved, so the loop is probed with a stat."""
+    path = path.resolve()
+    try:
+        path.stat()
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise
+    return path
 
 
 def judge_all(
