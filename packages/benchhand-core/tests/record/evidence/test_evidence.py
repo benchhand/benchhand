@@ -1048,15 +1048,19 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
 # Carried check results (spec 007 FR-034 to FR-036)
 
 
-def carried_check(root: Path, version_sha: str, outcomes: dict[str, str] | None = None) -> dict[str, str]:
+def carried_check(
+    root: Path, version_sha: str, outcomes: dict[str, str] | None = None, level: str | None = None
+) -> dict[str, str]:
     """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path below
-    SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/), with `outcomes` (a route pass when None).
+    SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/), with `outcomes` (a route pass when None),
+    each shown at `level` when one is given.
     Returns the ledger's citation of it: the sealed path and the sha256 of the bundle's manifest (FR-034)."""
     path = f"{SEALED_ROOT}/checks/v1/route"
     bundle = root / path
     bundle.mkdir(parents=True)
     shown = {ROUTE: "pass"} if outcomes is None else outcomes
-    (bundle / "result.json").write_text(json.dumps(packet(root, shown), indent=1), encoding="utf-8")
+    data = packet(root, shown, level=level)
+    (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
     return {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
 
 
@@ -1075,6 +1079,7 @@ def test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited(built
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "pass"
     assert statuses(result)[READBACK]["sources"] == [f"{SEALED_ROOT}/checks/v1/route", "EV-001"]
+    assert "EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]
     assert "evidence.result_mismatch" not in codes(result)
     assert "evidence.hash_mismatch" not in codes(result)
     assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
@@ -1105,7 +1110,8 @@ def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_noth
     root, version_sha = built
     citation = carried_check(root, version_sha, {READBACK: "pass"})
     write_ledger(root, carried_entry(root, version_sha, citation))
-    assert statuses(run(root))[READBACK]["result"] == "pass"
+    before = statuses(run(root))[READBACK]
+    assert (before["result"], "EV-001 cad_valid pass" in before["reasons"]) == ("pass", True)
     result_json = root / citation["path"] / "result.json"
     result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
@@ -1113,6 +1119,7 @@ def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_noth
 
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "packet.invalid" in codes(result)
+    assert "evidence.result_mismatch" not in codes(result)
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
     assert (finding["pointer"], citation["path"] in finding["message"]) == ("/entries/0", True)
     assert result["acceptance"]["status"] == "refused"
@@ -1216,6 +1223,131 @@ def test_a_ledger_pass_citing_a_check_no_packet_was_read_for_credits_nothing(bui
     assert statuses(result)[READBACK]["result"] == "unknown"
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
     assert finding["message"] == f"EV-001 claims pass for {READBACK}, but no packet of {path} was read"
+
+
+ROUTE_RESULT = f"{SEALED_ROOT}/checks/v1/route/result.json"
+
+
+def cite_check_result(root: Path, entry: dict[str, Any], spelling: str, holder: str = "artifacts") -> None:
+    """Make `entry` cite the route check's result.json, held in its `holder` (artifacts, source or criterion) by
+    another `spelling` than the bundle's own: through a link below design/, or in another case (skipped on a
+    case-sensitive filesystem, where that spelling names no file)."""
+    if spelling == "link":
+        rel = "manufacturing/sources/route-result.json"
+        (root / "design" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / "design" / rel).symlink_to(f"../../../{ROUTE_RESULT}")
+    else:
+        rel = ROUTE_RESULT.replace("/checks/", "/Checks/")
+        if not (root / rel).exists():
+            pytest.skip("the filesystem is case-sensitive")
+    digest = sha256(root / ROUTE_RESULT)
+    if holder == "artifacts":
+        entry["artifacts"] = [{"path": rel if spelling != "link" else f"design/{rel}", "sha256": digest}]
+        return
+    source = {"kind": "test", "reference": "TST", "artifact": rel, "sha256": digest}
+    (entry["criterion"] if holder == "criterion" else entry)["source"] = source
+
+
+@pytest.mark.parametrize(
+    ("spelling", "holder"),
+    [("link", "artifacts"), ("link", "source"), ("link", "criterion"), ("case", "artifacts")],
+)
+def test_a_ledger_pass_citing_a_check_by_another_spelling_is_held_to_its_packet(
+    built: tuple[Path, str], spelling: str, holder: str
+) -> None:
+    """The check is matched by where the citation resolves, as the reader reads it, not by how the row spells it:
+    a link below design/ to the check's result, from an artifact or either source, or the result's path in another
+    case, holds the row's pass to the packet's unknown (review r1 of #562, P1)."""
+    root, version_sha = built
+    carried_check(root, version_sha, {READBACK: "unknown"})
+    entry = ledger_entry(root, version_sha)
+    cite_check_result(root, entry, spelling, holder)
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"].startswith(f"EV-001 claims pass for {READBACK}, but ")
+    assert finding["message"].endswith("/v1/route shows unknown")
+
+
+@pytest.mark.parametrize("spelling", ["link", "case"])
+def test_a_ledger_pass_citing_a_stale_check_by_another_spelling_credits_nothing(
+    built: tuple[Path, str], spelling: str
+) -> None:
+    """The #553 stale-bundle refusal matches the resolved citation too: a link to, or another case of, the result
+    of a check edited under its manifest credits nothing (review r1 of #562, P1)."""
+    root, version_sha = built
+    carried_check(root, version_sha, {READBACK: "pass"})
+    result_json = root / ROUTE_RESULT
+    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    entry = ledger_entry(root, version_sha)
+    cite_check_result(root, entry, spelling)
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    route = f"{SEALED_ROOT}/checks/v1/route"
+    assert finding["message"] == f"EV-001 cites {route}, whose sealed content can't be confirmed"
+
+
+def test_a_ledger_pass_citing_a_check_whose_outcome_went_stale_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """The row is held to what the assessment credits the check, not its raw outcome: a packet pass that is stale
+    since the build credits no current row's pass, so the obligation stays stale (review r1 of #562, P1)."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    model = root / "design/parts/LMP-0001/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "stale"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {citation['path']} shows stale"
+
+
+def test_a_ledger_pass_citing_a_check_outcome_at_another_level_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """A packet outcome the packet rules drop, here one shown at another level than its obligation's, credits the
+    row's pass nothing (review r1 of #562, P1)."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"}, level="process_planned")
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "packet.unexpected" in codes(result)
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {citation['path']} shows no outcome"
+
+
+def test_a_ledger_pass_citing_a_check_that_targets_no_obligation_adds_no_requirement_pass(
+    built: tuple[Path, str],
+) -> None:
+    """A requirement-only row that matches no obligation is refused before it stands in its requirement's facet:
+    no obligation ties its pass to an outcome of the check it cites (review r1 of #562, P1)."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    entry = {**carried_entry(root, version_sha, citation), "requirement": "REQ-001"}
+    del entry["obligation"]
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert result["facets"]["REQ-001"]["cad_valid"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (finding["pointer"], "subject" in finding) == ("/entries/0", False)
+    assert finding["message"] == (
+        f"EV-001 claims pass citing {citation['path']}, but targets no obligation its packet could show"
+    )
 
 
 def captured_bundle(root: Path) -> dict[str, str]:
@@ -1799,6 +1931,7 @@ def test_physical_evidence_without_its_test_credits_nothing(built: tuple[Path, s
         expected_by_id,
         read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
         TODAY,
+        {},
     )
     entry = {"id": "EV-001", "obligation": TRIAL, "subject": {"PN": "LMP-0001", "operation": "print"}}
     entry |= {"level": "physically_validated", "result": "pass", "physical": {"specimen": "coupon 1"}}

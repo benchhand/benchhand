@@ -38,6 +38,7 @@ from benchhand_core.record.evidence.ledger import (
     credit,
     entry_targets,
     judge_entry,
+    untargeted_judgement,
 )
 from benchhand_core.record.evidence.obligations import required_checks, subject_of, uncovered_route
 from benchhand_core.record.evidence.packets import Candidate, OutcomeReading, packet_problems, read_outcomes
@@ -322,9 +323,35 @@ def _candidate(state: _State, target: str, ident: str, given: EntryJudgement) ->
     state.causes[target] = tuple(dict.fromkeys((*state.causes.get(target, ()), cause)))
 
 
+def _assessed_checks(state: _State) -> dict[str, dict[str, str]]:
+    """What each accepted packet credits, by its bundle and obligation: the results its outcomes added to the
+    candidates (`read_outcomes`). Run after `_packet_sources` and before the ledger adds its own."""
+    checks: dict[str, dict[str, str]] = {packet.bundle: {} for packet in state.accepted}
+    for ident, found in state.candidates.items():
+        for result, source, _ in found:
+            if source in checks:
+                checks[source][ident] = result
+    return checks
+
+
+def _untargeted(
+    state: _State, entry: JsonMap, index: int, judged: EntryJudgement, context: EntryContext
+) -> None:
+    """An entry that matched no target still stands as replacement evidence and, with a requirement, in that
+    requirement's facet at its level; a check-backed pass is refused before either (`untargeted_judgement`)."""
+    given = untargeted_judgement(entry, index, judged, context)
+    state.findings.extend(f for f in given.findings if f not in judged.findings)
+    state.entry_results[str(entry.get("id"))] = given.result
+    if entry.get("requirement"):
+        key = (str(entry["requirement"]), str(entry.get("level")))
+        state.untargeted.setdefault(key, []).append(given.result)
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
-    context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
+    context = EntryContext(
+        state.record, state.placed, state.by_id, state.built, state.today, _assessed_checks(state)
+    )
     # by row index: the contract allows a repeated id, and one row's judgement must not stand for another's
     judgements = {
         index: judge_entry(entry, index, context) for index, entry in enumerate(state.record.evidence)
@@ -340,6 +367,9 @@ def _ledger_sources(state: _State) -> None:
         if _refuse_unusable(state, entry, decided, state.by_id, (index, ident)):
             continue
         targets = entry_targets(entry, open_rows)
+        if not targets:
+            _untargeted(state, entry, index, judged, context)
+            continue
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
@@ -350,9 +380,6 @@ def _ledger_sources(state: _State) -> None:
                 state.waivers.setdefault(target, mapping(entry.get("waiver")))
                 state.ledger_waived.add(target)
             _candidate(state, target, ident, given)
-        if not targets and entry.get("requirement"):
-            key = (str(entry["requirement"]), str(entry.get("level")))
-            state.untargeted.setdefault(key, []).append(judged.result)
 
 
 def _disposition(state: _State, item: JsonMap, packet: Packet) -> JsonMap | None:

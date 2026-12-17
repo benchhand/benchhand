@@ -31,7 +31,7 @@ from benchhand_core.record.evidence.obligations import (
     uncovered_route,
 )
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOT, entry_queries, verdict_of
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
@@ -75,8 +75,9 @@ REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
 # STUB(bhn-9rr9): the version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
 BUNDLE_ROOTS = ("versions", "checks", "drawings", "renders", "captures", "motion", "analysis")
 _OWNER = re.compile(rf"^{SEALED_ROOT}/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
-# A check bundle (SEALED_ROOT/checks/<V>/<S>), matched at the start of a path the entry cites.
-_CHECK_BUNDLE = re.compile(rf"^{SEALED_ROOT}/checks/v[1-9][0-9]*/[^/]+")
+# A check bundle (SEALED_ROOT/checks/<V>/<S>), matched at the start of a path the entry cites, in any case: a
+# case-insensitive filesystem reads HW/Checks/ as hw/checks/.
+_CHECK_BUNDLE = re.compile(rf"^{SEALED_ROOT}/checks/v[1-9][0-9]*/[^/]+", re.IGNORECASE)
 # The required fields of manufacturing-evidence `physical` (contracts/record/manufacturing-evidence.tsp).
 PHYSICAL_FIELDS = (
     "specimen",
@@ -99,6 +100,9 @@ class EntryContext:
     expected: Mapping[str, Obligation]
     built: BuiltVersion
     today: date
+    # what each accepted packet credits, by its bundle and obligation: the results its outcomes added to the
+    # assessment (`packets.read_outcomes`), after the level, record-family and staleness rules
+    checks: Mapping[str, Mapping[str, str]]
 
 
 @dataclass(frozen=True)
@@ -227,13 +231,30 @@ def _cited(entry: JsonMap) -> list[tuple[str, object]]:
     return [(str(path), sha) for path, sha in claimed]
 
 
+def resolved_citations(entry: JsonMap, ctx: EntryContext) -> list[str]:
+    """Each path field of the entry (its artifacts, its bundle, and its sources below design/) as written and as
+    the reader resolved it (path_judge), so that a link inside the project names the file it leads to. Compare them
+    with `_holds`, since a case-insensitive filesystem reads HW/ as hw/."""
+    authored = sorted(query.cited for query in entry_queries(entry) if query.structured)
+    resolved = (verdict_of(ctx.built.path_verdicts, path, True).rel for path in authored)
+    return list(dict.fromkeys([*authored, *(path for path in resolved if path)]))
+
+
+def _holds(bundle: str, path: str) -> bool:
+    """Whether `path` is the bundle `bundle` or a file below it, in any case."""
+    bundle, path = bundle.casefold(), path.casefold()
+    return path == bundle or path.startswith(f"{bundle}/")
+
+
 def _stale_bundle_cited(entry: JsonMap, ctx: EntryContext) -> str | None:
     """The first bundle the reader found stale (`BuiltVersion.stale_bundles`) that the entry cites, by its bundle or
-    a file below it, or None. Only the built version's own bundles are read, so only they can be found stale."""
-    cited = [path for path, _ in _cited(entry)]
-    if isinstance(entry.get("bundle"), Mapping):
-        cited.append(str(entry["bundle"].get("path")))
-    return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, cited))), None)
+    a file below it, as written or resolved (`resolved_citations`), or None. Only the built version's own bundles
+    are read, so only they can be found stale."""
+    cited = resolved_citations(entry, ctx)
+    found = (
+        stale.path for stale in ctx.built.stale_bundles if any(_holds(stale.path, path) for path in cited)
+    )
+    return next(found, None)
 
 
 def _stale_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
@@ -315,39 +336,55 @@ def _physical_gap(entry: JsonMap) -> list[str]:
     return [name for name in PHYSICAL_FIELDS if not physical.get(name)]
 
 
-def _cited_checks(entry: JsonMap) -> list[str]:
-    """The check bundles the entry cites, by its bundle or a file below one."""
-    found = (_CHECK_BUNDLE.match(path) for path, _ in _cited(entry))
-    return sorted({match.group(0) for match in found if match})
+def _cited_checks(entry: JsonMap, ctx: EntryContext) -> list[str]:
+    """The check bundles the entry cites, by its bundle or a file below one, as written or resolved
+    (`resolved_citations`); one spelling per bundle, whatever its case."""
+    found = (_CHECK_BUNDLE.match(path) for path in resolved_citations(entry, ctx))
+    spelled = {match.group(0).casefold(): match.group(0) for match in reversed([m for m in found if m])}
+    return sorted(spelled.values())
 
 
-def _check_outcome(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
-    """The outcome the packet of the check bundle `bundle` gives `obligation`, "no outcome" when it gives none,
-    or None when no packet of the bundle was read."""
-    packet = next((p for p in ctx.built.packets if p.bundle == bundle), None)
-    if packet is None:
-        return None
-    rows = (mapping(row) for row in items(packet.data.get("outcomes")))
-    outcome = next((row.get("outcome") for row in rows if row.get("obligation") == obligation), None)
-    return "no outcome" if outcome is None else str(outcome)
+def _uncredited(bundle: str, obligation: str, ctx: EntryContext) -> str | None:
+    """Why the assessment credits no pass of `obligation` to the check bundle `bundle` (`EntryContext.checks`), or
+    None when it does. A stale outcome, one the packet rules drop, a refused packet and an unread one credit
+    nothing."""
+    key = bundle.casefold()
+    assessed = next((found for path, found in ctx.checks.items() if path.casefold() == key), None)
+    if assessed is None:
+        read = any(packet.bundle.casefold() == key for packet in ctx.built.packets)
+        return f"the packet of {bundle} was refused" if read else f"no packet of {bundle} was read"
+    shown = assessed.get(obligation)
+    return None if shown == "pass" else f"{bundle} shows {shown or 'no outcome'}"
 
 
 def _unshown_pass(
     entry: JsonMap, index: int, obligation: Obligation, ctx: EntryContext
 ) -> EntryJudgement | None:
-    """The refusal of a pass citing a check whose packet does not show that pass for the target obligation, or
-    None. The row's result is never credited over the packet's: a failed, unknown or missing outcome, or a
-    bundle no packet was read for, credits nothing (audit bhn-wg954 G6)."""
+    """The refusal of a pass citing a check the assessment credits no pass of the target obligation to, or None.
+    The row's result is never credited over the packet's (audit bhn-wg954 G6)."""
     ident = entry.get("id")
-    for bundle in _cited_checks(entry):
-        outcome = _check_outcome(bundle, obligation.id, ctx)
-        if outcome == "pass":
+    for bundle in _cited_checks(entry, ctx):
+        shown = _uncredited(bundle, obligation.id, ctx)
+        if shown is None:
             continue
-        shown = f"no packet of {bundle} was read" if outcome is None else f"{bundle} shows {outcome}"
         message = f"{ident} claims pass for {obligation.id}, but {shown}"
         finding = entry_finding("evidence.result_mismatch", index, message, obligation.id)
         return EntryJudgement("unknown", (f"{ident} claims a pass its check does not show",), (finding,))
     return None
+
+
+def untargeted_judgement(
+    entry: JsonMap, index: int, judged: EntryJudgement, ctx: EntryContext
+) -> EntryJudgement:
+    """What an entry that matched no target shows: a pass citing a check is refused, since no obligation ties it
+    to an outcome the check's packet credits (audit bhn-wg954 G6); anything else is its judgement."""
+    bundles = _cited_checks(entry, ctx) if judged.result == "pass" else []
+    if not bundles:
+        return judged
+    ident = entry.get("id")
+    message = f"{ident} claims pass citing {bundles[0]}, but targets no obligation its packet could show"
+    finding = entry_finding("evidence.result_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} claims a pass its check does not show",), (finding,))
 
 
 def credit(
