@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 from benchhand_core.record import documents
+from benchhand_core.record.evidence.built import FileIdentity
 from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.path_judge import cited_candidates, judge_all, managed
 from benchhand_core.record.evidence.paths import (
@@ -95,6 +96,11 @@ class FileSource(FileReader, Protocol):
 
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         """Where each cited path lies and whether the path rules accept it."""
+        ...
+
+    def identities(self, path: str, /) -> tuple[FileIdentity, ...]:
+        """The identity of the file or folder the project path `path` names, links followed, then of each folder
+        above it, up to the project root; none when it can't be found."""
         ...
 
 
@@ -209,6 +215,24 @@ class WorkingTree:
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
         return judge_all(self.root, queries, from_legacy=self._from_legacy)
 
+    def identities(self, path: str) -> tuple[FileIdentity, ...]:
+        """`os.stat` of the file `path` names and of each folder above it below the root, as (st_dev, st_ino)."""
+        placed = self._placed(path)
+        try:
+            if _sealed(placed):
+                self._hw()  # nothing under hw/ is read without the legacy record
+            root = self.root.resolve()
+            target = (self.root / placed).resolve(strict=True)
+            if target == root or not target.is_relative_to(root):
+                return ()
+            found = [
+                target,
+                *(folder for folder in target.parents if folder.is_relative_to(root) and folder != root),
+            ]
+            return tuple((info.st_dev, info.st_ino) for info in map(os.stat, found))
+        except (OSError, RuntimeError):  # Python 3.12 raises RuntimeError resolving a link loop
+            return ()
+
 
 # A stand-in project folder for the lexical location rule: a cited path is judged inside the project only when
 # it lies below it.
@@ -289,6 +313,17 @@ class FixedFiles:
 
     def _exists(self, full: PurePosixPath) -> bool:
         return full.is_relative_to(_PROJECT) and self.kind(full.relative_to(_PROJECT).as_posix()) is not None
+
+    def identities(self, path: str) -> tuple[FileIdentity, ...]:
+        """The normalized project path `path` names and each folder above it: nothing in it is a link."""
+        full = _lexical(path)
+        try:
+            if not self._exists(full) or full == _PROJECT:
+                return ()
+        except OSError:
+            return ()
+        rel = full.relative_to(_PROJECT)
+        return tuple(held.as_posix() for held in (rel, *rel.parents) if held != PurePosixPath("."))
 
     def _verdict(self, query: PathQuery) -> Verdict:
         """`PathJudge.judge` over the fixed files, with no git: a file that is held is tracked."""

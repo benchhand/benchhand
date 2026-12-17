@@ -56,6 +56,7 @@ from benchhand_core.record.evidence.built import (
     BundleKind,
     ChangedSinceBuild,
     DigestRefusal,
+    FileIdentity,
     FileState,
     NotComputed,
     Packet,
@@ -79,6 +80,7 @@ from benchhand_core.record.evidence.guideline_files import (
 )
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
+from benchhand_core.record.evidence.ledger import entry_citations
 from benchhand_core.record.evidence.names import UNSAFE_PROBLEM, safe_name
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
 from benchhand_core.record.evidence.source import (
@@ -313,6 +315,8 @@ class _Collection:
     members: dict[str, FileState] = field(default_factory=dict)
     # each check bundle whose sealed content can't be confirmed: refused, and never read as having no packet
     stale: list[StaleBundle] = field(default_factory=list)
+    # each bundle folder below the version's checks folder that collection visited, refused or not
+    visited: list[str] = field(default_factory=list)
 
     def refuse(self, finding: Finding, kind: DigestRefusal, unread: str | None = None) -> None:
         self.findings.append(finding)
@@ -421,6 +425,7 @@ def _collect(source: FileSource, version: str, version_sha: str) -> _Collection:
         found.refuse(Finding.model_validate(packet), DigestRefusal.UNSEALED, checks)
     for name in names:
         bundle = f"{checks}/{name}"
+        found.visited.append(bundle)
         try:
             _collect_bundle(source, bundle, version, version_sha, found)
         except LegacyPathRefusedError as error:
@@ -880,6 +885,26 @@ def version_digest_from(source: FileSource, record: Record, version: str) -> Ver
         return VersionDigest(refusal=DigestRefusal.MALFORMED)
 
 
+def _check_bundles(source: FileSource, found: _Collection) -> dict[FileIdentity, tuple[str, ...]]:
+    """The identity (`FileSource.identities`) of each bundle folder collection visited, of its result.json and
+    manifest.json, and of each file it hashed in one, by the bundles it is in: what a ledger citation is matched
+    against (`BuiltVersion.check_bundles`). A path that can't be identified adds nothing."""
+    read = [*found.members, *found.manifests]
+    index: dict[FileIdentity, tuple[str, ...]] = {}
+    for bundle in found.visited:
+        held = {bundle, f"{bundle}/result.json", f"{bundle}/{MANIFEST}"}
+        held.update(path for path in read if path.startswith(f"{bundle}/"))
+        for identity in {source.identities(path)[:1] for path in held} - {()}:
+            index[identity[0]] = tuple(dict.fromkeys((*index.get(identity[0], ()), bundle)))
+    return index
+
+
+def _citation_identities(source: FileSource, record: RecordView) -> dict[str, tuple[FileIdentity, ...]]:
+    """The identities (`FileSource.identities`) of each path a ledger entry cites (`ledger.entry_citations`)."""
+    cited = {path for entry in record.evidence for paths in entry_citations(entry) for path in paths}
+    return {path: source.identities(path) for path in sorted(cited)}
+
+
 def _built_version(
     source: FileSource,
     record: Record,
@@ -917,6 +942,9 @@ def _built_version(
         unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,
         path_verdicts=verdicts,
+        check_bundles=_check_bundles(source, collected),
+        checks_folder=next(iter(source.identities(f"{SEALED_ROOT}/checks")), None),
+        citation_identities=_citation_identities(source, view(record)),
         guidelines=guidelines,
         guideline_catalog_missing=catalog_missing,
         catalog_missing_subjects=affected,
