@@ -123,7 +123,7 @@ MCP tools: 113 (52 planned, 55 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/render-chromium`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
-| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/checks-process` | 0 | 0 |
+| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | planned | baseline | `providers/sheet-flatmat`, `providers/checks-process` | 0 | 0 |
 | [standards-parts-data](#standards-parts-data) | Standards and parts data | core | `containers.md:domain` | proposed | deferred | `packages/benchhand-core` | 5 | 2 |
 | [step-import](#step-import) | Supplier STEP import | core | `containers.md:recordOps` | proposed | deferred | `packages/benchhand-core` | 1 | 0 |
 | [product-docs](#product-docs) | Product documents (Typst) | providers | `containers.md:providers` | proposed | deferred | `packages/benchhand-core`, `providers/docs-typst` | 4 | 4 |
@@ -2375,15 +2375,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 **Sheet-metal unfold.** Unfold a sheet-metal part with flatmat, pinned exactly, through cad-app/unfold into a DXF and a bend table with the flat size and area, and a flat STEP when the request asks for one, with K-factors per thickness from the supplier capability profile, and compare them with the manufacturing build. A part flatmat refuses is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal is the oracle for the golden fixtures. A trial behind process.sheet_forming.*.
 
-- Layer and container: providers, `containers.md:freecadProvider`
+- Layer and container: providers, `containers.md:sheetProvider`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/freecad`, `providers/checks-process`
+- Owner: `providers/sheet-flatmat`, `providers/checks-process`
 - Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`, `provider/protocol.schema.json#/$defs/CadAppUnfoldInput`, `provider/protocol.schema.json#/$defs/CadAppUnfoldOutput`
 - MCP tools: –
 - CLI: –
 - Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
-- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). No provider runs flatmat yet; the container and owner stay the FreeCAD provider's until the provider that runs it is chosen.
+- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx). The host can't start a uv provider yet, and the golden fixtures against SheetMetal and the flat STEP aren't built.
 - Source: plan: `docs/design-plan.md:665`
 
 ### freecad-environment-pins

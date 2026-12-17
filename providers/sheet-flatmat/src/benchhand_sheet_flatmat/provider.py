@@ -1,0 +1,246 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The sheet-flatmat provider: ``cad-app/unfold`` with flatmat 0.2.1 (CAD-libraries D-44, amended 2026-12-16).
+
+One request unfolds one folded sheet-metal part. The input is ``CadAppUnfoldInput``: the part's STEP, the
+K-factor and where the DXF goes. The result's ``output`` is ``CadAppUnfoldOutput``, with every number rounded to
+6 decimal places. The DXF is an artifact with role ``dxf``, written with ezdxf's fixed metadata and its CLASSES
+section in a canonical order (``canonical_dxf``), so the same part gives the same bytes.
+
+- A part flatmat refuses, such as one that isn't sheet metal, is ``fail`` with the refusal's code, and has no
+  ``output``.
+- A flat pattern flatmat warns about is ``unknown``. It carries its output, its warnings and its DXF, so a reviewer
+  can see them, but it isn't a pass.
+- A flat pattern with no warnings is ``pass``.
+
+The request is refused with ``invalid-params``, before flatmat or OCP sees anything, when:
+
+- its input breaks ``CadAppUnfoldInput``, read as a receiver reads it (unknown properties dropped);
+- it asks for a ``flatStep``: flatmat 0.2.1 writes no flat STEP, and this provider doesn't extrude one yet;
+- ``dxf`` isn't a plain path beneath ``outDir``, or passes through a symbolic link on the way, which the host
+  wouldn't follow when it reads the artifact;
+- ``step`` isn't a readable regular file of at most ``MAX_STEP_BYTES``: a link, a pipe or a device is refused.
+
+The provider requires the ``artifacts`` feature, since every flat pattern it makes is a DXF artifact. It takes one
+request at a time, because OCP's STEP reader keeps global state.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import flatmat
+from benchhand_provider import (
+    Context,
+    Coverage,
+    HookParamsBase,
+    HookResultBase,
+    Needs,
+    ProtocolError,
+    Provider,
+    ProviderOptions,
+    contract,
+)
+
+NAME = "sheet-flatmat"
+VERSION = "1.0.0"
+INPUT_DEFINITION = "CadAppUnfoldInput"
+OUTPUT_DEFINITION = "CadAppUnfoldOutput"
+DXF_MEDIA_TYPE = "image/vnd.dxf"
+MAX_STEP_BYTES = 256 * 1024**2
+"""The largest STEP the provider hands to OCP: a fixed read cap (ADR-0026), far above a sheet-metal part's size."""
+DECIMALS = 6
+"""Every number of the output is rounded to this many decimal places, as ``CadAppUnfoldOutput`` states."""
+CLASSES_START = "  0\nSECTION\n  2\nCLASSES\n"
+SECTION_END = "  0\nENDSEC\n"
+CLASS_START = "  0\nCLASS\n"
+NO_FLAT_STEP = (
+    "this provider writes no flat STEP: flatmat 0.2.1 has no flat STEP export, and the extrusion of the pattern's "
+    "outline and holes isn't built yet; leave flatStep out"
+)
+
+provider = Provider(
+    NAME,
+    VERSION,
+    ProviderOptions(
+        needs=Needs(freecad=False, chromium=False, network=False),
+        required_features=("artifacts",),
+        optional_features=("progress", "cancel", "project-root"),
+        max_in_flight=1,
+    ),
+)
+
+
+def _invalid(message: str) -> ProtocolError:
+    return ProtocolError("invalid-params", message)
+
+
+def checked_input(params: HookParamsBase) -> dict[str, Any]:
+    """The request's ``input`` as a receiver reads it, with the properties ``CadAppUnfoldInput`` doesn't define
+    dropped (protocol section 9). Refused with ``invalid-params`` when what is left breaks the definition, with the
+    violation's schema path in ``data.detail.schemaPath``, or when it asks for a flat STEP."""
+    received, found = contract.receive(INPUT_DEFINITION, params.input)
+    if found:
+        first = found[0]
+        raise ProtocolError(
+            "invalid-params",
+            f"the input breaks {INPUT_DEFINITION} at {first.pointer or '/'}: {first.message}",
+            detail={"pointer": f"/input{first.pointer}", "schemaPath": first.schema_path},
+        )
+    if "flatStep" in received:
+        raise _invalid(NO_FLAT_STEP)
+    return received
+
+
+def destination(out_dir: str, path: str) -> str:
+    """The name of ``path`` beneath ``out_dir``, by the rule the host holds an artifact to: a plain path with no
+    empty, ``.`` or ``..`` part. Refused with ``invalid-params`` otherwise."""
+    prefix = out_dir.rstrip("/") + "/"
+    name = path[len(prefix) :] if path.startswith(prefix) else ""
+    if not name or "\0" in name or any(part in {"", ".", ".."} for part in name.split("/")):
+        raise _invalid("the input's dxf is not a plain path beneath the request's outDir")
+    return name
+
+
+def refuse_links(out_dir: str, name: str) -> None:
+    """Refuse with ``invalid-params`` when a part of ``name`` beneath ``out_dir`` that exists is a symbolic link,
+    wherever it points: the host opens an artifact one part at a time without following a link (protocol section
+    6). ``out_dir`` itself is the host's folder and may be reached through one."""
+    path = Path(out_dir)
+    for part in name.split("/"):
+        path = path / part
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(mode):
+            raise _invalid("the input's dxf passes through a symbolic link beneath the request's outDir")
+
+
+def check_step(path: str) -> None:
+    """Refuse with ``invalid-params`` a ``step`` that isn't a readable regular file of at most ``MAX_STEP_BYTES``.
+    The path's own entry is looked at, so a link is refused, not followed."""
+    try:
+        found = os.lstat(path)
+    except OSError:
+        raise _invalid("the input's step doesn't exist") from None
+    if not stat.S_ISREG(found.st_mode):
+        raise _invalid("the input's step is not a regular file: a link, a pipe or a device is refused")
+    if found.st_size > MAX_STEP_BYTES:
+        raise _invalid(f"the input's step is {found.st_size} bytes, over the limit of {MAX_STEP_BYTES}")
+    if not os.access(path, os.R_OK):
+        raise _invalid("the input's step can't be read")
+
+
+def rendered_dxf(pattern: Any, out_dir: str) -> bytes:
+    """The flat pattern's DXF, canonical. flatmat writes only to a path, so it writes to a fresh name under
+    ``out_dir``, made with ``O_EXCL``, which is read back and removed."""
+    handle, scratch = tempfile.mkstemp(prefix=".sheet-flatmat-", suffix=".dxf", dir=out_dir)
+    try:
+        os.close(handle)
+        flatmat.write_dxf(pattern, scratch, deterministic=True)
+        return canonical_dxf(Path(scratch).read_text(encoding="utf-8")).encode()
+    finally:
+        Path(scratch).unlink(missing_ok=True)
+
+
+def rounded(value: float) -> float:
+    """``value`` to 6 decimal places, with no negative zero."""
+    return round(value, DECIMALS) + 0.0
+
+
+def _maybe_rounded(value: float | None) -> float | None:
+    return None if value is None else rounded(value)
+
+
+def bend_row(bend: Any) -> dict[str, Any]:
+    """One row of the bend table, from a bend of flatmat's flat pattern."""
+    return {
+        "kind": bend.kind,
+        "direction": bend.direction,
+        "angle": rounded(bend.angle_deg),
+        "innerRadius": rounded(bend.r_in),
+        "kFactor": rounded(bend.k),
+        "bendAllowance": rounded(bend.ba),
+        "bendDeduction": _maybe_rounded(bend.bd),
+        "outsideSetback": _maybe_rounded(bend.ossb),
+    }
+
+
+def output_of(pattern: Any) -> dict[str, Any]:
+    """The ``CadAppUnfoldOutput`` of a flat pattern. Every diagnostic flatmat gave with it is a warning."""
+    width, height = pattern.size
+    return {
+        "thickness": rounded(pattern.thickness),
+        "flatSize": {"x": rounded(width), "y": rounded(height)},
+        "flatArea": rounded(pattern.area),
+        "bends": [bend_row(bend) for bend in pattern.bends],
+        "warnings": [{"code": d.code.value, "message": d.message} for d in pattern.diagnostics],
+    }
+
+
+def coverage_of(output: dict[str, Any]) -> Coverage:
+    if not output["warnings"]:
+        return Coverage.model_validate({"status": "pass"})
+    codes = ", ".join(warning["code"] for warning in output["warnings"])
+    return Coverage.model_validate(
+        {"status": "unknown", "reason": f"flatmat warned about the flat pattern: {codes}"}
+    )
+
+
+def _checked_output(output: dict[str, Any]) -> dict[str, Any]:
+    """``output``, or ``internal-error`` when it breaks ``CadAppUnfoldOutput``: never a result the host refuses."""
+    found = contract.check(OUTPUT_DEFINITION, output)
+    if found:
+        first = found[0]
+        raise ProtocolError(
+            "internal-error",
+            f"flatmat's flat pattern gave an output that breaks {OUTPUT_DEFINITION} at {first.pointer or '/'}: "
+            f"{first.message}",
+        )
+    return output
+
+
+def canonical_dxf(text: str) -> str:
+    """``text``, a DXF ezdxf wrote, with the records of its CLASSES section sorted.
+
+    ezdxf 1.4 lists the classes in the order of a set of entity types, which changes with Python's hash seed from one
+    process to the next. Nothing in a DXF refers to a class by its position, so sorting them changes no meaning.
+    Everything else ezdxf writes in a fixed order, once ``write_dxf`` is given ``deterministic=True``."""
+    start = text.find(CLASSES_START)
+    if start < 0:
+        return text
+    start += len(CLASSES_START)
+    end = text.index(SECTION_END, start)
+    lead, *records = text[start:end].split(CLASS_START)
+    if lead:
+        raise ValueError("the DXF's CLASSES section holds something before its first CLASS")
+    return text[:start] + "".join(CLASS_START + record for record in sorted(records)) + text[end:]
+
+
+@provider.hook("cad-app", "unfold")
+def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
+    request = checked_input(params)
+    dxf = destination(params.out_dir, request["dxf"])
+    refuse_links(params.out_dir, dxf)
+    check_step(request["step"])
+    try:
+        pattern = flatmat.unfold_step(request["step"], k=request["kFactor"])
+    except flatmat.FlatmatError as refusal:
+        found = refusal.diagnostic
+        reason = f"flatmat refused the part: {found.code.value}: {found.message}"
+        return HookResultBase(
+            coverage=Coverage.model_validate({"status": "fail", "reason": reason}), artifacts=[]
+        )
+    ctx.raise_if_cancelled()
+    output = _checked_output(output_of(pattern))
+    body = rendered_dxf(pattern, params.out_dir)
+    # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
+    artifact = ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")
+    return HookResultBase(coverage=coverage_of(output), artifacts=[artifact], output=output)
