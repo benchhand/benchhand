@@ -116,7 +116,8 @@ def _recorded_roles(ctx: Context) -> dict[str, str]:
 
 def choice_eliminated(ctx: Context, decisions: Sequence[assessment.SelectionDecision]) -> list[Finding]:
     """`selection.choice_eliminated` (error) for each recorded final choice whose candidate is eliminated in
-    some decision of the current report (FR-054)."""
+    some decision of the current report (FR-054), or was dropped before assessment because it names only
+    existing equipment, so no decision holds it (prototype #333)."""
     eliminated = {
         c.id for decision in decisions for c in decision.candidates if c.status is Status.eliminated
     }
@@ -124,11 +125,17 @@ def choice_eliminated(ctx: Context, decisions: Sequence[assessment.SelectionDeci
         error(
             CHOICE_ELIMINATED,
             SELECTION,
-            f"the recorded final {role.replace('_', ' ')} {ident} is eliminated by a mandatory constraint",
+            f"the recorded final {role.replace('_', ' ')} {ident} is {_why(ident, ctx)}",
             pointer=pointer("recommendation", role),
             subject=ident,
             action="record a candidate that no mandatory constraint eliminates, then confirm it",
         )
         for role, ident in _recorded_roles(ctx).items()
-        if ident in eliminated
+        if ident in eliminated or ident in ctx.dropped
     ]
+
+
+def _why(ident: str, ctx: Context) -> str:
+    if ident in ctx.dropped:
+        return "dropped from the assessment: it names only existing equipment, which the product neither makes nor buys"
+    return "eliminated by a mandatory constraint"
