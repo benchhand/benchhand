@@ -95,7 +95,7 @@ class _Artifacts:
     def _digest(self, artifact: str) -> str | None:
         try:
             return sha256_regular(inside(self._base, artifact))
-        except (PathOutsideRootError, OSError):
+        except (PathOutsideRootError, OSError, ValueError):  # ValueError: a NUL in the path
             return None
 
 

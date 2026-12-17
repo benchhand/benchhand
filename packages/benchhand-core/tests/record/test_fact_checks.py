@@ -96,7 +96,13 @@ def declare_assumption(root: Path, ident: str) -> None:
     edit(root, "requirements.yaml", lambda d: d.setdefault("assumptions", []).append(assumption))
 
 
-def test_existing_dimensions_a_declared_range_assumption_and_artifact_pass(lamp_arm: Path) -> None:
+def errors(root: Path) -> list[tuple[str, str | None]]:
+    return [(item.code, item.pointer) for item in validate(root) if item.severity is Severity.error]
+
+
+def test_existing_dimensions_a_declared_range_assumption_and_artifact_pass_until_the_bytes_change(
+    lamp_arm: Path,
+) -> None:
     declare_assumption(lamp_arm, "ASM-050")
     artifact = lamp_arm / "design" / ARTIFACT
     artifact.parent.mkdir(parents=True)
@@ -108,7 +114,26 @@ def test_existing_dimensions_a_declared_range_assumption_and_artifact_pass(lamp_
         "sha256": hashlib.sha256(b"desk datasheet").hexdigest(),
     }
     add_mount(lamp_arm, dimensions(basis="assumed", assumption="ASM-050", sources=[USER_SOURCE, cited]))
-    assert found(lamp_arm) == []
+    assert errors(lamp_arm) == []
+    artifact.write_bytes(b"edited")
+    assert errors(lamp_arm) == [("intent.source_artifact", "/existing/dimensions/sources/1/artifact")]
+
+
+def test_existing_dimensions_a_cited_artifact_path_with_a_nul_is_intent_source_artifact(
+    lamp_arm: Path,
+) -> None:
+    """A YAML "\\0" in the path is a NUL in the string: it is no file, and validate() doesn't raise."""
+    cited = {"kind": "datasheet", "reference": "Desk", "artifact": f"{ARTIFACT}\0x", "sha256": "a" * 64}
+    add_mount(lamp_arm, dimensions(sources=[cited]))
+    assert summary(found(lamp_arm)) == [
+        (
+            "intent.source_artifact",
+            Severity.error,
+            PART_YAML,
+            "/existing/dimensions/sources/0/artifact",
+            MOUNT,
+        )
+    ]
 
 
 def test_existing_dimensions_a_reversed_range_is_intent_number(lamp_arm: Path) -> None:
