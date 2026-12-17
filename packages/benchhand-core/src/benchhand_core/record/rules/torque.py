@@ -10,18 +10,21 @@ A drive train starts at every revolute whose torque isn't `none`, declared `tran
 the fixed joints from the revolute's child. A joint whose parent or child doesn't resolve already has
 `assembly.joint_reference`, so these rules skip it (FR-026).
 
-A finding names the joint by its id and never quotes another record text (FR-040).
+A finding names the joint by its id. A rejected `parts` reference is quoted once, cut to the quote bound (FR-040).
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 from benchhand_contracts.models.record.assembly_schema import Torque, Type, Type2
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.validation import quoted
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Joint, Occurrence
 from benchhand_core.record.store import RecordRead
 
@@ -35,6 +38,9 @@ UNDECLARED = "assembly.torque_undeclared"
 MISSING = "assembly.torque_path_missing"
 PART = "assembly.torque_path_part"
 CHECK = "torque-path check"
+REFUSED_REASON = (
+    f"{ASSEMBLY} has an occurrence, subassembly or model-frame fault, so a joint end may resolve to a guess"
+)
 
 
 @dataclass(frozen=True)
@@ -104,15 +110,35 @@ def _declaration(link: _Link, in_train: bool) -> list[Finding]:
     return []
 
 
-def _path_parts(link: _Link, placed: Inventory) -> list[Finding]:
-    """Why a torque path's hardware is not modelled."""
+def _mentions(assembly: Assembly) -> Counter[str]:
+    """How often each PN is named by a subassembly's `parts` or by an explicit occurrence. The inventory keeps the
+    first of a PN listed twice, so only these counts show that a PN names one occurrence."""
+    names = Counter(pn for subassembly in assembly.subassemblies for pn in subassembly.parts or [])
+    names.update(occurrence.pn for occurrence in assembly.occurrences or [])
+    return names
+
+
+def _fault(ref: str, placed: Inventory, mentions: Counter[str]) -> str | None:
+    """Why `ref` names no single modelled occurrence, or None when it does."""
+    if not ref.startswith("@") and mentions[ref] > 1:
+        return "names more than one occurrence"
+    return (
+        None if isinstance(placed.resolve(ref), Occurrence) else "does not resolve to a modelled occurrence"
+    )
+
+
+def _path_parts(link: _Link, placed: Inventory, mentions: Counter[str]) -> list[Finding]:
+    """Why a torque path's hardware is not modelled: the first reference that is no single occurrence, quoted
+    within the bound, and a count of the others."""
     joint, path = link.joint, link.joint.torque_path
     if path is None:
         return []
     where = ("joints", link.index, "torque_path")
-    missing = [ref for ref in path.parts or [] if not isinstance(placed.resolve(ref), Occurrence)]
-    if missing:
-        message = f"{joint.id} torque_path: parts {', '.join(missing)} do not resolve to one modelled occurrence each"
+    faults = [(ref, why) for ref in path.parts or [] if (why := _fault(ref, placed, mentions)) is not None]
+    if faults:
+        ref, why = faults[0]
+        more = f" (and {len(faults) - 1} more)" if len(faults) > 1 else ""
+        message = f"{joint.id} torque_path: parts {quoted(ref)} {why}{more}"
         return [_error(PART, message, joint.id, *where)]
     if path.type in HARDWARE and not path.parts:
         message = f"{joint.id} torque_path: a {path.type.value} needs `parts` naming the modelled hardware occurrences"
@@ -120,30 +146,40 @@ def _path_parts(link: _Link, placed: Inventory) -> list[Finding]:
     return []
 
 
-def _skipped(read: RecordRead, placed: Inventory) -> list[Finding]:
-    """One `record.check_skipped` when the stage is unknown or assembly.yaml is past its size budget."""
+def _skip(path: str, why: str) -> list[Finding]:
+    return [info("record.check_skipped", path, f"{CHECK} skipped: {why}")]
+
+
+def _not_run(read: RecordRead, placed: Inventory | None) -> list[Finding] | None:
+    """The one skip finding, or none, when the check can't run; None when it can. The stage gate comes first, so
+    nothing is said before the parts stage. The reader keeps its own finding for an unreadable document."""
+    product = documents.PRODUCT.path
     if read.product is None:
-        message = f"{CHECK} skipped: {documents.PRODUCT.path} doesn't read, so the record's stage is unknown"
-        return [info("record.check_skipped", documents.PRODUCT.path, message)]
-    if placed.too_large:
-        message = f"{CHECK} skipped: {TOO_LARGE_REASON}, so no joint end resolves"
-        return [info("record.check_skipped", ASSEMBLY, message)]
-    return []
+        if read.assembly is None or not read.assembly.joints:
+            return []
+        return _skip(product, f"{product} doesn't read, so the record's stage is unknown")
+    if STAGES.index(read.product.flow.stage) < STAGES.index(FROM_STAGE):
+        return []
+    if read.assembly is None or placed is None:
+        return _skip(ASSEMBLY, f"{ASSEMBLY} doesn't read, so no joint is known")
+    if not read.assembly.joints:
+        return []
+    if placed.refused:
+        return _skip(ASSEMBLY, TOO_LARGE_REASON if placed.too_large else REFUSED_REASON)
+    return None
 
 
 def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     """The torque findings on assembly.yaml from the parts stage on; `placed` is the assembly's inventory, or None
     when assembly.yaml did not read."""
-    if read.assembly is None or placed is None or not read.assembly.joints:
-        return []
-    if read.product is None or placed.too_large:
-        return _skipped(read, placed)
-    if STAGES.index(read.product.flow.stage) < STAGES.index(FROM_STAGE):
-        return []
+    skipped = _not_run(read, placed)
+    if skipped is not None or read.assembly is None or placed is None:
+        return skipped or []
     links = _links(read.assembly.joints, placed)
     train = _drive_train(links)
+    mentions = _mentions(read.assembly)
     findings: list[Finding] = []
     for link in links:
         findings.extend(_declaration(link, link.index in train))
-        findings.extend(_path_parts(link, placed))
+        findings.extend(_path_parts(link, placed, mentions))
     return findings
