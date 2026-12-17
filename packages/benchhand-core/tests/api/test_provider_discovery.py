@@ -48,6 +48,7 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
 )
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
+from benchhand_core.providers.manifests import load_manifest
 from job_support import running, wait_until
 
 OPENED: list[str] = []
@@ -1228,3 +1229,87 @@ def test_host_lease_on_a_uv_or_freecad_provider_starts_no_thread(tmp_path: Path,
         (None, "infra.provider.environment_failed"),
         (None, "infra.provider.environment_failed"),
     ]
+
+
+@pytest.mark.parametrize("thread", ["provider-deadlines", "provider-reader"])
+def test_start_provider_whose_thread_cant_start_is_a_named_failure_and_leaves_no_process(
+    tmp_path: Path, pids: Any, monkeypatch: pytest.MonkeyPatch, thread: str
+) -> None:
+    spawned: list[process_module.ProviderProcess] = []
+    real_init = process_module.ProviderProcess.__init__
+    real_start = threading.Thread.start
+
+    def recording(self: process_module.ProviderProcess, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **kwargs)
+        spawned.append(self)
+        pids.known.append(self.pid)
+
+    def refusing(self: threading.Thread) -> None:
+        if self.name == thread:
+            raise RuntimeError("can't start a new thread")
+        real_start(self)
+
+    command = (sys.executable, str(ECHO_PROVIDER))
+    path = write_manifest(tmp_path / "echo", "echo", hooks=(), cli=("probe",), command=command)
+    declared = load_manifest(path)
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", recording)
+    monkeypatch.setattr(threading.Thread, "start", refusing)
+    try:
+        started = start_provider(declared, list(command), project_root=tmp_path)  # no shared scheduler
+    finally:
+        monkeypatch.undo()
+    assert isinstance(started, ProviderFailure)
+    assert (started.code, started.message) == (
+        "infra.provider.spawn_failed",
+        f"can't start the provider {sys.executable!r}: can't start a new thread",
+    )
+    (process,) = spawned
+    assert wait_until(lambda: not running(process.pid), WAIT_SECONDS)
+    assert wait_until(lambda: group_gone(process.pid), WAIT_SECONDS)
+
+
+def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_process(
+    tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kills: list[int] = []
+    real_kill = residency_module._kill  # noqa: SLF001 - the close's kill of a start, counted by handle
+
+    def counting(process: Any, seconds: float) -> None:
+        kills.append(id(process))
+        real_kill(process, seconds)
+
+    monkeypatch.setattr(residency_module, "_kill", counting)
+    silent = (sys.executable, "-c", "import time; time.sleep(60)")  # never answers initialize
+    names = ("mute-a", "mute-b")
+    for name in names:
+        write_manifest(tmp_path / "user" / name, name, hooks=(("kernel", "build"),), command=silent)
+    host = host_of(tmp_path, site, listed(*(f"{name}/benchhand-provider.toml" for name in names)))
+    spawned: list[process_module.ProviderProcess] = []
+    real_init = process_module.ProviderProcess.__init__
+
+    def recording(self: process_module.ProviderProcess, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **kwargs)
+        spawned.append(self)
+        pids.known.append(self.pid)
+
+    monkeypatch.setattr(process_module.ProviderProcess, "__init__", recording)
+    leases: list[Any] = []
+    takers = [threading.Thread(target=lambda name=name: leases.append(host.lease(name))) for name in names]
+    for taker in takers:
+        taker.start()
+    assert wait_until(lambda: len(spawned) == 2, WAIT_SECONDS)  # both starts wait in their handshakes
+    began = time.monotonic()
+    host.close()
+    elapsed = time.monotonic() - began
+    for taker in takers:
+        taker.join(WAIT_SECONDS)
+    assert elapsed < 10.0, f"host.close() took {elapsed:.1f} s"
+    assert len(kills) == 2
+    assert len(set(kills)) == 2  # one kill for each provider's start, none twice
+    assert sorted(lease.failure.code for lease in leases) == [  # type: ignore[union-attr]
+        "infra.provider.exited",
+        "infra.provider.exited",
+    ]
+    for process in spawned:
+        assert wait_until(lambda process=process: not running(process.pid), WAIT_SECONDS)
+        assert wait_until(lambda process=process: group_gone(process.pid), WAIT_SECONDS)

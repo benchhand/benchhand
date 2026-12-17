@@ -51,6 +51,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, field
+from types import TracebackType
 from typing import Any, Protocol
 
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
@@ -210,7 +211,9 @@ class ProviderLease:
     def __enter__(self) -> ProviderLease:
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None
+    ) -> None:
         self.release()
 
 
@@ -244,6 +247,7 @@ class ManagedProvider:
             False  # a close that is over leaves the scheduler's close to the last start or stop
         )
         self._close_due = 0.0  # when the close's deadline falls, once one runs
+        self._cancelling: threading.Thread | None = None  # the kill of the start a close cancelled
 
     @property
     def name(self) -> str:
@@ -345,9 +349,9 @@ class ManagedProvider:
         return ProviderLease(None, None, closed_failure(self.name))
 
     def _kill_spawned(self) -> None:
-        """Kill and reap the group of the process the failed start spawned, if it spawned one."""
+        """Kill and reap the group of the process the failed start spawned, unless a close claimed that kill."""
         with self._lock:
-            spawned = self._spawned
+            spawned, self._spawned = self._spawned, None
         if spawned is not None:
             _kill(spawned, CLOSE_JOIN_SECONDS)
 
@@ -361,8 +365,9 @@ class ManagedProvider:
         """The start under way spawned `process`, which may not have started yet. When the host closed meanwhile,
         its group is killed now."""
         with self._lock:
-            self._spawned = process
             cancelled = self._closed
+            if not cancelled:
+                self._spawned = process  # for the close to claim
         if cancelled:
             _kill(process, CLOSE_JOIN_SECONDS)
 
@@ -423,18 +428,23 @@ class ManagedProvider:
 
     def begin_close(self) -> None:
         """Mark the provider closing and start its shutdown, waiting for none of it: later leases are refused, the
-        group of a start under way is killed, even before its supervisor reported that it started, and the process
-        that is up is stopped on a thread of its own. The host marks every provider closing first, then waits on
-        each with `close()`. Idempotent."""
-        due = time.monotonic() + CLOSE_JOIN_SECONDS
+        group of a start under way is killed on a thread of its own, even before its supervisor reported that it
+        started, and the process that is up is stopped on a thread of its own. The host marks every provider
+        closing first, then waits on each with `close()`. Idempotent: the first call sets the close's deadline and
+        claims the start's cancellation, and a later one does nothing."""
         with self._lock:
+            if self._closed:
+                return
             self._closed = True
-            self._close_due = max(self._close_due, due)
-            doomed = self._spawned
+            self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
+            doomed, self._spawned = self._spawned, None
             if self._process is not None:
                 self._stop(self._process)
-        if doomed is not None:
-            _kill(doomed, max(0.0, due - time.monotonic()))
+            if doomed is not None:
+                self._cancelling = threading.Thread(
+                    target=_kill, args=(doomed, CLOSE_JOIN_SECONDS), name="provider-cancel", daemon=True
+                )
+                self._cancelling.start()
 
     def close(self) -> None:
         """The host closes: the provider is shut down whether resident or not (`begin_close`), and the start
@@ -446,7 +456,10 @@ class ManagedProvider:
         self.begin_close()
         waits = not getattr(_REAPER, "stopping", False)
         with self._lock:
-            due = self._close_due
+            due, cancelling = self._close_due, self._cancelling
+        if waits and cancelling is not None:
+            cancelling.join(max(0.0, due - time.monotonic()))
+        with self._lock:
             if waits:
                 self._changed.wait_for(lambda: not self._starting, max(0.0, due - time.monotonic()))
                 self._changed.wait_for(lambda: not self._stopping, max(0.0, due - time.monotonic()))

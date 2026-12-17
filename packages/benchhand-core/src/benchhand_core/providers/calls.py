@@ -262,20 +262,32 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
         process = ProviderProcess(command, project_root=project_root, on_spawn=on_spawn)
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
-    connection = Connection(
-        process,
-        manifest,
-        project_root=project_root,
-        initialize_seconds=initialize_seconds,
-        mcp_log=mcp_log,
-        deadlines=deadlines,
-    )
-    try:
+    connection: Connection | None = None
+    try:  # the process is the host's to close until the handshake succeeds
+        connection = Connection(
+            process,
+            manifest,
+            project_root=project_root,
+            initialize_seconds=initialize_seconds,
+            mcp_log=mcp_log,
+            deadlines=deadlines,
+        )
         connection.start()
-    except Exception as error:  # any failed handoff closes and reaps the group it spawned
-        with suppress(Exception):
-            connection.close()
+    except BaseException as error:
+        _abandon(process, connection)
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            raise
         if isinstance(error, ProviderFailure):
             return error
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {error}")
     return connection
+
+
+def _abandon(process: ProviderProcess, connection: Connection | None) -> None:
+    """Close what a failed start made: the connection when there is one, and then the process in any case, which
+    kills and reaps the group even when the connection's close raised first."""
+    if connection is not None:
+        with suppress(Exception):
+            connection.close()
+    with suppress(Exception):
+        process.close()
