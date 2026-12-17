@@ -53,6 +53,7 @@ from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
     Root,
+    current_digest,
     project_anchor,
     read_confined,
     root_path,
@@ -337,9 +338,7 @@ class WriteSession:
         and, for the decision files, by being added or removed."""
         root = self._boundary.root
         changed = [
-            path
-            for path, digest in self.state.digests.items()
-            if _digests({path: read_confined(root, path)})[path] != digest
+            path for path, digest in self.state.digests.items() if current_digest(root, path) != digest
         ]
         if self._index is not None:
             changed.extend(self._index.changed(root))

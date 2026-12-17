@@ -126,6 +126,22 @@ def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> byt
         raise RecordTooLargeError(path, record) from None
 
 
+UNREADABLE = "unreadable"
+"""What `current_digest` gives for a file that no longer reads: it is no sha256, so it never equals a digest taken
+earlier."""
+
+
+def current_digest(root: Root, path: str) -> str | None:
+    """The sha256 of the file at `path` now, None when it is absent, and `UNREADABLE` when it no longer reads: it
+    became a folder or another non-regular file, or grew past the record store's bound. The write boundary's last
+    check asks this of a file it read earlier, where a file that no longer reads is a file that changed."""
+    try:
+        data = read_confined(root, path)
+    except (FlowFileError, RecordTooLargeError):
+        return UNREADABLE
+    return None if data is None else sha256_hex(data)
+
+
 def decision_files(root: Root) -> tuple[str, ...]:
     """The project path of each decision file, named DR-###-<slug>.md, in name order; none when the folder is
     absent."""
