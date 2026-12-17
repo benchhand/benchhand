@@ -214,22 +214,30 @@ def _best_match(errors: list[ValidationError], catalog: _Catalog) -> ValidationE
     bad title: its ``kind`` error is as shallow as the title's. It stops at the ``oneOf`` when two branches fail
     equally deep, which happens whenever the branches share a property, such as ``lock`` in each ``environment``
     branch of provider/manifest. When the instance's tags pick exactly one branch (``_discriminated_branch``),
-    the report is the best match of that branch's errors alone."""
-    return best_match(_without_ruled_out_branches(errors, catalog))
-
-
-def _without_ruled_out_branches(errors: list[ValidationError], catalog: _Catalog) -> list[ValidationError]:
-    """``errors``, with each ``oneOf`` error that a discriminator decides replaced by the errors of its branch."""
-    kept: list[ValidationError] = []
+    that branch's errors are all ``best_match`` sees of the ``oneOf``, and a tie among them is broken by the
+    best match of the branch's errors alone. Every other ``oneOf`` is left as it is. This edits ``context`` in
+    place, which nothing else reads."""
     for error in errors:
-        index = _discriminated_branch(error, catalog) if error.validator == "oneOf" else None
-        branch = [
-            found
-            for found in error.context or ()
-            if index is not None and found.relative_schema_path and found.relative_schema_path[0] == index
-        ]
-        kept.extend(_without_ruled_out_branches(branch, catalog) if branch else [error])
-    return kept
+        _keep_the_discriminated_branch(error, catalog)
+    best = best_match(errors)
+    while best.validator == "oneOf" and _discriminated_branch(best, catalog) is not None:
+        best = best_match(best.context)
+    return best
+
+
+def _keep_the_discriminated_branch(error: ValidationError, catalog: _Catalog) -> None:
+    """Cut the ``context`` of ``error``, and of each error under it, to the errors of the branch that a
+    discriminator picks, wherever one does and that branch has errors."""
+    index = _discriminated_branch(error, catalog) if error.validator == "oneOf" else None
+    branch = [
+        found
+        for found in error.context or ()
+        if found.relative_schema_path and found.relative_schema_path[0] == index
+    ]
+    if branch:
+        error.context[:] = branch
+    for found in error.context or ():
+        _keep_the_discriminated_branch(found, catalog)
 
 
 def _discriminated_branch(error: ValidationError, catalog: _Catalog) -> int | None:
