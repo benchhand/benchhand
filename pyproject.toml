@@ -29,6 +29,7 @@ dev = [
   "hypothesis==6.171.0",
   "hypothesis-jsonschema==0.23.2",
   "tzdata==2025.2",
+  "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
 ]
 
 [tool.ruff]
