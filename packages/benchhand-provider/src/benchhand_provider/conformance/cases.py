@@ -832,6 +832,13 @@ def _limit_holds(session: Session, limit: int, method: str, code: str, what: str
 @case("message-limits", "1 MiB binds before initialize, and a lowered maxMessageBytes binds after it")
 def message_limits(kit: Kit) -> str:
     with kit.session() as session:
+        # The 1 MiB frame overfills the pipe, so its write waits for the provider to read. A provider still
+        # starting isn't reading yet: an answer first, within the startup timer, keeps that out of the
+        # write's deadline.
+        what = "shutdown before initialize"
+        expect_error(
+            session.require(session.request("shutdown"), kit.timers.initialize, what), "not-initialized", what
+        )
         _limit_holds(
             session, framing.PRE_INITIALIZE_LIMIT, "shutdown", "not-initialized", "request before initialize"
         )
