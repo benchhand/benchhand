@@ -255,6 +255,38 @@ def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
     assert readback["sources"] == ["EV-901"]
 
 
+@pytest.mark.parametrize(("cites_check", "still_open"), [(True, ["fit_open"]), (False, [])])
+def test_a_check_backed_pass_that_targets_no_obligation_never_resolves_a_critical_finding(
+    lamp_arm: Path, write_packet: WritePacket, cites_check: bool, still_open: list[str]
+) -> None:
+    """Audit bhn-wg954 G6 (review r1 of #562, P1): EV-901 names only a requirement, matches no obligation and
+    passes by citing the check bundle. No obligation ties that pass to the packet, so it is no replacement
+    evidence and the critical finding stays open. The same row citing an artifact instead resolves it."""
+    sha = mounted(lamp_arm)
+    bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
+    producer = {"bundle": "hw/checks/v1/interface", "manifest_sha256": sha256(bundle / "manifest.json")}
+    row = ledger_entry(lamp_arm, sha, id="EV-901", requirement="REQ-001")
+    del row["obligation"]
+    if cites_check:
+        del row["artifacts"]
+        row["bundle"] = {"path": producer["bundle"], "manifest_sha256": producer["manifest_sha256"]}
+    write_ledger(lamp_arm, row)
+    disposition = {
+        "finding": "fit_open",
+        "producer": producer,
+        "status": "resolved",
+        "reason": "TST",
+        "replacement_evidence": ["EV-901"],
+    }
+    write_yaml(lamp_arm / "design/manufacturing/findings.yaml", {"dispositions": [disposition]})
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None, legacy_record=True)
+    result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+    assert [item["finding"] for item in result["critical"]] == still_open
+    refused = [f["pointer"] for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert refused == (["/entries/0"] if cites_check else [])
+
+
 @pytest.mark.parametrize("results", [("pass", "fail"), ("fail", "pass")], ids=["pass-first", "fail-first"])
 def test_a_repeated_id_with_a_failing_row_never_resolves_a_critical_finding(
     lamp_arm: Path, write_packet: WritePacket, results: tuple[str, str]
