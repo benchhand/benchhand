@@ -11,6 +11,7 @@ parts gate decision staged, HEAD at stage ``ground``) and then judges it. The ve
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
@@ -52,6 +53,7 @@ from benchhand_core.recheck.verify import (
 from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.tools import recheck_verify as recheck_verify_tool
 from benchhand_core.tools.recheck_verify import TOOL
 from recheck_support import (
     APPROVING,
@@ -84,14 +86,14 @@ def _stamped(root: Path, today: Any = DAY) -> RecheckStamp:
 
 
 def _verdict(root: Path, mode: RecheckMode = STAGED) -> RecheckVerdict:
-    result = verify(root, mode)
+    result = verify(root, mode, assessor=APPROVING, today=DAY)
     assert isinstance(result, RecheckVerdict), result
     assert all(finding.severity is Severity.error for finding in result.findings)  # FR-065
     return result
 
 
 def _no_verdict(root: Path, code: str, mode: RecheckMode = STAGED) -> Finding:
-    result = verify(root, mode)
+    result = verify(root, mode, assessor=APPROVING, today=DAY)
     assert isinstance(result, Finding), result
     assert (result.code, result.severity) == (code, Severity.error)
     return result
@@ -1195,6 +1197,15 @@ def test_verify_changes_nothing(project: Path) -> None:
 
 
 # --- the tool (FR-064; the lead's ruling (3)) -----------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _the_tool_re_forms_with_the_fixture_assessor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool's body re-forms the assessment with the default assessor; these projects are stamped by
+    ``APPROVING``, so the tool's verify re-forms with it too."""
+    monkeypatch.setattr(
+        recheck_verify_tool, "verify", functools.partial(verify, assessor=APPROVING, today=DAY)
+    )
 
 
 @dataclass(frozen=True)

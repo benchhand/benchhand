@@ -125,7 +125,7 @@ class Snapshot:
     none. ``tree`` is the index tree (staged) or HEAD's tree (committed); it is None in committed mode on an
     unborn HEAD, where the caller refuses with ``recheck.no_target``. ``stray_files`` are the untracked,
     unignored files under the record folder, and only staged mode lists them. ``sealed_files`` are the files
-    tracked under the sealed folder a staged capture was also asked to pin, listed with the record files, so the
+    tracked under the sealed folder a capture was also asked to pin, listed with the record files, so the
     work bounds hold over both."""
 
     commit: str | None
@@ -171,16 +171,23 @@ class RecheckGit:
         except _Refused as refused:
             return refused.refusal
 
-    def capture_committed(self, record_folder: str) -> Snapshot | GitRefusal:
-        """Pin HEAD's tree and list the record files of ``record_folder``. An unborn HEAD gives a snapshot with
-        no tree and no files."""
+    def capture_committed(
+        self, record_folder: str, *, sealed_folder: str | None = None
+    ) -> Snapshot | GitRefusal:
+        """Pin HEAD's tree and list the record files of ``record_folder`` and, with ``sealed_folder``, the files
+        tracked under it, in the same listing and under the same bounds. An unborn HEAD gives a snapshot with no
+        tree and no files."""
         try:
             head = self._head()
             if head is None:
                 return Snapshot(None, None, None, (), ())
             tree = self._line(["rev-parse", "--verify", f"{head}^{{tree}}"], "HEAD has no tree")
             baseline = self._baseline(head)
-            return Snapshot(head, baseline, tree, self._tracked_files(tree, record_folder), ())
+            folders = (record_folder,) if sealed_folder is None else (record_folder, sealed_folder)
+            listed = self._tracked_files(tree, *folders)
+            files = tuple(file for file in listed if _below(file.path, record_folder))
+            sealed = tuple(file for file in listed if not _below(file.path, record_folder))
+            return Snapshot(head, baseline, tree, files, (), sealed)
         except _Refused as refused:
             return refused.refusal
 
