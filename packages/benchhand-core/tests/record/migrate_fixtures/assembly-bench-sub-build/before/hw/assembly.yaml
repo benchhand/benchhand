@@ -1,0 +1,88 @@
+subassemblies:
+- id: anchor-s
+  title: Class S shaft-root gimbal anchor kit
+  parts:
+  - GHA-0001
+  - GHA-0002
+operations:
+- id: s-collar-bench
+  kind: bench
+  part: GHA-0001
+  instructions:
+  - Put the collar on its side on a flat bench.
+  - Keep the shaft axis level.
+- id: s-insert-1
+  kind: heat_set
+  part: '@insert-s1'
+  into: GHA-0001
+  interface: IF-007
+- id: s-ring-bench
+  kind: bench # the ring is built apart
+  part: GHA-0002
+- id: s-bearing
+  kind: place
+  part: GHA-0101
+  into: GHA-0002
+  retained_by:
+  - s-retainer
+- id: s-retainer
+  kind: fasten
+  part: GHA-0114
+  into: GHA-0002
+- id: s-retainer-lock
+  kind: adjust
+  part: GHA-0114
+  into: GHA-0002
+- id: s-hanger-bench
+  kind: bench
+  part: '@hanger-s'
+- id: s-hanger-seat-check
+  kind: inspect
+  part: '@hanger-s'
+- {id: s-bush-press, kind: press_fit, part: '@bush-s', into: '@hanger-s'}
+- id: s-shaft
+  kind: place
+  part: GHA-0901
+  into: GHA-0902
+- id: s-collar
+  kind: place
+  part: GHA-0001
+  into: GHA-0901
+  retained_by:
+  - s-thumb-1
+- id: s-thumb-1
+  kind: fasten
+  part: '@thumb-s1'
+  into: '@insert-s1'
+- id: s-seat-check
+  kind: inspect
+  part: GHA-0001
+- id: s-ring
+  kind: place
+  part: GHA-0002
+  into: GHA-0001
+  retained_by:
+  - s-cring
+- id: s-ring-check
+  kind: inspect
+  part: GHA-0002
+- id: s-hanger
+  kind: place
+  part: '@hanger-s'
+  into: GHA-0002
+  retained_by:
+  - s-nut
+- id: s-tab-bench
+  kind: bench
+  part: '@tab-s'
+- id: s-mag-c1
+  kind: join
+  part: '@mag-sc1'
+  into: '@tab-s'
+- id: s-tab
+  kind: join
+  part: '@tab-s'
+  into: '@hanger-s'
+- id: s-release-check
+  kind: inspect
+  part: '@tab-s'

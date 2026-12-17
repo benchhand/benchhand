@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from benchhand_core.record.documents import LEGACY
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import FormatError
-from benchhand_core.record.migrate import decisions, product
+from benchhand_core.record.migrate import assembly, decisions, product
 from benchhand_core.record.migrate.inventory import matches
 from benchhand_core.record.migrate.renames import csv_columns, csv_numbers, yaml_keys
 from benchhand_core.record.migrate.rule import Rule
@@ -133,6 +133,16 @@ RULES: tuple[Rule, ...] = (
         source="1a7efb7e (#110, MADR 4.0.0 decision records)",
         fixture=_fixture("decision-front-matter"),
         transform=decisions.front_matter,
+    ),
+    Rule(
+        id="assembly-bench-sub-build",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="a bench step gets the sub_build key that names its unit (its id without -bench), so do the "
+        "steps of the unit, and the step that installs the unit names it as its part; a unit installed into "
+        "another open unit, or two units with one id, refuse the file",
+        source="the test project's bench steps (no prototype commit; ADR-0021, decision 9)",
+        fixture=_fixture("assembly-bench-sub-build"),
+        transform=assembly.bench_sub_build,
     ),
 )
 

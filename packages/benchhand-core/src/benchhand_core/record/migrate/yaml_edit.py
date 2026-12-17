@@ -274,6 +274,30 @@ class Document:
         at = mapping.value[0][0].start_mark.index if mapping.value else mapping.start_mark.index
         self.splices.append(Splice(at, at, lines.replace("\n", newline)))
 
+    def insert_after(self, target: Target, after: str, key: str, value: str) -> None:
+        """Add `key: value` to `target` straight after its `after` entry, which must be there: on a line of its
+        own at the same indentation in a block mapping, and after the entry's value in a flow mapping."""
+        index = self._locate(target, after)
+        if index is None:
+            message = f"{key} cannot be added: the mapping has no {after} to put it after"
+            raise LayoutError((*target.steps, key), message, BLOCK_FIX)
+        name, node = target.mapping.value[index]
+        if target.mapping.flow_style:
+            self._check_braces(target)
+            rendered = yaml.safe_dump(
+                {key: value}, default_flow_style=True, allow_unicode=True, width=1 << 30
+            )
+            at = _content_end(node)
+            self.splices.append(Splice(at, at, f", {rendered.strip()[1:-1]}"))
+            return
+        rendered = yaml.safe_dump({key: value}, allow_unicode=True, width=1 << 30).rstrip("\n")
+        newline = "\r\n" if "\r\n" in self.text else "\n"
+        at = _after_line(self.text, _content_end(node))
+        line = f"{' ' * name.start_mark.column}{rendered}"
+        self.splices.append(
+            Splice(at, at, line + newline if self.text[at - 1 : at] == "\n" else newline + line)
+        )
+
     def remove_entries(self, target: Target, keys: tuple[str, ...]) -> None:
         """Remove the entries of `keys` from `target`; a mapping left empty becomes {}. An anchor inside a
         removed entry refuses the edit, since an alias elsewhere may name it."""
