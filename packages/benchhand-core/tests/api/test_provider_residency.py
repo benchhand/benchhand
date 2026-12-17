@@ -41,6 +41,7 @@ from benchhand_core.providers import (
     ProviderLease,
     ProviderProcess,
 )
+from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import PROVIDER_SPAWN_FAILED, host_failure
 from benchhand_core.providers.process import Cancellation
 from job_support import Pids, running, wait_until
@@ -1129,3 +1130,32 @@ def test_residency_a_start_that_raises_after_its_spawn_is_a_named_failure_and_it
     pids.assert_gone(spawned[0].pid)
     with pytest.raises(ProcessLookupError):
         os.killpg(spawned[0].pid, 0)
+
+
+def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_at_once(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
+    starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    assert serve(lease, 1).coverage == "pass"
+    lease.release()
+    connection = managed._process.connection  # type: ignore[union-attr]  # noqa: SLF001 - the raw connection
+    _, params = build(2, hold="held")
+    future = connection.call(HookRequest("kernel", "build", params))
+    seen: dict[str, Any] = {}
+    closed = threading.Event()
+
+    def close_from_the_future(_: Any) -> None:
+        began = time.monotonic()
+        managed.close()
+        seen["elapsed"] = time.monotonic() - began
+        seen["threads"] = [thread.name for thread in threading.enumerate()]
+        closed.set()
+
+    future.add_done_callback(close_from_the_future)
+    starter.release("held")
+    assert closed.wait(WAIT_SECONDS)
+    assert seen["elapsed"] < 1.0, f"the callback's close took {seen['elapsed']:.1f} s"
+    assert "provider-host-close" in seen["threads"]
+    assert wait_until(lambda: not alive(starter.processes[0]), WAIT_SECONDS)

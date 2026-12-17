@@ -103,7 +103,7 @@ from benchhand_core.providers import deadlines as timers
 from benchhand_core.providers import negotiation, sinks, wire
 from benchhand_core.providers.admission import Admission, busy_out_dir, out_dir_key
 from benchhand_core.providers.deadlines import EXIT_SECONDS, Deadlines, Timer
-from benchhand_core.providers.delivery import Delivery, run_callback
+from benchhand_core.providers.delivery import Delivery, callbacks_run, run_callback
 from benchhand_core.providers.diagnostics import (
     HOOK_MISSING,
     INTERNAL_ERROR,
@@ -226,8 +226,9 @@ def _wait_writable(stream: IO[bytes], seconds: float) -> None:
 
 
 def _fail(future: Future[Any], failure: ProviderFailure) -> None:
-    """Fail `future` unless it is complete already: a path that comes second gives way and doesn't raise."""
-    with suppress(InvalidStateError):
+    """Fail `future` unless it is complete already: a path that comes second gives way and doesn't raise. Its done
+    callbacks, the caller's, run here, marked as such."""
+    with suppress(InvalidStateError), callbacks_run():
         future.set_exception(failure)
 
 
@@ -1154,15 +1155,17 @@ class Connection:
     def _result_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
         accepted = wire.accept_payload(message, body, "SuccessResponse", wire.result_payload(pending.method))
         result = accepted["result"]
-        pending.future.set_result(pending.on_result(result) if pending.on_result else result)
+        with callbacks_run():  # `on_result` and the future's done callbacks are the caller's
+            pending.future.set_result(pending.on_result(result) if pending.on_result else result)
 
     def _error_of(self, pending: _Pending, message: dict[str, Any], body: bytes) -> None:
         error = message["error"]
-        pending.future.set_exception(
-            negotiation.refusal_of_error(self._manifest, error)
-            if pending.method == "initialize"
-            else provider_error_failure(error)
-        )
+        with callbacks_run():
+            pending.future.set_exception(
+                negotiation.refusal_of_error(self._manifest, error)
+                if pending.method == "initialize"
+                else provider_error_failure(error)
+            )
 
     def _take(self, request_id: int) -> _Pending | None:
         """The pending request `request_id` names, taken out of the table; None when nobody waits for it."""

@@ -31,6 +31,7 @@ from benchhand_core.config.load import LoadedConfig
 from benchhand_core.providers.calls import start_provider
 from benchhand_core.providers.connection import Connection
 from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.delivery import inside_callback
 from benchhand_core.providers.diagnostics import (
     HOOK_MISSING,
     PROVIDER_ENVIRONMENT_FAILED,
@@ -46,8 +47,8 @@ from benchhand_core.providers.residency import (
     ManagedProvider,
     ProviderLease,
     Starter,
-    close_off_callback,
     closed_failure,
+    hand_off_close,
 )
 
 
@@ -117,12 +118,17 @@ class ProviderHost:
     def close(self) -> None:
         """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before
         the close waits on any of them, then each is reaped within its deadline. Inside a callback of the caller's
-        it does all that on a thread of its own, `provider-host-close`, and returns at once. Later leases hold no
+        it does all that on a thread of its own, `provider-host-close`, and returns at once, once per host: a later
+        one there returns at once too, since the first close is under way. Leases from the first close on hold no
         provider. Idempotent."""
-        if close_off_callback(self.close):
-            return
         with self._lock:
-            self._closed = True
+            first, self._closed = not self._closed, True
+        if inside_callback() and (not first or hand_off_close(self._close_providers)):
+            return
+        self._close_providers()
+
+    def _close_providers(self) -> None:
+        with self._lock:
             managed = list(self._managed.values())
         for each in managed:
             each.begin_close()

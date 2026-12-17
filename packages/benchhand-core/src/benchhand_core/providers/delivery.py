@@ -17,7 +17,8 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 log = logging.getLogger("benchhand.providers")
@@ -27,13 +28,20 @@ DELIVERY_QUEUE_LENGTH = 256  # the callbacks that may wait for a slow one; past 
 _CALLBACK = threading.local()  # `depth`: how many callbacks of the caller's the current thread is inside
 
 
-def run_callback(callback: Callable[..., None], *args: Any) -> None:
-    """Run a callback of the caller's, marked as one: a close it calls hands off to a thread of its own."""
+@contextmanager
+def callbacks_run() -> Iterator[None]:
+    """Mark what runs inside as callbacks of the caller's: a close one calls hands off to a thread of its own."""
     _CALLBACK.depth = getattr(_CALLBACK, "depth", 0) + 1
     try:
-        callback(*args)
+        yield
     finally:
         _CALLBACK.depth -= 1
+
+
+def run_callback(callback: Callable[..., None], *args: Any) -> None:
+    """Run a callback of the caller's, marked as one (`callbacks_run`)."""
+    with callbacks_run():
+        callback(*args)
 
 
 def inside_callback() -> bool:

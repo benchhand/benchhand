@@ -1502,10 +1502,58 @@ def test_close_after_the_start_reaped_its_supervisor_sends_no_signal_to_that_pid
     monkeypatch.setattr(os, "killpg", recording)
     closer = threading.Thread(target=managed.close, daemon=True)
     closer.start()
-    assert wait_until(lambda: managed._closed, WAIT_SECONDS)  # noqa: SLF001 - the close has begun
-    monkeypatch.undo()
+
+    def began() -> bool:  # under the lock begin_close holds through its signal: once seen, the signal is done
+        with managed._lock:  # noqa: SLF001
+            return managed._closed  # noqa: SLF001
+
+    assert wait_until(began, WAIT_SECONDS)
     go.set()
     closer.join(WAIT_SECONDS)
     taker.join(WAIT_SECONDS)
     assert not closer.is_alive()
+    monkeypatch.undo()
     assert [(pgid, sig) for pgid, sig in sent if pgid == spawned[0].pid] == []
+
+
+def test_host_close_that_two_callbacks_run_hands_off_once_and_refuses_the_next_lease_at_once(
+    tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "synth"
+    (folder / "release").mkdir(parents=True)
+    config = {"log": str(folder / "received.log"), "release": str(folder / "release")}
+    command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+    write_manifest(
+        tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command, resident=True
+    )
+    host = host_of(tmp_path, site, listed("synth/benchhand-provider.toml"))
+    lease = host.lease("synth")
+    assert lease.identity is not None, lease.failure
+    supervisor = lease.identity.pid
+    pids.known.append(supervisor)
+    handed_off: list[str] = []
+    real_start = threading.Thread.start
+
+    def recording(self: threading.Thread) -> None:
+        if self.name == "provider-host-close":
+            handed_off.append(self.name)
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", recording)
+    params = {"projectRoot": "/project", "outDir": "/project/out/synth", "input": {}}
+    call = lease.call("kernel/build", params)
+    seen: dict[str, Any] = {}
+    done = threading.Event()
+
+    def close_twice_and_lease() -> None:
+        host.close()
+        host.close()
+        seen["lease"] = host.lease("synth").failure
+        done.set()
+
+    call.add_done_callback(close_twice_and_lease)
+    assert done.wait(WAIT_SECONDS)
+    assert handed_off == ["provider-host-close"]
+    assert seen["lease"] is not None
+    assert seen["lease"].code == "infra.provider.exited"
+    assert wait_until(lambda: reaped(supervisor) and group_gone(supervisor), WAIT_SECONDS)

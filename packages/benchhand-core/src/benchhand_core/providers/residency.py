@@ -420,14 +420,14 @@ class ManagedProvider:
                 self._changed.notify_all()
             self._close_scheduler_when_idle()
 
-    def begin_close(self) -> None:
+    def begin_close(self) -> bool:
         """Mark the provider closing, the first step of the close: later leases are refused, the supervisor of a
         start under way is sent SIGKILL through its handle, which does nothing once it is reaped, and the process
         that is up is stopped on a thread of its own. Joins nothing. Idempotent: the first call sets the close's
-        deadline."""
+        deadline, and says so."""
         with self._lock:
             if self._closed:
-                return
+                return False
             self._closed = True
             self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
             if self._spawned is not None:
@@ -435,15 +435,21 @@ class ManagedProvider:
             if self._process is not None:
                 self._stop(self._process)
             self._scheduler_owed = self._owns_deadlines
+        return True
 
     def close(self) -> None:
         """The host closes: the provider is shut down whether resident or not (`begin_close`). Then it reaps the
         supervisor of a start under way, waits for that start to end and for every process being stopped, within
         the deadline the first close set, and closes the deadline scheduler. Inside a callback of the caller's it
-        does all that on a thread of its own and returns at once. Idempotent."""
-        if close_off_callback(self.close):
+        does all that on a thread of its own and returns at once, once per provider: a later one there returns at
+        once too, since the first close is under way. Idempotent."""
+        first = self.begin_close()
+        if inside_callback() and (not first or hand_off_close(self._finish_close)):
             return
-        self.begin_close()
+        self._finish_close()
+
+    def _finish_close(self) -> None:
+        """What a close does after `begin_close`: reap, wait, and close the scheduler, within the close's deadline."""
         with self._lock:
             due, spawned = self._close_due, self._spawned
         if spawned is not None:
@@ -468,11 +474,10 @@ class ManagedProvider:
             self._deadlines.close(max(0.0, due - time.monotonic()))
 
 
-def close_off_callback(close: Callable[[], None]) -> bool:
-    """Start `close` on a plain thread of its own, `provider-host-close`, when the caller runs inside a callback of
-    the caller's, and say whether it did. A close there would wait for the thread it runs on."""
-    if not inside_callback():
-        return False
+def hand_off_close(close: Callable[[], None]) -> bool:
+    """Start `close` on a plain thread of its own, `provider-host-close`, and say whether it started: a close that
+    a callback of the caller's runs would wait for the thread it runs on. The caller has recorded the close, so no
+    second one is handed off."""
     try:
         threading.Thread(target=close, name="provider-host-close", daemon=True).start()
     except RuntimeError:
