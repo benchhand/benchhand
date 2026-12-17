@@ -11,6 +11,7 @@ parts gate decision staged, HEAD at stage ``ground``) and then judges it. The ve
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
@@ -52,6 +53,7 @@ from benchhand_core.recheck.verify import (
 from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.tools import recheck_verify as recheck_verify_tool
 from benchhand_core.tools.recheck_verify import TOOL
 from recheck_support import (
     APPROVING,
@@ -84,14 +86,14 @@ def _stamped(root: Path, today: Any = DAY) -> RecheckStamp:
 
 
 def _verdict(root: Path, mode: RecheckMode = STAGED) -> RecheckVerdict:
-    result = verify(root, mode)
+    result = verify(root, mode, assessor=APPROVING, today=DAY)
     assert isinstance(result, RecheckVerdict), result
     assert all(finding.severity is Severity.error for finding in result.findings)  # FR-065
     return result
 
 
 def _no_verdict(root: Path, code: str, mode: RecheckMode = STAGED) -> Finding:
-    result = verify(root, mode)
+    result = verify(root, mode, assessor=APPROVING, today=DAY)
     assert isinstance(result, Finding), result
     assert (result.code, result.severity) == (code, Severity.error)
     return result
@@ -1070,6 +1072,44 @@ def test_a_stamp_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(project, READ_LIMIT).message
 
 
+def _stage_sealed_file_past_the_file_bound(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An old artifact under hw/ past ``RECHECK_MAX_FILE_BYTES``, staged, with no record file over it."""
+    largest = max(
+        (root / path).stat().st_size for path in git(root, "ls-files", documents.DESIGN).splitlines()
+    )
+    _write_staged(root, "hw/history/old-scan.bin", " " * (largest + 100))
+    monkeypatch.setattr(limits, "RECHECK_MAX_FILE_BYTES", largest + 50)
+
+
+def test_a_sealed_file_past_the_file_bound_leaves_a_not_required_verdict_in_each_mode(
+    tmp_path: Path, template_design: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify lists hw/ only once it re-forms an assessment, so a sealed file it would never read stops nothing."""
+    root = _project_over(tmp_path, template_design, _threshold_at("release"))
+    _set_threshold(root, "release")
+    _stage_sealed_file_past_the_file_bound(root, monkeypatch)
+
+    staged = _verdict(root)
+    _commit(root)
+    committed = _verdict(root, COMMITTED)
+
+    assert (staged.status.value, committed.status.value) == ("not_required", "not_required")
+
+
+def test_a_sealed_file_past_the_file_bound_doesnt_hide_a_stale_stamp_in_each_mode(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stamped(project)
+    _edit(project, _INTERFACES)
+    _stage_sealed_file_past_the_file_bound(project, monkeypatch)
+
+    staged = _verdict(project)
+    _commit(project)
+    committed = _verdict(project, COMMITTED)
+
+    assert (_codes(staged), _codes(committed)) == (["recheck.stamp_stale"], ["recheck.stamp_stale"])
+
+
 @pytest.mark.parametrize("content", [b"{", b'{"stage": "detail"}'], ids=["unparsable", "invalid"])
 def test_a_malformed_stamp_gives_one_malformed_finding_below_the_threshold_in_each_mode(
     tmp_path: Path, template_design: Path, content: bytes
@@ -1195,6 +1235,15 @@ def test_verify_changes_nothing(project: Path) -> None:
 
 
 # --- the tool (FR-064; the lead's ruling (3)) -----------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _the_tool_re_forms_with_the_fixture_assessor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool's body re-forms the assessment with the default assessor; these projects are stamped by
+    ``APPROVING``, so the tool's verify re-forms with it too."""
+    monkeypatch.setattr(
+        recheck_verify_tool, "verify", functools.partial(verify, assessor=APPROVING, today=DAY)
+    )
 
 
 @dataclass(frozen=True)
