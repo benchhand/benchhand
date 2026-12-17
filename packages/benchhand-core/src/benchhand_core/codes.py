@@ -255,6 +255,8 @@ _OWN: Mapping[str, str] = {
     "version.record_changed": "the record changed since the inputs of a build were recorded",
     "version.seal_incomplete": "a version is published and stands, but steps of its seal are left",
     "version.symlink": "a bundle holds a link, which is never followed",
+    # cache: the user cache folder of provider environments (spec 010, A-3)
+    "cache.dir_not_absolute": "BENCHHAND_CACHE_DIR isn't an absolute path, so it names no cache folder",
     # calibration, drawing, existing, interface, interfaces, product, requirements, trial, verification: the record's rules
     "calibration.ambiguous": "calibrations of one tier and one date tie, so none is selected",
     "calibration.not_measured": "a calibration is estimated or calculated, so it is not a measured figure and isn't selected",

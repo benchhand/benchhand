@@ -472,3 +472,49 @@ def test_a_kill_during_the_start_read_never_lets_the_start_read_a_reused_descrip
         assert select.select([status_read], [], [], 0)[0] == [status_read], "the reused descriptor was read"
         for fd in {status_read, other_read, other_write}:
             os.close(fd)
+
+
+def test_a_kill_of_a_supervisor_that_stalls_signals_only_the_supervisor_and_its_anchor_ends_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The supervisor stops itself once the command runs, so it never acts on the kill. The owner signals the
+    supervisor's pid alone: the group id is not its to signal, as the supervisor reaps the anchor that pins it before
+    it joins its log writer. The anchor ends the group on its next poll, after the kill returned (the accepted gap)."""
+    from benchhand_core.jobs import process as process_module
+
+    wrapper, marker = tmp_path / "wrapper.py", tmp_path / "command.pid"
+    wrapper.write_text(
+        "import os, runpy, signal, sys\n"
+        f"scope = runpy.run_path({str(process_module.SUPERVISOR_SCRIPT)!r}, run_name='under_test')\n"
+        "globals_ = scope['supervise'].__globals__\n"
+        "report = globals_['_report']\n"
+        "def stalling(fd, line):\n"
+        "    report(fd, line)\n"
+        "    if line == 'started':\n"
+        "        os.kill(os.getpid(), signal.SIGSTOP)\n"
+        "globals_['_report'] = stalling\n"
+        "args = sys.argv[1:]\n"
+        "scope['supervise'](int(args[0]), float(args[1]), int(args[2]), scope['Start'](args[3], args[4:]))\n"
+    )
+    monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", wrapper)
+    monkeypatch.setattr(process_module, "STOP_MARGIN_SECONDS", 0.3)
+    command = python(
+        "import os, time\n"
+        f"temporary = {str(marker)!r} + '.tmp'\n"
+        "open(temporary, 'w').write(str(os.getpid()))\n"
+        f"os.replace(temporary, {str(marker)!r})\n"  # the marker appears whole, or not at all
+        "time.sleep(60)"
+    )
+    signalled: list[int] = []
+    monkeypatch.setattr(os, "killpg", lambda group, sig: signalled.append(group))
+    process = SupervisedProcess(command, cwd=tmp_path, env=os.environ, output=None)
+    assert wait_until(marker.exists, STARTUP_SECONDS)
+    pid = int(marker.read_text())
+    try:
+        assert process.kill() == -signal.SIGKILL
+        assert signalled == [], "the owner signalled a process group"
+        monkeypatch.undo()
+        assert wait_until(lambda: not running(pid), STARTUP_SECONDS), "the anchor left the group running"
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)

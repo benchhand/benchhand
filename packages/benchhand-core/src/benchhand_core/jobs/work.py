@@ -30,6 +30,11 @@ class BoundedLog:
     max_bytes: int = DEFAULT_LOG_MAX_BYTES
 
 
+class WaitTimedOut(TimeoutError):
+    """A `terminate` raises this when it gave up waiting for work that may still end by itself. The service keeps
+    the job tracked, whatever `exited()` says by then, so a later reap records the work's real outcome."""
+
+
 class JobWork(Protocol):
     """What the service needs from the work of a running job.
 
@@ -63,7 +68,9 @@ class JobWork(Protocol):
         signal that ended it; other work gives 0 for success and 1 for failure (FR-058). Idempotent: once the work
         is over it only returns the status. If it raises on work that is over, the job fails without a status, or
         ends `cancelled` when the service accepted its cancel. If it raises on work that still runs, the job stays
-        tracked, and a cancel the service accepted still ends it `cancelled` at the reap that ends it."""
+        tracked, and a cancel the service accepted still ends it `cancelled` at the reap that ends it. It raises
+        `WaitTimedOut` when it stopped waiting for work that may still end: the job stays tracked then even if the
+        work has exited since, and the next reap records its outcome, not a failure to read its status."""
         ...
 
 

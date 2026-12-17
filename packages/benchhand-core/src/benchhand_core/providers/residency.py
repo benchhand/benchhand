@@ -20,9 +20,10 @@ provider, makes its calls through it and releases it. The provider process start
 - `close()` cancels a start that is under way: it kills the group of the process the start spawned, from the moment
   its supervisor runs, which ends its handshake at once, and the start closes what it started. It then waits for
   every stop, and closes the host's deadline scheduler, which the provider's connections share. One deadline bounds
-  the whole close. When it returns no provider process that it started is left, and no timer thread of its. A
-  `close()` that a callback runs on the thread that stops a process, while that process is closing, doesn't wait for
-  the stop it is part of, and doesn't close the scheduler: the callback's own calls still need its deadlines, so the
+  the whole close, the kill and the scheduler's close included. When it returns no provider process that it started
+  is left, and no timer thread of its, unless a stop outlived the deadline. A `close()` that a callback runs on the
+  thread that stops a process, while that process is closing, doesn't wait for the stop it is part of. No close
+  closes the scheduler while a start or a stop is under way: a callback's own calls still need its deadlines, so the
   last stop closes it.
 - Restart rule: an exit of a resident provider's process that the host neither asked for nor caused is a crash
   (`Connection.ending`). The requests pending on a crashed process failed with `provider-exited` already; the next
@@ -55,7 +56,7 @@ from typing import Any, Protocol
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
-from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, outcome_of
+from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
 from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
 from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.diagnostics import (
@@ -184,11 +185,8 @@ class ProviderLease:
         """Send a request whose in-flight slot is reserved; the slot is given back once the call is over."""
         connection = process.connection
         use = owner.use_of(connection, started=started)
-        out_dir = request.params.get("outDir")
         try:
-            future = connection.call(
-                request, progress=progress, on_result=lambda result: outcome_of(result, out_dir)
-            )
+            future = send_hook(connection, request, progress)
         except ProviderFailure as failure:
             owner.request_ends(process)
             return LeasedCall((use,), outcome=failed(failure))
@@ -238,7 +236,10 @@ class ManagedProvider:
         self._crashes = 0
         self._unavailable = False
         self._closed = False
-        self._scheduler_owed = False  # a close that didn't wait leaves the scheduler's close to the last stop
+        self._scheduler_owed = (
+            False  # a close that is over leaves the scheduler's close to the last start or stop
+        )
+        self._close_due = 0.0  # when the close's deadline falls, once one runs
 
     @property
     def name(self) -> str:
@@ -344,7 +345,7 @@ class ManagedProvider:
             self._spawned = process
             cancelled = self._closed
         if cancelled:
-            _kill(process)
+            _kill(process, CLOSE_JOIN_SECONDS)
 
     # ---- what a lease and its calls tell back
 
@@ -403,15 +404,17 @@ class ManagedProvider:
         """The host closes: the provider is shut down whether resident or not. A start under way is cancelled: the
         group of the process it spawned is killed, even before its supervisor reported that it started, and the
         start closes what it started. Waits for that start and for every process being stopped, `CLOSE_JOIN_SECONDS`
-        in all, the kill included, and then closes the host's deadline scheduler. A close that a callback runs on
-        a thread that stops a process doesn't wait, and leaves the scheduler to that stop, which the callback's own
-        calls may still need, to close once the last stop is over. Idempotent."""
+        in all, the kill and the scheduler's close included, and then closes the host's deadline scheduler. A close
+        that a callback runs on a thread that stops a process doesn't wait. The scheduler closes once no start is
+        under way and no process is being stopped: after the last stop when one outlives the wait, since a callback
+        of it may still need its calls' deadlines. Idempotent."""
         due = time.monotonic() + CLOSE_JOIN_SECONDS
         with self._lock:
             self._closed = True
+            self._close_due = max(self._close_due, due)
             doomed = self._spawned
         if doomed is not None:
-            _kill(doomed)
+            _kill(doomed, max(0.0, due - time.monotonic()))
         waits = not getattr(self._reaper, "stopping", False)
         with self._lock:
             if waits:
@@ -420,25 +423,27 @@ class ManagedProvider:
                 self._stop(self._process)
             if waits:
                 self._changed.wait_for(lambda: not self._stopping, max(0.0, due - time.monotonic()))
-            self._scheduler_owed = self._owns_deadlines and not waits
-        if self._owns_deadlines and waits:
-            self._deadlines.close()
+            self._scheduler_owed = self._owns_deadlines
         self._close_scheduler_when_idle()
 
     def _close_scheduler_when_idle(self) -> None:
-        """Close the scheduler a close left owing, once no start is under way and no process is being stopped."""
+        """Close the scheduler a close left owing, once no start is under way and no process is being stopped: a
+        stop that outlives the close, by a callback that waits on a call, still needs its deadlines. The close waits
+        for the scheduler's thread only for what is left of the close's deadline."""
         with self._lock:
             idle = self._scheduler_owed and not self._starting and not self._stopping
             if idle:
                 self._scheduler_owed = False
+            due = self._close_due
         if idle:
-            self._deadlines.close()
+            self._deadlines.close(max(0.0, due - time.monotonic()))
 
 
-def _kill(process: Cancellation) -> None:
-    """Kill the group of a process whose start is cancelled; one that outlives its kill is the supervisor's."""
+def _kill(process: Cancellation, seconds: float) -> None:
+    """Kill the group of a process whose start is cancelled, within `seconds`; one that outlives its kill is the
+    supervisor's."""
     with suppress(subprocess.TimeoutExpired, OSError):
-        process.kill()
+        process.kill(seconds)
 
 
 def _closed_failure(name: str) -> ProviderFailure:

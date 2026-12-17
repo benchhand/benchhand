@@ -22,7 +22,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `before_read`: messages written before the provider reads anything, then the file `ready` is created;
 - `after_initialized`: messages written after `initialized`;
 - `result`: top-level keys that replace those of each hook result; in a string, `@out` stands for the request's
-  `outDir`. `setup`: operations run on files before the result is sent, each `{"op": "write", "path", "text"}`,
+  `outDir`. `result_without`: top-level keys taken out of each hook result. `setup`: operations run on files before
+  the result is sent, each `{"op": "write", "path", "text"}`,
   `{"op": "symlink", "path", "target"}`, `{"op": "mkdir", "path"}` or `{"op": "fifo", "path"}`, with `@out` in
   the paths. `after_reply`: `{"wait_for": file, "ops": [...], "done": file}`, run on a thread once the result is sent,
   the operations once the file `wait_for` exists, and `done` created after them;
@@ -53,13 +54,15 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 
 A hook request's `input` may carry `before_result`, messages sent before its answer in which the string `"@id"` in
 a `params.id` is replaced by the request's id, and `truncate`: the provider writes the header of its answer and part
-of the body, and exits with status 6 inside the frame.
+of the body, and exits with status 6 inside the frame; `invalid_then_exit`: the provider writes one complete frame
+whose body is not JSON, from a helper that writes it once the provider has exited with status 6.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -143,6 +146,8 @@ def hook_result(params: dict[str, Any]) -> dict[str, Any]:
     out = params["outDir"]
     run_ops(CONFIG.get("setup", []), out)
     result.update(at_out(CONFIG.get("result", {}), out))
+    for key in CONFIG.get("result_without", []):
+        result.pop(key, None)
     return result
 
 
@@ -209,8 +214,27 @@ def write_before_answer(message: dict[str, Any], given: dict[str, Any]) -> None:
         send(before)
 
 
+def exit_then_write_invalid_frame() -> None:
+    """Exit with status 6, and only then have a frame whose body is not JSON written: a forked helper waits until its
+    parent is gone (its parent changes as the provider becomes a zombie), so the host, which kills on reading the
+    frame, always kills a provider that has exited."""
+    me = os.getpid()
+    signal.signal(
+        signal.SIGTERM, signal.SIG_IGN
+    )  # before the fork: the host's wind-down TERM must not kill the helper
+    if os.fork() == 0:
+        while os.getppid() == me:
+            time.sleep(0.001)
+        OUT.write(b"Content-Length: 3\r\n\r\n{x}")
+        OUT.flush()
+        os._exit(0)
+    os._exit(6)
+
+
 def on_hook(message: dict[str, Any]) -> None:
     given = message["params"].get("input", {})
+    if given.get("invalid_then_exit"):
+        exit_then_write_invalid_frame()
     if given.get("truncate"):
         OUT.write(b'Content-Length: 100\r\n\r\n{"jsonrpc": ')
         OUT.flush()

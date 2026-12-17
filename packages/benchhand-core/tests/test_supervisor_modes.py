@@ -287,6 +287,37 @@ def test_a_helper_that_ignores_term_is_killed_after_the_whole_grace_when_the_pro
     assert wait_until(lambda: not running(int(helper_ready.read_text())), STARTUP_SECONDS)
 
 
+def test_the_supervisor_reports_an_end_it_signalled_first_as_ended(
+    started: list[subprocess.Popen[bytes]],
+) -> None:
+    """The command asks its supervisor for the kill, and lives on: the group is killed, not the command's own end."""
+    code = "import os, signal, time; os.kill(os.getppid(), signal.SIGUSR1); time.sleep(60)"
+    _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
+    # the supervisor's TERM, sent just before its KILL, got there first
+    assert status == b"started\nended -15\n"
+
+
+def test_the_supervisor_reports_an_exit_it_saw_before_it_acted_on_the_kill_as_exited(
+    started: list[subprocess.Popen[bytes]],
+) -> None:
+    """The kill request is in, but the command had ended before the supervisor looked at it: its exit, with status 3.
+    The command forks a helper that waits until the command is gone (its parent changes, which happens as the command
+    becomes a zombie) and only then sends the kill request: the exit precedes the request, whatever the scheduling."""
+    code = (
+        "import os, signal, time\n"
+        "me, supervisor = os.getpid(), os.getppid()\n"
+        "if os.fork() == 0:\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "    while os.getppid() == me:\n"
+        "        time.sleep(0.001)\n"
+        "    os.kill(supervisor, signal.SIGUSR1)\n"
+        "    os._exit(0)\n"
+        "os._exit(3)\n"
+    )
+    _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
+    assert status == b"started\nexited 3\n"
+
+
 def main_await_start(popen: Any, read_fd: int, program: str) -> None:
     """The oracle: origin/main's `SupervisedProcess._await_start` (d26f72d1), ported verbatim."""
     with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:

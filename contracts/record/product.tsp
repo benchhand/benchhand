@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (design/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.3.0")
+@extension("x-version", "1.4.0")
 model Product {
   record_version: Common.record_version;
 
@@ -46,7 +46,7 @@ model Product {
     documentation?: string;
   };
 
-  /** Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) */
+  /** Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) */
   identity?: {
     /** The product's title */
     title?: Common.line;
@@ -59,6 +59,9 @@ model Product {
 
     /** Who grants the license terms */
     licensor?: Common.line;
+
+    /** The organisation that legally owns the product, the legal owner of an ISO 7200 title block. The owner sets it for each project; it may differ from the maker and the licensor */
+    legal_owner?: Common.line;
   };
 
   @extension("dependentRequired", #{ change: #["frozen"] })
@@ -857,6 +860,7 @@ const exampleProduct = #{
       maker: "Example Workshop",
       contact: "workshop@example.invalid",
       licensor: "Example Workshop",
+      legal_owner: "Example Workshop B.V.",
     },
     units: "mm",
     regime: ProductRegime.iso,

@@ -225,13 +225,35 @@ def _cited(entry: JsonMap) -> list[tuple[str, object]]:
     return [(str(path), sha) for path, sha in claimed]
 
 
-def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """A cited bundle whose manifest reads with another sha256 than the entry cites, or does not read, is not the
-    bundle the entry names: whatever its result, the entry credits nothing (FR-034, FR-039)."""
-    found = citation_mismatch(entry, ctx.built.files)
-    if found is None:
+def _stale_bundle_cited(entry: JsonMap, ctx: EntryContext) -> str | None:
+    """The first bundle the reader found stale (`BuiltVersion.stale_bundles`) that the entry cites, by its bundle or
+    a file below it, or None. Only the built version's own bundles are read, so only they can be found stale."""
+    cited = [path for path, _ in _cited(entry)]
+    if isinstance(entry.get("bundle"), Mapping):
+        cited.append(str(entry["bundle"].get("path")))
+    return next((stale.path for stale in ctx.built.stale_bundles if any(map(stale.holds, cited))), None)
+
+
+def _stale_citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """The refusal of an entry that cites a stale bundle (`_stale_bundle_cited`), or None when it cites none."""
+    stale = _stale_bundle_cited(entry, ctx)
+    if stale is None:
         return None
     ident = entry.get("id")
+    message = f"{ident} cites {stale}, whose sealed content can't be confirmed"
+    finding = entry_finding("evidence.hash_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a stale bundle",), (finding,))
+
+
+def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
+    """A cited bundle whose sealed content can't be confirmed, or whose manifest reads with another sha256 than
+    the entry cites, or does not read, is not the bundle the entry names: whatever its result, the entry credits
+    nothing (FR-034, FR-039). A citation that matches the manifest of a stale bundle is refused too, so the ledger
+    never credits a bundle the reader refused (ADR-0026, amendment of 2026-12-16)."""
+    ident = entry.get("id")
+    found = citation_mismatch(entry, ctx.built.files)
+    if found is None:
+        return _stale_citation(entry, index, ctx)
     finding = entry_finding("evidence.hash_mismatch", index, f"{ident} cites {found.message()}")
     shown = "does not match" if found.read is not None else "that does not read"
     return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))

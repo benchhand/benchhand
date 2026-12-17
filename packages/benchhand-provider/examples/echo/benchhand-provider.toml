@@ -23,7 +23,7 @@ dependencies = ["benchhand-provider"]
 
 [environment.lock]
 path = "locks/requirements.txt"
-sha256 = "84cb639ec175e823581b3cf5eb36f32db82c5e7652c9796c19c4506bbafcfa2c"
+sha256 = "15dcb903bc93c6d08b241a3fcc0350d40d3e8db8639c9ae0d76dee1228313716"
 
 [needs]
 freecad = false

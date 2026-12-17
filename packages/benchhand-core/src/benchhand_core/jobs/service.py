@@ -109,7 +109,7 @@ from benchhand_core.jobs.recovery import (
     rerun_call,
 )
 from benchhand_core.jobs.staging import UnjudgedStaging, remove_stale_staging
-from benchhand_core.jobs.work import BoundedLog, JobWork, WorkLaunch, WorkLauncher
+from benchhand_core.jobs.work import BoundedLog, JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.validation import I_JSON_INTEGER_LIMIT
 from benchhand_core.storage.atomic import make_dirs, write_atomic
@@ -514,10 +514,13 @@ class JobService:
         self.start_report = self._open()
 
     @contextmanager
-    def _locked(self) -> Iterator[None]:
+    def _locked(self, *, cancelling: str | None = None) -> Iterator[None]:
         """Hold the service's lock. No launcher runs under it (FR-050; spec 010 SC-010): a launch that takes long,
         a provider's cold start, would hold up every other job's call. A start a reread confirmed under it is only
-        reserved there, and the thread's outermost hold launches it once it lets go, whatever the call raised."""
+        reserved there, and the thread's outermost hold launches it once it lets go, whatever the call raised.
+        A hold that is for the cancel of `cancelling` launches only that job's start on this thread, which the
+        cancel may be about; every other reserved start is launched on a thread of its own, so a cold start
+        that hangs can't hold the cancel past its bound (SC-010)."""
         reserved: list[_UnconfirmedStart] = []
         try:
             with self._lock:
@@ -530,8 +533,24 @@ class JobService:
                         reserved, self._reserved = self._reserved, []
         finally:
             for unconfirmed in reserved:
-                with suppress(Exception):  # _launch recorded the launch failure
-                    self._launch(unconfirmed.job, unconfirmed.launcher, unconfirmed.cwd)
+                if cancelling is None or unconfirmed.job.entry.job_id == cancelling:
+                    self._launch_quietly(unconfirmed)
+                else:
+                    self._dispatch(unconfirmed)
+
+    def _launch_quietly(self, unconfirmed: _UnconfirmedStart) -> None:
+        with suppress(Exception):  # _launch recorded the launch failure
+            self._launch(unconfirmed.job, unconfirmed.launcher, unconfirmed.cwd)
+
+    def _dispatch(self, unconfirmed: _UnconfirmedStart) -> None:
+        """Launch a reserved start on a thread of its own. It stays in `_launching` until the launch ends, so a
+        close waits for it as for any launch."""
+        try:
+            threading.Thread(
+                target=self._launch_quietly, args=(unconfirmed,), name="job-launch", daemon=True
+            ).start()
+        except RuntimeError:  # no thread to be had: launched here, then
+            self._launch_quietly(unconfirmed)
 
     def _await_launch(self, job_id: str | None = None) -> None:
         """Wait, the lock let go meanwhile, until the launch of `job_id`, or of every job when it is None, has
@@ -1209,7 +1228,8 @@ class JobService:
     def _finish(self, job: _Job, *, cancelled: bool) -> JobHandle:
         """Stop the job if it still runs, reap its work, finalise it and record the final status with its result. The
         outcome is the job's state from here on, whatever becomes of its journal write (FR-008). A `terminate` that
-        raises on work that still runs raises, and the job stays tracked for the next reap. On work that is over it
+        raises on work that still runs, or gave up waiting for it (`WaitTimedOut`), raises, and the job stays tracked
+        for the next reap. On work that is over it
         can't hold the job back: the job is failed with an error that names the terminate failure. A job whose
         cancel the service accepted, `cancelled` here or at an earlier call, ends `cancelled` either way, with
         that error when the terminate raised. The work is dropped before the finaliser runs, so a job is finalised
@@ -1220,6 +1240,8 @@ class JobService:
         exited = job.work.exited()
         try:
             code = job.work.terminate(self.grace_seconds)
+        except WaitTimedOut:
+            raise  # the work may have ended since: a later reap records how, not a status that couldn't be read
         except Exception as error:
             if not (exited or job.work.exited()):  # the terminate may have stopped the work before it raised
                 raise
@@ -1298,8 +1320,8 @@ class JobService:
         """`cancel`, with the next action of a job that answers `interrupted` built from the same entry (FR-012). A
         job whose launch is under way is cancelled once its launch ends. A cancel of work that already settled, a
         provider request that has its answer, sends it nothing and leaves the job its own status."""
-        with self._locked():
-            self._catch_up()  # a start it confirms is launched as this hold ends, and may be the one cancelled
+        with self._locked(cancelling=job_id):
+            self._catch_up()  # the start it confirms that is the one cancelled is launched as this hold ends
         with self._locked():
             job = self._jobs.get(job_id)
             if job is None:

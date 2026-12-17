@@ -42,7 +42,7 @@ The host is synchronous and thread-based, like the prior work's runtime (researc
 - The standard library: `subprocess`, `threading`, `fcntl`, `hashlib`, `urllib.request` and `importlib.metadata`.
 - Spec 011's `benchhand_core.middleware.digest` (RFC 8785 and sha256) for the environment key. The ledger moves it to spec 011's B1 or B2.
 - Spec 004's supervisor, `SupervisedProcess` and `JobWork`.
-- No new third-party package. The runtime package depends on `benchhand-contracts` only.
+- One third-party package: msgspec, the JSON codec of the framing (owner, 2026-12-16). The runtime package depends on `benchhand-contracts` and msgspec.
 
 **Storage**:
 

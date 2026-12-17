@@ -13,6 +13,7 @@ host starts has its own log, child file and `die` file, so a test crashes one pr
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -50,14 +51,16 @@ CLOSE_BOUND_SECONDS = 5.0  # for a close that cancels a stuck start: far below t
 CODE_DIGEST = "ab" * 32
 
 
-def manifest(*, resident: bool, timeouts: dict[str, int] | None = None) -> ProviderManifest:
+def manifest(
+    *, resident: bool, timeouts: dict[str, int] | None = None, hook: tuple[str, str] = ("kernel", "build")
+) -> ProviderManifest:
     return ProviderManifest.model_validate(
         {
             "name": "synthetic",
             "version": "1.0.0",
             "protocol": {"min": 1, "max": 1},
-            "kinds": ["kernel"],
-            "hooks": [{"kind": "kernel", "id": "build"}],
+            "kinds": [hook[0]],
+            "hooks": [{"kind": hook[0], "id": hook[1]}],
             "resident": resident,
             "command": ["python", "synthetic_provider.py"],
             "environment": {"kind": "system"},
@@ -163,9 +166,13 @@ def starter_for(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Starter]]:
     made: list[tuple[Starter, ManagedProvider]] = []
 
     def make(
-        *, resident: bool, timeouts: dict[str, int] | None = None, **config: Any
+        *,
+        resident: bool,
+        timeouts: dict[str, int] | None = None,
+        hook: tuple[str, str] = ("kernel", "build"),
+        **config: Any,
     ) -> tuple[Starter, ManagedProvider]:
-        declared = manifest(resident=resident, timeouts=timeouts)
+        declared = manifest(resident=resident, timeouts=timeouts, hook=hook)
         folder = tmp_path / f"provider-{len(made)}"
         folder.mkdir()
         starter = Starter(folder, declared, pids, **config)
@@ -520,6 +527,24 @@ def test_residency_a_provider_that_exits_inside_a_frame_is_a_crash_though_a_help
     assert starter.starts == 2
 
 
+def test_residency_a_provider_that_writes_an_invalid_frame_and_exits_before_the_supervisor_reports_it_is_a_crash(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    """The provider is gone when the host reads its frame, but the supervisor, which looks every 50 ms at most,
+    hasn't told. The supervisor saw the exit before it acted on the host's kill, and says so."""
+    starter, managed = starter_for(resident=True)
+    for number in (1, 2):
+        lease = managed.lease()
+        outcome = lease.call(*build(number, invalid_then_exit=True)).result(WAIT_SECONDS)
+        assert outcome.failure is not None
+        assert outcome.failure.code == "infra.provider.protocol_violation"
+        assert starter.processes[number - 1].wait(WAIT_SECONDS) == 6  # its own exit, not the host's kill
+        lease.release()
+    assert managed.unavailable  # two exits of its own
+    assert serve(managed.lease(), 3).failure.code == "provider.unavailable"  # type: ignore[union-attr]
+    assert starter.starts == 2
+
+
 # ---- the lease races
 
 
@@ -720,7 +745,7 @@ def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_inclu
     stuck = threading.Event()
 
     class SlowKill:
-        def kill(self) -> int:
+        def kill(self, timeout: float | None = None) -> int:  # noqa: ARG002 - the Cancellation signature
             time.sleep(1.5)  # a supervisor slow to die: the kill uses up the deadline
             return -9
 
@@ -795,6 +820,77 @@ def test_residency_a_callback_that_closes_the_host_and_then_waits_on_its_held_ca
     assert waited == ["infra.provider.timeout"]
     assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
     assert not alive(starter.processes[0])
+
+
+def test_residency_a_close_that_times_out_while_a_stop_is_held_by_a_callback_leaves_the_scheduler_to_that_stop(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The callback waits on a held call for longer than the close waits: the close gives up on the stop, and the
+    held call still needs its 1 s deadline, and the kill after it, to end."""
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 0.3)
+    monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", 0.5)
+    one_slot = {"limits": {"maxMessageBytes": 1048576, "maxInFlight": 1}}
+    starter, managed = starter_for(resident=True, timeouts={"kernel/build": 1}, reply=one_slot)
+    lease = managed.lease()
+    held = in_flight(lease, 1)
+    assert wait_until(lambda: "kernel/build" in starter.methods(1))
+    queued = lease.call(*build(2))  # waits for the one slot
+    waited: list[str] = []
+
+    def wait_on_the_held_call() -> None:  # on the thread that closes the provider's connection
+        managed.close()
+        try:
+            waited.append(held.result(6.0).failure.code)  # type: ignore[union-attr]
+        except TimeoutError:
+            waited.append("stranded")
+
+    queued.add_done_callback(wait_on_the_held_call)
+    closer = in_thread(managed.close)
+    closer.join(WAIT_SECONDS)
+    assert not closer.is_alive()
+    assert wait_until(lambda: waited != [], 8.0)
+    assert waited == ["infra.provider.timeout"]
+    assert queued.result(WAIT_SECONDS).failure.code == "infra.provider.exited"  # type: ignore[union-attr]
+    assert wait_until(lambda: not managed._deadlines._thread.is_alive(), WAIT_SECONDS)  # noqa: SLF001 - the last stop closed it
+
+
+def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 1.5)
+    given: dict[str, float | None] = {}
+    real_close = Deadlines.close
+
+    def recording_close(self: Deadlines, timeout: float = 2.0) -> None:
+        given["scheduler"] = timeout
+        real_close(self, timeout)
+
+    monkeypatch.setattr(Deadlines, "close", recording_close)
+    stuck = threading.Event()
+
+    class SlowKill:
+        def kill(self, timeout: float | None = None) -> int:
+            given["kill"] = timeout
+            time.sleep(1.0)
+            stuck.set()  # the kill ends the start
+            return -9
+
+    def start(
+        *, deadlines: Deadlines, on_spawn: Callable[[Cancellation], None]
+    ) -> Connection | ProviderFailure:
+        on_spawn(SlowKill())
+        stuck.wait(WAIT_SECONDS)
+        return host_failure(PROVIDER_SPAWN_FAILED, "the start was ended by the kill")
+
+    managed = ManagedProvider(manifest(resident=True), start)
+    taker = in_thread(managed.lease)
+    assert wait_until(lambda: managed._spawned is not None, WAIT_SECONDS)  # noqa: SLF001 - the start is under way
+    managed.close()
+    taker.join(WAIT_SECONDS)
+    assert given["kill"] is not None
+    assert 1.4 < given["kill"] <= 1.5  # the whole deadline, when the kill begins
+    assert given["scheduler"] is not None
+    assert 0.3 < given["scheduler"] <= 0.5  # 1.5 s, less the 1 s the kill took
 
 
 # ---- the host's deadline scheduler
@@ -920,3 +1016,84 @@ def test_residency_a_call_on_a_running_provider_gives_warm_true_with_no_reason(
     envelope = build_envelope(ResultParts(status=EnvelopeStatus.ok, provider_uses=call.uses))
     assert envelope.warm is True
     assert envelope.warm_reason is None
+
+
+# ---- CAD-libraries D-44 as amended 2026-12-16: a leased cad-app/unfold call gets the host's unfold checks
+
+UNFOLD = ("cad-app", "unfold")
+DXF_DATA = b"0\nEOF\n"
+UNFOLD_OUTPUT = {
+    "thickness": 2.0,
+    "flatSize": {"x": 66.523893, "y": 20.0},
+    "flatArea": 1302.203535,
+    "bends": [],
+    "warnings": [],
+}
+
+
+def dxf_listing(role: str) -> dict[str, Any]:
+    return {
+        "path": "@out/LMP-0007.dxf",
+        "mediaType": "image/vnd.dxf",
+        "role": role,
+        "bytes": len(DXF_DATA),
+        "sha256": hashlib.sha256(DXF_DATA).hexdigest(),
+    }
+
+
+def unfold_on_lease(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], out: Path, dxf: Path, artifacts: list[Any]
+) -> Any:
+    """One cad-app/unfold call through a lease, whose provider writes the DXF and lists `artifacts`."""
+    out.mkdir()
+    _, managed = starter_for(
+        resident=True,
+        hook=UNFOLD,
+        reply={"hooks": [{"kind": "cad-app", "id": "unfold"}]},
+        setup=[{"op": "write", "path": "@out/LMP-0007.dxf", "text": DXF_DATA.decode()}],
+        result={"output": UNFOLD_OUTPUT, "artifacts": artifacts},
+    )
+    lease = managed.lease()
+    given = {"step": "/project/LMP-0007.step", "kFactor": 0.44, "dxf": str(dxf)}
+    params = {"projectRoot": str(out.parent), "outDir": str(out), "input": given}
+    try:
+        return lease.call("cad-app/unfold", params).result(WAIT_SECONDS)
+    finally:
+        lease.release()
+
+
+def test_residency_a_leased_unfold_pass_with_its_dxf_is_handed_over(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    outcome = unfold_on_lease(starter_for, out, out / "LMP-0007.dxf", [dxf_listing("dxf")])
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert [(each.name, each.role, each.data) for each in outcome.artifacts] == [
+        ("LMP-0007.dxf", "dxf", DXF_DATA)
+    ]
+
+
+def test_residency_a_leased_unfold_pass_without_its_dxf_role_is_refused_with_output_invalid(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    outcome = unfold_on_lease(starter_for, out, out / "LMP-0007.dxf", [dxf_listing("report")])
+    assert outcome.failure is not None
+    assert outcome.failure.code == "infra.provider.output_invalid"
+    assert (
+        outcome.failure.message
+        == "a cad-app/unfold pass lacks the artifacts its input names: dxf LMP-0007.dxf"
+    )
+    assert outcome.coverage == "unknown"
+    assert outcome.artifacts == ()
+
+
+def test_residency_a_leased_unfold_dxf_outside_its_out_dir_is_refused_before_it_is_sent(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]], tmp_path: Path
+) -> None:
+    outcome = unfold_on_lease(starter_for, tmp_path / "out", tmp_path / "LMP-0007.dxf", [dxf_listing("dxf")])
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.invalid_params"
+    assert outcome.failure.pointer == "/input/dxf"
+    assert outcome.coverage == "unknown"

@@ -7,9 +7,11 @@
 This is the only module of the evidence service with I/O, and it only reads. It ports the prototype's
 evidence.py `build_assessment` (skills/cad-record/scripts/evidence.py at release.toml reference_commit
 412b5d9, lines 1686-1715), `collect_packets` (1207-1228), `_bundle_problems` (1185-1204) and `built_version`
-(layout.py 942-957). It reads each manifest and cited file once, through the fixed read cap, and
-does not re-hash a sealed directory against its manifest: that is `version.verify`'s, and the acceptance digest
-still catches a change to cited evidence between freeze and release (ADR-0026). The manifest digest an approval
+(layout.py 942-957). It reads each manifest and cited file once, through the fixed read cap. Before a check
+bundle's packet counts, it re-hashes the result.json bytes it parsed, and streams every other file the bundle manifest
+lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
+amendment of 2026-12-16).
+The version folder itself is not re-hashed here: that is `version.verify`'s. The manifest digest an approval
 binds (#205) and the acceptance digest stay separate. Phase 2's snapshot, seal and verify service owns version
 directories; it can replace this reader without touching the rules.
 
@@ -35,6 +37,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.flow.activation_schema import CheckId
+from pydantic import ValidationError
 
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.errors import (
@@ -47,12 +51,15 @@ from benchhand_core.record.errors import (
 )
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import (
+    FULL_CHECK_BUNDLE,
     BuiltVersion,
+    BundleKind,
     ChangedSinceBuild,
     DigestRefusal,
     FileState,
     NotComputed,
     Packet,
+    StaleBundle,
     VersionDigest,
 )
 from benchhand_core.record.evidence.digest import (
@@ -147,8 +154,8 @@ UNREAD_MANIFEST = "does not read as a bundle manifest"
 
 def _manifest(tree: FileReader, directory: str) -> tuple[_Manifest | None, str | None]:
     """The manifest.json of the sealed project directory `directory`, checked against record/bundle-manifest, or
-    why it is none. It is read once, and its files are not re-hashed (a changed seal is `version.verify`'s). A
-    refused path raises its LegacyPathRefusedError."""
+    why it is none. It is read once; the files it lists are checked by the caller. A refused path raises its
+    LegacyPathRefusedError."""
     try:
         raw = tree.read(f"{directory}/{MANIFEST}", MAX_TEXT_BYTES)
         data = json.loads(raw.decode("utf-8"))
@@ -174,16 +181,25 @@ def _refusal_recorded(
         raise
 
 
+def _staged(tree: FileReader, bundle: str) -> str | None:
+    """Why the check bundle folder `bundle` is no sealed bundle, as the host's own write path leaves one: it holds no
+    manifest.json, a check whose result is staged or still being written (lead 007-Q1). None when it holds one, which
+    seals it. A manifest deleted from a sealed bundle reads the same, as does a deleted bundle folder: an accepted gap
+    until the version manifest's `carried` list (G2, bhn-nshgn) names every bundle a seal carried. A refused path
+    raises its LegacyPathRefusedError."""
+    if tree.kind(f"{bundle}/{MANIFEST}") is not None:
+        return None
+    return (
+        "it has no result.json" if tree.kind(f"{bundle}/result.json") != "file" else f"it has no {MANIFEST}"
+    )
+
+
 def _bound(
     tree: FileReader, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
 ) -> tuple[_Manifest | None, str | None]:
-    """A check bundle's manifest, and why the bundle is not bound to this build: no result.json or manifest, a
-    manifest that does not read, or another build (evidence.py:1185-1204). The manifest read is recorded in `read`,
-    its sha256 or that it does not read, for the inventory and the ledger citations to use (FR-039)."""
-    if tree.kind(bundle) != "folder" or tree.kind(f"{bundle}/result.json") != "file":
-        return None, "it has no result.json"
-    if tree.kind(f"{bundle}/{MANIFEST}") != "file":
-        return None, f"it has no {MANIFEST}"
+    """A sealed check bundle's manifest, or why the bundle's sealed content can't be confirmed: its manifest does
+    not read, or it is bound to another build (evidence.py:1185-1204). The manifest read is recorded in `read`, its
+    sha256 or that it does not read, for the inventory and the ledger citations to use (FR-039)."""
     manifest, problem = _refusal_recorded(tree, bundle, read)
     read[f"{bundle}/{MANIFEST}"] = (
         FileState(problem=UNREAD_MANIFEST) if manifest is None else FileState(sha256=manifest.sha256)
@@ -193,25 +209,55 @@ def _bound(
     return manifest, problem
 
 
-def _collected(tree: FileReader, bundle: str) -> tuple[Any, str | None, bool]:
-    """The parsed result.json of a bound check bundle, why it is not collected at all, and whether that is because
-    it does not read (an OSError, a file past the text cap included). Otherwise it does not parse, or it is no
-    required-check packet (no `expected` and `outcomes`; evidence.py:1185-1196). Only a collected packet enters
-    the acceptance inventory, whatever its contract check says. A refused path raises its
-    LegacyPathRefusedError."""
+def _result_bytes(tree: FileReader, bundle: str) -> tuple[bytes | None, str | None]:
+    """The bytes of a sealed check bundle's result.json, read once through the text cap, or why it does not read
+    (an OSError, a file past the text cap included). A refused path raises its LegacyPathRefusedError."""
     try:
-        raw = tree.read(f"{bundle}/result.json", MAX_TEXT_BYTES)
+        return tree.read(f"{bundle}/result.json", MAX_TEXT_BYTES), None
     except LegacyPathRefusedError:
         raise
     except OSError as error:
-        return None, f"cannot read result.json: {error}", True
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except ValueError as error:
-        return None, f"cannot read result.json: {error}", False
+        return None, f"cannot read result.json: {error}"
+
+
+def _unsealed_member(
+    source: FileSource, bundle: str, manifest: _Manifest, result: bytes, hashed: dict[str, FileState]
+) -> str | None:
+    """Why a check bundle's files do not match its manifest, or None when they do (evidence.py:1185-1204): the
+    result.json bytes read for the packet must be the ones `files` lists, and every other listed file must be there
+    with its listed sha256, streamed whatever its size, but a binary (`binaries`) the clone lacks, which no gate
+    reads. Each hash is recorded in `hashed`, so the inventory and the ledger citations hash no listed file again
+    (FR-039). A listed file that does not read raises its OSError; a refused path its LegacyPathRefusedError."""
+    files: dict[str, str] = manifest.data["files"]
+    hashed[f"{bundle}/result.json"] = FileState(sha256=hashlib.sha256(result).hexdigest())
+    if "result.json" not in files:
+        return f"stale: result.json is not listed in {MANIFEST}"
+    if hashed[f"{bundle}/result.json"].sha256 != files["result.json"]:
+        return "stale: result.json changed after it was sealed"
+    binaries = set(manifest.data.get("binaries") or ())
+    for key, sha256 in sorted(files.items()):
+        if key == "result.json":
+            continue
+        try:
+            actual = source.sha256(f"{bundle}/{key}")
+        except (FileNotFoundError, NotADirectoryError):
+            if key in binaries:
+                continue
+            return f"stale: {key} is listed but missing"
+        hashed[f"{bundle}/{key}"] = FileState(sha256=actual)
+        if actual != sha256:
+            return f"stale: {key} changed after it was sealed"
+    return None
+
+
+def _parsed_packet(raw: bytes) -> tuple[Any, str | None]:
+    """The parsed result.json of a bound, sealed check bundle, or why it is not collected: it is no required-check
+    packet (no `expected` and `outcomes`; evidence.py:1185-1196). Only a collected packet enters the acceptance
+    inventory, whatever its contract check says. ValueError when it does not parse."""
+    data = json.loads(raw.decode("utf-8"))
     if not (isinstance(data, dict) and "expected" in data and "outcomes" in data):
-        return None, "result.json is not a required-check packet: it has no expected and outcomes", False
-    return data, None, False
+        return None, "result.json is not a required-check packet: it has no expected and outcomes"
+    return data, None
 
 
 def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
@@ -263,26 +309,86 @@ class _Collection:
     refusals: list[DigestRefusal] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)
     manifests: dict[str, FileState] = field(default_factory=dict)  # each bundle manifest collection read
+    # each file a bound bundle's manifest lists that collection hashed, result.json included
+    members: dict[str, FileState] = field(default_factory=dict)
+    # each check bundle whose sealed content can't be confirmed: refused, and never read as having no packet
+    stale: list[StaleBundle] = field(default_factory=list)
 
     def refuse(self, finding: Finding, kind: DigestRefusal, unread: str | None = None) -> None:
         self.findings.append(finding)
         self.refusals.append(kind)
         self.unread += [unread] if unread is not None else []
 
+    def refuse_stale(self, bundle: str, problem: str, kind: DigestRefusal, unread: str | None = None) -> None:
+        self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
+        self.refuse(_packet_invalid(bundle, problem), kind, unread)
+
+
+def _bundle_kind(bundle: str) -> BundleKind:
+    """What `bundle` is by its folder name: the full check, a fast check named by a check id, or a partial one."""
+    name = bundle.rsplit("/", 1)[-1]
+    if name == FULL_CHECK_BUNDLE:
+        return BundleKind.full
+    try:
+        CheckId(name)
+    except ValidationError:
+        return BundleKind.partial
+    return BundleKind.fast
+
 
 def _collect_bundle(
-    tree: FileReader, bundle: str, version: str, version_sha: str, found: _Collection
+    source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
-    manifest, problem = _bound(tree, bundle, version, version_sha, found.manifests)
-    data: Any = None
-    kind, not_read = DigestRefusal.UNSEALED, manifest is None
-    if manifest is not None:
-        data, problem, not_read = _collected(tree, bundle)
-        kind = DigestRefusal.MALFORMED
-    if manifest is None or problem is not None:
+    """Collect the bundle folder `bundle`. Below a folder holding a manifest.json, a path refused or a file that does
+    not read makes the bundle stale before its refusal propagates."""
+    if source.kind(bundle) != "folder":
         found.refuse(
-            _packet_invalid(bundle, str(problem)), kind, f"{bundle}/result.json" if not_read else None
+            _packet_invalid(bundle, "it has no result.json"), DigestRefusal.UNSEALED, f"{bundle}/result.json"
         )
+        return
+    try:
+        staged = _staged(source, bundle)
+    except OSError:  # a manifest.json whose path is refused or can't be inspected is present, not absent
+        found.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
+        raise
+    if staged is not None:
+        found.refuse(_packet_invalid(bundle, staged), DigestRefusal.UNSEALED, f"{bundle}/result.json")
+        return
+    try:
+        _collect_sealed(source, bundle, version, version_sha, found)
+    except OSError:  # LegacyPathRefusedError included
+        found.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
+        raise
+
+
+def _collect_sealed(
+    source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
+) -> None:
+    """Collect the sealed bundle `bundle`, one holding a manifest.json: stale unless its manifest reads, binds it to
+    this build and every file it lists matches, and its result.json parses."""
+    result = f"{bundle}/result.json"
+    manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
+    if manifest is None:
+        found.refuse_stale(bundle, str(problem), DigestRefusal.UNSEALED, result)
+        return
+    if source.kind(result) is None:
+        found.refuse_stale(bundle, "it has no result.json", DigestRefusal.UNSEALED, result)
+        return
+    raw, problem = _result_bytes(source, bundle)
+    if raw is None:
+        found.refuse_stale(bundle, str(problem), DigestRefusal.MALFORMED, result)
+        return
+    problem = _unsealed_member(source, bundle, manifest, raw, found.members)
+    if problem is not None:
+        found.refuse_stale(bundle, problem, DigestRefusal.UNSEALED, result)
+        return
+    try:
+        data, problem = _parsed_packet(raw)
+    except ValueError as error:
+        found.refuse_stale(bundle, f"stale: cannot read result.json: {error}", DigestRefusal.MALFORMED)
+        return
+    if problem is not None:
+        found.refuse(_packet_invalid(bundle, problem), DigestRefusal.MALFORMED)
         return
     found.bound.append(bundle)
     data, refusal = _upgraded_packet(bundle, data)
@@ -292,15 +398,17 @@ def _collect_bundle(
     found.packets.append(Packet(bundle, manifest.sha256, data))
 
 
-def _collect(tree: FileReader, version: str, version_sha: str) -> _Collection:
+def _collect(source: FileSource, version: str, version_sha: str) -> _Collection:
     """collect_packets, with one typed refusal per packet finding: UNSEALED for a checks folder that is refused,
-    a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build or a
-    path the walk refuses (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no
-    packet, or breaks its contract."""
+    a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build, a
+    bundle whose files no longer match its manifest or a path the walk refuses (storage.path_refused); MALFORMED
+    for a result.json that does not read or parse, is no packet, or breaks its contract. Each refused bundle that
+    holds a manifest.json is stale (`_Collection.stale`), but one whose sealed packet is no packet or breaks its
+    contract: the seal confirms what it holds."""
     checks = f"{SEALED_ROOT}/checks/{version}"
     found = _Collection()
     try:
-        names, refused = _bundle_folders(tree, checks)
+        names, refused = _bundle_folders(source, checks)
     except LegacyPathRefusedError as error:
         names, refused = [], None
         finding = _path_refusal(error, checks)
@@ -314,7 +422,7 @@ def _collect(tree: FileReader, version: str, version_sha: str) -> _Collection:
     for name in names:
         bundle = f"{checks}/{name}"
         try:
-            _collect_bundle(tree, bundle, version, version_sha, found)
+            _collect_bundle(source, bundle, version, version_sha, found)
         except LegacyPathRefusedError as error:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
@@ -325,15 +433,16 @@ def _collect(tree: FileReader, version: str, version_sha: str) -> _Collection:
 
 
 def collect_packets(
-    tree: FileReader, version: str, version_sha: str
+    source: FileSource, version: str, version_sha: str
 ) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[str, ...]]:
     """The packets sealed for `version` under hw/checks/<V>/<S>/result.json, and a packet.invalid finding for
-    each bundle that has no result.json or manifest, is unreadable, no packet or bound to another build
-    (evidence.py:1207), or a storage.path_refused finding for a path in it the walk refuses. The prototype skips a
+    each bundle that has no result.json or manifest, is unreadable, no packet, bound to another build or holds a
+    file that no longer matches its manifest (evidence.py:1207), or a storage.path_refused finding for a path in it
+    the walk refuses. The prototype skips a
     bundle without result.json; here a damaged packet cannot disappear that way. Also returns every sealed, bound
     bundle holding a collected packet, which the inventory holds whether or not the packet meets its contract, and
     the paths of the findings for the bundles it did not bind or whose result.json does not read."""
-    found = _collect(tree, version, version_sha)
+    found = _collect(source, version, version_sha)
     return tuple(found.packets), tuple(found.findings), tuple(found.bound), tuple(found.unread)
 
 
@@ -672,10 +781,10 @@ def _acceptance_files(
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
     that exist and every file below the sources directory (`strict` as _sources). A bundle manifest packet
-    collection read is taken from that read, not opened again (FR-039)."""
+    collection read, or a file it hashed against one, is taken from that read, not opened again (FR-039)."""
     sources, unsafe, unlisted = _sources(source, strict=strict)
     wanted = cited_paths(record, collected.bound) | set(LEDGER_FILES) | set(sources)
-    read = collected.manifests
+    read = {**collected.members, **collected.manifests}
     files = {path: read[path] if path in read else _file_state(source, path) for path in sorted(wanted)}
     if unsafe:
         files[UNSAFE_SOURCE] = FileState(problem=UNSAFE_PROBLEM)
@@ -706,7 +815,8 @@ def _version_digest(
     """Fails closed wherever the assessment's reading drops or skips an input: a check bundle collection refuses,
     a checks folder that is no directory, an unreadable sources folder (OSError) and an inventory path that does
     not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
-    check bundle doesn't stop the other citations being read. Each file is read once; no seal is re-hashed."""
+    check bundle doesn't stop the other citations being read. Each file is read once; packet collection re-hashes a
+    check bundle's listed files, and the version folder is not re-hashed."""
     manifest = sealed_manifest(source, version)
     if _checks_refused(source, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
@@ -802,6 +912,7 @@ def _built_version(
         packet_findings=tuple(collected.findings),
         unread_packets=tuple(collected.unread),
         bound_bundles=tuple(collected.bound),
+        stale_bundles=tuple(collected.stale),
         current_geometry=geometry,
         unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
         files=files,

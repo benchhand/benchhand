@@ -130,7 +130,7 @@ Decided here, under those rulings:
 | `security.md` | 4 / 6 | 10 / 0 |
 | Total | 31 / 15 | 45 / 1 |
 
-The one failing item, api-contract CHK010, is C9. It is deferred within Phase 2 to `bhn-4lww`.
+The one failing item, api-contract CHK010, is C9. It is deferred within Phase 2 to `bhn-4lww`. `bhn-4lww` resolved it: US2 scenario 4 is reworded and CHK010 is re-marked pass.
 
 The analyze check sampled eight items it read as passed. Four were partial: api-contract CHK008 and CHK009, and
 security CHK006 and CHK008. Each is fixed and re-marked pass with the FR that now covers it, and security CHK009

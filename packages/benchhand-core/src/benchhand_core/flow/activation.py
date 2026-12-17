@@ -58,6 +58,7 @@ from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
 from benchhand_core.flow.gates import (
     DerivedGate,
     Edge,
+    VersionChecks,
     decided_gates,
     effective_gate_decisions,
     gate_states,
@@ -66,7 +67,7 @@ from benchhand_core.flow.gates import (
 )
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.policy import EffectivePolicy
-from benchhand_core.record.evidence.built import Packet
+from benchhand_core.record.evidence.built import FULL_CHECK_BUNDLE, BundleKind, Packet, StaleBundle
 from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
 from benchhand_core.record.model import Record
 
@@ -85,8 +86,7 @@ __all__ = [
     "sealed_version",
 ]
 
-# The bundle folder whose packet is the version's full check (lead ruling, bhn-bmzl Q1).
-FULL_CHECK_BUNDLE = "full"
+# The bundle folder whose packet is the version's full check (lead ruling, bhn-bmzl Q1): built.FULL_CHECK_BUNDLE.
 
 # STUB(bhn-bdbzh): spec 005's profile check has no producer yet, so one blocking finding stands in for its
 # unknown findings, and `record.profile.findings.size() == 0` fails.
@@ -161,10 +161,19 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
 
 @dataclass(frozen=True)
 class SealedVersion:
-    """What the gates read of one sealed version: its facts and its full check, when it has one."""
+    """What the gates read of one sealed version: its facts, its full check when it has one, and the kinds of its
+    check bundles whose sealed content can't be confirmed (`StaleBundle`). A stale bundle never reads as absent: a
+    stale full check forms or keeps a pending VOID, any stale bundle voids an approval on the version and keeps a
+    provisional gate from `full_passed` there (ADR-0026, amendment of 2026-12-16)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
+    stale: frozenset[BundleKind] = frozenset()
+
+    @property
+    def checks(self) -> VersionChecks:
+        """What the gate replay reads of this version's check bundles."""
+        return VersionChecks(self.full_check, self.stale)
 
 
 def _check_id(bundle: str) -> CheckId | None:
@@ -174,12 +183,16 @@ def _check_id(bundle: str) -> CheckId | None:
         return None
 
 
+def _is_full_bundle(label: str, bundle: str) -> bool:
+    folder, _, name = bundle.rpartition("/")
+    return name == FULL_CHECK_BUNDLE and folder.rsplit("/", 1)[-1] == label
+
+
 def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
     """The full check of `label`: the packet of its `full` bundle. A packet of another version never counts
     (FR-015)."""
     for packet in packets:
-        folder, _, name = packet.bundle.rpartition("/")
-        if name == FULL_CHECK_BUNDLE and folder.rsplit("/", 1)[-1] == label:
+        if _is_full_bundle(label, packet.bundle):
             status = Outcome(packet.data["result"])
             return FullCheckFacts(
                 status=status,
@@ -190,9 +203,12 @@ def _full_check(label: str, packets: Sequence[Packet]) -> FullCheckFacts | None:
     return None
 
 
-def _fast_checks(packets: Sequence[Packet]) -> list[FastCheckFacts]:
+def _fast_checks(packets: Sequence[Packet], stale: bool) -> list[FastCheckFacts]:
     """Each bundle but `full` as a fast check named by its folder; only `_FAST_CHECKS_INCOMPLETE` when a bundle's
-    name is no check id, such as LMP-0001, so no check is judged on a partial set."""
+    name is no check id, such as LMP-0001, or a fast check bundle is `stale`, so no check is judged on a partial
+    set."""
+    if stale:
+        return [_FAST_CHECKS_INCOMPLETE]
     fast = []
     for packet in packets:
         check = _check_id(packet.bundle)
@@ -203,17 +219,21 @@ def _fast_checks(packets: Sequence[Packet]) -> list[FastCheckFacts]:
     return fast
 
 
-def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) -> SealedVersion:
-    """The packet-to-facts mapping of one sealed version.
+def sealed_version(
+    label: str, manifest_sha256: str, packets: Sequence[Packet], stale_bundles: Sequence[StaleBundle] = ()
+) -> SealedVersion:
+    """The packet-to-facts mapping of one sealed version. `stale_bundles` are its bundles whose sealed content can't
+    be confirmed: a stale fast or partial bundle also makes the fast checks incomplete.
 
     STUB(bhn-2pbd): until the sealed-version reader and the profile's check_evidence mapping (FR-072) land, each
     bundle but `full` is a fast check named by its folder, with the packet's result as its status and current
     true, and a bundle whose name is no check id makes the fast checks incomplete; `full` is the full check, with
     no cases and a sweep not assessed; and the version has a drawing not assessed."""
+    stale = frozenset(bundle.kind for bundle in stale_bundles)
     facts = VersionFacts(
         label=label,
         manifest_sha256=manifest_sha256,
-        fast_checks=_fast_checks(packets),
+        fast_checks=_fast_checks(packets, bool(stale - {BundleKind.full})),
         drawings=[_DRAWING_NOT_ASSESSED],
         # STUB(bhn-bdbzh): expected.match_expected fills failed, expected_checks and results, and the
         # provisional step's prerequisites fill provisional_checks; an absent provisional_checks fails closed.
@@ -222,7 +242,7 @@ def sealed_version(label: str, manifest_sha256: str, packets: Sequence[Packet]) 
         expected_checks=[],
         results=[],
     )
-    return SealedVersion(facts, _full_check(label, packets))
+    return SealedVersion(facts, _full_check(label, packets), stale)
 
 
 def read_sealed_version(
@@ -238,7 +258,7 @@ def read_sealed_version(
         built = read_built_version(root, record, label, shipped_guidelines=None, legacy_record=legacy_record)
     except BuiltVersionError:
         return None
-    return sealed_version(label, built.manifest_sha256, built.packets)
+    return sealed_version(label, built.manifest_sha256, built.packets, built.stale_bundles)
 
 
 def _decision_facts(record: Record) -> DecisionRecords:
@@ -339,8 +359,8 @@ def _full_step_holds(context: GateContext, cel: FlowCel, gate: DerivedGate, seal
 
 def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: SealedVersion | None) -> bool:
     """Whether provisional `gate` is `full_passed` on `sealed`: its full check passed on the provisional decision's
-    version (FR-015), and its full step holds there."""
-    if sealed is None or sealed.full_check is None:
+    version (FR-015), no check bundle of that version is stale, and its full step holds there."""
+    if sealed is None or sealed.full_check is None or sealed.stale:
         return False
     passed = sealed.full_check.status is Outcome.pass_ and sealed.full_check.version == gate.version
     return passed and _full_step_holds(context, cel, gate, sealed)
@@ -349,11 +369,11 @@ def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: 
 def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
     """The context of one call, with every gate of the flow in flow order and its derived state
     (`gates.decided_gates`). A provisional gate is `full_passed` when its version is among `sealed` (by label), has
-    a full check that passed on that version, and its full step holds on that version through `cel` (FR-015). The
-    full step's activation reads the gates as `decided_gates` gives them: `full_passed` changes no gate's
-    `approved`."""
-    full_checks = {label: s.full_check for label, s in sealed.items() if s.full_check is not None}
-    decided = decided_gates(inputs.flow, inputs.record, cel, full_checks, inputs.facts)
+    a full check that passed on that version and no stale bundle, and its full step holds on that version through
+    `cel` (FR-015). The full step's activation reads the gates as `decided_gates` gives them: `full_passed` changes
+    no gate's `approved`."""
+    checks = {label: version.checks for label, version in sealed.items()}
+    decided = decided_gates(inputs.flow, inputs.record, cel, checks, inputs.facts)
     context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts)
     derived = []
     for gate in decided:
