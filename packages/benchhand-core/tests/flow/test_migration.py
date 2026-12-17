@@ -68,6 +68,7 @@ from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import read_decision, render_new_decision, save_decision
 from benchhand_core.storage import lock as lock_module
+from process_support import expect_line
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW, PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
@@ -982,8 +983,7 @@ def test_a_migration_that_meets_a_live_record_writer_gives_storage_busy_before_i
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
             before = record_files(legacy)
             outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
             after = record_files(legacy)
@@ -1014,8 +1014,7 @@ def stopped_record_writer(root: Path) -> Iterator[None]:
     command = [sys.executable, "-c", _STOPPED_RECORD_WRITER, str(root), assembly, text]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
             yield
             out, _ = process.communicate(timeout=60)
         finally:
@@ -1029,8 +1028,7 @@ def killed_record_writer(root: Path, path: str, text: str) -> None:
     command = [sys.executable, "-c", _STOPPED_RECORD_WRITER, str(root), path, text]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
         finally:
             process.kill()
             process.wait(60)

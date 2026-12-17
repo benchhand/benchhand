@@ -1,0 +1,840 @@
+PN: GHA-0001
+rev: X1
+title: Shaft collar, class S (6808)
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target:
+make_buy: make
+decisions:
+- DR-001
+- DR-004
+- DR-005
+- DR-006
+- DR-007
+- DR-008
+- DR-042
+- DR-043
+- DR-044
+- DR-045
+- DR-050
+- DR-051
+- DR-052
+intent:
+  functions:
+  - function: structural
+    description: 'Seats on the shaft in a printed 90 deg V that runs from the standoff end face to the hub end and is held there by four brass thumbscrews (GHA-0112,
+      M4 x 20, 16 x 3.5 mm heads) in four M4 heat-set inserts (DR-051): a pair at one station at the V centre (13.8 mm from the mount face), each axis 25 deg to one
+      side of the V bisector, and two optional horizontal side knobs 14.0 mm from the mount face at the collar-axis height, each in its own side boss: class S, 18, 20
+      and 25 mm shafts (DR-050: no threaded rods). The two pair axes cross on the V bisector 3.80 mm below the collar axis, under every class S shaft; each flat
+      end meets its shaft face-on or on its edge (0 to 2.6 deg), the push leans 25 to 27.6 deg off the bisector (44.3 deg with friction, inside the 45 deg half angle),
+      and each side flat end meets the shaft at or above its centre, so it seats the shaft and cannot lift it. The pair alone holds the collar (REQ-002 pull test
+      with the pair only); the side knobs add margin. Fitting order: the pair first, in turn, then the side knobs lightly and then in turn; remove with the side
+      knobs loosened first'
+    requirements:
+    - REQ-002
+    - REQ-004
+    - REQ-008
+  - function: locating
+    description: Carries the 6808 bearing on a 40 mm crush-rib journal between the flange and the C-ring groove, clear of the shaft
+    requirements:
+    - REQ-009
+  - function: locating
+    description: 'Sets the collar''s place along the shaft (DR-045): the standoff end face rests on the mount body face, so the hinge axis (J-002) stands 34.9 mm
+      from it; the record models the end face 0.1 mm off the mount face (on the 0.2 mm layer grid) with the hinge at 35.0 mm. The standoff only locates; the thumbscrews
+      clamp. Two blind peg holes in the end face, one on each side of the V plane (2.3 mm across, 2.0 mm deep, DR-052), take the pegs of a
+      horseshoe shim that a later release can add; there is no shim at revision X1. A notch 2.0 mm long and 0.8 mm deep on the upper part of each V face at both ends of
+      the V (the end face and the hub end: four notches, DR-050) will locate a later drop-in V inset by its end tabs; the notches lie beyond every shaft''s contact
+      line, so the V contact stays 27.4 mm long'
+    requirements:
+    - REQ-004
+    - REQ-009
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-002
+    - REQ-004
+    - REQ-005
+    - REQ-008
+    - REQ-009
+    loads:
+    - harness_weight
+    - harness_snag_pull
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+  - id: v_seat
+    feature: v_face_plus
+    role: seat
+    interfaces: [IF-001]
+    requirements: [REQ-002, REQ-008]
+    criteria:
+    - id: v_seat_height
+      property: seat_height
+      operator: between
+      value: [15.58, 16.78]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: 'IF-001 V seat (DR-051 pair at 25 deg, aim 3.80 mm below the collar axis, V centred on 22.8 mm by detail-vseat-s2) with the DR-042 print band: each
+          angled boss face 16.18 mm along its pocket axis from the point where that axis meets a 20.000 mm pin seated on both V faces'
+        reason: >-
+          The two V faces (v_face_plus, v_face_minus) are printed in the layer plane and the boss faces square to the
+          pocket axes: each face lies within +/-0.25 mm (half the +/-0.5 mm band on a printed size). A V face 0.25 mm in
+          or out moves a pin seated in the 90 deg V by +/-0.354 mm along the bisector, +/-0.32 mm along the pocket axis
+          where it meets the pin, so the boss face to pin distance is 16.18 +/-0.6 mm. Outside these limits the 20 mm
+          thumbscrew may not keep 0.5 mm under its head at an 18 mm shaft (stack case if-001-clamp-stack).
+      conditions: 20.000 mm gauge pin (or a measured 20 mm shaft) laid in the V along the whole collar, pressed into both faces by hand; depth caliper base on
+        each angled boss face, its rod down the pocket and clearance hole along the pocket axis
+      note: The criterion covers both V faces and both angled pockets; the pin sits on both faces. The V angle (90 deg), the 25 deg pocket axes and the faces
+        are model-controlled. The side-knob pockets are horizontal and located on the drawing frame (insert_bore_side_plus, insert_bore_side_minus).
+    inspection: insp_vseat
+    dimension_state: as_manufactured
+  - id: shaft_clearance
+    feature: bore_cap
+    role: bore
+    interfaces: [IF-001]
+    requirements: [REQ-008]
+    criteria:
+    - id: cap_clears_largest_shaft
+      property: clearance
+      operator: '>'
+      value: 0.0
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: 'REQ-008: the collar bore under the journal clears the shaft at every listed size in its V position'
+        reason: >-
+          The cap arc and the relief bore (one concentric 29.51 mm bore) are cut 0.7 mm clear of the largest (25 mm)
+          shaft seated in the V and of every smaller one; at the worst print (V faces 0.25 mm in, which lifts the shaft 0.354 mm, and the cap 0.25 mm in)
+          0.096 mm remain over a 25.000 mm shaft. The shaft's own tolerance is customer equipment and not known.
+          With the V centred on 22.8 mm the bore under the journal is one round 29.51 mm bore on the collar axis: it
+          keeps 0.70 mm over the 25 mm shaft's top and more round every smaller size (DR-050 removed the M10 to M16 rods).
+          The wall under the journal is the same all round and for every size: 4.74 mm under the rib core and
+          3.94 mm under the groove root, 0.5 mm less at the worst print, so at least 3.44 mm (REQ-008, 3 mm, enforced by
+          model.py). The standoff of detail-standoff-s carries the same V seat and cap arc to the end face, with 1.74 mm of
+          tube wall over the cap (1.24 mm at the worst print, at least 1.2 enforced by model.py).
+      conditions: 25.000 mm gauge pin laid in the V and pushed through the whole collar by hand, from the standoff end face to the counterweight end
+    inspection: insp_cap
+    dimension_state: as_manufactured
+  - id: standoff
+    feature: mount_face
+    role: locating
+    interfaces: [IF-001]
+    requirements: [REQ-009]
+    criteria:
+    - id: standoff_length
+      property: location
+      operator: between
+      value: [31.9, 32.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: 'DR-044 and DR-045 hinge window: with the end face on the mount body the hinge axis sits 34.9 mm from it (the flange shoulder 32.4 mm from the
+          end face, the hinge 2.5 mm beyond it in GHA-0002), inside the window of about 34.2 to 35.9 mm the cradle needs for 10 to 35 mm bundles with the counterweight
+          95 mm from the mount face (detail-cradle-compact-r2)'
+        reason: >-
+          The flange shoulder (the inner-race abutment that places the bearing, the ring and the hinge) lies 32.4 mm from
+          the end face, 162 layers of the 0.2 mm grid. Held within +/-0.5 mm it keeps the hinge between 34.4 and 35.4 mm
+          of the mount face, inside the window: 0.2 mm or more toward the mount and 0.5 mm or more toward the counterweight
+          for the 35 mm bundle, before the IF-012 race play (0.10 to 0.42 mm, which moves the ring toward the counterweight)
+          and the GHA-0002 lip-to-pin distance, which this criterion does not carry.
+      conditions: collar standing on its end face on a surface plate; height gauge or depth caliper to the flange shoulder at four places round the journal
+      note: The end face only locates; the thumbscrews clamp. The 0.1 mm the record keeps between the end face and the mount face is a layer-grid offset, not a 
+        gap the user sets.
+    inspection: insp_standoff
+    dimension_state: as_manufactured
+  - id: bearing_seat
+    feature: bearing_journal
+    role: journal
+    interfaces: [IF-012]
+    requirements: [REQ-009]
+    criteria:
+    - id: rib_tip_diameter
+      property: diameter
+      operator: between
+      value: [40.0, 41.0]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: decision
+        reference: >-
+          DR-042 crush ribs: rib tips 40.5 +/-0.5 mm across opposite ribs against the NSK 6808DD bore 40 0/-0.012 mm
+          (ISO 492 Normal): 0.000 to 1.012 mm diametral interference over the print band (IF-012 limits_mm)
+        decision: DR-042
+      note: >-
+        At 40.0 the ribs still touch the largest race bore (zero interference); at 41.0 each rib is crushed by up to
+        0.506 mm on the smallest bore. Measured across opposite rib tips (12 ribs, 6 pairs).
+    inspection: insp_journal
+    dimension_state: as_manufactured
+  - id: race_pass
+    feature: end_land
+    role: other
+    interfaces: [IF-012]
+    requirements: [REQ-009]
+    criteria:
+    - id: land_diameter
+      property: diameter
+      operator: between
+      value: [38.9, 39.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: decision
+        reference: 'DR-042: end land 39.4 +/-0.5 mm, below the smallest 6808 bore (39.988) at every print'
+        decision: DR-042
+      note: >-
+        The race slides over the land by hand before it meets the rib lead-ins; the land also backs the C-ring: the
+        outboard groove wall stands 1.0 mm above the 37.4 mm root (0.5 mm at the worst print).
+    inspection: insp_land
+    dimension_state: as_manufactured
+  - id: inner_race_abutment
+    feature: flange_shoulder
+    role: locating
+    interfaces: [IF-012]
+    requirements: [REQ-009]
+    criteria:
+    - id: abutment_flatness
+      property: flatness
+      operator: <=
+      value: 0.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-012 inner race seated square on the flange shoulder
+        reason: >-
+          The race seats on the shoulder's high points, which also locate the outboard groove wall (cring_groove
+          outboard_wall_location); the 0.1 mm zone keeps the race square on the journal. IF-012 axial play (0 to 0.45 mm,
+          DR-038) is taken in stack case if-012-axial-play from the high-point locations.
+    inspection: insp_shoulder
+    dimension_state: as_manufactured
+  - id: insert_seat
+    feature: insert_seat_plus
+    role: seat
+    interfaces: [IF-007]
+    requirements: [REQ-002]
+    criteria:
+    - id: insert_depth
+      property: depth
+      operator: '>='
+      value: 8.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: decision
+        reference: IF-007 heat_set depth_min 8.1 mm (the pocket depth) for the M4 brass heat-set insert (generic, OD 6.0, length 8.0, DR-060) (interfaces.yaml)
+        decision: DR-008
+      note: >-
+        All four pockets (insert_seat_plus for @insert-s1 on +x and insert_seat_minus for @insert-s2 on -x, each square to
+        its axis 25 deg off the V bisector; insert_seat_side_plus for @insert-s3 and insert_seat_side_minus for @insert-s4,
+        the horizontal side-knob pockets at the collar-axis height, DR-051). The pocket floor
+        is the insert's inner end; the thumbscrew's push on the shaft pulls the insert outward, toward its boss face, so its
+        knurl grip carries the load (IF-007). The 5.4 mm grip bores (insert_bore_plus, insert_bore_minus,
+        insert_bore_side_plus, insert_bore_side_minus) are bound by the IF-007 heat_set entries and inspected by
+        insp_insert_bore, insp_insert_bore_minus, insp_insert_bore_side_plus and insp_insert_bore_side_minus. The walls round
+        each 5.4 mm hole are at least 3.0 mm (DR-042; CNC Kitchen minimum 2.1 mm). The figures that follow were measured for the former 5.7 mm hole, and the 5.4 mm hole adds about 0.15 mm (0.3 mm between two pockets); the next build rechecks them. At the angled pair 3.15 mm to the boss
+        side and 3.20 mm from the crown roof to the boss back face, both at their 1 mm rim round, 3.05 mm to the skirt plane
+        (the 44 deg cone starts 9.9 mm above the bed), 11.49 mm between the two pockets at their floors and 5.6 mm from each
+        mouth to the boss top; at the side pockets 3.15 mm to the side boss faces at their rim round, 3.00 mm from the crown
+        roof to the boss back face and 3.25 mm to the skirt plane. Below each floor a web of 1.55 mm (pair) and 1.50 mm
+        (side) stands over the bore cap (the lead's 1.5 mm allowance): it stops the insert while it is pressed and the
+        clearance hole passes through it.
+    inspection: insp_insert_depth
+    dimension_state: as_manufactured
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      decision: DR-037
+      rotation:
+        axis: [1, 0, 0]
+        angle_deg: 90
+      note: >-
+        Kept from DR-037: shaft axis vertical, the mount-side end face (mount_face, now the standoff end face of DR-045) on
+        the bed; the build exports this pose (frame bed). The V faces, the apex relief, the bore cap and relief bore, the
+        standoff tube, the crush ribs and the land are vertical; the tube meets the hub on a 44 deg cone and the flange
+        underside is a 44 deg cone. The angled pair's boss and the two side bosses stand on the bed from the end face
+        (DR-051); the boss shoulders above y 9.9 mm are cut by a 44 deg cone (the skirt) that leaves a small footprint on
+        the end face; the boss back face faces up. The four insert pockets and their clearance holes are horizontal, the
+        angled pair at one station 25 deg either side of bed -Y and the side knobs along bed +X and -X at the collar-axis
+        height: each pocket carries a truncated 44 deg teardrop crown toward the print top from its floor to its 1 mm
+        full-circle entry land at the boss face, and each clearance hole a truncated 44 deg teardrop crown with a 1.4 mm
+        roof. The boss faces, boss sides, side boss faces and the boss top are vertical. The two shim peg holes (2.0 mm deep
+        from the bed face, a 2.3 mm bridge at their end) and the four V-inset notches (the two at the end face have a 1.6 mm
+        bridge for a roof, the two at the hub end open upward) are the only new overhangs.
+    supports:
+      strategy: reachable_noncritical
+      start_regions:
+      - {feature: insert_bore_plus, region: pocket}
+      - {feature: insert_bore_minus, region: pocket}
+      - {feature: insert_bore_side_plus, region: pocket}
+      - {feature: insert_bore_side_minus, region: pocket}
+      - {feature: groove_inboard_wall, region: inboard_wall}
+      - {feature: cring_groove, region: groove_root}
+      - feature: clearance_bore_plus
+      - feature: clearance_bore_minus
+      - feature: clearance_bore_side_plus
+      - feature: clearance_bore_side_minus
+      - feature: peg_hole_plus
+      - feature: peg_hole_minus
+      - {feature: mount_face, region: mount_side}
+      contact_regions:
+      - {feature: insert_bore_plus, region: pocket}
+      - {feature: insert_bore_minus, region: pocket}
+      - {feature: insert_bore_side_plus, region: pocket}
+      - {feature: insert_bore_side_minus, region: pocket}
+      - {feature: cring_abutment, region: outboard_wall}
+      - feature: clearance_crown_roof
+      - feature: clearance_crown_roof_side
+      - feature: peg_floor_plus
+      - feature: peg_floor_minus
+      - feature: notch_roof
+      affected_surfaces:
+      - {feature: insert_bore_plus, region: pocket}
+      - {feature: insert_bore_minus, region: pocket}
+      - {feature: insert_bore_side_plus, region: pocket}
+      - {feature: insert_bore_side_minus, region: pocket}
+      - {feature: cring_abutment, region: outboard_wall}
+      - feature: clearance_crown_roof
+      - feature: clearance_crown_roof_side
+      - feature: peg_floor_plus
+      - feature: peg_floor_minus
+      - feature: notch_roof
+      material: >-
+        No support material is planned. Seven kinds of region print as short unsupported spans, with a support blocker over each in the slicer, and are listed so the
+        plan covers them: the round crown of the 1 mm full-circle entry land of each of the four insert pockets at its boss face (insert_bore_plus, insert_bore_minus,
+        insert_bore_side_plus and insert_bore_side_minus, a 5.4 mm arc 1 mm long that the land keeps so IF-007 binds a whole bore and the insert is centred as it
+        enters); the groove ledge, the 1.0 mm annular overhang of the outboard groove wall (cring_abutment) from the root to the end land; the flat roofs of the
+        clearance-hole teardrop crowns (clearance_crown_roof, clearance_crown_roof_side, 1.43 mm wide), short bridges with a blocker over each, whose support the
+        check places in the clearance bores below them (clearance_bore_plus, clearance_bore_minus, clearance_bore_side_plus, clearance_bore_side_minus), recorded as
+        start regions, which the blockers keep from printing; the two shim peg holes (DR-052): each is a 2.3 mm hole from the bed face, 2.0 mm deep, whose flat end
+        (peg_floor_plus, peg_floor_minus) bridges 2.3 mm over the hole (start region: the hole and the bed face); and the two end-face V-inset notches (DR-050), each
+        a right-triangle cavity 1.6 mm along the V face, 2.0 mm long and 0.8 mm deep open to the bed, whose roof (notch_roof) bridges 1.6 mm. The two hub-end notches open upward and
+        need nothing.
+        Every other down-facing region is self-supporting: the 44 deg teardrop flanks and the pocket crown roofs (1.93 mm), the 44 deg flange cone, the 44 deg cone
+        from the standoff tube to the hub and the 44 deg skirt under the boss shoulders. No support inside the V, the bores, the holes, between the crush ribs or
+        in the groove.
+      removal:
+        tools:
+        - deburring blade
+        access: >-
+          from the pocket mouth (its boss face) for each land crown, and from outside the journal for the groove ledge;
+          there is no support material, only sag strings to trim
+        path: trim any sag string off the land crowns and the groove ledge before insp_insert_bore and insp_groove
+    post_processing:
+    - trim any elephant-foot lip at the bed face (the standoff end face), on the tube, the bosses, the peg holes, the V-inset notches and the V-seat edges, before inspection
+    inspection:
+    - id: insp_vseat
+      feature: v_face_plus
+      requirement: REQ-008
+      criterion:
+        property: seat_height
+        operator: between
+        value: [15.58, 16.78]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: calculation
+          reference: 'GHA-0001 critical surface v_seat: each angled boss face 16.18 +/-0.6 mm along its pocket axis from a 20 mm pin in the V'
+          reason: the V faces and the boss faces each within +/-0.25 mm of the DR-042 band
+      method: >-
+        After printing and cooling, before the inserts are set: lay a 20.000 mm gauge pin (or a measured 20 mm shaft) in
+        the V along the whole collar, from the standoff end face to the hub end, and press it into both faces by hand; look
+        along the collar for light under the pin on either face (line contact over the length); then set a depth caliper's
+        base on each angled boss face in turn and run its rod down the pocket and the clearance hole, square to the face
+        (along the pocket axis), to the pin. Both readings lie inside the criterion
+      instrument: 20.000 mm gauge pin or measured shaft, depth caliper 0.02 mm with a rod under 4 mm across
+      state: as_manufactured
+    - id: insp_cap
+      feature: bore_cap
+      requirement: REQ-008
+      method: >-
+        Lay a 25.000 mm gauge pin (or a measured 25 mm shaft) in the V and push it through the whole collar from the
+        standoff end face to the counterweight end by hand: it passes without touching the bore cap or the relief bore. A
+        pin that binds rejects the print
+      instrument: 25.000 mm gauge pin or measured shaft
+      state: as_manufactured
+    - id: insp_standoff
+      feature: mount_face
+      requirement: REQ-009
+      criterion:
+        property: location
+        operator: between
+        value: [31.9, 32.9]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: calculation
+          reference: 'GHA-0001 critical surface standoff: the flange shoulder 32.4 +/-0.5 mm from the standoff end face keeps the hinge inside the DR-044 window'
+          reason: the hinge axis stands 2.5 mm beyond the flange shoulder (GHA-0002), 34.9 mm from the mount body with the end face on it
+      method: >-
+        After printing and cooling, the elephant-foot lip trimmed: stand the collar on its end face on a surface plate; it
+        does not rock. Measure the flange shoulder's height above the plate with a height gauge or a depth caliper at four
+        places round the journal, between the ribs: every reading lies inside the criterion. A square against the hub OD
+        shows no light along it (the end face square to the shaft)
+      instrument: surface plate, height gauge or depth caliper 0.02 mm, engineer's square
+      state: as_manufactured
+    - id: insp_journal
+      feature: bearing_journal
+      requirement: REQ-009
+      criterion:
+        property: diameter
+        operator: between
+        value: [40.0, 41.0]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: decision
+          reference: 'DR-042 crush ribs: rib tips 40.5 +/-0.5 mm against the 6808 bore 40 0/-0.012 mm'
+          decision: DR-042
+      method: >-
+        After printing and cooling, before the bearing is pressed on: rib-tip diameter across each of the 6 opposite
+        rib pairs at mid-rib, against 40.0 to 41.0 mm, and a look along each rib for a full, unbroken tip and lead-in.
+        Below 40.0 the ribs may not hold the race; above 41.0 the press-on force rises and the ribs may shear; either
+        is reprinted
+      instrument: outside micrometer 25 to 50 mm, 0.01 mm resolution, or caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_land
+      feature: end_land
+      requirement: REQ-009
+      criterion:
+        property: diameter
+        operator: between
+        value: [38.9, 39.9]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: decision
+          reference: 'DR-042: end land 39.4 +/-0.5 mm, below the smallest 6808 bore at every print'
+          decision: DR-042
+      method: >-
+        Land diameter at two directions, then a trial pass of the bare 6808 over the land by hand: it slides over the
+        land and stops at the rib lead-ins
+      instrument: caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_shoulder
+      feature: flange_shoulder
+      requirement: REQ-009
+      method: >-
+        Collar on a surface plate on its end face: shoulder face against a dial indicator swept round the full
+        annulus; the reading spread is the flatness
+      instrument: dial indicator 0.01 mm on a height stand, surface plate
+      state: as_manufactured
+    - id: insp_insert_bore
+      feature: insert_bore_plus
+      requirement: REQ-002
+      method: >-
+        Before heat-setting, the plus-side pocket: pocket diameter across the full-circle entry land at the boss face and,
+        deeper, across the arc below the teardrop crown (a pin gauge that bears on the arc), and pocket depth to the
+        floor square to the boss face, against the IF-007 5.4 +/-0.5 mm hole and the 8.1 mm minimum depth; the wall from each pocket to its boss side, the boss back
+        face and the skirt (at least 3.0 mm at the rim). A pocket at the +0.5 limit leaves the insert knurl less to
+        grip (IF-007 note): prefer a reprint over setting an insert in a 5.9 mm pocket
+      instrument: pin gauges 4.9 to 5.9 mm, depth caliper, caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_insert_bore_minus
+      feature: insert_bore_minus
+      requirement: REQ-002
+      method: >-
+        Before heat-setting, the minus-side pocket as insp_insert_bore does the plus-side one: pocket diameter at its boss
+        face and depth to its floor against the IF-007 5.4 +/-0.5 mm hole and the 8.1 mm minimum depth, and the wall to its
+        boss side, the boss back face and the skirt (at least 3.0 mm at the rim)
+      instrument: pin gauges 4.9 to 5.9 mm, depth caliper, caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_insert_bore_side_plus
+      feature: insert_bore_side_plus
+      requirement: REQ-002
+      method: >-
+        Before heat-setting, the plus side-knob pocket (horizontal, DR-051) as insp_insert_bore does the pair pocket: pocket diameter across the full-circle entry land
+        at its boss face and, deeper, across the arc below the teardrop crown, and depth to its floor square to the boss face, against the IF-007 5.4 +/-0.5 mm hole
+        and the 8.1 mm minimum depth; the wall to each side of the side boss and to the boss back face (at least 3.0 mm at the rim)
+      instrument: pin gauges 4.9 to 5.9 mm, depth caliper, caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_insert_bore_side_minus
+      feature: insert_bore_side_minus
+      requirement: REQ-002
+      method: >-
+        Before heat-setting, the minus side-knob pocket as insp_insert_bore_side_plus does the plus one: pocket diameter at its boss face and depth to its floor
+        against the IF-007 5.4 +/-0.5 mm hole and the 8.1 mm minimum depth, and the wall to each side of the side boss and to the boss back face (at least 3.0 mm at
+        the rim)
+      instrument: pin gauges 4.9 to 5.9 mm, depth caliper, caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_insert_depth
+      feature: insert_seat_plus
+      requirement: REQ-002
+      criterion:
+        property: depth
+        operator: between
+        value: [8.1, 8.35]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: decision
+          reference: 'IF-007 heat_set depth_min 8.1 mm (the pocket depth; M4 brass heat-set insert (generic, OD 6.0, length 8.0, DR-060)) and the drawing insert_depth_plus, insert_depth_minus, insert_depth_side_plus and insert_depth_side_minus 0/+0.25'
+          decision: DR-008
+      method: >-
+        Before heat-setting, all four pockets: depth from each boss face to its pocket floor with a depth caliper, its base
+        on the boss face, at two places round each pocket; a pocket under 8.1 mm leaves the insert proud of the boss face
+      instrument: depth caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_peg_holes
+      feature: peg_hole_plus
+      requirement: REQ-004
+      method: >-
+        After printing and cooling, the elephant-foot lip trimmed (DR-052): on the end face, both blind peg holes (peg_hole_plus, peg_hole_minus) with a 2.3 mm pin
+        gauge (it enters by hand, 2.0 mm deep, the end stops short of the hole bottom by sight) and with a caliper depth rod to the hole bottom; the two holes lie on
+        either side of the V plane at the same distance from it; the wall to the V face and to the tube outside is at least 1.2 mm. No shim is made at revision X1,
+        so no fit to a peg is inspected
+      instrument: pin gauges 2.0 to 2.6 mm, depth caliper 0.02 mm with a rod under 2.0 mm across
+      state: as_manufactured
+    - id: insp_vnotch
+      feature: notch_roof
+      requirement: REQ-004
+      method: >-
+        After printing and cooling (DR-050): the four V-inset notches on the V faces, two at the end face (notch_roof) and two at the hub end (notch_floor), each
+        mm along the face (a right-triangle groove, legs 1.13 mm normal to x and z, from 15.2 mm to 16.8 mm from the apex), 2.0 mm long from the end face or the hub end and 0.8 mm deep: length from the end face or the hub end
+        and width with a caliper, depth with a depth caliper; no notch reaches a contact line (the largest shaft's lies 12.5 mm from the apex), so the pin of insp_vseat
+        still lies on both faces along the whole 27.4 mm. No inset is made at revision X1, so no fit to a tab is inspected
+      instrument: caliper 0.02 mm
+      state: as_manufactured
+    - id: insp_groove
+      feature: cring_abutment
+      requirement: REQ-009
+      criterion:
+        property: location
+        operator: between
+        value: [8.7, 8.8]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: calculation
+          reference: 'IF-012 axial play 0 to 0.45 mm (DR-038), stack case if-012-axial-play'
+          reason: >-
+            the outboard groove wall (the C-ring abutment) 8.7 to 8.8 mm from the flange shoulder, 44 layers on the 0.2 mm
+            grid, keeps the inner-race play at 0.10 to 0.42 mm with the 7.0 0/-0.12 race and the 1.5 to 1.6 mm ring; an
+            acceptance limit this inspection enforces, not a printer Z capability (bambu_h2d_owner has no calibration)
+      method: >-
+        Groove root diameter (36.9 to 37.9 mm, IF-012 retaining ring, IF-023), groove width and the outboard wall's
+        distance from the flange shoulder (8.7 to 8.8 mm) at four places round the journal; the outboard wall stands 0.5
+        mm or more above the root everywhere (end land minus root); then a trial snap of the C-ring GHA-0003 and a feeler
+        check of the inner-race axial play at s-cring (0 to 0.45 mm, DR-038)
+      instrument: caliper with knife jaws and depth bar, feeler gauges 0.05 to 0.5 mm
+      state: as_manufactured
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: mount_face, role: plane}
+    B: {feature: hub_od, role: axis}
+    C: {feature: boss_top, role: plane}
+    D: {feature: insert_bore_plus, role: axis}
+    E: {feature: insert_bore_minus, role: axis}
+  coordinate_frame:
+    origin:
+      intersection: [A, B]
+    y: {normal_to: A, toward: end_face}
+    z: {normal_to: C, toward: boss_top}
+  views:
+  - {id: top, kind: orthographic, normal_to: boss_top}
+  - {id: end, kind: orthographic, normal_to: mount_face}
+  - {id: section_pockets, kind: section, through: insert_bore_plus, normal_axis: y, sheet: 2}
+  - {id: section_a, kind: section, through: B, normal_axis: x, sheet: 2}
+  - {id: section_ribs, kind: section, through: bearing_journal, normal_axis: y, sheet: 3}
+  - {id: rear, kind: orthographic, normal_to: end_face, sheet: 4}
+  - {id: section_end, kind: section, through: peg_hole_plus, normal_axis: y, sheet: 4}
+  - {id: section_peg, kind: section, through: peg_hole_plus, normal_axis: x, sheet: 4}
+  features:
+    mount_face: {size: general}
+    foot_chamfer: {size: general, presentation: general_note}
+    standoff_od: {size: general}
+    hub_cone: {size: general}
+    hub_od: {size: general}
+    relief_cone: {size: general}
+    flange_od: {size: general}
+    flange_shoulder: {size: general}
+    journal_core: {size: general, presentation: section}
+    bearing_journal: {size: general, presentation: section}
+    rib_side_a: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    rib_side_b: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    rib_lead_in: {size: general}
+    rib_ends: {size: general}
+    cring_groove: {size: general, presentation: section}
+    groove_inboard_wall: {size: general, presentation: section}
+    cring_abutment: {size: general, presentation: section}
+    end_land: {size: general}
+    lead_in_chamfer: {size: general}
+    end_face: {size: general}
+    relief_step: {size: general, presentation: section}
+    boss_top: {size: general}
+    boss_back: {size: general}
+    boss_skirt: {size: general}
+    boss_face_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    boss_face_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    boss_side_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    boss_side_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    boss_rounds: {size: general, presentation: general_note}
+    boss_face_side_plus: {size: general, presentation: section}
+    boss_face_side_minus: {size: general, presentation: section}
+    side_boss_up: {size: general}
+    side_boss_down: {size: general}
+    notch_roof: {size: general, presentation: section}
+    notch_floor: {size: general, presentation: section}
+    notch_leg_x_plus: {size: general}
+    notch_leg_x_minus: {size: general}
+    notch_leg_z_plus: {size: general}
+    notch_leg_z_minus: {size: general}
+    hub_notch_leg_x_plus: {size: general}
+    hub_notch_leg_x_minus: {size: general}
+    hub_notch_leg_z_plus: {size: general}
+    hub_notch_leg_z_minus: {size: general}
+    peg_hole_plus: {size: general}
+    peg_hole_minus: {size: general}
+    peg_floor_plus: {size: general, presentation: section}
+    peg_floor_minus: {size: general, presentation: section}
+    v_face_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    v_face_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    v_relief: {size: general}
+    bore_cap: {size: general}
+    relief_bore: {size: general, presentation: section}
+    insert_bore_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_bore_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_seat_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_seat_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_crown: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_crown_roof: {size: general, presentation: section}
+    insert_crown_step_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_crown_step_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    clearance_bore_plus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    clearance_bore_minus: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    clearance_crown: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    clearance_crown_roof: {size: general, presentation: section}
+    insert_bore_side_plus: {size: interface, presentation: section}
+    insert_bore_side_minus: {size: interface, presentation: section}
+    insert_seat_side_plus: {size: general, presentation: section}
+    insert_seat_side_minus: {size: general, presentation: section}
+    insert_crown_side: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    insert_crown_roof_side: {size: general, presentation: section}
+    insert_crown_step_side_plus: {size: general, presentation: section}
+    insert_crown_step_side_minus: {size: general, presentation: section}
+    clearance_bore_side_plus: {size: general, presentation: section}
+    clearance_bore_side_minus: {size: general, presentation: section}
+    clearance_crown_side: {profile: controlled_model, profile_tolerance_mm: 0.5, presentation: section}
+    clearance_crown_roof_side: {size: general, presentation: section}
+  dimensions:
+  - id: v_angle
+    operation: angle
+    features: [v_face_plus, v_face_minus]
+  - id: cap_radius
+    operation: radius
+    features: [bore_cap]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: relief_bore_diameter
+    operation: diameter
+    features: [relief_bore]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: rib_tip_radius
+    operation: radius
+    features: [bearing_journal]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+    presentation: section
+  - id: core_diameter
+    operation: diameter
+    features: [journal_core]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: rib_width
+    operation: width
+    features: [rib_side_a, rib_side_b]
+    presentation: section
+  - id: land_diameter
+    operation: diameter
+    features: [end_land]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: groove_root
+    operation: diameter
+    features: [cring_groove]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: abutment_location
+    operation: plane_separation
+    features: [flange_shoulder, cring_abutment]
+    tolerance:
+      deviation_mm: [-0.1, 0.0]
+    presentation: section
+  - id: groove_width
+    operation: plane_separation
+    features: [cring_abutment, groove_inboard_wall]
+    presentation: section
+  - id: standoff_length
+    operation: plane_separation
+    features: [mount_face, flange_shoulder]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: hub_length
+    operation: length
+    features: [hub_od]
+  - id: insert_d_plus
+    operation: diameter
+    features: [insert_bore_plus]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: insert_d_minus
+    operation: diameter
+    features: [insert_bore_minus]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: insert_depth_plus
+    operation: length
+    features: [insert_bore_plus]
+    tolerance:
+      deviation_mm: [0.0, 0.25]
+    presentation: section
+  - id: insert_depth_minus
+    operation: length
+    features: [insert_bore_minus]
+    tolerance:
+      deviation_mm: [0.0, 0.25]
+    presentation: section
+  - id: insert_d_side_plus
+    operation: diameter
+    features: [insert_bore_side_plus]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: insert_d_side_minus
+    operation: diameter
+    features: [insert_bore_side_minus]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: insert_depth_side_plus
+    operation: length
+    features: [insert_bore_side_plus]
+    tolerance:
+      deviation_mm: [0.0, 0.25]
+    presentation: section
+  - id: insert_depth_side_minus
+    operation: length
+    features: [insert_bore_side_minus]
+    tolerance:
+      deviation_mm: [0.0, 0.25]
+    presentation: section
+  - id: clearance_d_plus
+    operation: diameter
+    features: [clearance_bore_plus]
+    presentation: section
+  - id: clearance_d_minus
+    operation: diameter
+    features: [clearance_bore_minus]
+    presentation: section
+  - id: clearance_d_side_plus
+    operation: diameter
+    features: [clearance_bore_side_plus]
+    presentation: section
+  - id: clearance_d_side_minus
+    operation: diameter
+    features: [clearance_bore_side_minus]
+    presentation: section
+  - id: boss_face_angle
+    operation: angle
+    features: [boss_face_plus, boss_face_minus]
+    presentation: section
+  - id: peg_hole_d_plus
+    operation: diameter
+    features: [peg_hole_plus]
+  - id: peg_hole_d_minus
+    operation: diameter
+    features: [peg_hole_minus]
+  - id: peg_hole_depth_plus
+    operation: plane_separation
+    features: [mount_face, peg_floor_plus]
+    presentation: section
+  - id: peg_hole_depth_minus
+    operation: plane_separation
+    features: [mount_face, peg_floor_minus]
+    presentation: section
+  - id: notch_length_end
+    operation: plane_separation
+    features: [mount_face, notch_roof]
+  - id: notch_length_hub
+    operation: plane_separation
+    features: [notch_floor, relief_step]
+  geometric_tolerances:
+  - id: abutment_flatness
+    characteristic: flatness
+    features: [flange_shoulder]
+    zone_mm: 0.1
+  - id: insert_position_plus
+    characteristic: position
+    features: [insert_bore_plus]
+    zone_mm: 0.5
+    diameter_zone: true
+    datum_frame: [A, B, C]
+  - id: insert_position_minus
+    characteristic: position
+    features: [insert_bore_minus]
+    zone_mm: 0.5
+    diameter_zone: true
+    datum_frame: [A, B, C]
+  - id: insert_position_side_plus
+    characteristic: position
+    features: [insert_bore_side_plus]
+    zone_mm: 0.5
+    diameter_zone: true
+    datum_frame: [A, B, C]
+  - id: insert_position_side_minus
+    characteristic: position
+    features: [insert_bore_side_minus]
+    zone_mm: 0.5
+    diameter_zone: true
+    datum_frame: [A, B, C]
+  edges:
+    external: [-0.3, 0.0]
+    internal: [0.0, 0.3]
+  surface_texture: {open: No surface texture requirement applies (use case accuracy.surface_finish not applicable) and no as-printed texture of this ASA on the 
+      owner's H2D is measured; the layer texture is as printed}
+  notes:
+  - {kind: finish, text: 'As printed (DR-042): no reaming, machining, sanding or coating. Trim any elephant-foot lip at the bed face (the standoff end face), on the
+      tube, the bosses, the peg holes, the V-inset notches and the V-seat edges. No support material: the pocket lands, the groove ledge, the peg hole ends and the
+      end-face notch roof print as short unsupported spans; nothing inside the V, the bores, between the crush ribs or in the groove.'}
+  - {kind: process, text: 'FDM in ASA on the owner''s Bambu Lab H2D, the standoff end face on the bed and shaft axis vertical (route print, orientation approved in
+      DR-037), 0.2 mm layers (ASM-006): every horizontal face lies on the layer grid. The four insert pockets and clearance holes print horizontal, the angled pair
+      at one station 25 deg either side of the V bisector and the side knobs along the frame x axis, with 44 deg teardrop crowns toward the print top; the tube-to-hub
+      cone and the skirt under the boss shoulders are 44 deg.'}
+  - {kind: inspection, text: 'Inspect as printed, before the inserts are set and the bearing is pressed on: the V seat with a 20 mm pin (insp_vseat) and a 25 mm pin
+      (insp_cap), the standoff length (insp_standoff), the crush-rib tips, the end land, the flange shoulder, the four heat-set pockets, the two shim peg holes, the
+      two V-inset notches and the C-ring groove (insp_journal, insp_land, insp_shoulder, insp_insert_bore, insp_insert_bore_minus, insp_insert_bore_side_plus,
+      insp_insert_bore_side_minus, insp_insert_depth, insp_peg_holes, insp_vnotch, insp_groove). The printer''s dimensional deviation is not calibrated: the print
+      limits are design intent until measured.'}
+  - {kind: general, text: 'V seat to IF-001: a 90 deg V whose faces lie 11.4 mm from the collar axis, centred on a 22.8 mm shaft (a 20 mm shaft seats 1.98 mm below
+      the axis), from the standoff end face to the hub end, so every class S shaft (18 to 25 mm, DR-050) seats on both faces with at least 3 mm of wall under the
+      journal; the thumbscrews GHA-0112 push it in. The two angled pocket axes lie 25 deg either side of the V bisector and meet on it 3.80 mm below the collar axis,
+      under every class S shaft; the two side pocket axes are horizontal at the collar-axis height (DR-051). The standoff end face rests on the mount body (DR-045),
+      with two blind shim peg holes (2.3 mm across, 2.0 mm deep, DR-052) and a 2.0 mm long, 0.8 mm deep right-triangle V-inset notch on each V face at each end of the V (DR-050). Crush-rib journal to
+      IF-012, the bearing pressed on by its inner race; C-ring groove to IF-012 and IF-023; four heat-set inserts to IF-007 (M4 brass heat-set insert (generic, OD 6.0, length 8.0, DR-060)), pressed in
+      along each pocket axis with the collar on its side, the boss face of that pocket level.'}
+  manufacturing:
+    build_direction: {normal_to: A, toward: end_face}
+    interface_condition: as_printed
+    inspection_stage: as printed, before the inserts are set and the bearing is pressed on
+  sheet:
+    sizes: [A3, A2]
+    orientation: landscape
+    scale: '1:1'
+    multi_sheet: true
