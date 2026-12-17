@@ -259,9 +259,26 @@ def _citation(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement |
     return EntryJudgement("unknown", (f"{ident} cites a bundle manifest {shown}",), (finding,))
 
 
+def _foreign_check(ident: object, index: int, cited: Sequence[str], label: str) -> EntryJudgement | None:
+    """The refusal of an entry that cites a check bundle of another version than the built `label`, by its bundle
+    or a file below it, or None. The reader re-hashes only the built version's check bundles (`_stale_citation`),
+    so another version's seal can't be confirmed, and no impact decision makes up for that."""
+    checks = f"{SEALED_ROOT}/checks/"
+    found = sorted(p for p in cited if p.startswith(checks) and owning_version(p) not in (None, label))
+    if not found:
+        return None
+    message = (
+        f"{ident} cites {found[0]}, a check bundle of {owning_version(found[0])}: only the built {label}'s check "
+        "bundles are re-hashed against their seal"
+    )
+    finding = entry_finding("evidence.hash_mismatch", index, message)
+    return EntryJudgement("unknown", (f"{ident} cites a check bundle of another version",), (finding,))
+
+
 def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | None:
-    """Cited bytes that changed make the evidence stale; evidence sealed for another version needs an
-    approving impact decision (evidence.py:991-1005)."""
+    """Cited bytes that changed make the evidence stale; a check bundle of another version credits nothing
+    (`_foreign_check`); other evidence sealed for another version needs an approving impact decision
+    (evidence.py:991-1005)."""
     ident, label = entry.get("id"), ctx.built.label
     claimed = _cited(entry)
     files = ctx.built.files
@@ -271,6 +288,9 @@ def _bytes(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement | No
     cited = [path for path, _ in claimed]
     if isinstance(entry.get("bundle"), Mapping):
         cited.append(str(entry["bundle"].get("path")))
+    refused = _foreign_check(ident, index, cited, label)
+    if refused is not None:
+        return refused
     foreign = sorted({owner for path in cited if (owner := owning_version(path)) not in (None, label)})
     decisions = items(entry.get("decisions"))
     if foreign and not (decisions and all(ctx.record.approves(d) for d in decisions)):
