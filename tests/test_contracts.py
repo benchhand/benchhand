@@ -1132,6 +1132,19 @@ def test_the_product_model_reads_the_legal_owner() -> None:
     assert product.identity.legal_owner == "TST Holdings B.V."
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_product_validator_agrees_on_the_legal_owner() -> None:
+    valid = [_product(**IDENTITY, legal_owner="TST Holdings B.V."), _product(legal_owner="TST Holdings B.V.")]
+    refused = [_product(**IDENTITY, legal_owner=value) for value, _ in LEGAL_OWNER_REFUSED.values()]
+    assert ajv_verdicts(VALIDATORS / "record/product.validate.js", [*valid, *refused]) == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+
+
 # Every line break str.splitlines splits on: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. Common.line refuses
 # each one wherever it stands (spec 005, FR-025).
 LINE_BREAKS = "\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
