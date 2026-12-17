@@ -16,6 +16,8 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -36,6 +38,7 @@ from benchhand_core.storage.staged_results import write_staged_result
 from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.verify import verify_bundle
 from benchhand_core.storage.version_verify import verify_versions
+from job_support import wait_until
 
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 
@@ -1209,3 +1212,137 @@ def test_carry_refuses_a_result_whose_sealed_manifest_would_pass_the_reader_cap_
     assert [f.code for f in refused.findings] == ["storage.budget_exceeded"]
     assert _tree(layout.staging) == before
     assert _versions(layout) == []
+
+
+# Seal races (bhn-phpm; SC-008, FR-008, FR-069): two seals started at once, each in a process of its own, round
+# after round. There are no leases: the project lock alone decides which seal publishes.
+
+SEAL_IN_PROCESS = Path(__file__).parent.parent / "fixtures/seal_in_process.py"
+RACE_ROUNDS = 20
+RACE_WAIT_SECONDS = 60.0
+SEALERS = ("a", "b")
+LOSER_REFUSALS = (["storage.busy"], ["version.no_staged_build"])
+
+
+@contextlib.contextmanager
+def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[None]:
+    """Two seal processes of `seal_in_process.py` on `layout`, each waiting for the go file of its next round."""
+    children = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                str(SEAL_IN_PROCESS),
+                json.dumps(
+                    {"root": str(layout.root), "folder": str(folder), "name": name, "rounds": RACE_ROUNDS}
+                ),
+            ]
+        )
+        for name in SEALERS
+    ]
+    try:
+        yield
+    finally:
+        for child in children:
+            child.kill()
+            child.wait()
+
+
+def _race(folder: Path, number: int) -> tuple[dict[str, Any], list[str]]:
+    """Round `number`: both seals go at once. The one that published and the codes the other was refused with."""
+    assert wait_until(
+        lambda: all((folder / f"ready-{n}-{number}").exists() for n in SEALERS), RACE_WAIT_SECONDS
+    )
+    (folder / f"go-{number}").touch()
+    results = [folder / f"result-{name}-{number}.json" for name in SEALERS]
+    assert wait_until(lambda: all(result.exists() for result in results), RACE_WAIT_SECONDS)
+    answers = [json.loads(result.read_text()) for result in results]
+    published = [answer for answer in answers if "version" in answer]
+    refused = [answer["refused"] for answer in answers if "refused" in answer]
+    assert (len(published), len(refused)) == (1, 1), answers
+    return published[0], refused[0]
+
+
+def _not_restored(winner: dict[str, Any]) -> list[str]:
+    """The winner's finding codes but `ignores.restored`, which the first seal reports for each managed file."""
+    return [code for code in winner["findings"] if code != "ignores.restored"]
+
+
+def _assert_no_version_overwritten_or_unverified(layout: ProjectLayout, published: dict[str, str]) -> None:
+    """Each label `v1` to `v<RACE_ROUNDS>` holds the manifest its one winner published, and every version verifies."""
+    labels = [f"v{number}" for number in range(1, RACE_ROUNDS + 1)]
+    assert sorted(published) == sorted(labels)
+    assert [entry for entry in _versions(layout) if not entry.endswith(".claim.json")] == sorted(labels)
+    assert {
+        label: hashlib.sha256(
+            (layout.sealed_root / "versions" / label / "manifest.json").read_bytes()
+        ).hexdigest()
+        for label in labels
+    } == published
+    assert verify_versions(layout) == ()
+
+
+def test_race_two_seals_at_once_publish_each_label_once_and_the_other_is_refused_busy_or_no_staged_build(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "race"
+    folder.mkdir()
+    published: dict[str, str] = {}
+    refusals: list[list[str]] = []
+    with _sealers(layout, folder):
+        for number in range(1, RACE_ROUNDS + 1):
+            digest = _build(layout, f"job-{number}", minute=number, result=False)
+            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+
+            winner, refused = _race(folder, number)
+
+            assert (winner["version"], winner["carried"], winner["not_carried"], _not_restored(winner)) == (
+                f"v{number}",
+                ["LMP-0001"],
+                [],
+                [],
+            )
+            published[winner["version"]] = winner["manifest_sha256"]
+            refusals.append(refused)
+
+    assert [refused for refused in refusals if refused not in LOSER_REFUSALS] == []
+    _assert_no_version_overwritten_or_unverified(layout, published)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+def test_race_two_seals_with_the_state_database_read_only_to_both_publish_each_label_once(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "race"
+    folder.mkdir()
+    state = layout.state_database
+    published: dict[str, str] = {}
+    refusals: list[list[str]] = []
+    try:
+        with _sealers(layout, folder):
+            for number in range(1, RACE_ROUNDS + 1):
+                if state.exists():
+                    state.chmod(0o600)
+                digest = _build(layout, f"job-{number}", minute=number, result=False)
+                _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+                state.chmod(0o400)
+
+                winner, refused = _race(folder, number)
+
+                assert (
+                    winner["version"],
+                    winner["carried"],
+                    winner["not_carried"],
+                    _not_restored(winner),
+                ) == (
+                    f"v{number}",
+                    [],
+                    [["LMP-0001", "writer_unverified"]],
+                    ["state.unavailable"],
+                )
+                published[winner["version"]] = winner["manifest_sha256"]
+                refusals.append(refused)
+    finally:
+        state.chmod(0o600)
+
+    assert [refused for refused in refusals if refused not in LOSER_REFUSALS] == []
+    _assert_no_version_overwritten_or_unverified(layout, published)
