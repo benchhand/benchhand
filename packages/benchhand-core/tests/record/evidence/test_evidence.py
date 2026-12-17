@@ -1048,14 +1048,15 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
 # Carried check results (spec 007 FR-034 to FR-036)
 
 
-def carried_check(root: Path, version_sha: str) -> dict[str, str]:
-    """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path
-    below SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/). Returns the ledger's citation of it:
-    the sealed path and the sha256 of the bundle's manifest (FR-034)."""
+def carried_check(root: Path, version_sha: str, outcomes: dict[str, str] | None = None) -> dict[str, str]:
+    """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path below
+    SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/), with `outcomes` (a route pass when None).
+    Returns the ledger's citation of it: the sealed path and the sha256 of the bundle's manifest (FR-034)."""
     path = f"{SEALED_ROOT}/checks/v1/route"
     bundle = root / path
     bundle.mkdir(parents=True)
-    (bundle / "result.json").write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    shown = {ROUTE: "pass"} if outcomes is None else outcomes
+    (bundle / "result.json").write_text(json.dumps(packet(root, shown), indent=1), encoding="utf-8")
     return {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
 
 
@@ -1114,6 +1115,98 @@ def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_noth
     [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
     assert (finding["pointer"], citation["path"] in finding["message"]) == ("/entries/0", True)
     assert result["acceptance"]["status"] == "refused"
+
+
+# A ledger pass citing a check is held to the check's packet (audit bhn-wg954 G6)
+
+
+def test_a_ledger_pass_citing_a_check_whose_packet_failed_is_refused_as_a_result_mismatch(
+    built: tuple[Path, str],
+) -> None:
+    """A row claiming pass for a check whose packet failed it credits nothing and is refused with
+    evidence.result_mismatch; the obligation shows the packet's fail."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "fail"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (finding["pointer"], finding["subject"], finding["severity"]) == ("/entries/0", READBACK, "error")
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows fail"
+    assert statuses(result)[READBACK]["result"] == "fail"
+    assert "EV-001 claims a pass its check does not show" in statuses(result)[READBACK]["reasons"]
+
+
+def test_a_ledger_pass_citing_a_check_that_left_the_obligation_unknown_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """The packet shows unknown for the obligation, so the row's pass is not credited and the obligation stays
+    unknown."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "unknown"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows unknown"
+
+
+def test_a_ledger_pass_citing_a_check_with_no_outcome_for_its_obligation_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """A check whose packet gives the row's obligation no outcome shows no pass for it: the row credits nothing,
+    and the packet's own outcomes still count."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {ROUTE: "pass"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert statuses(result)[ROUTE]["result"] == "pass"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == (
+        f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows no outcome"
+    )
+
+
+def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packet(
+    built: tuple[Path, str],
+) -> None:
+    """A row citing a file of a check bundle as an artifact cites that check too: a failed packet refuses its
+    pass the same way."""
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "fail"})
+    result_json = f"{citation['path']}/result.json"
+    artifact = {"path": result_json, "sha256": sha256(root / result_json)}
+    write_ledger(root, ledger_entry(root, version_sha, artifacts=[artifact]))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (finding["pointer"], finding["subject"]) == ("/entries/0", READBACK)
+    assert statuses(result)[READBACK]["result"] == "fail"
+
+
+def test_a_ledger_pass_citing_a_check_no_packet_was_read_for_credits_nothing(built: tuple[Path, str]) -> None:
+    """A check bundle the reader read no packet for, such as one sealed for another version, shows no outcome
+    the row can be held to, so its pass credits nothing."""
+    root, version_sha = built
+    path = f"{SEALED_ROOT}/checks/v2/route"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    (bundle / "result.json").write_text(json.dumps(packet(root, {READBACK: "pass"}), indent=1), encoding="utf-8")
+    citation = {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
+    write_ledger(root, {**carried_entry(root, version_sha, citation), "decisions": [APPROVED]})
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but no packet of {path} was read"
 
 
 def captured_bundle(root: Path) -> dict[str, str]:
