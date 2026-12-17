@@ -11,7 +11,7 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   started by its first lease. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``close()`` marks every provider closing, then waits for each to shut down, resident or not, and closes the
-  warmer.
+  warmer. Inside a callback of the caller's it runs on a thread of its own and returns at once.
 
 A ``system`` provider runs its manifest's command as found on ``PATH``, with no environment built, through
 ``start_provider``, which runs the launch check first (FR-033, FR-074). A ``uv`` or ``freecad`` provider isn't
@@ -42,7 +42,13 @@ from benchhand_core.providers.discovery import DiscoveredProvider, Discovery, di
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
 from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
-from benchhand_core.providers.residency import ManagedProvider, ProviderLease, Starter, closed_failure
+from benchhand_core.providers.residency import (
+    ManagedProvider,
+    ProviderLease,
+    Starter,
+    close_off_callback,
+    closed_failure,
+)
 
 
 class ProviderHost:
@@ -109,17 +115,17 @@ class ProviderHost:
         return managed.lease()
 
     def close(self) -> None:
-        """Shut every provider down, resident or not, and close the warmer. Every provider is marked closing
-        before the close waits on any of them. A close on a thread one of the providers or its connection owns
-        (the reader, the deadline, the stop and the callback threads) only marks them, and waits for none. Later
-        leases hold no provider. Idempotent."""
+        """Shut every provider down, resident or not, and close the warmer: every provider is marked closing before
+        the close waits on any of them, then each is reaped within its deadline. Inside a callback of the caller's
+        it does all that on a thread of its own, `provider-host-close`, and returns at once. Later leases hold no
+        provider. Idempotent."""
+        if close_off_callback(self.close):
+            return
         with self._lock:
             self._closed = True
             managed = list(self._managed.values())
         for each in managed:
             each.begin_close()
-        if any(each.runs_here() for each in managed):
-            return  # a provider's own thread: the close it is part of does the waiting
         for each in managed:
             each.close()
         if self._warmer is not None:

@@ -24,6 +24,22 @@ log = logging.getLogger("benchhand.providers")
 
 DELIVERY_QUEUE_LENGTH = 256  # the callbacks that may wait for a slow one; past it they are dropped
 
+_CALLBACK = threading.local()  # `depth`: how many callbacks of the caller's the current thread is inside
+
+
+def run_callback(callback: Callable[..., None], *args: Any) -> None:
+    """Run a callback of the caller's, marked as one: a close it calls hands off to a thread of its own."""
+    _CALLBACK.depth = getattr(_CALLBACK, "depth", 0) + 1
+    try:
+        callback(*args)
+    finally:
+        _CALLBACK.depth -= 1
+
+
+def inside_callback() -> bool:
+    """Whether the current thread runs a callback of the caller's: a call's done callback, or a delivered one."""
+    return getattr(_CALLBACK, "depth", 0) > 0
+
 
 class Delivery:
     """Run callbacks in order on a thread of their own. ``put()`` never waits."""
@@ -60,6 +76,6 @@ class Delivery:
                     return
                 callback, args = self._queue.popleft()
             try:
-                callback(*args)
+                run_callback(callback, *args)
             except Exception:
                 log.exception("the %s raised", self._what)

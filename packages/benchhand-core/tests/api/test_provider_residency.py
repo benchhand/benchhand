@@ -739,14 +739,14 @@ def test_residency_close_kills_the_group_of_a_supervisor_that_stalls_before_it_r
 
 
 def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_included(
-    monkeypatch: pytest.MonkeyPatch, pids: Pids
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 1.5)
     stuck = threading.Event()
-    supervisor = pids.sleeper().pid  # a session leader for the close's SIGKILL
 
     class SlowKill:
-        pid = supervisor
+        def signal_kill(self) -> None:
+            pass
 
         def kill(self, timeout: float | None = None) -> int:  # noqa: ARG002 - the Cancellation signature
             time.sleep(1.5)  # a supervisor slow to die: the kill uses up the deadline
@@ -858,10 +858,9 @@ def test_residency_a_close_that_times_out_while_a_stop_is_held_by_a_callback_lea
 
 
 def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_deadline(
-    monkeypatch: pytest.MonkeyPatch, pids: Pids
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 1.5)
-    supervisor = pids.sleeper().pid  # a session leader for the close's SIGKILL
     given: dict[str, float | None] = {}
     real_close = Deadlines.close
 
@@ -873,7 +872,8 @@ def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_
     stuck = threading.Event()
 
     class SlowKill:
-        pid = supervisor
+        def signal_kill(self) -> None:
+            pass
 
         def kill(self, timeout: float | None = None) -> int:
             given["kill"] = timeout

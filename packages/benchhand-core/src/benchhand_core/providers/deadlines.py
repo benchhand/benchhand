@@ -54,7 +54,6 @@ from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.threads import OwnedThreads
 from benchhand_core.record.finding import Severity
 
 log = logging.getLogger("benchhand.providers")
@@ -254,8 +253,7 @@ class Deadlines:
         self._queue: list[tuple[float, int, Timer]] = []
         self._counter = itertools.count()
         self._closed = False
-        self.threads = OwnedThreads()  # the timer thread and each action's thread
-        self._thread = self.threads.thread(self._watch, "provider-deadlines")
+        self._thread = threading.Thread(target=self._watch, name="provider-deadlines", daemon=True)
         self._thread.start()
 
     @property
@@ -320,9 +318,10 @@ class Deadlines:
                 return timer
         return None
 
-    def _fire(self, timer: Timer) -> None:
+    @staticmethod
+    def _fire(timer: Timer) -> None:
         try:
-            self.threads.start(timer.run, "provider-deadline")
+            threading.Thread(target=timer.run, name="provider-deadline", daemon=True).start()
         except RuntimeError:
             log.exception("no thread for a deadline's action: it runs on the timer thread")
             timer.run()

@@ -1279,13 +1279,13 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
     tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     signals: list[int] = []
-    real_signal = residency_module._signal_kill  # noqa: SLF001 - the close's SIGKILL of a start, by handle
+    real_signal = SupervisedProcess.signal_kill
 
-    def counting(process: Any) -> None:
-        signals.append(id(process))
-        real_signal(process)
+    def counting(self: SupervisedProcess) -> None:  # the close's SIGKILL of a start, by handle
+        signals.append(id(self))
+        real_signal(self)
 
-    monkeypatch.setattr(residency_module, "_signal_kill", counting)
+    monkeypatch.setattr(SupervisedProcess, "signal_kill", counting)
     silent = (sys.executable, "-c", "import time; time.sleep(60)")  # never answers initialize
     names = ("mute-a", "mute-b")
     for name in names:
@@ -1430,3 +1430,82 @@ def test_inspect_gives_a_collision_loser_only_the_shared_finding_and_not_the_win
             [("provider.name_collision", "warning")],
         ),
     ]
+
+
+def test_host_close_that_only_a_reply_callback_runs_reaps_the_provider_and_closes_the_warmer(
+    tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 4.0)
+    folder = tmp_path / "synth"
+    (folder / "release").mkdir(parents=True)
+    config = {"log": str(folder / "received.log"), "release": str(folder / "release")}
+    command = (sys.executable, str(SYNTHETIC), json.dumps(config))
+    write_manifest(
+        tmp_path / "user" / "synth", "synth", hooks=(("kernel", "build"),), command=command, resident=True
+    )
+    warmer = EnvironmentWarmer(EnvironmentBuilder("uv", tmp_path / "cache"), lambda _provider: None)
+    warmer_closed = threading.Event()
+    real_warmer_close = warmer.close
+
+    def recording_close(timeout: float = 30.0) -> tuple[threading.Thread, ...]:
+        try:
+            return real_warmer_close(timeout)
+        finally:
+            warmer_closed.set()
+
+    monkeypatch.setattr(warmer, "close", recording_close)
+    host = host_of(tmp_path, site, listed("synth/benchhand-provider.toml"), warmer=warmer)
+    lease = host.lease("synth")
+    assert lease.identity is not None, lease.failure
+    supervisor = lease.identity.pid
+    pids.known.append(supervisor)
+    params = {"projectRoot": "/project", "outDir": "/project/out/synth", "input": {"hold": "held"}}
+    call = lease.call("kernel/build", params)
+    log = folder / "received.log"
+    assert wait_until(lambda: log.exists() and "kernel/build" in log.read_text(), WAIT_SECONDS)
+    call.add_done_callback(host.close)  # the only close of the test
+    began = time.monotonic()
+    (folder / "release" / "held").touch()
+    assert wait_until(lambda: reaped(supervisor) and group_gone(supervisor) and warmer_closed.is_set(), 4.0)
+    assert time.monotonic() - began < 4.0
+    assert call.result(WAIT_SECONDS).coverage == "pass"
+    assert host.lease("synth").failure.code == "infra.provider.exited"  # type: ignore[union-attr]
+
+
+def test_close_after_the_start_reaped_its_supervisor_sends_no_signal_to_that_pid(
+    tmp_path: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[int, int]] = []
+    real_killpg = os.killpg
+
+    def recording(pgid: int, sig: int) -> None:
+        sent.append((pgid, sig))
+        real_killpg(pgid, sig)
+
+    reaped_event, go = threading.Event(), threading.Event()
+    spawned: list[process_module.ProviderProcess] = []
+
+    def start(*, deadlines: Any, on_spawn: Any) -> Any:  # noqa: ARG001 - the Starter signature
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        spawned.append(process_module.ProviderProcess(sleeper, project_root=tmp_path, on_spawn=on_spawn))
+        pids.known.append(spawned[0].pid)
+        spawned[0].close()  # the failed handshake's cleanup: the supervisor is reaped
+        reaped_event.set()
+        assert go.wait(WAIT_SECONDS)  # the interval before the start's turn ends
+        return ProviderFailure("provider-spawn-failed", "infra.provider.spawn_failed", "the handshake failed")
+
+    managed = residency_module.ManagedProvider(load_manifest(write_manifest(tmp_path / "m", "mute")), start)
+    taker = threading.Thread(target=managed.lease, daemon=True)
+    taker.start()
+    assert reaped_event.wait(WAIT_SECONDS)
+    assert reaped(spawned[0].pid)
+    monkeypatch.setattr(os, "killpg", recording)
+    closer = threading.Thread(target=managed.close, daemon=True)
+    closer.start()
+    assert wait_until(lambda: managed._closed, WAIT_SECONDS)  # noqa: SLF001 - the close has begun
+    monkeypatch.undo()
+    go.set()
+    closer.join(WAIT_SECONDS)
+    taker.join(WAIT_SECONDS)
+    assert not closer.is_alive()
+    assert [(pgid, sig) for pgid, sig in sent if pgid == spawned[0].pid] == []

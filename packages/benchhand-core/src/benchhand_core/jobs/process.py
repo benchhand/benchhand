@@ -295,6 +295,16 @@ class SupervisedProcess:
                 self._read_exit(0.0)  # whether the command's end was its own, before the report is closed
             self._close_status()
 
+    def signal_kill(self) -> None:
+        """SIGKILL to the supervisor's own group now, with no wait: its anchor then kills the command's group. It is
+        sent under the lock every reap of the supervisor holds, so a supervisor reaped already, whose pid may be
+        another process's by now, is sent nothing."""
+        reaping: threading.Lock = self._popen._waitpid_lock  # noqa: SLF001  # pyright: ignore[reportAttributeAccessIssue]
+        with reaping:  # Popen's reap lock: every wait and poll takes it
+            if self._popen.returncode is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(self._popen.pid, signal.SIGKILL)
+
     def _kill(self, due: float) -> int:
         if self._popen.returncode is None:
             try:

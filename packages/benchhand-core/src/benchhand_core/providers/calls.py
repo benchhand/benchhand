@@ -40,6 +40,7 @@ from benchhand_core.providers.connection import (
     snapshot_params,
 )
 from benchhand_core.providers.deadlines import Deadlines
+from benchhand_core.providers.delivery import run_callback
 from benchhand_core.providers.diagnostics import (
     CONTAINER_FIX,
     HOOK_MISSING,
@@ -186,7 +187,7 @@ class PendingCall:
         if self._future is None:
             callback()
         else:
-            self._future.add_done_callback(lambda _: callback())
+            self._future.add_done_callback(lambda _: run_callback(callback))
 
     def done(self) -> bool:
         return self._outcome is not None or (self._future is not None and self._future.done())
