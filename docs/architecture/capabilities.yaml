@@ -2670,16 +2670,23 @@ capabilities:
       - 13
   - id: sheet-metal-unfold
     title: Sheet-metal unfold
-    purpose: Unfold a sheet-metal part with the SheetMetal addon through
-      cad-app/unfold into a flat STEP, a DXF and a bend table, with
-      K-factors per thickness from the supplier capability profile,
-      and compare them with the manufacturing build. A trial behind
+    purpose: Unfold a sheet-metal part with flatmat, pinned exactly,
+      through cad-app/unfold into a DXF and a bend table with the flat
+      size and area, and a flat STEP when the request asks for one, with
+      K-factors per thickness from the supplier capability profile, and
+      compare them with the manufacturing build. A part flatmat refuses
+      is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal
+      is the oracle for the golden fixtures. A trial behind
       process.sheet_forming.*.
     layer: providers
     container: containers.md:freecadProvider
     phase: 4
     status: planned
     scope: baseline
+    note: The engine moved from the SheetMetal addon to flatmat on
+      2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). No
+      provider runs flatmat yet; the container and owner stay the FreeCAD
+      provider's until the provider that runs it is chosen.
     source:
       kind: plan
       ref: docs/design-plan.md:665
@@ -2689,9 +2696,10 @@ capabilities:
     contracts:
       - provider/protocol.schema.json#/$defs/CadAppUnfoldParams
       - provider/protocol.schema.json#/$defs/CadAppUnfoldResult
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldInput
+      - provider/protocol.schema.json#/$defs/CadAppUnfoldOutput
     depends_on:
       - freecad-runtime
-      - freecad-environment-pins
       - supplier-calibration
       - process-checks
     adrs:
@@ -2701,8 +2709,9 @@ capabilities:
     title: FreeCAD addon pins and Python lock
     purpose: 'The provider manifest''s environment.freecad gains addons:
       [{url, commit}] and a hashed lock of pure-Python dependencies,
-      so addon generators and the SheetMetal unfolder (which needs networkx)
-      run pinned.'
+      so addon generators such as Fasteners and FCGear run pinned. The
+      SheetMetal unfolder, which needed networkx, left the production
+      manifest on 2026-12-16 (CAD-libraries D-45 as amended).'
     layer: contracts
     container: containers.md:freecadProvider
     phase: 2

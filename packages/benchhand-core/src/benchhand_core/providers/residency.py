@@ -56,7 +56,7 @@ from typing import Any, Protocol
 from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
-from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, outcome_of
+from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
 from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
 from benchhand_core.providers.deadlines import Deadlines
 from benchhand_core.providers.diagnostics import (
@@ -185,11 +185,8 @@ class ProviderLease:
         """Send a request whose in-flight slot is reserved; the slot is given back once the call is over."""
         connection = process.connection
         use = owner.use_of(connection, started=started)
-        out_dir = request.params.get("outDir")
         try:
-            future = connection.call(
-                request, progress=progress, on_result=lambda result: outcome_of(result, out_dir)
-            )
+            future = send_hook(connection, request, progress)
         except ProviderFailure as failure:
             owner.request_ends(process)
             return LeasedCall((use,), outcome=failed(failure))
