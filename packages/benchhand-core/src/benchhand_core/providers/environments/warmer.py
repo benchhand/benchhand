@@ -52,7 +52,7 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
     WarmState,
 )
-from benchhand_core.providers.environments.key import EnvironmentKey
+from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef
 from benchhand_core.providers.environments.runner import POLL_SECONDS
 from benchhand_core.providers.environments.store import Availability, locate_environment
 
@@ -109,11 +109,12 @@ class _Build:
 
 @dataclass(frozen=True)
 class _Outcome:
-    """How a provider's last build or check ended: its key when known, and its failure."""
+    """How a provider's last build or check ended: its key and pinned files when known, and its failure."""
 
     warm_up: WarmState
     key: EnvironmentKey | None
     failure: ProviderFailure | None = None
+    files: tuple[PinnedFileRef, ...] = ()
 
 
 def _closed_failure() -> EnvironmentBuildFailure:
@@ -195,7 +196,7 @@ class EnvironmentWarmer:
                 return None
             resolved = self._builder.resolve(request, cancel=self._cancel)
             if self._builder.found(resolved) is not None:
-                self._record(name, _Outcome("finished", resolved.key))
+                self._record(name, _Outcome("finished", resolved.key, files=resolved.file_refs()))
                 return None
             with self._lock:
                 return self._take_or_queue(name, resolved, waiter=False)
@@ -222,7 +223,7 @@ class EnvironmentWarmer:
         if entry is None:
             resolved = self._builder.resolve(request, cancel=cancel)
             if (found := self._builder.found(resolved)) is not None:
-                self._record(name, _Outcome("finished", resolved.key))
+                self._record(name, _Outcome("finished", resolved.key, files=resolved.file_refs()))
                 return found
             with self._lock:
                 entry = self._take_or_queue(name, resolved)
@@ -358,7 +359,7 @@ class EnvironmentWarmer:
         for name in entry.providers:
             if self._by_provider.get(name) is entry:
                 del self._by_provider[name]
-            self._outcomes[name] = _Outcome(state, key, failure)
+            self._outcomes[name] = _Outcome(state, key, failure, entry.resolved.file_refs())
         entry.done.set()
 
     def _record(self, name: str, outcome: _Outcome) -> None:
@@ -387,13 +388,13 @@ class EnvironmentWarmer:
         if outcome is None:
             return EnvironmentState(provider, "missing", "unavailable")
         return EnvironmentState(
-            provider, outcome.warm_up, self._availability(outcome.key), None, outcome.failure, outcome.key
+            provider, outcome.warm_up, self._availability(outcome), None, outcome.failure, outcome.key
         )
 
-    def _availability(self, key: EnvironmentKey | None) -> Availability | Literal["unavailable"]:
-        if key is None:
+    def _availability(self, outcome: _Outcome) -> Availability | Literal["unavailable"]:
+        if outcome.key is None:
             return "unavailable"
-        ready = locate_environment(key, (), cache=self._builder.cache).found
+        ready = locate_environment(outcome.key, outcome.files, cache=self._builder.cache).found
         return "unavailable" if ready is None else ready.availability
 
     def queued(self) -> tuple[EnvironmentKey, ...]:

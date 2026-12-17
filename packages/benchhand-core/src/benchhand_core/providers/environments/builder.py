@@ -33,7 +33,14 @@ lock. An unlocked provider is resolved again on every call, so a rebuild may giv
 carries ``changed_from``, the key this builder last returned for that provider's same declared inputs, and the host
 logs the change. Only a finished call is remembered, and one provider's history is never another's.
 
-Not here: pinned-file downloads (T021), and the checks of a lock's path and sha256 (T022). The caller reads the lock
+Pinned files (FR-071, T021): after the install and before the marker, each file of the request is downloaded into
+``<partial>/files/<name>`` and kept only when its sha256 matches (``downloads.py``). The key covers the files' names
+and digests, and each download has the registry's ``providers.download_timeout_s`` and ``providers.download_max_bytes``.
+Each download ends by the earlier of its own time limit and the build's. A manifest whose file names differ only
+in case fails before anything is built. A download that fails or mismatches is a failed build; one past the byte cap
+or the time limit, or cancelled, leaves the state ``stopped`` (FR-075).
+
+Not here: the checks of a lock's path and sha256 (T022). The caller reads the lock
 once, checks it and gives its text.
 """
 
@@ -52,10 +59,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from benchhand_contracts.models.provider.manifest_schema import PinnedFile
+
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
-from benchhand_core.providers.environments.key import EnvironmentKey, environment_key
+from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
+from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef, environment_key
 from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
@@ -65,6 +75,7 @@ from benchhand_core.providers.environments.runner import (
     run_tool,
 )
 from benchhand_core.providers.environments.store import (
+    FILES_FOLDER,
     environments_folder,
     locate_environment,
     write_marker,
@@ -75,6 +86,8 @@ log = logging.getLogger("benchhand.providers")
 # The registry's defaults; STUB(bhn-ut5o): the resolved values later. A caller passes the resolved ones.
 BUILD_TIMEOUT_SECONDS = float(ENTRIES["providers.build_timeout_s"].default)
 LOCK_WAIT_SECONDS = float(ENTRIES["providers.build_lock_wait_s"].default)
+DOWNLOAD_TIMEOUT_SECONDS = float(ENTRIES["providers.download_timeout_s"].default)
+DOWNLOAD_MAX_BYTES = int(ENTRIES["providers.download_max_bytes"].default)
 TAIL_BYTES = int(ENTRIES["providers.stderr_tail_bytes"].default)
 DEFAULT_INDEX = "https://pypi.org/simple"
 """The index uv uses when nothing configures one: the effective default of a lock that names none (FR-030)."""
@@ -117,12 +130,16 @@ def _capped_tail(tail_bytes: int) -> int:
 @dataclass(frozen=True)
 class BuildRequest:
     """What one provider's environment is built from: its ``requires-python``, its declared dependencies and the
-    text of its lock, or None for a provider that ships none."""
+    text of its lock, or None for a provider that ships none, and the pinned files its manifest lists."""
 
     provider: str
     requires_python: str
     dependencies: tuple[str, ...]
     lock: str | None = None
+    files: tuple[PinnedFile, ...] = ()
+
+    def file_refs(self) -> tuple[PinnedFileRef, ...]:
+        return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
 
 
 @dataclass(frozen=True)
@@ -145,6 +162,10 @@ class ResolvedBuild:
     key: EnvironmentKey
     text: str
     interpreter: str
+    files: tuple[PinnedFile, ...] = ()
+
+    def file_refs(self) -> tuple[PinnedFileRef, ...]:
+        return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
 
 
 @dataclass
@@ -182,6 +203,8 @@ class EnvironmentBuilder:
     default_index: str = DEFAULT_INDEX
     build_timeout_s: float = BUILD_TIMEOUT_SECONDS
     lock_wait_s: float = LOCK_WAIT_SECONDS
+    download_timeout_s: float = DOWNLOAD_TIMEOUT_SECONDS
+    download_max_bytes: int = DOWNLOAD_MAX_BYTES
     tail_bytes: int = TAIL_BYTES
     _last_keys: dict[tuple[str, str, tuple[str, ...]], EnvironmentKey] = field(
         default_factory=dict, repr=False
@@ -236,7 +259,7 @@ class EnvironmentBuilder:
     def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
         """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
         nothing."""
-        ready = locate_environment(resolved.key, (), cache=self.cache).found
+        ready = locate_environment(resolved.key, resolved.file_refs(), cache=self.cache).found
         if ready is None:
             return None
         return BuiltEnvironment(
@@ -283,17 +306,18 @@ class EnvironmentBuilder:
 
     def _resolve(self, request: BuildRequest, call: _Call, envs: Path) -> ResolvedBuild:
         """The key, the resolved set and the interpreter of ``request``."""
+        _refuse_aliases(request.files)
         interpreter = self._interpreter(request.requires_python, call, envs)
         version, platform = self._probe(interpreter, call, envs)
         text = request.lock if request.lock is not None else self._compile(request, interpreter, call, envs)
         try:
             resolved = parse_resolved_set(text, default_index=self.default_index)
-            key = environment_key(version, platform, resolved)
+            key = environment_key(version, platform, resolved, request.file_refs())
         except (ResolvedSetError, ValueError) as error:
             raise EnvironmentBuildFailure(
                 f"the resolved set can't be keyed: {error}", state="finished"
             ) from None
-        return ResolvedBuild(request, key, text, interpreter)
+        return ResolvedBuild(request, key, text, interpreter, request.files)
 
     def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
         """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""
@@ -348,7 +372,7 @@ class EnvironmentBuilder:
         call.begin()
         call.check()  # a cancelled build never answers, not even with a finished folder
         key = plan.key
-        if (found := locate_environment(key, (), cache=self.cache).found) is not None:
+        if (found := locate_environment(key, plan.file_refs(), cache=self.cache).found) is not None:
             return found.path, False
         for leftover in envs.glob(f"{key}.partial-*"):  # the lock is ours: no other build of the key is live
             _remove(leftover)
@@ -376,7 +400,43 @@ class EnvironmentBuilder:
             pinned.write_text(plan.text, encoding="utf-8")
             command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
             self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
+        self._download(plan, partial, call)
         write_marker(partial, plan.key)  # last: a folder without it isn't finished
+
+    def _download(self, plan: ResolvedBuild, partial: Path, call: _Call) -> None:
+        """Each pinned file into the folder's ``files``, kept only on a sha256 match. Each download ends by the
+        earlier of its own time limit and the build's; a cancel or a passed limit raises ``ToolStopped``."""
+        if not plan.files:
+            return
+        folder = partial / FILES_FOLDER
+        folder.mkdir()
+        for pinned in plan.files:
+            call.check()
+            try:
+                download_pinned(
+                    pinned,
+                    folder,
+                    timeout_s=self.download_timeout_s,
+                    max_bytes=self.download_max_bytes,
+                    cancel=call.cancel,
+                    build_due=call.due,
+                )
+            except DownloadFailed as failure:
+                state: WarmState = "stopped" if isinstance(failure, DownloadOverCap) else "finished"
+                raise EnvironmentBuildFailure(str(failure), state=state) from None
+
+
+def _refuse_aliases(files: tuple[PinnedFile, ...]) -> None:
+    """Fail a manifest with two file names that are one name when case is ignored: on a case-insensitive file
+    system, one would land on the other."""
+    seen: dict[str, str] = {}
+    for pinned in files:
+        if (other := seen.get(pinned.name.casefold())) is not None:
+            raise EnvironmentBuildFailure(
+                f"the pinned files {other} and {pinned.name} have the same name when case is ignored",
+                state="finished",
+            )
+        seen[pinned.name.casefold()] = pinned.name
 
 
 def _stopped(stopped: ToolStopped, call: _Call) -> EnvironmentBuildFailure:

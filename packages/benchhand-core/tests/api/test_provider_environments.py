@@ -13,22 +13,28 @@ over wheels of synthetic packages in a folder of their own (`UV_OFFLINE`, `UV_FI
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
+import itertools
 import json
 import logging
 import os
 import shutil
 import signal
+import socket
+import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
 from concurrent.futures import wait as wait_for_first
 from contextlib import suppress
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +43,7 @@ import benchhand_core.providers.environments.builder as builder_module
 import platformdirs
 import pytest
 from benchhand_contracts import ProviderManifest
+from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.providers import (
     Connection,
@@ -56,6 +63,7 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuildFailure,
     ResolvedBuild,
 )
+from benchhand_core.providers.environments.downloads import DownloadFailed, download_pinned
 from benchhand_core.providers.environments.key import (
     EnvironmentKey,
     PinnedFileRef,
@@ -72,6 +80,7 @@ from benchhand_core.providers.environments.store import (
     environments_folder,
     locate_environment,
     prebuilt_root,
+    provider_files_variables,
     write_marker,
 )
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
@@ -659,8 +668,13 @@ def builder_in(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> 
     return EnvironmentBuilder(str(uv or shutil.which("uv")), tmp_path / "cache", **options)
 
 
-def request(*dependencies: str, provider: str = "synthetic", lock: str | None = None) -> BuildRequest:
-    return BuildRequest(provider, ">=3.12", dependencies, lock)
+def request(
+    *dependencies: str,
+    provider: str = "synthetic",
+    lock: str | None = None,
+    files: tuple[PinnedFile, ...] = (),
+) -> BuildRequest:
+    return BuildRequest(provider, ">=3.12", dependencies, lock, files)
 
 
 def lock_for(wheels: Path, version: str) -> str:
@@ -694,13 +708,18 @@ def assert_no_build_process(fake: FakeUv) -> None:
     assert wait_until(lambda: not any(alive(pid) for pid in fake.processes()), 15.0)
 
 
-def starter_in(environment: Path, declared: ProviderManifest, root: Path) -> Callable[..., Any]:
+def starter_in(
+    environment: Path,
+    declared: ProviderManifest,
+    root: Path,
+    host_variables: Mapping[str, str] | None = None,
+) -> Callable[..., Any]:
     """Starts the synthetic provider under the environment's own Python."""
 
     def start(deadlines: Deadlines, on_spawn: Callable[[Cancellation], None] | None = None) -> Any:
         command = [str(environment / "bin" / "python"), str(BUILT_PROVIDER), "synthpkg"]
         connection = Connection(
-            ProviderProcess(command, project_root=root, on_spawn=on_spawn),
+            ProviderProcess(command, project_root=root, on_spawn=on_spawn, host_variables=host_variables),
             declared,
             project_root=root,
             deadlines=deadlines,
@@ -1739,3 +1758,687 @@ def test_warm_up_never_resolves_or_builds_an_unauthorized_project_named_provider
     assert warmer.state("alpha").warm_up == "finished"
     assert warmer.state("evil") == EnvironmentState("evil", "missing", "unavailable")
     assert (fake_uv.commands().count("venv"), fake_uv.commands().count("pip sync")) == (1, 1)
+
+
+# ------------------------------------------------------------------------------------------------ pinned files
+
+UPSTREAM = b"upstream 2.21 bytes"
+
+
+class PinnedServer:
+    """A local HTTPS server for the pinned files: one route per path, and a log of what was asked."""
+
+    def __init__(self, certificate: tuple[Path, Path]) -> None:
+        self.routes: dict[str, Callable[[BaseHTTPRequestHandler], None]] = {}
+        self.requests: list[str] = []
+        self.release = threading.Event()
+        self.reached = threading.Event()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
+                owner.requests.append(self.path)
+                with suppress(OSError):
+                    owner.routes[self.path](self)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*certificate)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.server.socket = context.wrap_socket(
+            self.server.socket, server_side=True, do_handshake_on_connect=False
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def pin(self, name: str, data: bytes) -> PinnedFile:
+        """The manifest's entry for ``name``: this server's URL and the sha256 of ``data``."""
+        port = self.server.server_address[1]
+        return PinnedFile(name=name, url=f"https://127.0.0.1:{port}/{name}", sha256=sha(data))
+
+    def serve(self, name: str, data: bytes) -> None:
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+
+        self.routes[f"/{name}"] = route
+
+    def serve_without_length(self, name: str, size: int) -> None:
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            handler.end_headers()
+            handler.wfile.write(b"x" * size)
+
+        self.routes[f"/{name}"] = route
+
+    def serve_then(self, name: str, announced: int, sent: bytes, *, hold: bool) -> None:
+        """Announce ``announced`` bytes and send ``sent``; then hold the connection open until the test ends, or
+        close it."""
+
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(announced))
+            handler.end_headers()
+            handler.wfile.write(sent)
+            handler.wfile.flush()
+            if hold:
+                self.reached.set()
+                self.release.wait(60)
+
+        self.routes[f"/{name}"] = route
+
+    def stall_before_the_answer(self, name: str) -> None:
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            self.reached.set()
+            self.release.wait(60)
+
+        self.routes[f"/{name}"] = route
+
+    def serve_with_headers(self, name: str, headers: list[tuple[str, str]], body: bytes) -> None:
+        """Send ``body`` under exactly ``headers``, then close the connection."""
+
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            for header, value in headers:
+                handler.send_header(header, value)
+            handler.end_headers()
+            handler.wfile.write(body)
+
+        self.routes[f"/{name}"] = route
+
+    def serve_chunked(self, name: str, chunks: list[bytes]) -> None:
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            handler.send_response(200)
+            handler.send_header("Transfer-Encoding", "chunked")
+            handler.end_headers()
+            for chunk in chunks:
+                handler.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+            handler.wfile.write(b"0\r\n\r\n")
+
+        self.routes[f"/{name}"] = route
+
+    def redirect(self, path: str, location: str, *, delay: float = 0.0, unread_body: bool = False) -> None:
+        """Answer ``path`` with a redirect to ``location`` after ``delay`` seconds. An unread body announces a
+        megabyte, sends ten bytes and holds the connection open: a client that read it would stall."""
+
+        def route(handler: BaseHTTPRequestHandler) -> None:
+            time.sleep(delay)
+            handler.send_response(302)
+            handler.send_header("Location", location)
+            handler.send_header("Content-Length", "1000000" if unread_body else "0")
+            handler.end_headers()
+            if unread_body:
+                handler.wfile.write(b"r" * 10)
+                handler.wfile.flush()
+                self.release.wait(60)
+
+        self.routes[path] = route
+
+    def url(self, path: str) -> str:
+        return f"https://127.0.0.1:{self.server.server_address[1]}{path}"
+
+    def close(self) -> None:
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(10)
+
+
+@pytest.fixture(scope="session")
+def certificate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """A self-signed certificate for 127.0.0.1 and its key: only a test that trusts it can reach the server."""
+    folder = tmp_path_factory.mktemp("certificate")
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
+        + ["-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"]
+        + ["-keyout", str(key), "-out", str(cert)],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+@pytest.fixture
+def connections(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every address a socket of this process connects to: a connect outside loopback fails the test at once."""
+    seen: list[str] = []
+    connect = socket.socket.connect
+
+    def guarded(sock: socket.socket, address: Any) -> None:
+        host = address[0] if isinstance(address, tuple) else str(address)
+        seen.append(host)
+        assert host == "127.0.0.1", f"a test opened a connection to {host}"
+        connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+    return seen
+
+
+@pytest.fixture
+def files_server(
+    certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, connections: list[str]
+) -> Iterator[PinnedServer]:
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate[0]))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    server = PinnedServer(certificate)
+    yield server
+    server.close()
+
+
+def leftovers(builder: EnvironmentBuilder, name: str) -> list[Path]:
+    """Every path under the cache that is the file ``name`` or a temporary copy of it."""
+    return [path for path in builder.cache.rglob("*") if path.name.startswith(name)]
+
+
+def test_pinned_file_whose_bytes_match_its_sha256_lands_in_the_files_folder_and_the_provider_sees_it(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    pinned = files_server.pin("ccx.bin", UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(pinned,))
+    built = builder_in(tmp_path).build(wanted)
+
+    assert built.built
+    assert (built.path / "files" / "ccx.bin").read_bytes() == UPSTREAM
+    assert sorted(path.name for path in (built.path / "files").iterdir()) == ["ccx.bin"]
+    assert files_server.requests == ["/ccx.bin"]
+    refs = (PinnedFileRef("ccx.bin", sha(UPSTREAM)),)
+    assert locate_environment(built.key, refs, cache=builder_in(tmp_path).cache).found is not None
+    variables = provider_files_variables(built.path, refs)
+    assert variables == {"BENCHHAND_PROVIDER_FILES": str(built.path / "files")}
+    declared = load(tmp_path, "pinned")
+    managed = ManagedProvider(declared, starter_in(built.path, declared, tmp_path, variables))
+    try:
+        outcome = solve(managed.lease(), tmp_path)
+    finally:
+        managed.close()
+    assert outcome.result is not None
+    assert outcome.result["output"]["files"] == str(built.path / "files")
+
+
+def test_pinned_provider_without_files_has_no_variable_and_no_files_folder(
+    tmp_path: Path, wheels: Path
+) -> None:
+    built = builder_in(tmp_path).build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+    assert provider_files_variables(built.path, ()) == {}
+    assert not (built.path / "files").exists()
+
+
+def test_pinned_file_that_does_not_match_its_sha256_is_refused_in_every_run_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", b"upstream, tampered with")
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    for _ in range(2):
+        with pytest.raises(EnvironmentBuildFailure) as raised:
+            builder.build(wanted)
+        assert raised.value.state == "finished"
+        assert raised.value.message == "the file ccx.bin doesn't hash to its pinned sha256"
+        assert leftovers(builder, "ccx.bin") == []
+        assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
+    assert files_server.requests == ["/ccx.bin", "/ccx.bin"]
+
+
+def test_pinned_file_that_does_not_match_gives_unknown_hooks_with_provider_environment_failed(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", b"upstream, tampered with")
+    pinned = files_server.pin("ccx.bin", UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(pinned,))
+    root = tmp_path / "project"
+    root.mkdir()
+    declared = load(tmp_path, "pinned")
+    managed = ManagedProvider(declared, starter_building(builder_in(tmp_path), wanted, declared, root))
+    try:
+        outcome = solve(managed.lease(), root)
+    finally:
+        managed.close()
+    assert outcome.coverage == "unknown"
+    assert outcome.failure is not None
+    assert (outcome.failure.diagnostic, outcome.failure.code) == (
+        "provider-environment-failed",
+        "infra.provider.environment_failed",
+    )
+    assert "ccx.bin" in failure_finding(outcome.failure, "pinned", "solver", "solve").message
+
+
+@pytest.mark.parametrize("announced", [True, False], ids=["announced", "unannounced"])
+def test_pinned_file_over_the_size_cap_fails_the_build_stopped_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, announced: bool
+) -> None:
+    data = b"y" * 5000
+    if announced:
+        files_server.serve("big.bin", data)
+    else:
+        files_server.serve_without_length("big.bin", len(data))
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("big.bin", data),))
+    builder = builder_in(tmp_path, download_max_bytes=1000)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the file big.bin is larger than the 1000-byte cap"
+    assert leftovers(builder, "big.bin") == []
+    assert partial_folders(builder) == []
+
+
+def test_pinned_file_whose_transfer_is_interrupted_fails_the_build_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve_then("cut.bin", 100, UPSTREAM[:10], hold=False)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("cut.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert raised.value.state == "finished"
+    assert leftovers(builder, "cut.bin") == []
+    assert partial_folders(builder) == []
+
+
+@pytest.mark.parametrize("stalls", ["before the answer", "in the body"])
+def test_pinned_file_download_past_its_time_limit_fails_the_build_stopped_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, stalls: str
+) -> None:
+    if stalls == "in the body":
+        files_server.serve_then("slow.bin", 100, UPSTREAM[:10], hold=True)
+    else:
+        files_server.stall_before_the_answer("slow.bin")
+    wanted = request(
+        "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
+    )
+    builder = builder_in(tmp_path, download_timeout_s=1.0)
+    started = time.monotonic()
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert time.monotonic() - started < 20
+    assert files_server.reached.is_set()
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the download of slow.bin passed its time limit"
+    assert leftovers(builder, "slow.bin") == []
+    assert partial_folders(builder) == []
+
+
+def test_pinned_file_download_ends_at_a_cancel_stopped_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve_then("slow.bin", 100, UPSTREAM[:10], hold=True)
+    wanted = request(
+        "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
+    )
+    builder = builder_in(tmp_path)
+    cancel = threading.Event()
+    threading.Thread(target=lambda: (files_server.reached.wait(60), cancel.set()), daemon=True).start()
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted, cancel=cancel)
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the download of slow.bin was cancelled"
+    assert leftovers(builder, "slow.bin") == []
+    assert partial_folders(builder) == []
+
+
+ENVIRONMENT_FAILED = ("provider-environment-failed", "infra.provider.environment_failed")
+
+
+def codes(failure: ProviderFailure) -> tuple[str, str]:
+    return failure.diagnostic, failure.code
+
+
+@pytest.fixture
+def silent_server() -> Iterator[tuple[int, threading.Event]]:
+    """A TCP port on loopback that accepts one connection and never sends a byte, and the event its accept sets."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    accepted = threading.Event()
+    held: list[socket.socket] = []
+
+    def accept() -> None:
+        with suppress(OSError):
+            held.append(listener.accept()[0])
+            accepted.set()
+
+    thread = threading.Thread(target=accept, daemon=True)
+    thread.start()
+    yield listener.getsockname()[1], accepted
+    listener.close()
+    for sock in held:
+        sock.close()
+    thread.join(10)
+
+
+def test_pinned_file_download_ends_at_a_cancel_during_a_stalled_tls_handshake(
+    tmp_path: Path, silent_server: tuple[int, threading.Event]
+) -> None:
+    port, accepted = silent_server
+    pinned = PinnedFile(name="hs.bin", url=f"https://127.0.0.1:{port}/hs.bin", sha256=sha(UPSTREAM))
+    cancel = threading.Event()
+    threading.Thread(target=lambda: (accepted.wait(60), cancel.set()), daemon=True).start()
+    started = time.monotonic()
+    with pytest.raises(ToolStopped) as raised:
+        download_pinned(pinned, tmp_path, timeout_s=10.0, max_bytes=1000, cancel=cancel)
+    assert time.monotonic() - started < 5
+    assert accepted.is_set()
+    assert raised.value.reason == "the download of hs.bin was cancelled"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_download_runs_no_thread_of_its_own(tmp_path: Path, files_server: PinnedServer) -> None:
+    before = set(threading.enumerate())
+    during: dict[str, Any] = {}
+
+    def route(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", "100")
+        handler.end_headers()
+        handler.wfile.write(UPSTREAM[:10])
+        handler.wfile.flush()
+        time.sleep(0.3)  # the download is waiting on the body now
+        during["threads"] = set(threading.enumerate())
+        during["handler"] = threading.current_thread()
+        files_server.release.wait(60)
+
+    files_server.routes["/slow.bin"] = route
+    with pytest.raises(ToolStopped) as raised:
+        download_pinned(
+            files_server.pin("slow.bin", UPSTREAM),
+            tmp_path,
+            timeout_s=1.5,
+            max_bytes=1000,
+            cancel=threading.Event(),
+        )
+    assert raised.value.reason == "the download of slow.bin passed its time limit"
+    assert during["threads"] - before - {during["handler"]} == set()
+    assert set(threading.enumerate()) - before - {during["handler"]} == set()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_download_never_replaces_a_file_already_under_its_name(
+    tmp_path: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    (tmp_path / "ccx.bin").write_bytes(b"there first")
+    with pytest.raises(DownloadFailed) as raised:
+        download_pinned(
+            files_server.pin("ccx.bin", UPSTREAM),
+            tmp_path,
+            timeout_s=10.0,
+            max_bytes=1000,
+            cancel=threading.Event(),
+        )
+    assert str(raised.value) == "the file ccx.bin would replace a file already in the files folder"
+    assert (tmp_path / "ccx.bin").read_bytes() == b"there first"
+    assert [path.name for path in tmp_path.iterdir()] == ["ccx.bin"]
+
+
+def test_pinned_file_download_stops_at_the_build_deadline_before_its_own_limit(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.stall_before_the_answer("slow.bin")
+    wanted = request(
+        "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
+    )
+    builder = builder_in(tmp_path, build_timeout_s=5.0, download_timeout_s=60.0)
+    started = time.monotonic()
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert time.monotonic() - started < 20
+    assert files_server.reached.is_set()
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the download of slow.bin passed its time limit"
+    assert partial_folders(builder) == []
+
+
+def test_pinned_file_download_follows_a_two_hop_https_redirect_without_reading_the_redirect_bodies(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.redirect("/ccx.bin", "/hop", unread_body=True)
+    files_server.redirect("/hop", files_server.url("/asset/ccx.bin"), unread_body=True)
+    files_server.serve("asset/ccx.bin", UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    built = builder_in(tmp_path, download_timeout_s=10.0).build(wanted)
+    assert (built.path / "files" / "ccx.bin").read_bytes() == UPSTREAM
+    assert files_server.requests == ["/ccx.bin", "/hop", "/asset/ccx.bin"]
+
+
+def test_pinned_file_redirect_to_http_is_refused(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    port = files_server.server.server_address[1]
+    files_server.redirect("/ccx.bin", f"http://127.0.0.1:{port}/plain")
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert raised.value.message == "the download of ccx.bin was redirected to a URL that isn't https"
+    assert files_server.requests == ["/ccx.bin"]
+    assert leftovers(builder, "ccx.bin") == []
+
+
+def test_pinned_file_redirected_six_times_is_refused(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    hops = ["/ccx.bin", *(f"/hop{number}" for number in range(1, 7))]
+    for here, there in itertools.pairwise(hops):
+        files_server.redirect(here, there)
+    files_server.serve("hop6", UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert raised.value.message == "the download of ccx.bin was redirected more than 5 times"
+    assert files_server.requests == hops[:-1]
+    assert leftovers(builder, "ccx.bin") == []
+
+
+def test_pinned_file_redirect_chain_past_the_time_limit_fails_the_build_stopped(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    hops = ["/ccx.bin", "/hop1", "/hop2", "/hop3", "/hop4"]
+    for here, there in itertools.pairwise(hops):
+        files_server.redirect(here, there, delay=0.5)
+    files_server.serve("hop4", UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path, download_timeout_s=1.2)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the download of ccx.bin passed its time limit"
+    assert "/hop4" not in files_server.requests
+    assert leftovers(builder, "ccx.bin") == []
+
+
+def test_pinned_file_body_shorter_than_its_content_length_is_refused_even_when_the_prefix_matches(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve_then("cut.bin", 100, UPSTREAM, hold=False)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("cut.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert raised.value.message == f"the download of cut.bin ended after {len(UPSTREAM)} of its 100 bytes"
+    assert leftovers(builder, "cut.bin") == []
+
+
+@pytest.mark.parametrize("length", ["nineteen", "-19", "+19"])
+def test_pinned_file_with_a_malformed_content_length_is_refused(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, length: str
+) -> None:
+    files_server.serve_with_headers("odd.bin", [("Content-Length", length)], UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("odd.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert (
+        raised.value.message == "the download of odd.bin failed: the server sent a malformed Content-Length"
+    )
+    assert leftovers(builder, "odd.bin") == []
+
+
+def test_pinned_file_chunked_past_the_size_cap_fails_the_build_stopped(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    chunks = [b"z" * 400] * 4
+    files_server.serve_chunked("big.bin", chunks)
+    pinned = files_server.pin("big.bin", b"".join(chunks))
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(pinned,))
+    builder = builder_in(tmp_path, download_max_bytes=1000)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the file big.bin is larger than the 1000-byte cap"
+    assert leftovers(builder, "big.bin") == []
+
+
+def test_pinned_files_whose_names_differ_only_in_case_are_refused_before_any_download(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    files_server.serve("CCX.bin", b"another file")
+    files = (files_server.pin("ccx.bin", UPSTREAM), files_server.pin("CCX.bin", b"another file"))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(request("synthpkg", lock=lock_for(wheels, "1.0"), files=files))
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert (
+        raised.value.message == "the pinned files ccx.bin and CCX.bin have the same name when case is ignored"
+    )
+    assert files_server.requests == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
+
+
+def test_pinned_file_transfer_failure_says_downloads_skip_the_proxy_when_one_is_set(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.delenv("https_proxy", raising=False)
+    files_server.routes["/ccx.bin"] = lambda handler: None  # the server hangs up without an answer
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder_in(tmp_path).build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert raised.value.message.startswith("the download of ccx.bin failed: ")
+    assert raised.value.message.endswith(
+        "; pinned-file downloads don't go through the proxy that HTTPS_PROXY names yet"
+    )
+    assert "proxy.invalid" not in raised.value.message
+
+
+def test_pinned_file_tests_open_only_loopback_sockets(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, connections: list[str]
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder_in(tmp_path).build(wanted)
+    assert connections == ["127.0.0.1"]
+
+
+def test_pinned_file_download_cancelled_during_the_handshake_sends_no_request(
+    tmp_path: Path, certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, connections: list[str]
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate[0]))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(*certificate)
+    listener = socket.create_server(("127.0.0.1", 0))
+    cancel = threading.Event()
+    received: list[bytes] = []
+
+    def serve() -> None:
+        """Cancel once the client's hello arrives, then finish the handshake: the client is inside it."""
+        with suppress(OSError):
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(1, socket.MSG_PEEK)
+                cancel.set()
+                with context.wrap_socket(conn, server_side=True) as tls:
+                    tls.settimeout(3)
+                    received.append(tls.recv(4096))
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    pinned = PinnedFile(
+        name="hs.bin", url=f"https://127.0.0.1:{listener.getsockname()[1]}/hs.bin", sha256=sha(UPSTREAM)
+    )
+    try:
+        with pytest.raises(ToolStopped) as raised:
+            download_pinned(pinned, tmp_path, timeout_s=10.0, max_bytes=1000, cancel=cancel)
+        thread.join(10)
+    finally:
+        listener.close()
+    assert raised.value.reason == "the download of hs.bin was cancelled"
+    assert b"GET" not in b"".join(received)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_redirect_whose_handshake_uses_up_the_deadline_fails_the_build_stopped(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, silent_server: tuple[int, threading.Event]
+) -> None:
+    port, accepted = silent_server
+    files_server.redirect("/ccx.bin", f"https://127.0.0.1:{port}/ccx.bin")
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path, download_timeout_s=1.5)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert accepted.is_set()
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the download of ccx.bin passed its time limit"
+    assert leftovers(builder, "ccx.bin") == []
+
+
+def test_pinned_file_with_a_content_length_of_5000_digits_fails_the_build_stopped(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve_with_headers("huge.bin", [("Content-Length", "1" + "0" * 4999)], UPSTREAM)
+    wanted = request(
+        "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("huge.bin", UPSTREAM),)
+    )
+    builder = builder_in(tmp_path, download_max_bytes=1000)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the file huge.bin is larger than the 1000-byte cap"
+    assert leftovers(builder, "huge.bin") == []
+
+
+def test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    make = tempfile.mkdtemp
+
+    def disk_full(*args: Any, **kwargs: Any) -> str:
+        if Path(kwargs.get("dir") or "").name == "files":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return make(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", disk_full)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert raised.value.message == f"the file ccx.bin can't be staged: {os.strerror(errno.ENOSPC)}"
+    assert files_server.requests == []
+    assert leftovers(builder, "ccx.bin") == []
+    assert partial_folders(builder) == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []

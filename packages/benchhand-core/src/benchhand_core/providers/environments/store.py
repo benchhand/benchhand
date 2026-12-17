@@ -41,6 +41,7 @@ PREBUILT_VARIABLE = "BENCHHAND_PREBUILT_ENVS"
 MARKER_FILE = "benchhand-environment.json"
 """The marker, the last file a build writes: it records the complete key of the folder that holds it."""
 FILES_FOLDER = "files"
+PROVIDER_FILES_VARIABLE = "BENCHHAND_PROVIDER_FILES"
 MAX_MARKER_BYTES = 4096
 """A marker holds one 64-digit key; a larger file isn't one."""
 CACHE_DIR_NOT_ABSOLUTE = "cache.dir_not_absolute"
@@ -95,6 +96,12 @@ def prebuilt_root(environ: Mapping[str, str] | None = None) -> Path | None:
     """The folder of prebuilt environments, ``BENCHHAND_PREBUILT_ENVS``, or None when it is unset or empty."""
     value = _value(environ, PREBUILT_VARIABLE)
     return Path(value) if value else None
+
+
+def provider_files_variables(environment: Path, files: Sequence[PinnedFileRef]) -> dict[str, str]:
+    """The host-set variable that points a provider at its environment's pinned files, or none when the manifest
+    lists none (FR-002, FR-071)."""
+    return {PROVIDER_FILES_VARIABLE: str(environment / FILES_FOLDER)} if files else {}
 
 
 def write_marker(folder: Path, key: EnvironmentKey) -> None:
