@@ -12,7 +12,7 @@ from collections import Counter
 from typing import Any
 
 from .checks import CAPABILITY, QUESTION, block_dependencies
-from .specs import CATALOGUE_FILE, PHASE, REGISTER_FILE, Index, Sources, Spec
+from .specs import CATALOGUE_FILE, PHASE, REGISTER_FILE, SPECKIT_DIR, Index, Sources, Spec
 
 CATALOGUE_PAGE = "../architecture/capabilities.md"
 SIZES = ("S", "M", "L")
@@ -21,7 +21,7 @@ SIZES = ("S", "M", "L")
 def render_page(index: Index, specs: list[Spec], sources: Sources) -> str:
     sections = [
         _header(),
-        _capabilities(specs, sources),
+        _capabilities(index, specs, sources),
         _specs(specs),
         _graph(specs),
         _order(specs, sources),
@@ -40,7 +40,14 @@ def _header() -> str:
     )
 
 
-def _capabilities(specs: list[Spec], sources: Sources) -> str:
+def _cell(index: Index, spec: Spec | None, capability: str) -> str:
+    if spec:
+        return f"[{spec.id}]({spec.id}.md)"
+    folder = index.speckit.get(capability)
+    return f"[SpecKit {folder}](../../{SPECKIT_DIR}/{folder}/spec.md)" if folder else "not yet specced"
+
+
+def _capabilities(index: Index, specs: list[Spec], sources: Sources) -> str:
     covered = {capability: spec for spec in specs for capability in spec.capabilities}
     rows = [
         "| Capability | Title | Catalogue status | Spec |",
@@ -49,7 +56,7 @@ def _capabilities(specs: list[Spec], sources: Sources) -> str:
     for capability in sources.phase_capabilities():
         item = sources.capabilities[capability]
         spec = covered.get(capability)
-        cell = f"[{spec.id}]({spec.id}.md)" if spec else "not yet specced"
+        cell = _cell(index, spec, capability)
         rows.append(
             f"| [{capability}]({CATALOGUE_PAGE}#{capability}) | {item['title']} | {item['status']} | {cell} |"
         )
@@ -105,7 +112,7 @@ def _graph(specs: list[Spec]) -> str:
         lines.append(f"  {_node(target)}" + shape % target.replace(":", ": "))
     text = (
         "## Block graph\n\nAn arrow runs from what a block needs to the block. A hexagon is an open question in "
-        "the catalogue, and a rounded box a capability that no spec covers yet.\n\n"
+        "the catalogue, and a rounded box a capability that no spec of this folder covers yet.\n\n"
     )
     return text + "```mermaid\n" + "\n".join(lines + edges) + "\n```"
 

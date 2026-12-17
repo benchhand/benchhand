@@ -904,7 +904,7 @@ def test_drawings_not_assessed_refuse_the_detail_full_step(lamp_arm: Path, shipp
 _PLACEHOLDER_READS = {"version.drawings": ".all(", "full_check.sweep.unproved_intervals": ".size() == 0"}
 
 
-@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml"])
+@pytest.mark.parametrize("profile", ["flow.yaml", "hybrid.yaml", "hybrid-2.yaml"])
 def test_no_shipped_step_relies_on_the_presence_of_a_sweep_interval_or_drawing(profile: str) -> None:
     shipped_flow = _shipped(profile)
     # flow/activation requires both facts, so a not-assessed one is a placeholder: a presence-style read such as
@@ -984,6 +984,9 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
 
 PRODUCT = "design/product.yaml"
 POLICY_FILE = "design/policy.yaml"
+# The digest of the gate view of the intent gate on v1, intent to specify, before v1 is built and before any
+# approval: every item the record holds listed as added, and no evidence digest.
+INTENT_VIEW = "d01167caa07ad70982e70a3fe4ff471ba83e78326071e1bc5e0147ee11662e10"
 APPROVAL = {"channel": "chat", "by": "the owner", "quote": "Yes, approve the intent."}
 INTENT_HUMAN = "        - record.selection.decision.present\n        - answer.approved\n"
 OPEN_INTENT = '        - policy.mode == "auto" || answer.approved\n'
@@ -1046,6 +1049,20 @@ def _approval_request(**fields: Any) -> TransitionRequest:
     return TransitionRequest.model_validate({"approval": APPROVAL, **fields})
 
 
+def _approve(
+    state: TransitionState, *, to: Stage | None = None, version: str | None = None, request: TransitionRequest
+) -> FlowResult:
+    """The call of a chat caller that approves a human gate: the first call, with no `listing_sha256`, is refused
+    with `approval.view_stale` and the fresh gate view, and the replay carries the view's `listing_sha256` (spec 012,
+    FR-065, FR-073). Any other result of the first call is the result."""
+    first = transition(state, to=to, version=version, request=request)
+    if [finding.code for finding in first.findings] != ["approval.view_stale"]:
+        return first
+    assert first.gate_view is not None
+    replay = request.model_copy(update={"listing_sha256": first.gate_view.listing_sha256})
+    return transition(state, to=to, version=version, request=replay)
+
+
 def _refused_with(result: FlowResult, *, stage: str) -> None:
     assert result.status is EnvelopeStatus.refused
     assert result.stage is not None and result.stage.value == stage
@@ -1104,8 +1121,10 @@ def test_a_human_gate_without_an_approval_is_refused_and_the_stage_stays(
     )
     assert [(f.code, f.pointer) for f in result.findings] == [("decision.approval_missing", "/approval")]
     assert [(a.tool, a.arguments, a.needs_user) for a in result.next_actions] == [
-        ("flow.transition", {"to": "specify", "version": "v1"}, True)
+        ("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": INTENT_VIEW}, True)
     ]
+    assert result.gate_view is not None and result.gate_view.listing_sha256 == INTENT_VIEW
+    assert result.gate_view.items and {i.status.value for i in result.gate_view.items} == {"added"}
     assert _project(lamp_arm) == before
 
 
@@ -1192,7 +1211,7 @@ def test_a_valid_approval_passes_the_gate_and_writes_one_decision_naming_its_gat
     build(lamp_arm)
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
 
     assert (result.status, result.reason, result.decision_id) == (EnvelopeStatus.ok, None, "DR-011")
     assert result.stage is Stage.specify
@@ -1238,7 +1257,7 @@ def test_a_requirement_of_the_human_step_that_fails_refuses_even_a_valid_approva
     build(lamp_arm)
     before = _project(lamp_arm)
 
-    result = transition(_state(lamp_arm, flow), version="v1", request=_approval_request())
+    result = _approve(_state(lamp_arm, flow), version="v1", request=_approval_request())
 
     _refused_with(result, stage="intent")
     assert result.reason == "the human step of gate intent doesn't hold: /gates/0/requires/human/0"
@@ -1494,7 +1513,7 @@ def test_the_human_step_is_refused_while_unproved_intervals_remain(
     assert _gates(lamp_arm, intent_flow, None, "v1")["layout_freeze"].state == "full_passed"
     before = _project(lamp_arm)
 
-    result = transition(
+    result = _approve(
         _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
     )
 
@@ -1512,7 +1531,7 @@ def test_the_human_step_on_the_recorded_edge_writes_its_decision_and_leaves_the_
     _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
     before = _project(lamp_arm)
 
-    result = transition(
+    result = _approve(
         _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
     )
 
@@ -1651,7 +1670,7 @@ def test_an_earlier_human_step_still_resolves_after_a_later_advance_and_writes_o
     _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
     before = _project(lamp_arm)
 
-    result = transition(
+    result = _approve(
         _state(lamp_arm, intent_flow), to=Stage.parts, version="v1", request=_approval_request()
     )
 

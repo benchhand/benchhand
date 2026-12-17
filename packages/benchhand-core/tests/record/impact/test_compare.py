@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import shutil
 import time
@@ -98,7 +99,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.record.change_impact_schema import (
-    BenchhandChangeImpactFlowImpactPayloadProvisional as ChangeImpact,
+    ChangeImpact,
 )
 from benchhand_contracts.models.record.common_schema import Obligation, Stage
 from benchhand_core.record.errors import RecordError
@@ -116,7 +117,7 @@ from benchhand_core.record.impact.compare import (
     payload,
 )
 from benchhand_core.record.impact.limits import IMPACT_MAX_ENTRIES
-from benchhand_core.record.impact.reopen import TEST_FLOW, Reopened, reopen
+from benchhand_core.record.impact.reopen import Reopened, reopen, shipped_table
 from benchhand_core.record.impact.sides import (
     NoSide,
     Side,
@@ -129,9 +130,9 @@ from benchhand_core.record.impact.sides import (
 from benchhand_core.record.selection.digest import input_digest, is_current
 from benchhand_core.record.store import load_record, read_record
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build, seal
 from ..evidence.test_evidence import ROUTE, cite_in_the_print_profile, edit_with_no_record_edit
-from .test_sides import RING, SNAPSHOT, edit_yaml, tree
+from .test_sides import RING, SEALED, SNAPSHOT, edit_yaml, tree
 
 Change = Callable[[Path], None]
 
@@ -1113,7 +1114,7 @@ def test_a_step_byte_only_change_of_a_cited_envelope_part_is_an_impact_that_stal
     assert result.stale_evidence == {"EV-001": ("geometry",)}
     assert result.stale_obligations["assembly.access@op:press_head_pin"] == ("geometry",)
     assert "assembly.order@op:press_head_pin" not in result.stale_obligations
-    reopened = reopen(result, before, after, TEST_FLOW)
+    reopened = reopen(result, before, after, shipped_table())
     assert reopened.recheck_stages == (Stage.layout,)
     assert reopened.affected_parts == tuple(f"LMP-{number:04d}" for number in range(1, 12))
 
@@ -1255,7 +1256,7 @@ def test_without_digests_the_selection_is_not_compared(lamp_arm: Path) -> None:
     after = read_side(lamp_arm)
     result = compared(lamp_arm, before, after)
     assert result.selection == SelectionComparison(compared=False)
-    assert payload(result, reopen(result, before, after, TEST_FLOW)).selection.changed is None
+    assert payload(result, reopen(result, before, after, shipped_table())).selection.changed is None
 
 
 # --- class Cli ------------------------------------------------------------------------------------------------
@@ -1408,8 +1409,14 @@ def test_an_unresolved_reference_fixed_since_a_built_version_is_named_on_the_ear
 # --- an unread side (FR-031, FR-070, FR-076) ------------------------------------------------------------------
 
 
-def unreadable_snapshot_selection(root: Path) -> None:
+def unreadable_snapshot_selection(root: Path) -> str:
+    """A sealed selection that doesn't read, sealed as it is, so the seal re-hash passes and the read names it;
+    the version manifest's new sha256."""
     (root / SNAPSHOT / SELECTION).write_text("status: [not, a, status\n", encoding="utf-8")
+    manifest = root / SEALED / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    del fields["files"]
+    return seal(root / SEALED, **fields)
 
 
 def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_incomplete(
@@ -1418,7 +1425,7 @@ def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_
     record_assessment(lamp_arm)
     built_with_ledger(lamp_arm)
     readable = since_v1(lamp_arm)
-    unreadable_snapshot_selection(lamp_arm)
+    resealed = unreadable_snapshot_selection(lamp_arm)
     assert is_current(load_record(lamp_arm)) is True, "the current digest still matches"
     earlier = sealed_v1(lamp_arm, load_record(lamp_arm))
     assert isinstance(earlier, NoSide)
@@ -1429,7 +1436,7 @@ def test_an_unreadable_earlier_selection_side_with_a_matching_current_digest_is_
     assert result.carry_forward == readable.carry_forward != ()
     assert result.stale_evidence == readable.stale_evidence
     assert (result.changed, result.additions, result.removals, result.stale_obligations) == ({}, (), (), {})
-    assert result.since == readable.since
+    assert result.since == Since("v1", resealed)
     assert {found.path for found in result.findings} == {f"{SNAPSHOT}/{SELECTION}"}
 
 
@@ -1602,7 +1609,7 @@ def test_an_over_limit_comparison_through_the_payload_cuts_the_subjects_of_its_u
     assert [unread.input for unread in result.incomplete] == [f"design/{SELECTION}"]
     subjects = result.incomplete[0].subjects
     assert len(subjects) == IMPACT_MAX_ENTRIES + 6
-    shown = payload(result, reopen(result, earlier, current, TEST_FLOW))
+    shown = payload(result, reopen(result, earlier, current, shipped_table()))
     assert ChangeImpact.model_validate(shown.model_dump(mode="json", by_alias=True, exclude_none=True))
     assert list(shown.incomplete[0].subjects) == sorted(subjects)[:IMPACT_MAX_ENTRIES]
     assert {name.value: omitted for name, omitted in shown.truncated.items()} == {"incomplete": 6}
@@ -1613,7 +1620,7 @@ def test_the_payload_of_a_comparison_within_the_bound_is_whole(lamp_arm: Path) -
     other_grade(lamp_arm)
     earlier, current = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
     result = compared(lamp_arm, earlier, current)
-    shown = payload(result, reopen(result, earlier, current, TEST_FLOW)).model_dump(
+    shown = payload(result, reopen(result, earlier, current, shipped_table())).model_dump(
         mode="json", by_alias=True, exclude_none=True
     )
     assert shown["truncated"] == {}
@@ -1668,7 +1675,7 @@ def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
         sealed = version_side(lamp_arm, current, "v1", legacy_record=True)
         after = current_side(lamp_arm, current)
         result = compare(sealed, after)
-        payload(result, reopen(result, sealed, after, TEST_FLOW))
+        payload(result, reopen(result, sealed, after, shipped_table()))
         return time.process_time() - cpu, time.perf_counter() - wall, result
 
     runs = [run() for _ in range(3)]

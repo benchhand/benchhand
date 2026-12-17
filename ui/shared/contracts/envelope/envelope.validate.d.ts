@@ -4,5 +4,11 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateVerdict: ValidateFunction;
 export declare const validateEnvelopeStatus: ValidateFunction;
+export declare const validateEnvelopeTruncation: ValidateFunction;
+export declare const validateEnvelopeSettings: ValidateFunction;
+export declare const validateEnvelopeLeftOut: ValidateFunction;
+export declare const validateEnvelopeLeftOutFindings: ValidateFunction;
+export declare const validateRetrieveHandle: ValidateFunction;
 export declare const validateEnvelopeNextAction: ValidateFunction;

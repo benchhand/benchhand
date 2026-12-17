@@ -11,24 +11,31 @@ reports it as `record.schema` and this rule adds nothing for it (FR-026). `inter
 model the contract didn't check: that margin gets a finding and no default, and nothing raises.
 
 A finding names the interface by its id and the margin by its field name (FR-040).
+
+`load_clearance_margins` reads the same margins from a sealed version's record snapshot, `record/` below the
+version folder (FR-024, spec 003 FR-015). A snapshot that doesn't read gives its findings and no margins; an absent
+product.yaml or interfaces.yaml reads as an absent document, as the working record's does.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, Any
 
 import pydantic
 from benchhand_contracts.models.record.interfaces_schema import Interface
 from benchhand_contracts.models.record.product_schema import Design
 
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import Interfaces, Product
-from benchhand_core.record.store import RecordRead
+from benchhand_core.record.store import RecordRead, document_from_text, read_text
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.parts import NOT_SEALED
 
 DEFAULT_CLEARANCE_MARGIN_MM: float = Design.model_fields["clearance_margin_mm"].default
 # The contract's interface id, its pattern included, to check an id on a model the contract didn't check.
@@ -124,3 +131,36 @@ def check(read: RecordRead) -> list[Finding]:
         )
         return [info("record.check_skipped", documents.PRODUCT.path, message)]
     return clearance_margins(read.product, read.interfaces)[1]
+
+
+def _snapshot_document(layout: ProjectLayout, folder: str, spec: documents.DocumentSpec) -> Any:
+    """The document `spec` of the snapshot in project folder `folder`, None when the snapshot has none. A
+    RecordError names the snapshot's file."""
+    named = replace(spec, path=f"{folder}/record/{spec.path.removeprefix(f'{documents.DESIGN}/')}")
+    try:
+        text = read_text(layout.root, named.path)
+    except RecordMissingError:
+        return None
+    return document_from_text(named, text)
+
+
+def load_clearance_margins(
+    layout: ProjectLayout, label: str
+) -> tuple[ClearanceMargins | None, list[Finding]]:
+    """The clearance margins of sealed version `label`, read from its record snapshot. None, with the findings that
+    say why, when the label names no sealed version or a snapshot document doesn't read: no default stands in."""
+    try:
+        version = layout.sealed_version(label)
+    except ValueError:
+        version = None
+    if version is None or not version.is_dir():
+        message = f"no sealed version {label}: its record snapshot can't be read for clearance margins"
+        return None, [error(NOT_SEALED, label, message)]
+    folder = version.relative_to(layout.root).as_posix()
+    try:
+        product = _snapshot_document(layout, folder, documents.PRODUCT)
+        interfaces = _snapshot_document(layout, folder, documents.INTERFACES)
+    except RecordError as failure:
+        return None, failure.findings()
+    margins, findings = clearance_margins(product, interfaces)
+    return (None, findings) if findings else (margins, [])

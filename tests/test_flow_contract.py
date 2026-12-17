@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 import unicodedata
 from importlib.resources import files
 from pathlib import Path
@@ -17,7 +16,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import violations
-from rule_lists import NO_MATCH, explanation, first_match, holds
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 FLOW_ID = f"{CONTRACTS}flow/flow.schema.json"
@@ -25,10 +23,6 @@ RULES_ID = f"{CONTRACTS}flow/rules.schema.json"
 REQUEST_ID = f"{FLOW_ID}#/$defs/TransitionRequest"
 PROTOTYPE = Path(__file__).parent / "fixtures/flow/prototype-412b5d9"
 RULE_KINDS = ("checks_by_iteration", "dispatch", "fidelity", "rigor")
-# The obligation families the prototype's process-check producer owns (dispatch.py OWNED_PREFIXES and
-# OWNED_FAMILIES), minus physically_validated ones. The dispatch list sees only these.
-OWNED_DISPATCH_PREFIXES = ("process.", "purchase.", "route.")
-OWNED_DISPATCH_FAMILIES = frozenset({"optical.route"})
 CEL_REF = "../common/cel.schema.json#/$defs/CelExpression"
 CEL_LIST_REF = "../common/cel.schema.json#/$defs/CelExpressions"
 CEL_FIELDS = [
@@ -175,29 +169,25 @@ def test_the_schema_leaves_the_position_of_the_unconditional_choice_to_the_compi
     assert violations(RULES_ID, {"name": "fidelity", "rule": {"match": first}}) == []
 
 
-def _constant(output: str) -> Any:
-    """The value of an output that reads no variable."""
-    return first_match({"rule": {"match": [{"output": output}]}}, {})
-
-
-@pytest.mark.parametrize("kind", ["dispatch", "checks_by_iteration"])
-def test_the_flow_list_may_end_in_its_kinds_no_match_value(kind: str) -> None:
+@pytest.mark.parametrize(
+    ("kind", "no_match"),
+    [("dispatch", '"unknown"'), ("checks_by_iteration", "[]")],
+    ids=["dispatch", "checks"],
+)
+def test_the_flow_list_may_end_in_its_kinds_no_match_value(kind: str, no_match: str) -> None:
     # The flow's result is final: a dispatch that ends in "unknown" is UNKNOWN coverage, a [] runs no check.
     *_, last = _prototype_rules(kind)["rule"]["match"]
-    assert _constant(last["output"]) == NO_MATCH[kind]
+    assert last["output"] == no_match
 
 
-def test_the_prototype_fidelity_list_ends_in_f0_and_no_output_is_none() -> None:
-    # Only the fixture: no schema can refuse "none" in a flow's fidelity list, since the file doesn't say its kind.
-    # The Phase 2 loader refuses a literal "none"; test_policy_contract shows a computed one is UNKNOWN.
-    outputs = [_constant(choice["output"]) for choice in _prototype_rules("fidelity")["rule"]["match"]]
-    assert outputs[-1] == "F0"
-    assert NO_MATCH["fidelity"] not in outputs
+# The values the fixture's fidelity outputs give (F1, F2, F3 and the final F0, and no "none") are asserted on the
+# typed path, by `flow/test_prototype_expressions.py::test_the_prototype_fidelity_list_gives_the_value_of_each_output`.
+# Only the fixture: no schema can refuse "none" in a flow's fidelity list, since the file doesn't say its kind.
 
 
 def test_the_flow_rigor_list_ends_in_no_unmet_requirement() -> None:
     *_, last = _prototype_rules("rigor")["rule"]["match"]
-    assert _constant(last["output"]) == []
+    assert last["output"] == "[]"
 
 
 @pytest.mark.parametrize("key", ["kind", "rules_version", "rules"])
@@ -274,50 +264,6 @@ def test_every_prototype_human_gate_needs_explicit_approval() -> None:
     for gate in _prototype_flow()["gates"]:
         assert "answer.approved" in gate["requires"]["human"]
         assert not any("policy.mode" in requirement for requirement in gate["requires"]["human"])
-
-
-STAGED_GATES = ("layout_freeze", "parts", "detail", "analysis")
-
-
-def _staged_human_activation(*, unproved: bool, cites: list[str], approved: bool = True) -> dict[str, Any]:
-    """A staged gate's human step on v3: DR-012 is its provisional decision, DR-013 accepts v3's intervals."""
-    return {
-        "full_check": {
-            "status": "pass",
-            "sweep": {"unproved_intervals": [{"pair": "lid/base"}] if unproved else []},
-        },
-        "prev_human_gate": {"approved": True},
-        "version": {"label": "v3"},
-        "provisional": {"id": "DR-012"},
-        "decisions": {
-            "items": [
-                {"id": "DR-012", "accepts_unproved_intervals": False, "version": "v3"},
-                {"id": "DR-013", "accepts_unproved_intervals": True, "version": "v3"},
-            ]
-        },
-        "answer": {"approved": approved, "cites": cites},
-    }
-
-
-@pytest.mark.parametrize("gate_id", STAGED_GATES)
-@pytest.mark.parametrize(
-    ("unproved", "cites", "approved", "passes"),
-    [
-        pytest.param(False, ["DR-012"], True, True, id="no-intervals-cites-the-provisional"),
-        pytest.param(True, ["DR-012", "DR-013"], True, True, id="cites-the-interval-acceptance"),
-        pytest.param(True, ["DR-012"], True, False, id="uncited-interval-acceptance"),
-        pytest.param(False, ["DR-013"], True, False, id="uncited-provisional"),
-        pytest.param(False, ["DR-012"], False, False, id="not-approved"),
-    ],
-)
-def test_a_prototype_staged_human_gate_passes_only_on_an_approval_that_cites_its_decisions(
-    gate_id: str, unproved: bool, cites: list[str], approved: bool, passes: bool
-) -> None:
-    # flow.md "Gate control" 3: the approval cites the provisional decision and, when the sweep left unproved
-    # between-sample intervals, the DR that accepts them. The full sweep runs at L1 to L4, so each gate can.
-    gate = next(gate for gate in _prototype_flow()["gates"] if gate["id"] == gate_id)
-    data = _staged_human_activation(unproved=unproved, cites=cites, approved=approved)
-    assert all(holds(requirement, data) for requirement in gate["requires"]["human"]) is passes
 
 
 def test_a_single_human_gate_has_no_provisional_step() -> None:
@@ -443,231 +389,6 @@ def test_a_name_or_quote_with_one_visible_character_is_an_answer(field: str) -> 
     assert violations(REQUEST_ID, request) == []
 
 
-# The prototype's check sets per iteration (skills/cad-flow/references/flow.md, "Checks by iteration"),
-# as (case, iteration, stage, activation overrides, expected checks in run order).
-STAGES = ("ground", "intent", "specify", "concept", "layout", "parts", "detail")
-STAGES += ("bom", "analysis", "critique", "reconcile", "design_freeze", "release")
-JOINT = {"version": {"has_independent_joint": True, "git_commit": True}}
-CHECKS_BY_ITERATION = [
-    (
-        "inner, layout",
-        "inner",
-        "layout",
-        {},
-        ["validate", "scratch.build", "form_check.unit", "evidence.check_scratch"],
-    ),
-    ("inner, concept, before L1", "inner", "concept", {}, ["validate", "evidence.check_scratch"]),
-    (
-        "inner, detail, a moving pair changed and a visibility binding",
-        "inner",
-        "detail",
-        {
-            "unit": {"moving_pairs_changed": True, "role": "cad-part-designer"},
-            "record": {"requirements": [{"binds_visibility": True}]},
-        },
-        ["validate", "scratch.build", "form_check.unit", "evidence.check_scratch", "fits.stackup"]
-        + ["drawings.completeness_unit", "sweep.smoke_changed", "render.visibility"],
-    ),
-    (
-        "inner, analysis, an analyst",
-        "inner",
-        "analysis",
-        {"unit": {"moving_pairs_changed": False, "role": "cad-analyst"}},
-        ["validate", "scratch.build", "form_check.unit", "evidence.check_scratch", "fea.smoke_coarse"],
-    ),
-    (
-        "commit, parts, a joint, at a git commit",
-        "commit",
-        "parts",
-        JOINT,
-        ["validate", "build", "static.changed_only", "sweep.smoke_changed", "render.views"]
-        + ["motion.default_render", "bom.reconcile", "recheck.stamp"],
-    ),
-    (
-        "commit, detail, stale form, drawings and sourcing",
-        "commit",
-        "detail",
-        {
-            "stale": {
-                "items": [
-                    {"family": "form", "changed_part": True},
-                    {"family": "drawing"},
-                    {"family": "sourcing"},
-                ]
-            }
-        },
-        ["validate", "build", "form_check.changed", "static.changed_only", "render.views", "bom.reconcile"]
-        + ["fits.stackup", "drawings.parts", "sourcing.selection"],
-    ),
-    (
-        "provisional, a joint",
-        "provisional",
-        "layout",
-        JOINT,
-        ["validate.result", "render.visibility_result", "motion.default_render_result", "bom.result"]
-        + ["fits.stackup_result", "form_check.result", "static.result", "sweep.smoke_result"]
-        + ["evidence.check_stage", "evidence.check_stage_after_advance"],
-    ),
-    *(
-        (
-            f"full, {stage}, {assembly}",
-            "full",
-            stage,
-            overrides,
-            ["validate", "static.all_pairs", "form_check.due", *motion, "bom.reconcile", "fits.stackup"]
-            + [*sweep, *extra, "evidence.check", "recheck.stamp"],
-        )
-        for stage, extra in [
-            ("layout", []),
-            ("parts", ["sourcing.selection"]),
-            ("detail", ["drawings.all"]),
-            ("analysis", ["fea.all_cases"]),
-            ("reconcile", ["fea.stale_cases"]),
-        ]
-        # evidence.py _not_applicable: no motion render or sweep without an independent movable joint.
-        for assembly, overrides, motion, sweep in [
-            ("fixed joints only", {}, [], []),
-            (
-                "a movable joint",
-                JOINT,
-                ["motion.default_render"],
-                [] if stage == "reconcile" else ["sweep.full"],
-            ),
-        ]
-    ),
-    (
-        "design freeze, a stale sweep, a movable joint",
-        "design_freeze",
-        "design_freeze",
-        {"stale": {"items": [{"family": "sweep"}]}, **JOINT},
-        ["validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp", "sweep.full"],
-    ),
-    (
-        "design freeze, a stale sweep, fixed joints only",
-        "design_freeze",
-        "design_freeze",
-        {"stale": {"items": [{"family": "sweep"}]}},
-        ["validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp"],
-    ),
-    (
-        "design freeze, stale drawings and FEA",
-        "design_freeze",
-        "design_freeze",
-        {"stale": {"items": [{"family": "drawing"}, {"family": "fea"}]}},
-        ["validate", "bom.reconcile", "fits.stackup", "evidence.check", "recheck.stamp", "drawings.all"]
-        + ["fea.stale_cases"],
-    ),
-    ("release, before the approval", "release", "release", {}, []),
-    (
-        "release, approved",
-        "release",
-        "release",
-        {"gates": {"entries": {"release": {"approved": True}}}},
-        ["validate", "bom.reconcile", "build_guide", "release.seal"],
-    ),
-]
-# What an output names besides check ids: stage names, evidence families and agent roles.
-NOT_CHECK_IDS = {*STAGES, "form", "drawing", "sourcing", "sweep", "fea", "cad-analyst"}
-
-
-def _checks_activation(iteration: str, stage: str, overrides: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "iteration": iteration,
-        "stage": stage,
-        "stage_order": {"entries": {name: index for index, name in enumerate(STAGES)}},
-        "unit": {"moving_pairs_changed": False, "role": "cad-part-designer"},
-        "record": {"requirements": []},
-        "stale": {"items": []},
-        "version": {"has_independent_joint": False, "git_commit": False},
-        "gates": {"entries": {"release": {"approved": False}}},
-        **overrides,
-    }
-
-
-@pytest.mark.parametrize(
-    ("iteration", "stage", "overrides", "expected"),
-    [case[1:] for case in CHECKS_BY_ITERATION],
-    ids=[case[0] for case in CHECKS_BY_ITERATION],
-)
-def test_the_prototype_checks_by_iteration_list_gives_the_prototypes_checks(
-    iteration: str, stage: str, overrides: dict[str, Any], expected: list[str]
-) -> None:
-    rule_list = _prototype_rules("checks_by_iteration")
-    assert first_match(rule_list, _checks_activation(iteration, stage, overrides)) == expected
-
-
-@pytest.mark.parametrize("iteration", sorted({case[1] for case in CHECKS_BY_ITERATION}))
-def test_the_prototype_checks_by_iteration_list_names_only_the_prototypes_check_ids(iteration: str) -> None:
-    # Without evaluating: every literal in the iteration's output is a check id the cases expect, or a name.
-    items = _prototype_rules("checks_by_iteration")["rule"]["match"]
-    named = {
-        literal
-        for item in items
-        if f'iteration == "{iteration}"' in item.get("condition", "")
-        for literal in re.findall(r'"([^"]*)"', item["output"])
-    }
-    expected = {check for case in CHECKS_BY_ITERATION if case[1] == iteration for check in case[4]}
-    assert named - NOT_CHECK_IDS == expected
-
-
-DISPATCH = [
-    ("process.fdm.orientation", {"kind": "fdm"}, "process.fdm.orientation"),
-    ("process.waterjet.edge", {"kind": "waterjet"}, "process.waterjet.edge"),
-    ("process.moulding.draft", {"kind": "moulding"}, "process.moulding.draft"),
-    ("process.fdm.orientation", {"kind": "cnc"}, "unknown"),
-    ("process.fdm.orientation", None, "unknown"),
-    ("process.fdm.overhang", {"kind": "fdm"}, "unknown"),
-    ("process.fdm.coverage", {"kind": "fdm"}, "unknown"),
-    ("process.welding.coverage", {"kind": "welding"}, "unknown"),
-    ("purchase.rating", None, "purchase.rating"),
-    ("purchase.price", None, "unknown"),
-    ("route.operation_plan", None, "route.operation_plan"),
-    ("optical.route", None, "optical.route"),
-]
-
-
-@pytest.mark.parametrize(("family", "operation", "handler"), DISPATCH)
-def test_the_prototype_dispatch_list_follows_handler_for(
-    family: str, operation: dict[str, str] | None, handler: str
-) -> None:
-    # dispatch.py handler_for: the operation's kind must match a process family, and the check must be in
-    # that kind's table; anything else, and every coverage obligation, is UNKNOWN. The dispatcher always binds
-    # operation, as {} when the obligation's subject names no route operation.
-    activation = {"obligation": {"family": family}, "operation": operation or {}}
-    assert first_match(_prototype_rules("dispatch"), activation) == handler
-
-
-@pytest.mark.parametrize(
-    ("family", "operation", "text"),
-    [
-        ("process.fdm.orientation", {"kind": "fdm"}, "handled by process.fdm.orientation"),
-        (
-            "process.welding.coverage",
-            {"kind": "welding"},
-            "no handler exists for process.welding.coverage: its kind has no check contract, so its"
-            " manufacturability is not assessed",
-        ),
-        ("purchase.price", None, "this producer has no handler for purchase.price, so it is not assessed"),
-        (
-            "process.fdm.orientation",
-            {"kind": "cnc"},
-            "this producer has no handler for process.fdm.orientation, so it is not assessed",
-        ),
-    ],
-)
-def test_the_prototype_dispatch_list_explains_a_missing_handler_as_the_prototype_did(
-    family: str, operation: dict[str, str] | None, text: str
-) -> None:
-    # dispatch.py coverage_gap and _no_handler: a coverage obligation has no check contract, and any other
-    # unhandled family has no handler; both are UNKNOWN, and the explanation carries the finding's text.
-    activation = {"obligation": {"family": family}, "operation": operation or {}}
-    assert explanation(_prototype_rules("dispatch"), activation) == text
-
-
-def test_every_choice_of_the_prototype_dispatch_list_has_an_explanation() -> None:
-    assert all("explanation" in choice for choice in _prototype_rules("dispatch")["rule"]["match"])
-
-
 @pytest.mark.parametrize("explained", [[0], [-1]], ids=["first-only", "last-only"])
 def test_a_rule_list_with_an_explanation_on_some_choices_only_is_refused(explained: list[int]) -> None:
     # In cel-go's explanation copy a choice without one is dropped, so its explanation would answer another choice.
@@ -701,46 +422,6 @@ def test_a_rule_list_with_an_explanation_on_every_choice_validates() -> None:
     for choice in fidelity["rule"]["match"]:
         choice["explanation"] = '"the fidelity of " + stage'
     assert violations(RULES_ID, fidelity) == []
-    assert (
-        explanation(fidelity, {"stage": "parts", "stage_order": {"entries": {}}}) == "the fidelity of parts"
-    )
-
-
-def test_every_dispatch_case_is_an_owned_obligation() -> None:
-    for family, _, _ in DISPATCH:
-        assert family in OWNED_DISPATCH_FAMILIES or family.startswith(OWNED_DISPATCH_PREFIXES)
-
-
-def test_the_prototype_dispatch_list_only_routes_owned_families() -> None:
-    families = re.findall(r'"([a-z_]+\.[a-z_.]+)"', yaml.safe_dump(_prototype_rules("dispatch")))
-    assert families
-    for family in families:
-        assert family in OWNED_DISPATCH_FAMILIES or family.startswith(OWNED_DISPATCH_PREFIXES)
-
-
-@pytest.mark.parametrize(
-    ("stage", "fidelity"),
-    [("concept", "F0"), ("layout", "F1"), ("parts", "F2"), ("detail", "F3"), ("analysis", "F3")],
-)
-def test_the_prototype_fidelity_list_gives_the_stage_fidelity(stage: str, fidelity: str) -> None:
-    stage_order = {"entries": {name: index for index, name in enumerate(STAGES)}}
-    assert first_match(_prototype_rules("fidelity"), {"stage": stage, "stage_order": stage_order}) == fidelity
-
-
-@pytest.mark.parametrize(
-    ("rigor", "turns_check_off", "holds"),
-    [("regulated", True, False), ("regulated", False, True), ("standard", True, True)],
-)
-def test_the_prototype_rigor_list_refuses_a_profile_that_turns_a_check_off_under_regulated(
-    rigor: str, turns_check_off: bool, holds: bool
-) -> None:
-    data = {
-        "policy": {"rigor": rigor},
-        "record": {"flow": {"profile": [{"turns_check_off": turns_check_off}]}},
-    }
-    unmet = first_match(_prototype_rules("rigor"), data)
-    assert (unmet == []) is holds
-    assert all(isinstance(message, str) and message for message in unmet)
 
 
 SCOPE_ID = f"{FLOW_ID}#/$defs/ApprovalScope"

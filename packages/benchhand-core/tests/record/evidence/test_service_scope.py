@@ -29,7 +29,7 @@ import pytest
 import yaml
 from benchhand_contracts.models.record.common_schema import EvidenceLevel, ServiceClass
 from benchhand_contracts.models.record.service_scope_schema import (
-    BenchhandServiceClassTableServiceScopeYamlProvisional as ServiceScopeTable,
+    ServiceScopeTable,
 )
 from benchhand_core.record import contracts, formats
 from benchhand_core.record.evidence import scope

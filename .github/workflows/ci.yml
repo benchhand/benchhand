@@ -6,8 +6,11 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: ci
-# Pull requests run everything; `main` gets no push run. Work lands on `main` as a squash merge of a pull request,
-# whose run already tested that tree, so a push run would repeat it. The nightly run tests `main` as it stands, so a
+# Pull requests run everything; `main` gets no push run. Work lands on `main` through the merge queue
+# (.github/rulesets/main.json, docs/tooling.md): the queue builds the squash commit on a temporary branch and runs
+# this workflow on it (`merge_group`), so what lands is the tree that was tested, with the PRs ahead of it in. A push
+# run would repeat that. `merge_group` takes no path filter, so the pull request trigger has none either: a required
+# `check` that a skipped run never reports would block a pull request that only touches `reference/**`. The nightly run tests `main` as it stands, so a
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
 # on demand. release-candidate.yml calls it (`workflow_call`) on every candidate tag, so a candidate's commit passes
@@ -16,7 +19,7 @@ name: ci
 # job here tests the candidate's commit. A commit taken from an input would be one CodeQL cannot trust.
 on:
   pull_request:
-    paths-ignore: ["reference/**"]
+  merge_group:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -35,10 +38,10 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded
-# across the `tests` matrix, and reuse, shards, wheels, typescript, contracts, go and prose run beside them. The
+# across the `tests` matrix, and reuse, shards, wheels, provider-conformance, typescript, contracts, go and prose run beside them. The
 # `check` job needs all of them, merges the shard coverage and fails unless every one passed; `check` was the
 # single job before the split, so a branch rule that requires it still gates everything it gated. It does not
-# need `hooks`, which stays a required check of its own.
+# need `hooks`, which is not required (the `main` ruleset requires only `check`).
 
 jobs:
   # The REUSE check; the `hooks` job skips the reuse hook (`just reuse` runs it locally).
@@ -143,6 +146,19 @@ jobs:
       - name: Built wheels run outside the checkout
         run: just test-wheel
 
+  # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001).
+  provider-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: The conformance kit against every built-in provider and the reference provider
+        run: just provider-conformance
+
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`).
   fuzz:
     runs-on: ubuntu-latest
@@ -194,7 +210,7 @@ jobs:
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)
         run: just contracts-check
 
-  # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests and its build. Its lint runs in `hooks`.
+  # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers, the cel-spec gate, and the compile and stale-bundle checks of the shipped rule lists. Its lint runs in `hooks`.
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -204,11 +220,20 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         with:
-          mise-tools: go
+          mise-tools: buf go
       - name: The compile tool's Go tests
         run: just test-go
       - name: The compile tool builds
         run: just cel-tool
+      - run: uv sync --all-packages --locked
+      - name: Both checkers of record agree on every standalone expression of the flow
+        run: just cel-crosscheck
+      - name: The CEL specification's simple tests on both engines, against the baselines
+        run: just cel-spec
+      - name: Each shipped rule list compiles to its committed bundle, byte for byte
+        run: just cel-bundles-recompile
+      - name: Each shipped rule list's bundle is current
+        run: just cel-bundles-check
 
   prose:
     # A nightly or dispatched run has no base to diff against; the job is skipped, and `check` accepts that.
@@ -234,10 +259,35 @@ jobs:
             uvx slopvac $files
           fi
 
+  # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL but
+  # can't recompute its hash, so a bump PR fails here until `just pins-refresh` rewrites it. A pull request checks the
+  # pins that differ from its base; the nightly run checks all of them, so an upstream that changed a file under its
+  # URL shows up. It needs the network, so `just check` leaves it out.
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      - name: Pinned downloads against their sha256
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch -q --depth=1 origin "$BASE_REF"
+            just pins-check FETCH_HEAD
+          else
+            just pins-check
+          fi
+
   # The gate of the run: the coverage of every shard in the job summary (no threshold), and a failure unless every
   # job above passed. Its name is what the branch rule required when this was one job.
   check:
-    needs: [reuse, tests, shards, wheels, fuzz, typescript, contracts, go, prose]
+    needs: [reuse, tests, shards, wheels, provider-conformance, fuzz, typescript, contracts, go, prose, pins]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -268,7 +318,7 @@ jobs:
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every job passed
         env:
-          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} go=${{ needs.go.result }} prose=${{ needs.prose.result }}
+          RESULTS: reuse=${{ needs.reuse.result }} tests=${{ needs.tests.result }} shards=${{ needs.shards.result }} wheels=${{ needs.wheels.result }} provider-conformance=${{ needs.provider-conformance.result }} fuzz=${{ needs.fuzz.result }} typescript=${{ needs.typescript.result }} contracts=${{ needs.contracts.result }} go=${{ needs.go.result }} prose=${{ needs.prose.result }} pins=${{ needs.pins.result }}
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"
@@ -300,15 +350,14 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.12.2
-          install: false
-          cache: false
       - name: The tools pinned in mise.toml that the hooks call
-        uses: ./.github/actions/mise-install-locked
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
         with:
-          tools: prek typos taplo gitleaks actionlint zizmor pinact go golangci-lint
+          version: 2026.12.4
+          install_args: prek typos taplo gitleaks actionlint zizmor pinact go golangci-lint
+          cache: false
       - run: uv sync --all-packages --locked
       - name: Every hook on every file
         run: just hooks

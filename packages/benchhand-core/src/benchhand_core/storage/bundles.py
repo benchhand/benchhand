@@ -49,9 +49,9 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleKind,
+    BundleManifest,
 )
-from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
@@ -247,13 +247,14 @@ def _link_binaries(
     return dict(binaries)
 
 
-def _manifest_bytes(
+def manifest_bytes(
     path: str | None,
     kind: BundleKind,
     hashes: Mapping[str, str],
     binaries: Sequence[str],
     fields: Mapping[str, Any],
 ) -> bytes:
+    """The canonical bytes of the manifest of a bundle with these fields, as `assemble_bundle` writes it."""
     manifest = BundleManifest.model_validate(
         {
             **fields,
@@ -266,7 +267,7 @@ def _manifest_bytes(
     return canonical_json(manifest.model_dump(mode="json", exclude_none=True))
 
 
-def _check_manifest_size(manifest: bytes, path: str) -> None:
+def check_manifest_size(manifest: bytes, path: str) -> None:
     """A manifest larger than `MANIFEST_CAP` is one no reader takes, so the bundle isn't written."""
     if len(manifest) > MANIFEST_CAP:
         raise _refusal(
@@ -345,8 +346,8 @@ def _assemble(  # noqa: PLR0913 - one assembly, each argument its own input
             hashes |= _link_binaries(folder, objects, binaries, cancelled, where)
             _check_cancelled(cancelled, where)
             sync_folder(folder)
-            manifest = _manifest_bytes(path, kind, hashes, list(binaries), fields or {})
-            _check_manifest_size(manifest, where)
+            manifest = manifest_bytes(path, kind, hashes, list(binaries), fields or {})
+            check_manifest_size(manifest, where)
             write_new(folder / MANIFEST, manifest)
             _check_cancelled(cancelled, where)
         except BaseException:
@@ -361,7 +362,7 @@ def _exists(staged: StagedBundle) -> BundleRefusedError:
         code,
         staged.path,
         f"Something already stands at {staged.path}, so the bundle wasn't published.",
-        "Leave it as it is. A leftover empty folder is removed by hand, see the bundles module.",
+        "Leave it is. A leftover empty folder is removed by hand, see the bundles module.",
     )
 
 
@@ -422,8 +423,16 @@ def publish_bundle(
 def read_manifest(folder: Path) -> BundleManifest | None:
     """The manifest of the bundle at `folder`, or None where `manifest.json` is missing, too large, or isn't one."""
     try:
-        return BundleManifest.model_validate_json(read_regular(folder / MANIFEST, MANIFEST_CAP))
-    except (OSError, ValueError):
+        return parse_manifest(read_regular(folder / MANIFEST, MANIFEST_CAP))
+    except OSError:
+        return None
+
+
+def parse_manifest(data: bytes) -> BundleManifest | None:
+    """The manifest the bytes `data` of a `manifest.json` hold, None where they aren't one."""
+    try:
+        return BundleManifest.model_validate_json(data)
+    except ValueError:
         return None
 
 

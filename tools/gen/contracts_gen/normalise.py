@@ -111,6 +111,9 @@ class Source:
     emitter reached them, so the published ``$defs`` take their order from the source instead."""
     keyword_orders: dict[str, list[str]] = field(default_factory=dict)
     """The ``x-keyword-order`` of each contract's namespace, keyed by the contract's path."""
+    root_names: dict[str, str] = field(default_factory=dict)
+    """The TypeSpec name of each contract's root declaration, keyed by the contract's path. It names the root's
+    generated Python and TypeScript class (``sources.class_named``), so the name stays when the title changes."""
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Source:
@@ -125,7 +128,21 @@ class Source:
                 )
             if order is not None:
                 orders[_locate(f"{namespace['baseUri']}namespace.json")[0]] = _keyword_order(order)
-        return cls([declaration["id"] for declaration in data["declarations"]], orders)
+        ids = [declaration["id"] for declaration in data["declarations"]]
+        return cls(ids, orders, _root_names(data["declarations"]))
+
+
+def _root_names(declarations: list[dict[str, Any]]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for declaration in declarations:
+        rel_path, def_name = _locate(declaration["id"])
+        if def_name is not None:
+            continue
+        name = declaration.get("name")
+        if not isinstance(name, str) or not name.isidentifier():
+            raise NormaliseError(f"{declaration['id']}: the root declaration has no TypeSpec name, {name!r}")
+        names[rel_path] = name
+    return names
 
 
 def normalise(bundle: dict[str, Any], source: Source) -> dict[str, dict[str, Any]]:

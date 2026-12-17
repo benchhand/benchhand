@@ -7,7 +7,7 @@
 
 A wrapper subclasses it ahead of the generated model and names its schema::
 
-    class Finding(SchemaCheckedModel, BenchhandFinding):
+    class Finding(SchemaCheckedModel, Finding):
         published_schema_id: ClassVar[str] = FINDING_SCHEMA_ID
 
 Building or validating the wrapper runs the published schema on the input as it would go over the wire, before
@@ -257,7 +257,7 @@ def _pydantic_violations(
 
 def _instance_path(instance: Any, loc: tuple[str | int, ...]) -> list[str | int]:
     """The parts of pydantic's location ``loc`` that lead through ``instance``. Pydantic writes the label of a
-    union's branch into a location, such as ``BenchhandAuditEntryProvisional1``, and a missing field's name; neither
+    union's branch into a location, such as ``AuditEntry1``, and a missing field's name; neither
     leads anywhere, so each is left out."""
     parts: list[str | int] = []
     node = instance

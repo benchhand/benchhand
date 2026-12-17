@@ -22,10 +22,14 @@ Each request is one JSON object per line, and each reply one JSON line:
 A ``call`` may carry ``"save": {"path": <path in the project>, "text": <text>, "ordering": <ordering>, "stage":
 <bool>}``, F8's editor save (spec 017 research R10), which the worker writes into the file at its ordering's point:
 ``before`` the call; ``during`` it, just before the call's first ``write_atomic``, after its reads, or at its return
-when it writes nothing; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
+when it writes nothing; ``recheck``, just before a write session's re-check of the files it read, the last point
+at which a changed file is refused; ``after`` it; or ``random``, from a timer ``"delay"`` seconds after the call starts. With
 ``stage`` the save is also staged in Git, so it changes what a tool that reads the index sees. The reply then holds
-``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote. A
-random save that the timer lands after the call returned is ``"timer after return"``: it interleaved with nothing.
+``"save": {"at": <where it landed>, "written": {<path>: <sha256>}}``, the bytes of each file the call wrote, and
+``"call_seconds"``, how long the call itself took in the worker. A random save's timer is armed at the call's entry,
+and its save counts as ``"timer"`` only when it lands strictly inside that measured call: one that lands after the
+call returned is ``"timer after return"``, and one at or before its start ``"timer before call"``. Neither
+interleaved with anything.
 
 An uncaught exception ends the worker with its traceback on stderr, which O1 reads, and the harness starts a fresh
 one."""
@@ -40,6 +44,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -118,7 +123,26 @@ def _watched_writes(
             setattr(module, _WRITE_ATOMIC_NAME, _WRITE_ATOMIC)
 
 
+@contextmanager
+def _before_recheck(before_recheck: Callable[[], None]) -> Iterator[None]:
+    """The write boundary's re-check of the files its session read runs ``before_recheck`` first."""
+    from benchhand_core.flow.boundary import WriteSession  # noqa: PLC0415 - imported where it is patched
+
+    original = WriteSession._refuse_changed
+
+    def watched(session: WriteSession) -> None:
+        before_recheck()
+        original(session)
+
+    WriteSession._refuse_changed = watched  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        WriteSession._refuse_changed = original  # type: ignore[method-assign]
+
+
 AFTER_RETURN = "timer after return"
+BEFORE_CALL = "timer before call"
 GIT_SECONDS = 30.0
 
 
@@ -136,11 +160,13 @@ def _stage(project: Path, path: str) -> None:
 
 
 def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) -> dict:
-    """The call, with the editor's save written at its ordering's point."""
+    """The call, with the editor's save written at its ordering's point. A random save's timer is armed at the call's
+    entry, once the hooks are in, and the save counts as ``timer`` only when it started strictly inside the call's
+    measured interval, the ``call_seconds`` the reply reports."""
     landed: dict[str, Any] = {"at": None, "written": {}}
     lock = threading.Lock()
-    returned = threading.Event()
     ordering = save["ordering"]
+    timer_landed: list[float] = []
 
     def editor_save(at: str) -> None:
         with lock:
@@ -148,25 +174,41 @@ def _call_saving(project: Path, save: dict[str, Any], call: Callable[[], dict]) 
                 (project / save["path"]).write_text(save["text"], encoding="utf-8")
                 if save.get("stage"):
                     _stage(project, save["path"])
-                landed["at"] = AFTER_RETURN if at == "timer" and returned.is_set() else at
+                landed["at"] = at
 
-    timer = threading.Timer(float(save.get("delay", 0.0)), editor_save, args=("timer",))
+    def timer_save() -> None:
+        timer_landed.append(time.monotonic())  # a random save is the only one its call makes
+        editor_save("timer")
+
+    timer = threading.Timer(float(save.get("delay", 0.0)), timer_save)
     if ordering == "before":
         editor_save("before")
-    if ordering == "random":
-        timer.start()
     hook = (lambda: editor_save("write")) if ordering == "during" else (lambda: None)
-    with _watched_writes(project, landed["written"], hook):
+    recheck = (lambda: editor_save("recheck")) if ordering == "recheck" else (lambda: None)
+    with _watched_writes(project, landed["written"], hook), _before_recheck(recheck):
+        started = time.monotonic()
+        if ordering == "random":
+            timer.start()
         envelope = call()
-    with lock:
-        returned.set()
-    if ordering == "during":
+        ended = time.monotonic()
+    if ordering in ("during", "recheck"):
         editor_save("return")
     if ordering == "random":
         timer.join()
     if ordering == "after":
         editor_save("after")
-    return {"envelope": envelope, "save": landed}
+    landed["at"] = _timer_landing(landed["at"], timer_landed, started, ended)
+    return {"envelope": envelope, "save": landed, "call_seconds": ended - started}
+
+
+def _timer_landing(at: str | None, timer_landed: list[float], started: float, ended: float) -> str | None:
+    """Where the save landed: ``at`` unless a random save's timer wrote it, which counts as ``timer`` only strictly
+    inside the call's measured interval."""
+    if not timer_landed:
+        return at
+    if timer_landed[0] <= started:
+        return BEFORE_CALL
+    return AFTER_RETURN if timer_landed[0] >= ended else "timer"
 
 
 def main() -> None:

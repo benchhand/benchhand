@@ -1,0 +1,22 @@
+---
+# Gate decisions in decisions/*.md front matter form (GateDecision), as
+# the record's decision files hold them. DR-007 approves the issue of v1:
+# the only kind of decision that backs APPROVED in the title block. Its
+# basis is a sha256 stand-in, that of fixtures/bracket/part.yaml: the
+# spike reads no sealed version (render.fixture_basis).
+- id: DR-007
+  kind: gate
+  title: Issue v1 of the study bracket
+  date: '2026-12-16'
+  status: approved
+  gate: release
+  stage: release
+  version: v1
+  approval:
+    channel: chat
+    by: A. Owner
+    quote: Issue v1.
+  commits:
+    kind: issue
+    version: v1
+    basis: eda929f36a94173bfcb7a981e77173c83a8257bb93d51949a7bb8e8504a9e12f

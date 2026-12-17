@@ -330,7 +330,7 @@ def test_sources_per_spec_counts_equal_the_plan_table_where_the_spec_is_unchange
     assert sorted(table) == [f"{n:03d}" for n in range(1, 17)]
     summary = committed()["summary"]["specs"]
     compared = [n for n in table if unchanged_since_table_commit(n)]
-    assert len(compared) >= 10
+    assert compared  # at least one spec is compared; the set shrinks as specs are amended
     for number in compared:
         counts = summary[number]
         got = [counts[k] for k in ("stories", "scenarios", "edge_cases", "frs", "scs")]

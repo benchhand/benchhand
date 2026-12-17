@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.validation import ContractValidator
+from buf_support import needs_buf
 from contracts_gen.emit import TSP
 from contracts_gen.examples import contract_registry
 from contracts_gen.generate import drift, generate
@@ -31,7 +32,6 @@ from contracts_gen.sources import (
     load_contracts,
 )
 from contracts_gen.tools import ToolRegistryError, write_tool_registry
-from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 needs_tsp = pytest.mark.skipif(
@@ -173,11 +173,11 @@ def bundles(tmp_path: Path) -> dict[str, Any]:
     return {path.name: json.loads(path.read_text()) for path in tmp_path.iterdir()}
 
 
-def _unbundled(schema_id: str) -> Validator:
+def _unbundled(schema_id: str) -> ContractValidator:
     return ContractValidator({"$ref": schema_id}, registry=contract_registry(_contracts()))
 
 
-def _bundled(bundle: dict[str, Any]) -> Validator:
+def _bundled(bundle: dict[str, Any]) -> ContractValidator:
     """A validator for ``bundle`` alone: any $ref out of it would fail to resolve."""
     return ContractValidator(bundle, registry=Registry())
 
@@ -491,6 +491,7 @@ def contracts_dir(tmp_path: Path) -> Path:
 
 
 @needs_tsp
+@needs_buf
 def test_just_contracts_writes_the_bundles_and_the_drift_check_covers_them(
     contracts_dir: Path, tmp_path: Path
 ) -> None:

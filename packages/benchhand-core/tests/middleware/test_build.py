@@ -45,6 +45,7 @@ class Inputs:
 
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
@@ -155,10 +156,12 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("config.set", "bhn-4fhw"),
         ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
+        ("evidence.assess", "bhn-f9nh"),
+        ("evidence.digest", "bhn-f9nh"),
         ("flow.impact", "bhn-wn9bm"),
         ("provider.cli", "bhn-mol-psm3.3"),
         ("provider.cli_admin", "bhn-mol-psm3.3"),
-        ("rules.compile", "bhn-iby0"),
+        ("record.validate", "bhn-f9nh"),
         ("selection.assess", "bhn-299p8"),
     ],
 )
@@ -186,7 +189,6 @@ STUB_ARGUMENTS = {
     "flow.impact": {"since_version": "v2"},
     "provider.cli": {"provider": "solver-calculix", "command": "probe"},
     "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
-    "rules.compile": {"root": "design/rules"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""
 
@@ -244,6 +246,40 @@ def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_un
     assert result.status == EnvelopeStatus.error
     assert result.payload is None
     assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert "tool.not_built" not in [finding.code for finding in result.findings]
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_result_retrieve_is_bound_listed_and_refuses_an_unknown_handle(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its body is bound (spec 008, bhn-q0xm): the shipped registry lists it on every surface, and a handle no store
+    holds is refused by the body, not by dispatch."""
+    assert not isinstance(wiring.BODIES["result.retrieve"](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas("result.retrieve").input.id.endswith("/contracts/envelope/retrieve.schema.json")
+    assert "result.retrieve" in registry.view(surface)
+    result = chain.call(
+        "result.retrieve", b'{"handle": "5d41402abc4b2a76b9719d911017c592"}', _context(tmp_path, surface)
+    )
+    assert result.status.value == "refused"
+    assert result.payload is None
+    assert result.findings[0].code == "envelope.handle_unknown"
+
+
+@pytest.mark.parametrize("surface", list(Surface))
+def test_flow_guide_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+    surface: Surface, tmp_path: Path
+) -> None:
+    """Its descriptor ships before its body binding (bhn-itwi), so the shipped registry neither lists nor runs it."""
+    assert isinstance(wiring.BODIES["flow.guide"](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas("flow.guide").input.id
+    assert "flow.guide" not in registry.view(surface)
+    result = chain.call("flow.guide", b'{"role": "lead"}', _context(tmp_path, surface))
+    assert result.status.value == "error"
+    assert result.payload is None
+    assert result.findings[0].code == "chain.dispatch.unknown_tool"
     assert "tool.not_built" not in [finding.code for finding in result.findings]
 
 

@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = "echo"
+version = "1.0.0"
+summary = "The reference provider: it echoes the arguments of its probe command."
+kinds = ["cli"]
+command = ["python", "provider.py"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "cli"
+id = "run"
+
+[environment]
+kind = "uv"
+requires-python = ">=3.12"
+dependencies = ["benchhand-provider"]
+
+[environment.lock]
+path = "locks/requirements.txt"
+sha256 = "15dcb903bc93c6d08b241a3fcc0350d40d3e8db8639c9ae0d76dee1228313716"
+
+[needs]
+freecad = false
+chromium = false
+network = false
+
+[[cli]]
+name = "probe"
+summary = "Echo the command and its arguments."

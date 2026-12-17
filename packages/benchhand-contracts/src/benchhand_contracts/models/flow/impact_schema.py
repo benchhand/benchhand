@@ -8,13 +8,14 @@ from pydantic import ConfigDict, Field
 from typing import Annotated
 
 
-class BenchhandFlowImpactArgumentsProvisional(ContractModel):
+class FlowImpactArguments(ContractModel):
     """
     Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, FR-064). The payload is record/change-impact
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand flow.impact arguments, provisional",
         populate_by_name=True,
     )
     since_version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

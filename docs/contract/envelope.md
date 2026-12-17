@@ -59,6 +59,24 @@ Every result carries `warm`: whether its work ran on a warm path (spec 008, FR-0
 - `guidance` is text for the agent: what the result means and how to go on.
 - `provenance` is spec 011's [provenance stamp](generated/tool/provenance.md): what the result was made from. Spec 011's provenance step fills it. It is optional, because a failed provenance step gives a warning finding instead.
 
+## Truncation
+
+A result on the MCP surface stays under one size bound, 20,000 bytes by default (spec 008, FR-037). The command line and `debug call` print the whole result and never cut it. Spec 011's chain calls `benchhand_core.envelope.bounded.bound(envelope, context, budget)` after its provenance step, with the bound less the chain's reserve as the `budget`. A result over the budget is saved whole in the session's result store and cut; one that fits is not touched.
+
+A cut result keeps status, verdict, `warm`, `reason`, `guidance`, `next_actions`, `job`, `artifacts` and `provenance` whole, and the payload's unmarked fields. It shortens only:
+
+1. the findings, after the [order](#finding-order) puts the first actionable one first: it keeps the longest prefix that fits;
+2. each payload list that its contract marks `x-bounded`, once every finding is shown: it keeps the longest prefix of each, in the order the contract declares them.
+
+A cut result then carries `truncated`. Its `left_out` counts the findings left out at each severity and gives the size of the payload left out in bytes, and its `handle` is the one `result.retrieve` takes. The `next_actions` end with that call, `needs_user` false, and the guidance says how many findings the part shows and how many errors it leaves out. The status and the verdict come from the whole result, never from the part shown.
+
+Two cases don't fit one part:
+
+- When the first finding of an `ok`, `refused` or `pending` result doesn't fit beside the parts kept whole, the part shows no findings. The guidance still names the first finding, and the first retrieved part starts with it.
+- When the parts kept whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, `bound()` saves the whole, issues the handle and reports that it doesn't fit. Spec 011's chain then sends its fallback, which carries one `chain.result.over_bound` finding. There is no `envelope.bound_exceeded` code.
+
+An item that no retrieved part can hold, a finding, a marked list item or an unmarked payload field, is replaced by an `envelope.part_unshowable` finding with `synthetic: true`. Its `subject` is the item's JSON Pointer into the saved whole and its message gives the item's RFC 8785 size and says that the command line prints it whole. The part that carries it sets `lossy`, and the next part goes on.
+
 ## Long calls
 
 A `sync-or-job` call that the tool's body estimates at over 30 s of wall time returns `pending` with a job handle. The agent follows it with `jobs.status` and `jobs.result`. A `sync` call returns its result in the call, and a `job` call always returns `pending`. The envelope schema sets no threshold. The threshold is 30 s, measured from the start of the tool's body. The body makes its estimate before it starts its work (spec 011, FR-011; [declare a tool](tool-descriptor.md#sync-or-job-and-the-30-s-rule)).

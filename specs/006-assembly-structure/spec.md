@@ -272,14 +272,15 @@ record-migration epic's notes hold the three conversions and the two splices.
 
 The user writes guidance for a step ("hold the collar while tightening"). The build guide and the assembly
 sheets print it. No check reads it, so it can't stand in for a fact. A step's direction is read in the
-receiving part's frame, and the record warns when a direction looks like it was written in the assembly
-frame.
+receiving part's model frame. The record doesn't check which frame a direction was written in: IR-220's access
+check does (FR-028, amended 2026-12-14).
 
 **Why this priority**: The test project has written guidance for its steps and nowhere to keep it (IR-006).
-A direction in the wrong frame failed most fastens at access (bead `bhn-ghx`).
+A direction in the wrong frame failed most fastens at access (bead `bhn-ghx`); the access check now catches it.
 
 **Independent Test**: Validate a record whose steps carry `instructions`, then change only the instructions
-and compute staleness. Validate a step whose receiver is rotated and whose direction is an assembly axis.
+and compute staleness. Validate a step whose receiver is rotated and whose direction is an assembly axis, and see no
+finding.
 
 **Acceptance Scenarios**:
 
@@ -288,7 +289,7 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
 2. **Given** a change to a step's instructions only, **When** staleness is computed, **Then** only the build
    guide is stale.
 3. **Given** a receiver placed with a rotation and a step whose direction is an assembly axis but not a
-   receiver axis, **When** validate runs, **Then** it gives a warning that names the step and the frame.
+   receiver axis, **When** validate runs, **Then** there is no finding (FR-028, amended 2026-12-14).
 
 ---
 
@@ -449,9 +450,11 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
   domain of a check changes (Phase 2), and the documentation-set spec (spec 37) marks the guide and the sheets for
   rebuilding (Phase 4). (Source: ADR-0021 §6, owner question 7; IR-006; critique C6.)
 - **FR-028**: The assembly contract MUST state that a step's `direction` and `path` are in the receiving
-  part's model frame. Validate MUST warn when the receiver's placement rotates it and the direction is an
-  axis of the assembly frame but not of the receiver's frame. (Source: bead `bhn-ghx`, prototype bead
-  `benchhand-s9rx`; the register has no IR entry yet.)
+  part's model frame. Validate gives no finding on a direction's frame: the `assembly.direction_frame` warning
+  is gone (owner decision 2026-12-14, bead `bhn-65sel`, superseding `bhn-esgte`). A correct model-frame
+  direction and an assembly-frame literal look the same to the record, so a check on the axes could only guess.
+  IR-220, the Phase 4 access check, replaces it: it takes a fasten's direction into the assembly frame and tests it against the joint axis.
+  (Source: bead `bhn-ghx`, prototype bead `benchhand-s9rx`; amended 2026-12-14.)
 - **FR-029**: The evidence generator MUST write `assembly.order` and `assembly.access` for every step and
   `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026.
   (Source: `evidence/obligations.py` at `bb817137`; plan Phase 2.)

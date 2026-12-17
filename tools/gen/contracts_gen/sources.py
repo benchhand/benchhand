@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from .ref_cycles import describe, find_ref_cycle
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS_DIR = "contracts"
@@ -82,6 +84,40 @@ class Contract:
         return self.schema["$id"]
 
 
+def write_class_named(contracts: list[Contract], root_names: Mapping[str, str], out_dir: Path) -> None:
+    """Copy each contract's schema into ``out_dir`` for the Python and TypeScript type generators, its root
+    titled with its TypeSpec name from ``root_names``.
+
+    Both generators name a root's class after its title. The published title is prose that can change, as when
+    a contract leaves provisional status, so the class would be renamed with it; the TypeSpec name doesn't. A
+    contract ``root_names`` doesn't name keeps its title. The published schemas, and the validators and docs
+    generated from them, keep theirs. A name that a ``$defs`` entry's class would also take is refused: the
+    generators would number one of the two, and a ``$defs`` class would be renamed."""
+    for contract in contracts:
+        name = root_names.get(contract.rel_path)
+        if name is not None:
+            _check_root_name(contract, name)
+        schema = contract.schema if name is None else {**contract.schema, "title": name}
+        target = out_dir / contract.rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _check_root_name(contract: Contract, name: str) -> None:
+    for key, schema in contract.schema.get("$defs", {}).items():
+        titles = [key, schema.get("title")] if isinstance(schema, dict) else [key]
+        if any(isinstance(title, str) and _class_key(title) == _class_key(name) for title in titles):
+            raise ContractSourceError(
+                f"{contract.source}: the root's TypeSpec name {name} would name the same class as $defs/{key}; "
+                "rename the root declaration"
+            )
+
+
+def _class_key(name: str) -> str:
+    """``name`` as both generators compare class names: case and separators aside."""
+    return re.sub(r"[^0-9a-z]", "", name.lower())
+
+
 def load_contracts(schemas_dir: Path) -> list[Contract]:
     """Every ``*.schema.json`` below ``schemas_dir``, in path order."""
     contracts = []
@@ -92,6 +128,9 @@ def load_contracts(schemas_dir: Path) -> list[Contract]:
         contracts.append(Contract(rel_path, schema))
     if not contracts:
         raise ContractSourceError(f"no *{SCHEMA_SUFFIX} files under {schemas_dir}")
+    cycle = find_ref_cycle({contract.rel_path: contract.schema for contract in contracts})
+    if cycle is not None:
+        raise ContractSourceError(describe(cycle))
     return contracts
 
 

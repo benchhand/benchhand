@@ -4,7 +4,7 @@
 /**
  * Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, FR-064). The payload is record/change-impact
  */
-export interface BenchhandFlowImpactArgumentsProvisional {
+export interface FlowImpactArguments {
   /**
    * The sealed version to compare the record with
    */

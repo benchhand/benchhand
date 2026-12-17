@@ -48,7 +48,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
 from benchhand_contracts.models.record.staged_build_schema import (
-    BenchhandStagedBuildManifestBuildJsonProvisional as StagedBuildManifest,
+    StagedBuildManifest,
 )
 
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
@@ -178,7 +178,10 @@ class BuildWriter:
                     "the disk is full, so no build.json was written",
                     "free disk space and run the build again",
                 ) from error
-            if gone and isinstance(error, FileNotFoundError) and not self.folder.is_dir():
+            missing = (
+                isinstance(error, FileNotFoundError) or error.errno == errno.ENOENT
+            )  # a PublishedSyncError too
+            if gone and missing and not self.folder.is_dir():
                 raise self._gone() from error
             raise
 

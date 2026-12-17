@@ -15,8 +15,7 @@ from urllib.parse import urljoin
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow import guide_schema
-from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
-from benchhand_contracts.models.flow.guide_schema import GuideTool
+from benchhand_contracts.models.flow.guide_schema import GuideRequest, GuideTool
 from pydantic import ValidationError
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
@@ -53,10 +52,12 @@ def _schema() -> dict[str, Any]:
     return json.loads((files("benchhand_contracts") / "schemas/flow/guide.schema.json").read_text())
 
 
-def test_the_guide_contract_is_provisional_at_0_1_0() -> None:
+def test_the_guide_contract_is_provisional_at_0_2_0() -> None:
+    # 0.2.0 adds the flowGuideTool descriptor (B7); the generator lifts it out of the published schema.
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.1.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.2.0", "provisional")
+    assert not {"x-tool", "x-tool-payload"} & set(schema)
 
 
 @pytest.mark.parametrize(

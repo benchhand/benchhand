@@ -5,6 +5,8 @@
 """The two record states change impact compares (spec 013 FR-019, FR-030, FR-031, FR-064; research R6).
 
 A side is a sealed version (`since_version`), the current record, or, in process, any `Record` with its geometry.
+A sealed version is one spec 003's seal published under `.benchhand/sealed/versions/`, resolved through its
+baseline reader; a staged build is none. With `legacy_record` the prototype's hw/versions/ is read where it lies.
 Each reads its fingerprints through spec 007's `subject_fingerprints`, never a second set (FR-019). Geometry is
 the sha256 of each part's model source: a sealed version's from its manifest (`version_geometry`), the current
 record's from design/parts/<PN>/model.py (`_current_models`). The current record's `source` takes each file it
@@ -21,16 +23,15 @@ exists but does not read, or that a sealed manifest lists and its snapshot lacks
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import posixpath
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
-
-from benchhand_contracts.models.record.common_schema import Version
-from pydantic import ValidationError
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
@@ -43,10 +44,17 @@ from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import (
     MISSING,
     SNAPSHOT_MANUFACTURING,
+    BuiltVersionChangedError,
     FileState,
+    SealedFolder,
+    VersionRef,
+    checked_folder,
+    confirm_version_folder,
     file_state,
+    is_version_label,
+    label_of,
     read_snapshot,
-    sealed_manifest,
+    refuse_linked_version,
     version_geometry,
 )
 from benchhand_core.record.evidence.source import UNLISTED, FileSource, WorkingTree
@@ -56,8 +64,12 @@ from benchhand_core.record.model import Record
 from benchhand_core.record.rules import nesting
 from benchhand_core.record.rules.assembly import UNKNOWN_PART, Inventory, inventory
 from benchhand_core.record.store import RecordRead
+from benchhand_core.storage.baseline import NOT_SEALED, Baseline, BaselineRefusedError, resolve_baseline
+from benchhand_core.storage.bundles import MANIFEST_CAP
+from benchhand_core.storage.inside import read_regular
+from benchhand_core.storage.labels import check_label_collisions
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree, legacy_tree
+from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
 
 VERSION_UNKNOWN = "impact.version_unknown"
 UNREADABLE = "record.unreadable"
@@ -96,6 +108,7 @@ class Side:
     files: Mapping[str, FileState] | None = None
     unread: tuple[Finding, ...] = ()
     guidelines: GuidelineCatalog | None = None
+    snapshot: str | None = None
 
     def record_view(self, *, guidelines: bool = True) -> RecordView:
         """The record as the fingerprints read it: with its guideline digests (unless `guidelines` is False) and
@@ -124,9 +137,9 @@ class Side:
     def located(self, found: Finding) -> Finding:
         """`found`, a finding on a document of this side's record, with its path where that document lies: under
         the snapshot folder of a sealed version, as it is for the current or an in-process record."""
-        if self.since is None:
+        if self.snapshot is None:
             return found
-        return _rebased(f"{SEALED_ROOT}/versions/{self.since.version}/record", found)
+        return _rebased(self.snapshot, found)
 
 
 @dataclass(frozen=True)
@@ -155,13 +168,18 @@ def _inventory_problems(record: Record, placed: Inventory, findings: list[Findin
     return (*(found for found in findings if found.code != UNKNOWN_PART), *nested)
 
 
-def _side(record: Record, geometry: Mapping[str, str | None], since: Since | None = None) -> Side | NoSide:
+def _side(
+    record: Record,
+    geometry: Mapping[str, str | None],
+    since: Since | None = None,
+    snapshot: str | None = None,
+) -> Side | NoSide:
     """`record` as a side, or the problems of its broken inventory (FR-031)."""
     placed, findings = inventory(record.assembly, record.parts)
     problems = _inventory_problems(record, placed, findings)
     if problems or placed.refused:
         return NoSide(problems)
-    return Side(record, placed, dict(geometry), since)
+    return Side(record, placed, dict(geometry), since, snapshot=snapshot)
 
 
 def record_side(record: Record, geometry: Mapping[str, str | None]) -> Side | NoSide:
@@ -173,7 +191,10 @@ _PARTS = f"{documents.DESIGN}/parts"
 _SELECTION = documents.manufacturing("selection").path
 # The path components of the record roots: the current record's design/ and the record/ folder of a sealed version.
 _CURRENT_ROOT = PurePosixPath(documents.DESIGN).parts
-_SEALED_VERSIONS = PurePosixPath(SEALED_ROOT, "versions").parts
+# A sealed version lies under spec 003's `.benchhand/sealed/versions/`, or, with `legacy_record`, under the
+# prototype's `hw/versions/`.
+PUBLISHED = ".benchhand/sealed/versions"
+_SEALED_VERSIONS = (PurePosixPath(PUBLISHED).parts, PurePosixPath(SEALED_ROOT, "versions").parts)
 # The guideline folder's path components under a record root.
 _GUIDELINE_INPUT = PurePosixPath(documents.GUIDELINES_DIR).relative_to(documents.DESIGN).parts
 
@@ -187,13 +208,14 @@ def record_input(path: str) -> tuple[str, ...] | None:
         return None
     if parts[: len(_CURRENT_ROOT)] == _CURRENT_ROOT:
         return parts[len(_CURRENT_ROOT) :]
-    versions = len(_SEALED_VERSIONS)
-    if (
-        parts[:versions] == _SEALED_VERSIONS
-        and parts[versions + 1 : versions + 2] == ("record",)
-        and is_version_label(parts[versions])
-    ):
-        return parts[versions + 2 :]
+    for root in _SEALED_VERSIONS:
+        versions = len(root)
+        if (
+            parts[:versions] == root
+            and parts[versions + 1 : versions + 2] == ("record",)
+            and is_version_label(parts[versions])
+        ):
+            return parts[versions + 2 :]
     return None
 
 
@@ -317,18 +339,10 @@ def current_read_side(
     return replace(found, findings=(*findings, *found.findings), **_read_parts(read, findings))
 
 
-def is_version_label(version: str) -> bool:
-    """Whether `version` is a version label (record/common `version`), which a path may be built from."""
-    try:
-        Version.model_validate(version)
-    except ValidationError:
-        return False
-    return True
-
-
 def _version_unknown(version: str) -> NoSide:
     where = f"{SEALED_ROOT}/versions/{version}/{MANIFEST}"
-    return NoSide((error(VERSION_UNKNOWN, where, f"{version} names no sealed version"),), refused=True)
+    message = f"{version} names no sealed version: none is published under {PUBLISHED}/"
+    return NoSide((error(VERSION_UNKNOWN, where, message),), refused=True)
 
 
 def _not_a_label(version: str) -> NoSide:
@@ -367,7 +381,7 @@ def _unloaded(snapshot: str, manifest: Mapping[str, Any], record: Record) -> lis
     ]
 
 
-def _lost_guidelines(tree: LegacyTree, sealed: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
+def _lost_guidelines(tree: FileSource, sealed: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
     """A `record.missing` finding for each guideline copy the manifest of the sealed version at `sealed` lists
     that its snapshot lacks: the copy is unread, never an empty folder, so the comparison proves no `source`
     change (FR-070)."""
@@ -384,58 +398,144 @@ def _lost_guidelines(tree: LegacyTree, sealed: str, manifest: Mapping[str, Any])
     )
 
 
-def _snapshot_side(root: Path, tree: LegacyTree, current: Record, version: str) -> Side | NoSide:
-    sealed = f"{SEALED_ROOT}/versions/{version}"
+def _snapshot_side(
+    tree: FileSource, sealed: str, manifest: tuple[str, Mapping[str, Any]], current: Record
+) -> Side | NoSide:
+    """The side of the version folder `sealed` (project-relative) whose manifest is `manifest`: the sha256 of its
+    raw bytes and what it parses to. `tree` holds the record snapshot as the seal check hashed it
+    (`confirm_version_folder`), so nothing written after the check is read."""
+    digest, data = manifest
+    version = PurePosixPath(sealed).name
     snapshot = f"{sealed}/record"
-    if tree.kind(f"{sealed}/{MANIFEST}") != "file":
-        return _version_unknown(version)
-    manifest = sealed_manifest(tree, version)
-    since = Since(version, manifest.sha256)
+    since = Since(version, digest)
     if tree.kind(snapshot) != "folder":
         return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),), since=since)
     try:
         record = read_snapshot(tree, snapshot, current)
     except RecordError as failure:
         return _in_snapshot(snapshot, failure.findings(), since)
-    unloaded = _unloaded(snapshot, manifest.data, record)
+    unloaded = _unloaded(snapshot, data, record)
     if unloaded:
         return NoSide(tuple(unloaded), since=since)
-    found = _side(record, version_geometry(manifest.data), since)
+    found = _side(record, version_geometry(dict(data)), since, snapshot)
     if isinstance(found, NoSide):
         return _in_snapshot(snapshot, found.findings, since)
-    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, manifest.data)))
+    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, data)))
     folder = f"{snapshot}/{PurePosixPath(*_GUIDELINE_INPUT)}"
-    return _with_guidelines(found, WorkingTree(root, tree), folder, copies=True)
+    return _with_guidelines(found, tree, folder, copies=True)
 
 
-def _version_side(root: Path, tree: LegacyTree | None, current: Record, version: str) -> Side | NoSide:
-    if tree is None:
-        return _version_unknown(version)
-    if tree.unopened is not None:
-        message = f"{SEALED_ROOT}/ cannot be opened: {tree.unopened.strerror or tree.unopened}"
-        return NoSide((error(UNREADABLE, SEALED_ROOT, message),))
-    sealed = f"{SEALED_ROOT}/versions/{version}"
+def _guarded(sealed: str, read: Callable[[], Side | NoSide]) -> Side | NoSide:
+    """`read()`, with each way a version fails to read as the findings of a `NoSide`. A folder that doesn't match its
+    manifest keeps the manifest's digest, when it was read, as the side it would have been."""
     try:
-        return _snapshot_side(root, tree, current, version)
+        return read()
+    except BuiltVersionChangedError as changed:
+        digest = changed.manifest_sha256
+        since = None if digest is None else Since(PurePosixPath(sealed).name, digest)
+        return NoSide(tuple(changed.findings()), since=since)
     except RecordError as failure:
         return NoSide(tuple(failure.findings()))
     except LegacyPathRefusedError as refused:
         found = refused.finding
         return NoSide((found if found.path else found.model_copy(update={"path": sealed}),))
     except (OSError, ValueError, RecursionError):
-        return NoSide((error(UNREADABLE, sealed, f"{version} does not read"),))
+        return NoSide((error(UNREADABLE, sealed, f"{PurePosixPath(sealed).name} does not read"),))
 
 
-def version_side(root: Path, current: Record, version: str, *, legacy_record: bool = False) -> Side | NoSide:
+def _published(root: Path, version: str) -> Baseline | NoSide | None:
+    """The version spec 003 publishes as `version` under `.benchhand/sealed/versions/`, read through its baseline
+    resolution (`resolve_baseline`: the manifest is a version's, no label collides). None when no such version is
+    sealed there, so a staged build or an absent label is never a side. Any other refusal is no side, with its
+    findings. A linked version folder or manifest is no side, refused before the manifest is probed."""
+    try:
+        refuse_linked_version(WorkingTree(root), f"{PUBLISHED}/{version}")
+        return resolve_baseline(ProjectLayout(root), version).baseline
+    except BuiltVersionChangedError as linked:
+        return NoSide(tuple(linked.findings()))
+    except BaselineRefusedError as refused:
+        if not all(found.code == NOT_SEALED for found in refused.findings):
+            return NoSide(tuple(refused.findings))
+    return _surviving_claim(root, version)
+
+
+def _surviving_claim(root: Path, version: str) -> NoSide | None:
+    """No side, with the collision findings, when a claim of `version` survives though its published folder is gone:
+    the label is taken, so the prototype's folder of that label is no fallback. None when no claim survives."""
+    held = [found for found in check_label_collisions(ProjectLayout(root)) if found.subject == version]
+    return NoSide(tuple(held)) if held else None
+
+
+def _published_manifest(root: Path, baseline: Baseline) -> tuple[str, Mapping[str, Any]]:
+    """The manifest of `baseline`, read once: its bytes must hash to the version digest the baseline names, so a
+    manifest replaced between the two reads is no side (ValueError)."""
+    raw = read_regular(root / baseline.path / MANIFEST, MANIFEST_CAP)
+    if hashlib.sha256(raw).hexdigest() != baseline.manifest_sha256:
+        raise ValueError(f"{baseline.path}/{MANIFEST} changed while it was read")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"{baseline.path}/{MANIFEST} is not an object")
+    return baseline.manifest_sha256, data
+
+
+def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | NoSide:
+    def read() -> Side | NoSide:
+        digest, data = _published_manifest(root, baseline)
+        snapshot = confirm_version_folder(WorkingTree(root), baseline.path, data, digest).snapshot
+        return _snapshot_side(snapshot, baseline.path, (digest, data), current)
+
+    return _guarded(baseline.path, read)
+
+
+def _checked_side(sealed: SealedFolder, current: Record) -> Side | NoSide:
+    manifest = sealed.manifest
+    folder = f"{SEALED_ROOT}/versions/{sealed.version}"
+    return _snapshot_side(sealed.snapshot, folder, (manifest.sha256, manifest.data), current)
+
+
+def _legacy_side(root: Path, current: Record, version: VersionRef) -> Side | NoSide:
+    """The prototype's version `version` under hw/, read where it lies, only with `legacy_record`; its folder as
+    another read of the same call checked it, when passed one."""
+    if isinstance(version, SealedFolder):
+        return _guarded(f"{SEALED_ROOT}/versions/{version.version}", lambda: _checked_side(version, current))
+    sealed = f"{SEALED_ROOT}/versions/{version}"
+    with legacy_tree(ProjectLayout(root, legacy_record=True)) as tree:
+        if tree is None:
+            return _version_unknown(version)
+        if tree.unopened is not None:
+            message = f"{SEALED_ROOT}/ cannot be opened: {tree.unopened.strerror or tree.unopened}"
+            return NoSide((error(UNREADABLE, SEALED_ROOT, message),))
+        files = WorkingTree(root, tree)
+
+        def read() -> Side | NoSide:
+            refuse_linked_version(files, sealed)
+            if files.kind(f"{sealed}/{MANIFEST}") != "file":
+                return _version_unknown(version)
+            return _checked_side(checked_folder(files, version), current)
+
+        return _guarded(sealed, read)
+
+
+def version_side(
+    root: Path, current: Record, version: VersionRef, *, legacy_record: bool = False
+) -> Side | NoSide:
     """Sealed `version` of the project at `root`, whose current record is `current`: the record snapshot it was
     built from, with the current ledgers and decisions, the geometry its manifest names and the guideline copies
-    its snapshot holds. The sealed history
-    lies under hw/ and is read only with `legacy_record`; with it off, every version is unknown. A `version`
-    that is no version label is unknown, and nothing is opened for it.
-
-    STUB(bhn-bhx6m): reads the prototype's version folder through spec 007's `read_snapshot` and
-    `version_geometry` until spec 003's sealed-version reader replaces them."""
-    if not is_version_label(version):
-        return _not_a_label(version)
-    with legacy_tree(ProjectLayout(root, legacy_record=legacy_record)) as tree:
-        return _version_side(root, tree, current, version)
+    its snapshot holds. A version is one spec 003's seal published under `.benchhand/sealed/versions/<V>/`, read
+    through its baseline resolution; a staged build is none. With `legacy_record` a version the prototype sealed
+    under hw/ is read where it lies when none is published under that label; with it off, that label is unknown.
+    A `version` that is no version label is unknown, and nothing is opened for it. Every side's folder is re-hashed
+    against its manifest before its snapshot is read, and the snapshot parsed from the bytes hashed (ADR-0026,
+    amendment of 2026-12-16); `version` may be the hw/ folder another read of the same call already checked."""
+    label = label_of(version)
+    if not is_version_label(label):
+        return _not_a_label(label)
+    try:
+        published = _published(root, label)
+    except (OSError, ValueError, RecursionError):
+        return NoSide((error(UNREADABLE, PUBLISHED, f"{PUBLISHED} does not read"),))
+    if isinstance(published, NoSide):
+        return published
+    if published is not None:
+        return _published_side(root, current, published)
+    return _legacy_side(root, current, version) if legacy_record else _version_unknown(label)

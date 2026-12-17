@@ -73,6 +73,8 @@ def _bounded(load: FlowLoad, bounds: FlowLimits = DEFAULT_LIMITS) -> FlowLoad:
         if issue.excerpt is not None:
             assert len(issue.excerpt) <= bounds.excerpt_max_chars, issue
             assert len(issue.caret) <= min(len(issue.excerpt), bounds.excerpt_max_chars) + 1, issue
+        else:
+            assert issue.caret == "", issue
     return load
 
 
@@ -102,7 +104,6 @@ def _only(load: FlowLoad, code: str) -> LoadIssue:
 
 def _located(issue: LoadIssue, file: str, pointer: str, at: tuple[int, int]) -> None:
     assert (issue.file, issue.pointer, (issue.line, issue.column)) == (file, pointer, at)
-    assert issue.caret in ("", " " * (at[1] - 1) + "^")
     finding = issue.finding()
     assert (finding.path, finding.pointer, finding.line, finding.column) == (file, pointer, *at)
 
@@ -314,8 +315,17 @@ def test_an_escaped_quoted_guard_is_located_at_its_start_without_an_excerpt(flow
     text = _seed(flow_folder, "flow.yaml", old, 'guard: "record.use_case.present == \\"x\\" &&"}')
     issue = _only(_load(flow_folder), loader.EXPRESSION)
     line, column = _where(text, '"record.use_case')
-    assert (issue.line, issue.column, issue.excerpt) == (line, column, None)
-    assert issue.caret == " " * (column - 1) + "^"
+    assert (issue.line, issue.column, issue.excerpt, issue.caret) == (line, column, None, "")
+
+
+def test_an_issue_without_an_excerpt_carries_no_caret_however_far_right_its_column(flow_folder: Path) -> None:
+    padding = "x" * 400
+    old = "guard: record.use_case.present}"
+    text = _seed(flow_folder, "flow.yaml", old, f'guard: "{padding} == \\"x\\" &&"}}')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    assert (issue.excerpt, issue.caret) == (None, "")
+    assert issue.column is not None and issue.column == _where(text, f'"{padding}')[1]
+    assert issue.finding().message == "this edge_guard expression doesn't check"
 
 
 def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder: Path) -> None:
@@ -331,8 +341,7 @@ def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder
     assert [issue.pointer for issue in load.issues] == ["/edges/0/guard", "/edges/7/guard"]
     alias = load.issues[1]
     line, column = _where(text, "*broken")
-    assert (alias.line, alias.column, alias.excerpt) == (line, column, None)
-    assert alias.caret == " " * (column - 1) + "^"
+    assert (alias.line, alias.column, alias.excerpt, alias.caret) == (line, column, None, "")
 
 
 # FR-064's disclosure cases (bead bhn-zmw6): a synthetic sensitive value sits in non-expression fields beside
@@ -778,13 +787,30 @@ def test_a_malformed_rule_list_file_name_is_refused_without_its_value(flow_folde
     assert finding.path == "flow.yaml" and "private" not in finding.message
 
 
-def test_a_flow_that_sets_the_reapproval_scope_is_refused_naming_the_approvals_spec(
-    flow_folder: Path,
-) -> None:
-    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
-    issue = _only(_load(flow_folder), loader.REAPPROVAL_SCOPE)
-    _located(issue, "flow.yaml", "/reapproval_scope", _where(text, '"true"'))
-    assert "approvals spec" in issue.message
+def test_a_flow_that_sets_the_reapproval_scope_loads_with_its_checked_program(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    cel = SyntaxOnlyCel()
+    load = _load(flow_folder, cel=cel)
+    assert load.issues == ()
+    assert load.flow is not None
+    assert (ScopeSlot.approval_scope_selector, "true") in cel.checked
+    assert load.flow.program("/reapproval_scope") is not None
+
+
+def test_a_checked_reapproval_scope_with_no_program_is_refused_at_load(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    load = _load(flow_folder, cel=TypedCel({"true": CelCheck((), "bool", None)}))
+    assert load.flow is None
+    issue = _only(load, loader.EXPRESSION)
+    assert issue.pointer == "/reapproval_scope"
+    assert issue.message == "the checker gave no checked program for this approval_scope_selector expression"
+
+
+def test_a_reapproval_scope_that_doesnt_check_is_refused_at_its_pointer(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true &&"\n\nrules:\n')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    assert issue.pointer == "/reapproval_scope"
+    assert issue.line == _where(text, '"true &&"')[0]
 
 
 def test_a_value_that_breaks_the_flow_contract_is_located_without_its_text(flow_folder: Path) -> None:
@@ -970,7 +996,7 @@ def _alias_refused(load: FlowLoad, tail_line: int) -> None:
     issue = _only(load, limits.ALIAS_NOT_ALLOWED)
     assert (issue.file, issue.pointer, issue.excerpt) == ("flow.yaml", "", None)
     assert issue.line == tail_line and issue.column is not None
-    assert issue.caret == " " * (issue.column - 1) + "^"
+    assert issue.caret == ""
     assert SECRET not in issue.finding().message
 
 
@@ -1073,7 +1099,7 @@ def test_a_limit_is_tuned_up_to_its_ceiling(flow_folder: Path) -> None:
 
 def test_shipped_flow_within_bounds() -> None:
     # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists, which have the same names.
-    for name in ("flow.yaml", "hybrid.yaml"):
+    for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
         source = (SHIPPED_FLOW / name).read_bytes()
         assert file_bound(name, source) is None, name
         load = _load_with(PROTOTYPE_FLOW, source)

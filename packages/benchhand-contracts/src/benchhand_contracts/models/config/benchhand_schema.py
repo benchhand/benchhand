@@ -9,6 +9,7 @@ from benchhand_contracts.base import ContractModel
 from ..provider import settings_schema
 from ..jobs import job_schema
 from ..tool import audit_schema
+from ..envelope import envelope_schema
 
 
 class FlowSettings(ContractModel):
@@ -66,6 +67,10 @@ class RecordSettings(ContractModel):
     """
     The most characters of a quote a finding shows (spec 007, FR-040)
     """
+    yaml_max_bytes: Annotated[int, Field(ge=1024)] = 1048576
+    """
+    The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
+    """
 
 
 class ChainSettings(ContractModel):
@@ -94,9 +99,10 @@ class BenchhandConfig(ContractModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        title="BenchhandConfig",
         populate_by_name=True,
     )
-    providers: settings_schema.BenchhandProviderSettingsProvisional | None = None
+    providers: settings_schema.ProviderSettings | None = None
     """
     The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
     """
@@ -114,7 +120,7 @@ class BenchhandConfig(ContractModel):
     """
     record: RecordSettings | None = None
     """
-    The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
+    The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
     """
     chain: ChainSettings | None = None
     """
@@ -123,4 +129,8 @@ class BenchhandConfig(ContractModel):
     audit: audit_schema.AuditSettings | None = None
     """
     The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21)
+    """
+    envelope: envelope_schema.EnvelopeSettings | None = None
+    """
+    The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)
     """

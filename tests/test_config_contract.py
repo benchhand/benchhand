@@ -6,14 +6,19 @@
 
 from __future__ import annotations
 
+import json
 import tomllib
+from pathlib import Path
 
+import benchhand_contracts
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from pydantic import ValidationError
 
 CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIG_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "config" / "benchhand.schema.json"
 
 
 def test_an_empty_config_is_valid() -> None:
@@ -39,3 +44,62 @@ def test_a_table_of_a_retired_spec_009_setting_is_refused(table: str) -> None:
     assert [violation.pointer for violation in violations(CONFIG_ID, instance)] == [""]
     with pytest.raises(ValidationError, match=table):
         BenchhandConfig.model_validate(instance)
+
+
+def test_the_jobs_table_accepts_the_retention_of_spec_004() -> None:
+    instance = tomllib.loads("[jobs]\njournal_retention_days = 14\n")
+
+    assert violations(CONFIG_ID, instance) == []
+    config = BenchhandConfig.model_validate(instance)
+    assert config.jobs is not None
+    assert config.jobs.journal_retention_days == 14
+    assert config.jobs.journal_max_rows == 20000, "a key the table leaves out keeps spec 004's default"
+
+
+def test_the_jobs_table_refuses_an_unknown_key() -> None:
+    instance = tomllib.loads("[jobs]\njournal_retention_days = 14\nretention_days = 3\n")
+
+    found = violations(CONFIG_ID, instance)
+    assert [violation.pointer for violation in found] == ["/jobs"]
+    assert "retention_days" in str(found[0])
+    with pytest.raises(ValidationError, match="retention_days"):
+        BenchhandConfig.model_validate(instance)
+
+
+def test_the_jobs_table_refers_to_spec_004_and_copies_no_field() -> None:
+    schema = json.loads(
+        (
+            REPO_ROOT
+            / "packages/benchhand-contracts/src/benchhand_contracts/schemas/config/benchhand.schema.json"
+        ).read_text(encoding="utf-8")
+    )
+
+    assert schema["properties"]["jobs"]["$ref"] == "../jobs/job.schema.json#/$defs/JobSettings"
+    assert "journal_retention_days" not in json.dumps(schema)
+    assert "JobSettings" not in schema.get("$defs", {})
+
+
+def test_the_audit_table_accepts_retention_days() -> None:
+    instance = tomllib.loads("[audit]\nretention_days = 7\n")
+
+    assert violations(CONFIG_ID, instance) == []
+    audit = BenchhandConfig.model_validate(instance).audit
+    assert audit is not None
+    assert audit.retention_days == 7
+
+
+def test_an_unknown_key_inside_the_audit_table_is_refused() -> None:
+    instance = tomllib.loads("[audit]\nretention_days = 7\nmax_widgets = 1\n")
+
+    found = violations(CONFIG_ID, instance)
+    assert [violation.pointer for violation in found] == ["/audit"]
+    assert "max_widgets" in str(found[0])
+    with pytest.raises(ValidationError, match="max_widgets"):
+        BenchhandConfig.model_validate(instance)
+
+
+def test_the_audit_table_is_a_reference_to_spec_011s_audit_settings_with_no_copied_field() -> None:
+    property_schema = json.loads(CONFIG_SCHEMA.read_text(encoding="utf-8"))["properties"]["audit"]
+
+    assert property_schema["$ref"] == "../tool/audit.schema.json#/$defs/AuditSettings"
+    assert {"properties", "type", "additionalProperties"}.isdisjoint(property_schema)

@@ -70,7 +70,6 @@ def test_a_read_its_own_has_decides_checks(host: CelHost, slot: ScopeSlot, expre
         (f"(has({P}) && record.use_case.present) || !{P}", f"!{P}"),
         (f"has(record.selection.decision) && !{P}", f"!{P}"),
         ("[record.selection].all(s, !s.current)", "s.current"),
-        (f"has({P}) && [record.selection].all(record, !record.current)", "record.current"),
     ],
 )
 def test_a_read_no_has_of_its_own_path_decides_is_refused(host: CelHost, expression: str, read: str) -> None:
@@ -82,6 +81,16 @@ def test_a_read_no_has_of_its_own_path_decides_is_refused(host: CelHost, express
 
     assert result.issues == (CheckIssue(PRESENCE_UNGUARDED, 1, column, PRESENCE_MESSAGE),)
     assert result.program is None
+
+
+def test_a_comprehension_variable_shadows_the_guard_on_its_path(host: CelHost) -> None:
+    expression = f"has({P}) && [record].all(record, !{P})"
+
+    result = host.check(ScopeSlot.gate_requirement, expression)
+
+    assert [(i.code, i.line, i.column) for i in result.issues] == [
+        (PRESENCE_UNGUARDED, 1, expression.rindex(P) + 1)
+    ]
 
 
 def test_each_unguarded_read_is_refused_at_its_line_and_column(host: CelHost) -> None:

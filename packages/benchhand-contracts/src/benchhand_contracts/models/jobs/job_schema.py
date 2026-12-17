@@ -297,7 +297,7 @@ class JobJournalEntry(ContractModel):
     ]
 
 
-class BenchhandJob(RootModel[JobJournalEntry | JobHandle]):
+class Job(RootModel[JobJournalEntry | JobHandle]):
     root: Annotated[
         JobJournalEntry | JobHandle,
         Field(

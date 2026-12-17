@@ -14,7 +14,8 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_contracts.models.tool.registry_schema import ToolRegistry
+from md_anchors import section
 from reference_map.entries import load_map
 
 from .catalogue import SCHEMAS_DIR, Catalogue
@@ -266,7 +267,18 @@ def pointer_problem(repo_root: Path, pointer: str) -> str | None:
         count = len(target.read_text(encoding="utf-8").splitlines())
         if not 1 <= int(found["line"]) <= count:
             return f"{pointer}: {found['path']} has {count} lines"
+    if found["anchor"] is not None and heading_section(target, found["anchor"]) is None:
+        return f"{pointer}: {found['path']} has no heading with the anchor #{found['anchor']}"
     return None
+
+
+def heading_section(path: Path, anchor: str) -> list[str] | None:
+    """The lines of the Markdown section whose heading has ``anchor``, its heading to the next heading of the
+    same or a higher level, or None when no heading has it or ``path`` is not Markdown. The anchors are the ones
+    GitHub gives (`md_anchors`, shared with the specs checker)."""
+    if path.suffix != ".md":
+        return None
+    return section(path.read_text(encoding="utf-8"), anchor)
 
 
 def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:
@@ -318,12 +330,16 @@ def tool_named(name: str, line: str) -> bool:
 
 def _named_on_line(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
     found = _LINE.match(pointer)
-    if not found or found["line"] is None:
-        return f"its {pointer} needs a path:LINE"
+    if not found or found["line"] is None and found["anchor"] is None:
+        return f"its {pointer} needs a path:LINE or a path#anchor"
     problem = pointer_problem(repo_root, pointer)
     if problem:
         return problem
-    line = (repo_root / found["path"]).read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
+    target = repo_root / found["path"]
+    if found["anchor"] is not None:
+        section = heading_section(target, found["anchor"]) or []
+        return None if any(named(name, line) for line in section) else f"{pointer} doesn't name {name}"
+    line = target.read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
     return None if named(name, line) else f"{pointer} doesn't name {name}"
 
 
@@ -345,7 +361,7 @@ def _registry(catalogue: Catalogue, repo_root: Path, registry_file: str) -> list
         return [f"the tool registry {registry_file} doesn't exist; run `just contracts`"]
     try:
         text = path.read_text(encoding="utf-8")
-        BenchhandToolRegistryProvisional.model_validate_json(text)
+        ToolRegistry.model_validate_json(text)
         registry = json.loads(text)
     except (OSError, ValueError):  # a ValidationError and a JSON decode error are both a ValueError
         return [f"the tool registry {registry_file} can't be read as a registry; run `just contracts`"]

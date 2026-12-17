@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json",
+  "title": "benchhand CEL rule-scope file, provisional",
+  "description": "Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It declares every rule scope: the variables a CEL expression of the scope sees, each typed by one node of a published schema, and the fields the scope leaves out. The generator validates the file against this contract before it reads any scope, and writes each scope's descriptor set and environment profile manifest from it. profile holds the settings every scope shares. Each scope name appears once",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "scopes"
+  ],
+  "properties": {
+    "profile": {
+      "$ref": "#/$defs/ProfileSettings"
+    },
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ScopeDeclaration"
+      }
+    }
+  },
+  "examples": [
+    {
+      "profile": {
+        "extensions": [
+          {
+            "name": "math",
+            "version": 2
+          },
+          {
+            "name": "optional",
+            "version": 2
+          },
+          {
+            "name": "lists",
+            "version": 2
+          },
+          {
+            "name": "sets",
+            "version": 0
+          }
+        ],
+        "options": {
+          "cross_type_numeric_comparisons": false,
+          "homogeneous_aggregate_literals": false
+        },
+        "checkers_of_record": [
+          {
+            "engine": "benchhand-celcheck",
+            "version": "0.1.0",
+            "cel_go": "v0.33.4"
+          },
+          {
+            "engine": "cel-expr-python",
+            "version": "0.1.4"
+          }
+        ],
+        "container": ""
+      },
+      "scopes": [
+        {
+          "name": "rule_list.checks_by_iteration",
+          "slot": "checks_by_iteration",
+          "variables": [
+            {
+              "name": "part",
+              "schema": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
+              "pointer": ""
+            }
+          ],
+          "omit": [
+            {
+              "variable": "part",
+              "path": "intent"
+            },
+            {
+              "variable": "part",
+              "path": "drawing"
+            }
+          ]
+        },
+        {
+          "name": "flow.gate",
+          "slot": "gate_requirement",
+          "variables": [
+            {
+              "name": "decision",
+              "schema": "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json",
+              "pointer": "/$defs/gate_decision"
+            }
+          ],
+          "omit": []
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "ProfileSettings": {
+      "description": "The profile settings every scope's manifest carries",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "extensions",
+        "options",
+        "checkers_of_record",
+        "container"
+      ],
+      "properties": {
+        "extensions": {
+          "type": "array",
+          "items": {
+            "$ref": "profile.schema.json#/$defs/Extension"
+          }
+        },
+        "options": {
+          "$ref": "profile.schema.json#/$defs/CheckerOptions"
+        },
+        "checkers_of_record": {
+          "description": "The checkers whose bundles the host may run: the pinned compile tool and cel-go, and the pinned cel-expr-python",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "profile.schema.json#/$defs/Checker"
+          }
+        },
+        "container": {
+          "$ref": "profile.schema.json#/$defs/Container"
+        }
+      }
+    },
+    "ScopeDeclaration": {
+      "description": "One scope: the slot it types, its variables, and the fields it leaves out. Each variable name appears once",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "slot",
+        "variables",
+        "omit"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "profile.schema.json#/$defs/ScopeName"
+        },
+        "slot": {
+          "$ref": "#/$defs/ScopeSlot"
+        },
+        "variables": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ScopeVariable"
+          }
+        },
+        "omit": {
+          "description": "The fields the scope leaves out. An omitted field isn't declared, so an expression that reads it fails the check",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OmittedField"
+          }
+        }
+      }
+    },
+    "ScopeVariable": {
+      "description": "One variable, typed by a node of a published schema. The generator refuses a pointer that resolves to nothing",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "schema",
+        "pointer"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "profile.schema.json#/$defs/VariableName"
+        },
+        "schema": {
+          "description": "The published schema's $id",
+          "type": "string",
+          "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "pointer": {
+          "description": "A JSON Pointer into the schema; empty for its root",
+          "type": "string",
+          "pattern": "^(/([^~/]|~[01])*)*$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        }
+      }
+    },
+    "OmittedField": {
+      "description": "A field a scope leaves out. The generator refuses a path that names no field",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variable",
+        "path"
+      ],
+      "properties": {
+        "variable": {
+          "description": "The name of a variable of the scope",
+          "$ref": "profile.schema.json#/$defs/VariableName"
+        },
+        "path": {
+          "description": "A dotted field path below the variable, such as intent.facts",
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        }
+      }
+    },
+    "ScopeSlot": {
+      "description": "The slot a scope types. Each standalone slot's output type is bool. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules)",
+      "enum": [
+        "gate_requirement",
+        "edge_guard",
+        "void_scope",
+        "stage_check",
+        "approval_scope_selector",
+        "checks_by_iteration",
+        "dispatch",
+        "fidelity",
+        "rigor",
+        "design_parameters"
+      ]
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/flow.guide.input.schema.json",
+  "x-version": "0.2.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
+    "version": "0.2.0"
+  },
+  "title": "benchhand guide request, provisional",
+  "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "role": {
+      "description": "An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name",
+      "type": "string",
+      "minLength": 1
+    },
+    "unit": {
+      "description": "One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {},
+    {
+      "role": "cad-part-designer",
+      "unit": "PN-0001"
+    }
+  ]
+}

@@ -28,7 +28,7 @@ from typing import Any, overload
 from benchhand_contracts import ContractViolation, Finding, UnknownSchemaError, schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_contracts.validation import root_schema_id
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
@@ -50,7 +50,7 @@ PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/p
 
 _SELECT_AT: dict[str, tuple[type[ContractModel], KeyPath]] = {
     BENCHHAND_CONFIG_SCHEMA_ID: (BenchhandConfig, SELECT),
-    PROVIDER_SETTINGS_SCHEMA_ID: (BenchhandProviderSettingsProvisional, SETTINGS_SELECT),
+    PROVIDER_SETTINGS_SCHEMA_ID: (ProviderSettings, SETTINGS_SELECT),
 }
 """Each root contract the loader loads, by its ``$id``: the model its document loads as and where it holds the
 provider selection. The loader loads no other contract, since it can't prove that one holds no selection that a

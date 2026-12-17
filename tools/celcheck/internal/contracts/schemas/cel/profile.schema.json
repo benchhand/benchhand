@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json",
+  "title": "benchhand CEL environment profile manifest, provisional",
+  "description": "Provisional: one rule scope's environment profile manifest, benchhand_contracts/cel/<scope>.profile.json (ADR-0020). The generator writes it from the published schemas and the scope file, beside the scope's descriptor set, and nobody writes it by hand. Every engine's adapter builds its CEL environment from it. The profile digest is the SHA-256 of the manifest's RFC 8785 canonical bytes; it isn't stored here, and the generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 - 1 in either sign. Each variable name appears once",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "name",
+    "descriptor_set",
+    "variables",
+    "extensions",
+    "options",
+    "checkers_of_record",
+    "container"
+  ],
+  "properties": {
+    "manifest_version": {
+      "description": "The version of the manifest format",
+      "const": 1
+    },
+    "name": {
+      "description": "The scope the manifest types",
+      "$ref": "#/$defs/ScopeName"
+    },
+    "descriptor_set": {
+      "$ref": "#/$defs/DescriptorSetRef"
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/VariableDeclaration"
+      }
+    },
+    "extensions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Extension"
+      }
+    },
+    "options": {
+      "$ref": "#/$defs/CheckerOptions"
+    },
+    "checkers_of_record": {
+      "description": "The checkers whose bundles the host may run. A bundle's checker must equal one of them",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Checker"
+      }
+    },
+    "container": {
+      "$ref": "#/$defs/Container"
+    }
+  },
+  "examples": [
+    {
+      "manifest_version": 1,
+      "name": "rule_list.checks_by_iteration",
+      "descriptor_set": {
+        "file": "rule_list.checks_by_iteration.binpb",
+        "sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
+      },
+      "variables": [
+        {
+          "name": "stage",
+          "type": "string"
+        },
+        {
+          "name": "iteration",
+          "type": "string"
+        },
+        {
+          "name": "part",
+          "type": "benchhand.contracts.record.part.Part"
+        }
+      ],
+      "extensions": [
+        {
+          "name": "math",
+          "version": 2
+        },
+        {
+          "name": "optional",
+          "version": 2
+        },
+        {
+          "name": "lists",
+          "version": 2
+        },
+        {
+          "name": "sets",
+          "version": 0
+        }
+      ],
+      "options": {
+        "cross_type_numeric_comparisons": false,
+        "homogeneous_aggregate_literals": false
+      },
+      "checkers_of_record": [
+        {
+          "engine": "benchhand-celcheck",
+          "version": "0.1.0",
+          "cel_go": "v0.33.4"
+        },
+        {
+          "engine": "cel-expr-python",
+          "version": "0.1.4"
+        }
+      ],
+      "container": ""
+    }
+  ],
+  "$defs": {
+    "DescriptorSetRef": {
+      "description": "The scope's FileDescriptorSet. The host and the compile tool each hash the bytes they loaded and refuse them when the SHA-256 differs",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "properties": {
+        "file": {
+          "description": "The descriptor set's file name, beside the manifest",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.-]*\\.binpb$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "sha256": {
+          "description": "The SHA-256 of the descriptor set's exact bytes",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    },
+    "VariableDeclaration": {
+      "description": "One activation variable and its CEL type",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/VariableName"
+        },
+        "type": {
+          "description": "The variable's type: a CEL primitive, or the fully qualified name of a message of the descriptor set",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveType"
+            },
+            {
+              "$ref": "#/$defs/MessageTypeName"
+            }
+          ]
+        }
+      }
+    },
+    "PrimitiveType": {
+      "description": "A CEL primitive type",
+      "enum": [
+        "bool",
+        "int",
+        "uint",
+        "double",
+        "string",
+        "bytes",
+        "duration",
+        "timestamp",
+        "null_type",
+        "dyn"
+      ]
+    },
+    "MessageTypeName": {
+      "description": "The fully qualified name of a message of the scope's descriptor set: a package and a name, joined by dots, such as benchhand.contracts.record.part.Part",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "Extension": {
+      "description": "One enabled CEL extension at its pinned version. bindings isn't a name, so no profile can enable it: cel-expr-python has no bindings version 1",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ExtensionName"
+        },
+        "version": {
+          "description": "The extension's version, in cel-go's numbering",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ExtensionName": {
+      "enum": [
+        "math",
+        "optional",
+        "lists",
+        "sets",
+        "strings",
+        "encoders"
+      ]
+    },
+    "CheckerOptions": {
+      "description": "The checker options, each set explicitly. Both are false",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cross_type_numeric_comparisons",
+        "homogeneous_aggregate_literals"
+      ],
+      "properties": {
+        "cross_type_numeric_comparisons": {
+          "description": "int, uint and double never mix in a comparison at check time",
+          "const": false
+        },
+        "homogeneous_aggregate_literals": {
+          "description": "A list or map literal may mix element types",
+          "const": false
+        }
+      }
+    },
+    "Checker": {
+      "description": "A checker: the engine and its version. cel_go is the cel-go module version, present exactly when the engine is benchhand-celcheck",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "version"
+      ],
+      "properties": {
+        "engine": {
+          "$ref": "#/$defs/CheckerEngine"
+        },
+        "version": {
+          "description": "The engine's version: the compile tool's version constant, or cel-expr-python's release",
+          "$ref": "#/$defs/Version"
+        },
+        "cel_go": {
+          "description": "The cel.dev/cel-go module version the compile tool is built with",
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "if": {
+        "properties": {
+          "engine": {
+            "const": "benchhand-celcheck"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "cel_go"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "cel_go"
+          ]
+        }
+      }
+    },
+    "CheckerEngine": {
+      "description": "benchhand-celcheck is the pinned cel-go compile tool, tools/celcheck/. cel-expr-python is the host's engine",
+      "enum": [
+        "benchhand-celcheck",
+        "cel-expr-python"
+      ]
+    },
+    "ScopeName": {
+      "description": "A scope's name, such as flow.gate or rule_list.dispatch. It is also the file stem of the scope's generated outputs",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "VariableName": {
+      "description": "An activation variable's name: an identifier of letters, digits and underscores that isn't a reserved word of the expression language",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          },
+          {
+            "enum": [
+              "false",
+              "in",
+              "null",
+              "true",
+              "as",
+              "break",
+              "const",
+              "continue",
+              "else",
+              "for",
+              "function",
+              "if",
+              "import",
+              "let",
+              "loop",
+              "package",
+              "namespace",
+              "return",
+              "var",
+              "void",
+              "while"
+            ]
+          }
+        ]
+      }
+    },
+    "Version": {
+      "description": "A release version, such as 0.1.4 or v0.33.4",
+      "type": "string",
+      "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "Container": {
+      "description": "The container that qualifies the names an expression reads, a dotted name or empty",
+      "type": "string",
+      "pattern": "^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*)?$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    }
+  }
+}

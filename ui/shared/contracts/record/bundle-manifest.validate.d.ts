@@ -4,6 +4,8 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validatecarried_bundle: ValidateFunction;
+export declare const validatebundle_subject: ValidateFunction;
 export declare const validateBundleKind: ValidateFunction;
 export declare const validatesealed_bundle_path: ValidateFunction;
 export declare const validatelegacy_bundle_path: ValidateFunction;

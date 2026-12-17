@@ -6,7 +6,7 @@ The manifest.json of a sealed bundle under .benchhand/sealed/\<kind>/, a version
 
 ## Diagrams
 
-2 types in 1 diagrams.
+3 types in 1 diagrams.
 
 ### 1. `bundle-manifest`
 
@@ -17,6 +17,7 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | bundle-manifest | composition via `parts` | version_part | 0..* |
+| bundle-manifest | composition via `carried` | carried_bundle | 0..* |
 
 ## Types
 
@@ -33,6 +34,7 @@ Relationships in diagram 1:
 | `binaries` | `string[]` | no | The keys of files that are generated object-store binaries, which a clone may lack. Each must be a key of files and never a path under record/: a tool rule, not a schema rule |
 | `version_manifest_sha256` | `sha256 or null` | no | A version-bound bundle's binding to its version: the version digest, the sha256 of the raw bytes of .benchhand/sealed/versions/\<V>/manifest.json. It is never the build digest. The prototype's publisher wrote null for a bundle bound to no version, such as a concept screenshot, so the schema accepts null; a manifest that names its kind never carries null |
 | `parts` | `version_part by key` | no | A version's parts, by PN |
+| `carried` | `carried_bundle[]` | no | A version manifest's list of the check bundles the seal carried into the version, each by kind and subject, sealed as .benchhand/sealed/\<kind>/\<V>/\<S>/. It is the durable list that `version.verify` checks against, so a check folder removed from a completed version is reported. The seal writes it when it assembles the version, and the version digest covers it. Absent on a prototype manifest and on any manifest of another kind than versions; empty when the seal carried none. That it is sorted by kind, then subject, names each pair once, and only a versions manifest carries it, is a tool rule, not a schema rule |
 | `expected_when_run` | `boolean` | no | A version-bound bundle's record of whether the check that produced it was expected for the version when it ran: true when the pinned check list selected it under the profile in force, false for a diagnostic that no freeze or issue expected. The engine writes it when the check runs and never at read time. An absent value counts as expected, so a failure of a bundle that predates the field keeps its version ineligible (spec 001, FR-017 and FR-072) |
 | `check` | `check_id` | no | A version-bound bundle's record of the check id the run ran as. It decides between checks whose pinned identities the bundle matches, such as fea.all_cases and fea.stale_cases. The engine writes it when the check runs. A bundle without it that matches several checks is attributed to none of them, so its failure fails closed (spec 001, FR-017 and FR-072) |
 
@@ -45,6 +47,15 @@ One built part of a version or a staged build
 | `source_sha256` | `sha256` | no | sha256 of the model source the build read |
 | `rev` | `revision` | no | The part's revision when the version was sealed |
 | `outputs` | `build_output_path[]` | no | The outputs that belong to the part, by path relative to build/. In a version's manifest.json each is the files key under build/, and in build.json each is a key of outputs. An output that no part lists is assembly-wide |
+
+### `carried_bundle`
+
+One check bundle a version carries, by the kind and subject of its sealed path .benchhand/sealed/\<kind>/\<V>/\<S>
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `BundleKind` | yes | The check's bundle kind. A version is never a carried check, so the kind is never versions |
+| `subject` | `bundle_subject` | yes | The check's subject, the \<S> folder of its sealed path, such as LMP-0001 |
 
 ## Enums
 

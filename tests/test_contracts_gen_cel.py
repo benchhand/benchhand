@@ -27,7 +27,6 @@ import copy
 import hashlib
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -39,7 +38,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.finding import Finding
-from benchhand_contracts.models.cel.profile_schema import BenchhandCelEnvironmentProfileManifestProvisional
+from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.profile import (
     DECLARATION_SUFFIX,
@@ -53,6 +52,7 @@ from benchhand_core.cel.profile import (
     profile_digest,
 )
 from benchhand_core.record.finding import Severity
+from buf_support import needs_buf
 from cel_expr_python import cel
 from contracts_gen.cel_profile import (
     ENV_SUFFIX,
@@ -1046,13 +1046,6 @@ def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
 
 # === each scope's .proto files and descriptor set (CP-3) ====================================================
 
-IN_CI = os.environ.get("CI") == "true"
-needs_buf = pytest.mark.skipif(
-    shutil.which(BUF_COMMAND) is None and not IN_CI,
-    reason=f"buf is not on PATH: run `mise install` to get buf {BUF_VERSION}, as mise.toml pins it",
-)
-"""Skip a descriptor-set test locally when buf is missing; in CI it runs, and fails without it."""
-
 _WRAPPER_TYPES = {
     ".google.protobuf.StringValue": "string",
     ".google.protobuf.Int64Value": "int",
@@ -1495,7 +1488,7 @@ def test_scope_json_name_matches_what_buf_refuses(tmp_path: Path, first: str, se
 
 _R5_EXTENSIONS = [
     {"name": "math", "version": 2},
-    {"name": "optional", "version": 2},
+    {"name": "optional", "version": 1},
     {"name": "lists", "version": 2},
     {"name": "sets", "version": 0},
 ]
@@ -1533,7 +1526,7 @@ def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_ha
     for scope in scopes:
         manifest = _committed_manifest(scope.name)
         assert violations(PROFILE_SCHEMA_ID, manifest) == [], scope.name
-        BenchhandCelEnvironmentProfileManifestProvisional.model_validate(manifest)
+        EnvironmentProfile.model_validate(manifest)
         descriptor_set = (REPO_ROOT / CEL_OUT / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}").read_bytes()
         assert manifest["descriptor_set"] == {
             "file": f"{scope.name}{DESCRIPTOR_SET_SUFFIX}",

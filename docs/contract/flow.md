@@ -59,7 +59,9 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 - `to` is the stage the step moves to, `version` the built version the step decides on, and `listing_sha256` the digest of the `GateView` the user saw, which a request that approves a human gate carries (FR-065).
 - The request names no items, and it has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
 
-**Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `TransitionRequest` is its request. Superseded by `bhn-e8i` (flow/flow 0.5.0). History: "and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change."
+### Decided 2026-11-27: one transition tool
+
+The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `TransitionRequest` is its request. Superseded by `bhn-e8i` (flow/flow 0.5.0). History: "and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change."
 
 - Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `design/policy.yaml`. A plain edge needs no approval.
 - The provisional step of a staged gate needs `version`. It is refused unless every fast check for that version passed and is current: their fingerprints match. Each fast check the step requires, `version.provisional_checks`, must be among them. The engine writes the provisional decision itself, with `channel: auto`, and cites the evidence. The step is idempotent per gate and version, and never takes an `approval`.
@@ -67,7 +69,9 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 - A VOID the user names is `decision: void` with an approval, and cites the provisional decision.
 - A refusal names the missing step or approval in `next_actions`.
 
-**Decided 2026-11-28: stages, key gates and the freeze digest.** The owner answered three questions of the Phase 2 specs, in the Inbox thread "benchhand-next build".
+### Decided 2026-11-28: stages, key gates and the freeze digest
+
+The owner answered three questions of the Phase 2 specs, in the Inbox thread "benchhand-next build".
 
 - **Key gates are never `auto`.** The design-freeze gate and the release gate always need the user's explicit approval, so `design/policy.yaml` can't set either to `auto` ([policy](policy.md#the-projects-policy-file)). Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file.
 - **Tool calls and the stage.** Building and checking run at any stage, so the user can explore. Only a tool that seals, freezes or releases has a stage check, and an out-of-order call fails it with a reason and a next action, as an out-of-order transition does.
@@ -83,7 +87,9 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 The decision contract doesn't refer to `ApprovalScope` yet. Phase 2 adds the reference.
 
-**Decided 2026-11-28: confirming migrated decisions.** A migrated decision has no approval scope, and the owner decided how it is confirmed.
+### Decided 2026-11-28: confirming migrated decisions
+
+A migrated decision has no approval scope, and the owner decided how it is confirmed.
 
 - At the next human gate, the gate card lists the migrated decisions. The user's approval through `flow.transition` confirms them, and the decision that approval writes records which migrated decisions it confirmed.
 - Freeze and release are refused until the migrated decisions are confirmed, and the refusal names them.
@@ -115,7 +121,7 @@ The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"
 ## Stage outputs and stage checks
 
 - A stage may list its `outputs`: the record documents it produces, relative to `design/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
-- A stage may list its `recheck_domains`: the dependency domains of spec 007's fingerprints whose change reopens the stage's checks (spec 013, D1). Spec 013's impact reads them. A changed domain that no stage names reopens every stage up to the current one. The pinned `flow.yaml` and the hybrid profile's revision 1 list none; the domains go in the new profile revision (spec 013, FR-078).
+- A stage may list its `recheck_domains`: the dependency domains of spec 007's fingerprints whose change reopens the stage's checks (spec 013, D1). Spec 013's impact reads a test table of them until its swap to the profile's data (bead `bhn-gtgvi`). A changed domain that no stage names reopens every stage up to the current one. The pinned `flow.yaml` and the hybrid profile's revision 1 list none. Hybrid revision 2, `flow/data/hybrid-2.yaml`, lists each stage's domains from the prototype's table (spec 013, FR-078). Its `layout_freeze` human step also requires `has(record.selection.current) && record.selection.current`, so an absent currency fact fails the step (spec 013, FR-074). A record runs under it only when `product.yaml` names `flow.definition {id: hybrid, revision: 2}`, and no migration moves a record there.
 - `stage_checks` says at which stages a tool of each stage-gate class may run. It has one condition for each of `seal`, `freeze` and `release`, and no other key. Class `none` is never checked. Each condition sees the current stage and the gate state, and holds where the class may run. A flow without `stage_checks` refuses every seal, freeze and release, and so does a condition that can't be evaluated.
 
 ## Hybrid profile

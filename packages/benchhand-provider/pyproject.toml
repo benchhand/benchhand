@@ -5,7 +5,10 @@ license = "MPL-2.0"
 license-files = ["LICENSE"]
 description = "Runtime and conformance kit for benchhand providers (JSON-RPC 2.0 over stdio)."
 requires-python = ">=3.11"
-dependencies = ["benchhand-contracts"]
+dependencies = ["benchhand-contracts", "msgspec>=0.23"]
+
+[project.scripts]
+benchhand-provider = "benchhand_provider.command:main"
 
 [tool.uv.sources]
 benchhand-contracts = { workspace = true }

@@ -10,8 +10,9 @@ file, up to the fixed text cap (`read_regular`). A path that resolves outside it
 byte of it is read. A link that resolves inside the root is followed (ADR-0026). A finding names the path and says
 no more: no value of the file and no operating-system text.
 
-Each read takes the record store's fixed byte bound, `MAX_DOCUMENT_BYTES`, so a record file past it gives
-`record.too_large`; a caller may pass a byte bound of its own as well.
+Each read takes the record store's byte bound of its path, `store.byte_limit`: `record.yaml_max_bytes` for a YAML
+file, else the fixed `MAX_DOCUMENT_BYTES`, so a record file past it gives `record.too_large`; a caller may pass a
+byte bound of its own as well.
 
 A root is a folder's path, or a `ProjectAnchor`: the project folder opened once, whose device and inode a caller
 compares to tell that the path still names the same folder.
@@ -105,27 +106,40 @@ def project_anchor(root: Root) -> Iterator[ProjectAnchor]:
 def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> bytes | None:
     """The bytes of the regular file at the relative `path` inside the folder `root`, None when it or one of its
     folders is absent. A file past the record store's bound gives RecordTooLargeError. With the caller's bound
-    `max_bytes`, the read is bounded by the larger of the two: a file past the caller's bound gives
-    FileOverBoundError, whether or not it is also past the record store's, and only a file past the record store's
-    bound alone gives RecordTooLargeError."""
-    record = store.MAX_DOCUMENT_BYTES
+    `max_bytes` as well, a file past the caller's bound gives FileOverBoundError, whether or not it is also past
+    the record store's, and only a file past the record store's bound alone gives RecordTooLargeError. The file's
+    size is checked against both bounds before a byte of it is read, so the read stops at the smaller."""
+    record = store.byte_limit(path)
+    cap = record.value if max_bytes is None else min(max_bytes, record.value)
     try:
-        data = read_regular(inside(root_path(root), path), max(max_bytes or 0, record.value))
+        return read_regular(inside(root_path(root), path), cap)
     except PathOutsideRootError:
         raise FlowFileError(OUTSIDE_ROOT, path) from None
     except (FileNotFoundError, NotADirectoryError):
         return None
     except NotRegularFileError:
         raise FlowFileError(NOT_REGULAR, path) from None
-    except FileOverCapError:
-        if max_bytes is None:
-            raise RecordTooLargeError(path, record) from None
-        raise FileOverBoundError(path, max_bytes) from None
-    if max_bytes is not None and len(data) > max_bytes:
-        raise FileOverBoundError(path, max_bytes)
-    if len(data) > record.value:
-        raise RecordTooLargeError(path, record)
-    return data
+    except FileOverCapError as over:
+        size = over.cap + 1 if over.size is None else over.size
+        if max_bytes is not None and size > max_bytes:
+            raise FileOverBoundError(path, max_bytes) from None
+        raise RecordTooLargeError(path, record) from None
+
+
+UNREADABLE = "unreadable"
+"""What `current_digest` gives for a file that no longer reads: it is no sha256, so it never equals a digest taken
+earlier."""
+
+
+def current_digest(root: Root, path: str) -> str | None:
+    """The sha256 of the file at `path` now, None when it is absent, and `UNREADABLE` when it no longer reads: it
+    became a folder or another non-regular file, or grew past the record store's bound. The write boundary's last
+    check asks this of a file it read earlier, where a file that no longer reads is a file that changed."""
+    try:
+        data = read_confined(root, path)
+    except (FlowFileError, RecordTooLargeError):
+        return UNREADABLE
+    return None if data is None else sha256_hex(data)
 
 
 def decision_files(root: Root) -> tuple[str, ...]:

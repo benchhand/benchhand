@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 from ..common import quantity_schema
 
 
-class DefinitionsSharedByEveryBenchhandRecordDocument(RootModel[Any]):
+class Common(RootModel[Any]):
     root: Annotated[
         Any,
         Field(
@@ -35,6 +35,13 @@ class Pn(RootModel[str]):
     root: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
     """
     A part number
+    """
+
+
+class Decision(RootModel[str]):
+    root: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 

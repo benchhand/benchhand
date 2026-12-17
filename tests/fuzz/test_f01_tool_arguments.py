@@ -87,6 +87,9 @@ STUB_BEADS = {
     "config.set": "bhn-4fhw",
     "env.doctor": "bhn-95yf",
     "env.setup": "bhn-wqqi",
+    "evidence.assess": "bhn-f9nh",
+    "evidence.digest": "bhn-f9nh",
+    "flow.guide": "bhn-itwi",
     "flow.impact": "bhn-wn9bm",
     "jobs.cancel": "bhn-3ca0.1",
     "jobs.result": "bhn-3ca0.1",
@@ -94,7 +97,7 @@ STUB_BEADS = {
     "jobs.status": "bhn-3ca0.1",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
-    "rules.compile": "bhn-iby0",
+    "record.validate": "bhn-f9nh",
     "selection.assess": "bhn-299p8",
     "version.parts": "bhn-90es",
     "version.seal": "bhn-mol-9jv.4",
@@ -105,9 +108,13 @@ OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 BUILT_SEED_RESULTS = {
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
+    "record.write_decision": ("ok", []),
+    "result.retrieve": ("refused", ["envelope.handle_unknown"]),
+    "version.verify": ("error", ["version.not_sealed"]),
 }
-"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp
-and no staged decision. The third built tool, ``flow.migrate``, is behind the release flag ``flow-migration``."""
+"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
+no staged decision, no saved result and no sealed version. The built tool ``flow.migrate`` is behind the release flag
+``flow-migration``."""
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
 SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
 

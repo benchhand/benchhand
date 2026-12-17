@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from enum import Enum
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field
-from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, RootModel
+from ..common import runtime_schema
 from . import registry_schema
+from typing import Annotated, Literal
 
 
 class Root(Enum):
@@ -43,6 +44,19 @@ class ProvenanceInput(ContractModel):
     """
 
 
+class ProvenanceContracts(ContractModel):
+    """
+    The tool's input and payload contracts, as in the tool registry
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    input: registry_schema.ContractReference
+    payload: registry_schema.ContractReference
+
+
 class ProvenanceProvider(ContractModel):
     """
     One provider the call used, with the fields the provider host reports
@@ -58,24 +72,15 @@ class ProvenanceProvider(ContractModel):
     """
     The sha256 of the provider's code, when the provider reports one
     """
-
-
-class ProvenanceContracts(ContractModel):
+    runtime: runtime_schema.RuntimeReport | None = None
     """
-    The tool's input and payload contracts, as in the tool registry
+    The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits
     """
 
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    input: registry_schema.ContractReference
-    payload: registry_schema.ContractReference
 
-
-class BenchhandProvenanceStampProvisional1(ContractModel):
+class ProvenanceStamp1(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -113,9 +118,9 @@ class BenchhandProvenanceStampProvisional1(ContractModel):
     """
 
 
-class BenchhandProvenanceStampProvisional2(ContractModel):
+class ProvenanceStamp2(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -150,4 +155,82 @@ class BenchhandProvenanceStampProvisional2(ContractModel):
     cached: bool
     """
     The result came from the cache
+    """
+
+
+class ProvenanceStamp(RootModel[ProvenanceStamp1 | ProvenanceStamp2]):
+    root: Annotated[
+        ProvenanceStamp1 | ProvenanceStamp2,
+        Field(
+            examples=[
+                {
+                    "tool": "version.seal",
+                    "benchhand_version": "0.3.0",
+                    "contracts": {
+                        "input": {
+                            "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
+                            "version": "0.1.0",
+                        },
+                        "payload": {
+                            "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
+                            "version": "0.1.0",
+                        },
+                    },
+                    "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+                    "inputs": [
+                        {
+                            "path": "design/parts/LMP-0001/part.yaml",
+                            "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
+                        },
+                        {
+                            "path": "design/product.yaml",
+                            "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+                        },
+                        {
+                            "root": "user-config",
+                            "path": "benchhand.toml",
+                            "sha256": "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4",
+                        },
+                    ],
+                    "providers": [
+                        {
+                            "name": "cad-app-freecad",
+                            "version": "1.0.0",
+                            "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                            "runtime": {
+                                "name": "freecad",
+                                "version": "1.0.2",
+                                "addons": [
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                                        "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+                                    },
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                                        "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                                    },
+                                ],
+                            },
+                        },
+                        {
+                            "name": "kicad-drc",
+                            "version": "1.4.2",
+                            "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
+                        },
+                    ],
+                    "cached": False,
+                },
+                {
+                    "unknown_tool": True,
+                    "benchhand_version": "0.3.0",
+                    "inputs": [],
+                    "providers": [],
+                    "cached": False,
+                },
+            ],
+            title="benchhand provenance stamp, provisional",
+        ),
+    ]
+    """
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """

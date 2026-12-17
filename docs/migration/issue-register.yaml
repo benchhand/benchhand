@@ -6505,7 +6505,7 @@ issues:
         update call of IR-214, so it keeps its number and nothing is
         deleted to be rewritten. Owning spec: Spec 16 (Decisions and
         approvals), which has no Spec Kit spec yet; its capability spec
-        docs/specs/approvals.md closes this entry with REQ-22 in AP-1.
+        docs/specs/decisions-approvals.md closes this entry with REQ-22 in AP-1.
         Proposed FR for Spec 16: the decision writer MUST number a new
         decision after the highest and MUST document that rule, and
         a rewrite MUST keep its number.'
