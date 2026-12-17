@@ -62,6 +62,8 @@ def test_the_bom_row_check_runs_on_the_real_record(project: Path) -> None:
 
 
 def test_the_real_record_bom_quantities_match_its_assembly(project: Path) -> None:
+    findings = validate(project)
+    assert [f.code for f in findings if f.path == "design/bom.csv" and f.severity.value == "error"] == []
     assert bom_findings(project) == []
 
 
