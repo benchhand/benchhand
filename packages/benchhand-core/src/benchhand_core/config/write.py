@@ -33,6 +33,7 @@ message.
 from __future__ import annotations
 
 import copy
+import math
 import os
 import stat
 import tomllib
@@ -217,10 +218,27 @@ def _check_values(
     expect(plain)
     try:
         written = tomllib.loads(text)
+        same = _same(written, expected)
     except (ValueError, RecursionError) as error:
         raise _layout_refusal(path) from error
-    if written != expected:
+    if not same:
         raise _layout_refusal(path)
+
+
+def _same(left: Any, right: Any) -> bool:
+    """Whether two parsed values are equal and of the same TOML type: ``2`` is not ``2.0``, ``True`` is not ``1``, and
+    two NaN floats are equal."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same(left[name], right[name]) for name in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _same(one, other) for one, other in zip(left, right, strict=True)
+        )
+    if isinstance(left, float) and math.isnan(left):
+        return math.isnan(right)
+    return bool(left == right)
 
 
 @dataclass(frozen=True)
@@ -303,10 +321,24 @@ def _encode(path: Path, text: str) -> bytes:
 
 
 def _unchanged(path: Path, snapshot: bytes | None) -> bool:
+    """Whether ``path`` holds ``snapshot`` and named the same file before and after it was read here: an editor that
+    renames its own file over the target while it is read leaves the read on the old file, which the two ``lstat``
+    calls tell apart."""
     try:
-        return _snapshot(path) == snapshot
-    except ConfigWriteRefusedError:
+        before = _identity(path)
+        current = _snapshot(path)
+        return before == _identity(path) and current == snapshot
+    except (ConfigWriteRefusedError, OSError):
         return False
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode that the name ``path`` has, or None for an absent name."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
 
 
 def _changed(path: Path) -> ConfigWriteRefusedError:

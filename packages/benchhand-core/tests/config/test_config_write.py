@@ -488,3 +488,50 @@ def test_a_multi_line_array_is_appended_to_within_its_own_lines(tmp_path: Path) 
     assert path.read_bytes() == (
         b'[providers]\nselect = [\n  "a",  # first\n  "b",\n  "c",\n]  # tail\nother = 1\n'
     )
+
+
+def test_an_editor_rename_over_the_target_while_the_check_reads_it_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    editor = COMMENTED.replace('other = "x"', 'other = "saved by the editor"')
+    real_read = os.read
+    reads: list[int] = []
+
+    def read(fd: int, size: int) -> bytes:
+        chunk = real_read(fd, size)
+        # the writer's first read is its own snapshot; the second is the check before the rename
+        reads.append(fd)
+        if len(reads) == 3:
+            replacement = _write(tmp_path / "editor.tmp", editor)
+            replacement.rename(path)
+        return chunk
+
+    monkeypatch.setattr(os, "read", read)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 5)
+    monkeypatch.undo()
+    assert (
+        refused.value.finding.message
+        == "benchhand.toml: changed while it was being edited, so nothing is written"
+    )
+    assert path.read_bytes() == editor.encode()
+    assert [entry.name for entry in tmp_path.iterdir()] == ["benchhand.toml"]
+
+
+def test_an_integer_that_becomes_a_float_on_a_shared_line_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = "jobs = { a = 1, b = 2 }\n"
+    path = _write(tmp_path / "benchhand.toml", source)
+    _dumps_as(monkeypatch, "jobs = { a = 3, b = 2.0 }\n")
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "jobs", "a", 3)
+    assert refused.value.finding.message == LAYOUT_REFUSAL
+    assert path.read_bytes() == source.encode()
+
+
+def test_an_unrelated_nan_does_not_refuse_an_exact_edit(tmp_path: Path) -> None:
+    path = _write(tmp_path / "benchhand.toml", "x = nan\n[limits]\nfirst = 1\n")
+    set_key(path, "limits", "first", 2)
+    assert path.read_bytes() == b"x = nan\n[limits]\nfirst = 2\n"

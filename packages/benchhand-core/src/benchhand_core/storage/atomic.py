@@ -96,7 +96,13 @@ def _sync_published(folder: Path) -> None:
     try:
         sync_folder(folder)
     except OSError as error:
-        raise PublishedSyncError(*error.args) from error
+        # The original's errno stays, so a caller that reads it (ENOENT, ENOSPC) still sees it.
+        published = (
+            PublishedSyncError(error.errno, error.strerror)
+            if error.errno
+            else PublishedSyncError(*error.args)
+        )
+        raise published from error
 
 
 def write_atomic(path: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:
