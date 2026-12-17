@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
+from benchhand_core.config import write as config_write
 from benchhand_core.config.write import ConfigWriteRefusedError, append_to_list, set_key
+from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.storage import atomic
 
 COMMENTED = (
     "# benchhand settings\n"
@@ -109,7 +114,7 @@ def test_a_target_that_is_not_a_regular_file_is_refused_and_nothing_is_written(
     assert path.is_symlink() == (make != "folder")
 
 
-def test_a_write_that_fails_before_the_rename_leaves_the_old_file(
+def test_a_write_that_fails_before_the_rename_is_refused_and_leaves_the_old_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = _write(tmp_path / "benchhand.toml", COMMENTED)
@@ -118,10 +123,50 @@ def test_a_write_that_fails_before_the_rename_leaves_the_old_file(
         raise OSError("interrupted before the rename")
 
     monkeypatch.setattr(os, "replace", interrupted)
-    with pytest.raises(OSError, match="interrupted before the rename"):
+    with pytest.raises(ConfigWriteRefusedError) as refused:
         set_key(path, "limits", "first", 5)
+    assert (refused.value.finding.code, refused.value.finding.message) == (
+        "settings.unreadable",
+        "benchhand.toml: can't be written, so nothing is written",
+    )
     assert path.read_bytes() == COMMENTED.encode()
     assert [entry.name for entry in tmp_path.iterdir()] == ["benchhand.toml"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores folder permissions")
+def test_a_folder_that_cannot_be_made_is_refused(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    try:
+        with pytest.raises(ConfigWriteRefusedError) as refused:
+            set_key(locked / "config" / "benchhand.toml", "limits", "first", 5)
+    finally:
+        locked.chmod(0o700)
+    assert refused.value.finding.code == "settings.unreadable"
+    assert list(locked.iterdir()) == []
+
+
+def test_a_failure_of_the_folder_sync_after_the_rename_is_not_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+
+    def failing(folder: Path) -> None:
+        raise OSError("folder sync failed")
+
+    monkeypatch.setattr(atomic, "sync_folder", failing)
+    with pytest.raises(OSError, match="folder sync failed") as raised:
+        set_key(path, "limits", "first", 5)
+    assert not isinstance(raised.value, ConfigWriteRefusedError)
+    assert path.read_bytes() == COMMENTED.replace("first = 1", "first = 5").encode()
+
+
+def test_a_value_that_is_not_text_is_refused(tmp_path: Path) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", "\ud800")
+    assert refused.value.finding.code == "settings.unreadable"
+    assert path.read_bytes() == COMMENTED.encode()
 
 
 def test_a_file_that_is_not_valid_toml_is_refused_and_left_as_it_was(tmp_path: Path) -> None:
@@ -157,4 +202,170 @@ def test_append_to_a_key_that_is_not_a_list_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ConfigWriteRefusedError) as refused:
         append_to_list(path, "providers", "other", "beta")
     assert refused.value.finding.message == "benchhand.toml: other isn't a list, so nothing is written"
+    assert path.read_bytes() == COMMENTED.encode()
+
+
+def _dumps_after(action: Callable[[], object], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run ``action`` once, between the writer's read of the file and its publication."""
+    real = config_write.tomlkit.dumps
+    done: list[bool] = []
+
+    def dumps(document: Mapping[str, Any]) -> str:
+        text = real(document)
+        if not done:
+            done.append(True)
+            action()
+        return text
+
+    monkeypatch.setattr(config_write.tomlkit, "dumps", dumps)
+
+
+def test_an_edit_made_by_someone_else_after_the_read_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    editor = COMMENTED.replace('other = "x"', 'other = "saved by the editor"')
+    _dumps_after(lambda: path.write_bytes(editor.encode()), monkeypatch)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 5)
+    assert (refused.value.finding.code, refused.value.finding.message) == (
+        "settings.unreadable",
+        "benchhand.toml: changed while it was being edited, so nothing is written",
+    )
+    assert path.read_bytes() == editor.encode()
+    assert [entry.name for entry in tmp_path.iterdir()] == ["benchhand.toml"]
+
+
+def test_a_file_removed_or_replaced_by_a_link_after_the_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    other = _write(tmp_path / "other.toml", COMMENTED)
+
+    def replace_by_link() -> None:
+        path.unlink()
+        path.symlink_to(other)
+
+    _dumps_after(replace_by_link, monkeypatch)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 5)
+    assert (
+        refused.value.finding.message
+        == "benchhand.toml: changed while it was being edited, so nothing is written"
+    )
+    assert other.read_bytes() == COMMENTED.encode()
+
+
+def test_two_creators_of_the_same_missing_file_cannot_both_win(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "benchhand.toml"
+    _dumps_after(lambda: set_key(path, "limits", "second", 2), monkeypatch)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 1)
+    assert (
+        refused.value.finding.message
+        == "benchhand.toml: changed while it was being edited, so nothing is written"
+    )
+    assert path.read_bytes() == b"[limits]\nsecond = 2\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["benchhand.toml"]
+
+
+def test_set_key_refuses_a_destination_that_is_a_table(tmp_path: Path) -> None:
+    source = "[jobs.writer_wait_ms]\nchild = 1\n"
+    path = _write(tmp_path / "benchhand.toml", source)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "jobs", "writer_wait_ms", 1000)
+    assert (refused.value.finding.code, refused.value.finding.message) == (
+        "settings.invalid_value",
+        "benchhand.toml: writer_wait_ms is a table, so nothing is written",
+    )
+    assert path.read_bytes() == source.encode()
+
+
+def test_set_key_refuses_a_destination_that_is_an_array_of_tables(tmp_path: Path) -> None:
+    source = "[[jobs.steps]]\nname = 1\n"
+    path = _write(tmp_path / "benchhand.toml", source)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "jobs", "steps", 1)
+    assert refused.value.finding.code == "settings.invalid_value"
+    assert path.read_bytes() == source.encode()
+
+
+def test_append_to_list_refuses_an_array_of_tables(tmp_path: Path) -> None:
+    source = "[[jobs.steps]]\nname = 1\n"
+    path = _write(tmp_path / "benchhand.toml", source)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        append_to_list(path, "jobs", "steps", "x")
+    assert refused.value.finding.message == "benchhand.toml: steps isn't a list, so nothing is written"
+    assert path.read_bytes() == source.encode()
+
+
+def test_an_inline_table_is_edited_in_place_and_its_sibling_stays(tmp_path: Path) -> None:
+    source = "jobs = { writer_wait_ms = 1000, other = 2 }  # kept\nsibling = { a = 1 }\n"
+    path = _write(tmp_path / "benchhand.toml", source)
+    set_key(path, "jobs", "writer_wait_ms", 5)
+    assert path.read_bytes() == b"jobs = { writer_wait_ms = 5, other = 2 }  # kept\nsibling = { a = 1 }\n"
+
+
+def test_a_missing_key_and_a_missing_table_are_added_inside_an_inline_table(tmp_path: Path) -> None:
+    path = _write(tmp_path / "benchhand.toml", "jobs = { a = 1 }  # kept\nx = 1\n")
+    set_key(path, "jobs", "b", "s")
+    set_key(path, "jobs.sub", "k", 1)
+    assert path.read_bytes() == b'jobs = { a = 1, b = "s", sub = {k = 1}}  # kept\nx = 1\n'
+
+
+def test_append_to_list_in_an_inline_table_adds_one_item(tmp_path: Path) -> None:
+    path = _write(tmp_path / "benchhand.toml", "jobs = { a = [1] }\n")
+    append_to_list(path, "jobs", "a", 2)
+    assert path.read_bytes() == b"jobs = { a = [1, 2] }\n"
+
+
+def test_a_result_over_the_read_cap_is_refused_and_the_file_stays(tmp_path: Path) -> None:
+    head = b"[limits]\nfirst = 1\n#"
+    padding = b"x" * (MAX_TEXT_BYTES - len(head) - 1) + b"\n"
+    source = head + padding
+    assert len(source) == MAX_TEXT_BYTES
+    path = tmp_path / "benchhand.toml"
+    path.write_bytes(source)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 10)
+    assert (refused.value.finding.code, refused.value.finding.message) == (
+        "settings.invalid_value",
+        f"benchhand.toml: would be larger than {MAX_TEXT_BYTES} bytes, so nothing is written",
+    )
+    assert path.read_bytes() == source
+
+
+ARRAY_OF_TABLES = (
+    '[[fruit]]\nname = "a"\n\n[other]\nx = 1\n\n[fruit.physical]\ncolor = "red"\n\n[[fruit]]\nname = "b"\n'
+)
+
+
+def test_editing_beside_an_array_of_tables_with_an_out_of_order_subtable_keeps_every_other_value(
+    tmp_path: Path,
+) -> None:
+    # tomlkit moves the table [other] behind the array of tables (spec 009 analyze.md, tomlkit layout): the
+    # values are all kept, so the edit is written, with the layout this test records.
+    path = _write(tmp_path / "benchhand.toml", ARRAY_OF_TABLES)
+    set_key(path, "other", "x", 2)
+    assert path.read_bytes() == (
+        b'[[fruit]]\nname = "a"\n\n[fruit.physical]\ncolor = "red"\n\n[[fruit]]\nname = "b"\n[other]\nx = 2\n\n'
+    )
+
+
+def test_an_edit_after_which_another_value_differs_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "benchhand.toml", COMMENTED)
+    real = config_write.tomlkit.dumps
+    monkeypatch.setattr(
+        config_write.tomlkit, "dumps", lambda document: real(document).replace('other = "x"', 'other = "y"')
+    )
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "limits", "first", 5)
+    assert (refused.value.finding.code, refused.value.finding.message) == (
+        "settings.invalid_value",
+        "benchhand.toml: another part of the file would change, so nothing is written",
+    )
     assert path.read_bytes() == COMMENTED.encode()

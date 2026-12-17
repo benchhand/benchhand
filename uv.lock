@@ -190,7 +190,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rfc8785", specifier = ">=0.1.4" },
-    { name = "tomlkit", specifier = ">=0.15" },
+    { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
 ]
 
 [[package]]
