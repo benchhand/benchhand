@@ -1,0 +1,48 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__CadAppUnfoldOutput": {
+  class: aggregate
+  label: "CadAppUnfoldOutput"
+  "provider_protocol__CadAppUnfoldFlatSize": {
+    class: owned
+    label: "CadAppUnfoldFlatSize  «type»"
+    shape: sql_table
+    "x": "number" { constraint: "req" }
+    "y": "number" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldBend": {
+    class: owned
+    label: "CadAppUnfoldBend  «type»"
+    shape: sql_table
+    "kind": "enum bend|hem|sharp|joggle" { constraint: "req" }
+    "direction": "enum up|down" { constraint: "req" }
+    "angle": "number" { constraint: "req" }
+    "innerRadius": "number" { constraint: "req" }
+    "kFactor": "number" { constraint: "req" }
+    "bendAllowance": "number" { constraint: "req" }
+    "bendDeduction": "number or null" { constraint: "req" }
+    "outsideSetback": "number or null" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldWarning": {
+    class: owned
+    label: "CadAppUnfoldWarning  «type»"
+    shape: sql_table
+    "code": "string" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+  }
+  "provider_protocol__CadAppUnfoldOutput": {
+    class: owned
+    label: "CadAppUnfoldOutput  «type»"
+    shape: sql_table
+    "thickness": "number" { constraint: "req" }
+    "flatSize": "CadAppUnfoldFlatSize" { constraint: "req" }
+    "flatArea": "number" { constraint: "req" }
+    "bends": "CadAppUnfoldBend[]" { constraint: "req" }
+    "warnings": "CadAppUnfoldWarning[]" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."flatSize" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldFlatSize": "flatSize [1]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."bends" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldBend": "bends [0..*]" { class: composition }
+"aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldOutput"."warnings" -> "aggregate__provider_protocol__CadAppUnfoldOutput"."provider_protocol__CadAppUnfoldWarning": "warnings [0..*]" { class: composition }

@@ -21,4 +21,13 @@ direction: right
   "error": "string"
   "seconds": "number"
 }
+"provider_protocol__CadAppUnfoldInput": {
+  class: owned
+  label: "CadAppUnfoldInput  «type»"
+  shape: sql_table
+  "step": "AbsPath" { constraint: "req" }
+  "kFactor": "number" { constraint: "req" }
+  "dxf": "AbsPath" { constraint: "req" }
+  "flatStep": "AbsPath"
+}
 

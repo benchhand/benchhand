@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The host's checks of a `cad-app/unfold` call's bodies (CAD-libraries D-44, amended 2026-12-16).
+
+Provider protocol 1.3.0 keeps the hook's params and result as the open hook-base shapes and publishes what goes
+inside them as `CadAppUnfoldInput` and `CadAppUnfoldOutput`, so the wire check leaves `input` and `output` unread.
+These checks read them: the input before the request is sent, the output as the result arrives. The input's
+`dxf` and `flatStep` destinations must be plain paths beneath `outDir`, by the rule `verify_artifacts` holds an
+artifact to. Three rules join `coverage` with `output` and the artifacts, so no schema of `output` can hold them,
+and they are checked here:
+
+- a `pass` has an `output`: a pass with no flat pattern isn't one;
+- a `pass` has no warnings: flatmat unfolds some parts it isn't sure of, such as a sharp bend with an assumed
+  radius, and such a flat isn't a verified one;
+- a `pass` has a verified artifact at each destination the input names, with its role: `dxf` for the DXF and
+  `flat-step` for the flat STEP.
+
+A refused input is `provider.invalid_params`, as the wire check's refusal is; a refused output is
+`infra.provider.output_invalid`, which makes the call's coverage UNKNOWN (`calls.py`).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from benchhand_provider import contract
+
+from benchhand_core.providers import sinks
+from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts
+from benchhand_core.providers.diagnostics import (
+    PROVIDER_OUTPUT_INVALID,
+    ProviderFailure,
+    host_failure,
+    provider_failure,
+)
+
+if TYPE_CHECKING:
+    from benchhand_core.providers.connection import HookRequest
+
+UNFOLD_HOOK = ("cad-app", "unfold")
+INPUT_DEFINITION = "CadAppUnfoldInput"
+OUTPUT_DEFINITION = "CadAppUnfoldOutput"
+DESTINATION_ROLES = (("dxf", "dxf"), ("flatStep", "flat-step"))
+"""Each input field that names a file the provider writes, with the artifact role that file is listed under."""
+PASS_WITHOUT_OUTPUT = "a cad-app/unfold pass has no output"
+PASS_WITH_WARNINGS = "a cad-app/unfold pass has flatmat warnings"
+PASS_WITHOUT_ARTIFACTS = "a cad-app/unfold pass lacks the artifacts its input names"
+
+
+def is_unfold(request: HookRequest) -> bool:
+    return (request.kind, request.hook_id) == UNFOLD_HOOK
+
+
+def input_refusal(request: HookRequest) -> ProviderFailure | None:
+    """The refusal of a `cad-app/unfold` request whose `input` breaks `CadAppUnfoldInput`, or names a destination
+    that isn't a plain path beneath `outDir`, or None. Other hooks get None."""
+    if not is_unfold(request):
+        return None
+    found = contract.check(INPUT_DEFINITION, request.params.get("input"))
+    if not found:
+        return _destination_refusal(request.params)
+    first = found[0]
+    return provider_failure(
+        "invalid-params",
+        f"the input of the cad-app/unfold request breaks {INPUT_DEFINITION} at {first.pointer or '/'}: "
+        f"{sinks.cap(first.message, sinks.EXCERPT_BYTES)}",
+        schema_path=first.schema_path,
+        pointer=f"/input{first.pointer}",
+    )
+
+
+def _destination_refusal(params: dict[str, Any]) -> ProviderFailure | None:
+    """The refusal of a valid input whose `dxf` or `flatStep` isn't a plain path beneath `outDir`, or None."""
+    out_dir = params.get("outDir")
+    if not isinstance(out_dir, str):
+        return provider_failure(
+            "invalid-params",
+            "the cad-app/unfold request has no outDir for its destinations",
+            pointer="/outDir",
+        )
+    for field, _ in DESTINATION_ROLES:
+        path = params["input"].get(field)
+        if path is None:
+            continue
+        try:
+            relative_parts(out_dir, path)
+        except ProviderFailure:
+            return provider_failure(
+                "invalid-params",
+                f"the cad-app/unfold input {field} {sinks.cap(path, sinks.EXCERPT_BYTES)} is not a plain path "
+                "beneath the request's outDir",
+                pointer=f"/input/{field}",
+            )
+    return None
+
+
+def checked_result(
+    request: HookRequest, result: dict[str, Any], artifacts: tuple[VerifiedArtifact, ...]
+) -> dict[str, Any]:
+    """`result` with its `output` read as `CadAppUnfoldOutput` reads it (unknown fields dropped), for a
+    `cad-app/unfold` call; other hooks' results unchanged. `request` is the one sent, whose input passed
+    `input_refusal`, and `artifacts` are the result's, verified. Raises `provider-output-invalid` for an output that
+    breaks the definition, and for a pass without an output, with warnings or without its artifacts."""
+    if not is_unfold(request):
+        return result
+    passed = result["coverage"]["status"] == "pass"
+    if "output" not in result:
+        if passed:
+            raise host_failure(PROVIDER_OUTPUT_INVALID, PASS_WITHOUT_OUTPUT)
+        return result
+    output, found = contract.receive(OUTPUT_DEFINITION, result["output"])
+    if found:
+        first = found[0]
+        raise host_failure(
+            PROVIDER_OUTPUT_INVALID,
+            f"the output of the cad-app/unfold result breaks {OUTPUT_DEFINITION} at {first.pointer or '/'}: "
+            f"{sinks.cap(first.message, sinks.EXCERPT_BYTES)}",
+            schema_path=first.schema_path,
+            pointer=f"/output{first.pointer}",
+        )
+    if passed:
+        _check_pass(request.params, output, artifacts)
+    return {**result, "output": output}
+
+
+def _check_pass(
+    params: dict[str, Any], output: dict[str, Any], artifacts: tuple[VerifiedArtifact, ...]
+) -> None:
+    """Raise `provider-output-invalid` for a pass with flatmat warnings, or without a verified artifact, with its
+    role, at each destination its input names."""
+    if output["warnings"]:
+        codes = ", ".join(each["code"] for each in output["warnings"])
+        raise host_failure(
+            PROVIDER_OUTPUT_INVALID, f"{PASS_WITH_WARNINGS}: {sinks.cap(codes, sinks.EXCERPT_BYTES)}"
+        )
+    held = {(artifact.name, artifact.role) for artifact in artifacts}
+    missing = []
+    for field, role in DESTINATION_ROLES:
+        if field not in params["input"]:
+            continue
+        name = "/".join(relative_parts(params["outDir"], params["input"][field]))
+        if (name, role) not in held:
+            missing.append(f"{role} {name}")
+    if missing:
+        raise host_failure(
+            PROVIDER_OUTPUT_INVALID,
+            f"{PASS_WITHOUT_ARTIFACTS}: {sinks.cap(', '.join(missing), sinks.EXCERPT_BYTES)}",
+        )

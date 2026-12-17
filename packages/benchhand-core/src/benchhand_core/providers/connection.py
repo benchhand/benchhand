@@ -231,9 +231,10 @@ def _fail(future: Future[Any], failure: ProviderFailure) -> None:
         future.set_exception(failure)
 
 
-def _snapshot(params: dict[str, Any]) -> dict[str, Any]:
+def snapshot_params(params: dict[str, Any]) -> dict[str, Any]:
     """A copy of a request's params, so that a change the caller makes after `call()` changes nothing that is
-    sent. A value that can't be copied isn't JSON either: the original is kept, and the schema check refuses it."""
+    sent or checked. A value that can't be copied isn't JSON either: the original is kept, and the schema check
+    refuses it."""
     try:
         return copy.deepcopy(params)
     except Exception:
@@ -426,7 +427,7 @@ class Connection:
         seconds = self._deadlines.policy.hook_seconds(
             self._manifest.name, request.kind, request.hook_id, self._manifest.timeouts
         )
-        params = _snapshot(request.params)
+        params = snapshot_params(request.params)
         waiter = _Waiter(
             dataclasses.replace(request, params=params),
             Future(),

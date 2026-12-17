@@ -22,7 +22,8 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `before_read`: messages written before the provider reads anything, then the file `ready` is created;
 - `after_initialized`: messages written after `initialized`;
 - `result`: top-level keys that replace those of each hook result; in a string, `@out` stands for the request's
-  `outDir`. `setup`: operations run on files before the result is sent, each `{"op": "write", "path", "text"}`,
+  `outDir`. `result_without`: top-level keys taken out of each hook result. `setup`: operations run on files before
+  the result is sent, each `{"op": "write", "path", "text"}`,
   `{"op": "symlink", "path", "target"}`, `{"op": "mkdir", "path"}` or `{"op": "fifo", "path"}`, with `@out` in
   the paths. `after_reply`: `{"wait_for": file, "ops": [...], "done": file}`, run on a thread once the result is sent,
   the operations once the file `wait_for` exists, and `done` created after them;
@@ -145,6 +146,8 @@ def hook_result(params: dict[str, Any]) -> dict[str, Any]:
     out = params["outDir"]
     run_ops(CONFIG.get("setup", []), out)
     result.update(at_out(CONFIG.get("result", {}), out))
+    for key in CONFIG.get("result_without", []):
+        result.pop(key, None)
     return result
 
 
