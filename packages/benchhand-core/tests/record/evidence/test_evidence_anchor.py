@@ -25,6 +25,7 @@ from benchhand_core.record.evidence.digest import acceptance_digest, inventory_p
 from benchhand_core.record.evidence.path_judge import GitView, PathJudge
 from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import BuiltVersionChangedError, read_built_version
+from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
@@ -314,6 +315,31 @@ def test_a_refused_check_file_and_a_missing_cited_file_are_both_named(lamp_arm: 
     [finding] = _anchor_findings(lamp_arm)
     assert UNSEALED in finding.message
     assert finding.message.endswith("missing: design/docs/readback.txt, hw/checks/v1/cad/result.json")
+
+
+def test_a_packet_manifest_that_vanishes_after_the_probe_is_named_as_missing(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-046: a check bundle's manifest.json that is there at collection's kind probe and gone at its read is
+    missing, as it is when the probe already finds it gone, so the finding names its path."""
+    write_case(lamp_arm, built_as=3)
+    gone = "hw/checks/v1/cad/manifest.json"
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    cited = {"path": "hw/checks/v1/cad", "manifest_sha256": sha256(lamp_arm / gone)}
+    _edit_yaml(ledger, lambda data: data["entries"][0]["bundle"].update(cited))
+    _freeze(lamp_arm, "0" * 64)
+    root = lamp_arm
+    read = WorkingTree.read
+
+    def read_after_removal(self: WorkingTree, path: str, cap: int) -> bytes:
+        if path == gone:
+            raise FileNotFoundError(path)
+        return read(self, path, cap)
+
+    monkeypatch.setattr(WorkingTree, "read", read_after_removal)
+    [finding] = _anchor_findings(root)
+    assert finding.code == EVIDENCE_ANCHOR
+    assert finding.message.endswith(f"missing: {gone}")
 
 
 @pytest.mark.parametrize(

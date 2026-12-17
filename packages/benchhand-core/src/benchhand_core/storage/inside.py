@@ -14,12 +14,25 @@ resolves inside the root is followed (ADR-0026).
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
 from pathlib import Path
 
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC  # a FIFO opens at once instead of waiting for a writer
+
+
+def resolve_refusing_loops(path: Path) -> Path:
+    """`path` resolved, with a symbolic-link loop an OSError. Python 3.12 raised RuntimeError for a loop; 3.13
+    returns the path unresolved, so a stat finds the loop."""
+    path = path.resolve()
+    try:
+        path.stat()
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise
+    return path
 
 
 class PathOutsideRootError(ValueError):

@@ -64,6 +64,7 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
 from benchhand_core.storage import lock as lock_module
+from process_support import expect_line
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
@@ -1072,8 +1073,7 @@ def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_befo
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
-            assert process.stdout is not None
-            assert process.stdout.readline() == "stopped\n"
+            expect_line(process, "stopped\n")
             before = _tree(lamp_arm)
             outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
             after = _tree(lamp_arm)

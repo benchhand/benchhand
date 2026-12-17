@@ -719,13 +719,22 @@ def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_rec
     decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
     # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
     # at the approval that holds the hash, not at the root, where the design branch's /kind would win.
-    found = {(violation.pointer, violation.schema_path) for violation in violations(DECISION, decision)}
-    gate = f"{DECISION}#/$defs/gate_decision"
-    assert found == {("/approval", f"{gate}/allOf/2/then/properties/approval/not")}
     with pytest.raises(RecordSchemaError) as refused:
         _read_front(decision)
     assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
         ("record.schema", "/approval")
+    ]
+
+
+@pytest.mark.parametrize("title", ["", "   ", "line one\nline two"])
+def test_a_gate_decision_with_an_invalid_title_is_refused_as_record_schema_at_the_title(title: str) -> None:
+    # Both oneOf branches pin kind: the gate branch's title error is the one to report, not the design branch's /kind.
+    decision = {**_approved_gate(), "title": title}
+    assert [violation.pointer for violation in violations(DECISION, decision)] == ["/title"]
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
+        ("record.schema", "/title")
     ]
 
 

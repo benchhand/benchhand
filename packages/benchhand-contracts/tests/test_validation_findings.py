@@ -223,10 +223,18 @@ CASES: list[tuple[str, Any, list[Finding]]] = [
         ],
     ),
     (
+        # The one deliberate change from the engine before: its best_match reported the branch that k rules out
+        # ("/pinned/k", "'y' was expected"); the report is now the branch that k picks, where v is the error.
         "pinned_x",
         {"kind": "a", "pinned": {"k": "x", "v": "s"}},
         [
-            ("/pinned/k", "/properties/pinned/oneOf/1/properties/k/const", "'y' was expected", None, '"x"'),
+            (
+                "/pinned/v",
+                "/properties/pinned/oneOf/0/properties/v/type",
+                "'s' is not of type 'integer'",
+                None,
+                '"s"',
+            ),
         ],
     ),
     (

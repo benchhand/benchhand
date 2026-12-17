@@ -1,0 +1,81 @@
+PN: GHA-0905
+rev: X1
+title: REF harness bundle at the tie tab
+material: customer equipment
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-003
+- DR-044
+procurement:
+  mode: catalog
+  designation: 'Customer-furnished, not supplied: harness bundle 25 mm at the tie tab'
+  manufacturer: customer-furnished (the user's own harness)
+  manufacturer_part_number: GHA-0905
+intent:
+  functions:
+  - function: other
+    description: harness bundle 25 mm at the tie tab
+    requirements:
+    - REQ-008
+  material_profile:
+    status: not_applicable
+    reason: customer-furnished reference geometry
+  service:
+    requirements:
+    - REQ-008
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: 'customer-furnished: customer-furnished (the user''s own harness) GHA-0905'
+        sources:
+        - kind: user
+          reference: 'GROUND answer: bundle 25 mm'
+          origin: user (project owner)
+          date: '2026-11-23'
+        - kind: user
+          reference: 'PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes'
+          origin: user (project owner)
+          date: '2026-11-24'
+        - &id001
+          kind: user
+          reference: 'PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes'
+          origin: user (project owner)
+          date: '2026-11-24'
+        basis: user_declared
+      specification:
+        status: known
+        value: 'round harness bundle, 25 mm reference diameter (user), within the 10 to 35 mm bundle range of REQ-003; modelled as a 32.7 mm
+          long stub, the span of the two 7.6 mm ties in the tab (far edges 15.35 mm either side of the hinge plane) plus 1.0 mm each side
+          (DR-044, lead study option B): the stub is the part of the bundle the tab holds rigidly, and beyond it the real harness runs on
+          as flexible cable that bends away with the hinge, so it is not swept as rigid geometry'
+        sources:
+        - kind: datasheet
+          reference: HellermannTyton TDS 111-00074 (REL250S, bundle 12 to 50 mm)
+          url: https://www.hellermanntyton.com/shared/assets/TDS_111-00074_com.pdf
+          accessed: '2026-11-24'
+        - *id001
+        basis: user_declared
+      ratings:
+        status: known
+        value: 'no purchase rating applies: customer-furnished reference equipment; the design applies only the harness load to it'
+        sources:
+        - *id001
+        basis: user_declared
+      availability:
+        status: known
+        value: 'customer-furnished: the user''s own equipment, already in hand; nothing is purchased'
+        sources:
+        - *id001
+        basis: user_declared
+model_frame: part_local

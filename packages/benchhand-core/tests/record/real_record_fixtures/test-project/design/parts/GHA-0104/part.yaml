@@ -1,0 +1,88 @@
+PN: GHA-0104
+rev: X1
+title: Prevailing-torque hex nut ISO 10511 M4 A2
+material: stainless steel A2
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-005
+- DR-006
+- DR-007
+procurement:
+  mode: catalog
+  standard: ISO 10511
+  designation: ISO 10511 - M4 - A2
+  specification:
+    reference: 'ISO 10511 prevailing-torque hexagon thin nuts with non-metallic insert, dimension table (fasteners.eu), M4: s 7 (min 6.78), h 5 (min 4.7), m min 2.9, e min 7.66, dw min 5.9'
+    revision: 'no edition printed; HTML page as served 2026-11-27; footer (c) 2014 Fasteners.eu'
+    artifact: parts/GHA-0104/sources/fasteners-eu-iso-10511-2026-11-27.html
+    url: https://www.fasteners.eu/standards/ISO/10511/
+    sha256: b3d21c6b79cd6daedb06d298c93dba5d3d7c278b2f1b50b51a621d4447e1dfb4
+  supplier_part_number: 51730.040.001
+intent:
+  functions:
+  - function: structural
+    description: Retains the shoulder screw
+    requirements:
+    - REQ-009
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: ISO 10511 - M4 - A2 (Fabory 51730.040.001, DIN 985 RVS A2 M4)
+        sources:
+        - kind: supplier
+          reference: Fabory 51730.040.001, DIN 985 / ISO 10511 A2 M4 locknut
+          url: https://www.fabory.com/nl/p/51730040001
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      specification:
+        status: known
+        value: s 7, h 5 mm, stainless A2, nylon insert; property class not stated by the supplier
+        sources:
+        - kind: supplier
+          reference: Fabory 51730.040.001, DIN 985 / ISO 10511 A2 M4 locknut
+          url: https://www.fabory.com/nl/p/51730040001
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      ratings:
+        status: known
+        value: polyamide insert service temperature at most 120 deg C (Bossard p.76; no lower limit published); property class not stated by the
+          supplier, so proof load is taken at the class 035 lower bound, about 3.07 kN (350 N/mm2 x 8.78 mm2, derived from Bossard p.36 and p.55),
+          far above the hinge load of at most 45 N
+        sources:
+        - kind: datasheet
+          reference: Bossard Securely fastened joints, 01-2025, p.76
+          url: https://assets.eu.ctfassets.net/0vp0u5uh75zd/4sP1THZ8d8OFO95VbhBonq/90cdb4b68d3aab47e85e2e4990b38553/075_077_Securely_fastened_joints_Fastening_EN_01_2025.pdf
+          accessed: '2026-11-24'
+        - kind: datasheet
+          reference: Bossard Stainless steel fasteners, 01-2025, p.36
+          url: https://assets.eu.ctfassets.net/0vp0u5uh75zd/4x0XlZ4jmVDayHkCwm6bJa/9e75bd94ce96f715cfaf56a06860ebc5/029_038_Stainless_steel_fasteners_Fastening_EN_01_2025.pdf
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      availability:
+        status: known
+        value: RVS Paleis 985-2-4_1 (DIN 985 A2 M4, sells to private buyers), per piece, 16,331 in stock on 2026-11-24; Fabory 51730.040.001 for
+          business buyers
+        sources:
+        - kind: supplier
+          reference: RVS Paleis DIN 985 A2 M4, 985-2-4_1
+          url: https://www.rvspaleis.nl/moeren/borgmoeren/din-985/din-985-[-]-a2/din-985-[-]-a2-[-]-m4/985-2-4_1
+          accessed: '2026-11-24'
+        basis: supplier_typical
+model_frame: part_local
