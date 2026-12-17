@@ -226,7 +226,9 @@ def stage_sealed_manifest(scratch_root: Path, root: Path) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(SEALED_MANIFEST_BYTES)
     git(root, "add", SEALED_MANIFEST)
-    git(root, "write-tree")  # the tree objects and index tree cache the recheck tools' own write-tree would add
+    # The tree objects and the index's tree cache that the recheck tools' own write-tree would add: a refused call
+    # must leave .git as it found it (O5).
+    git(root, "write-tree")
     return hashlib.sha256(SEALED_MANIFEST_BYTES).hexdigest()
 
 
