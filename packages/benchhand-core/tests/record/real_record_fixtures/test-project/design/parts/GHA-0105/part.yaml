@@ -1,0 +1,83 @@
+PN: GHA-0105
+rev: X1
+title: Washer M4
+material: stainless steel A2
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-005
+- DR-006
+- DR-007
+procurement:
+  mode: catalog
+  standard: ISO 7089
+  designation: ISO 7089 - 4 - 200 HV - A2
+  specification:
+    reference: 'ISO 7089 plain washers form A, dimension table (fasteners.eu), size 4.3 for M4: d1 4.3 to 4.48, d2 8.64 to 9, h 0.7 to 0.9'
+    revision: 'no edition printed; HTML page as served 2026-11-27; footer (c) 2014 Fasteners.eu'
+    artifact: parts/GHA-0105/sources/fasteners-eu-iso-7089-2026-11-27.html
+    url: https://www.fasteners.eu/standards/ISO/7089/
+    sha256: 1e214cc0db6b23a653906821f11879abb6a47dd5e765c918ae3890a1e76bb224
+  supplier_part_number: 51425.040.001
+intent:
+  functions:
+  - function: structural
+    description: Bears on the shoulder end under the locknut
+    requirements:
+    - REQ-009
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: ISO 7089 - 4 - 200 HV - A2 (Fabory 51425.040.001)
+        sources:
+        - kind: supplier
+          reference: Fabory 51425.040.001, ISO 7089 A2 200 HV M4 washer
+          url: https://www.fabory.com/nl/p/51425040001
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      specification:
+        status: known
+        value: d1 4.3, d2 9, h 0.8 mm, A2, 200 HV
+        sources:
+        - kind: supplier
+          reference: Fabory 51425.040.001, ISO 7089 A2 200 HV M4 washer
+          url: https://www.fabory.com/nl/p/51425040001
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      ratings:
+        status: known
+        value: 'hardness class 200 HV: assigned tensile strength 640 N/mm2, permitted surface pressure 300 to 500 N/mm2, compatible with class
+          70 stainless screws and nuts (Bossard p.56)'
+        sources:
+        - kind: datasheet
+          reference: Bossard Surface pressure when mounted, 01-2025, p.56
+          url: https://assets.eu.ctfassets.net/0vp0u5uh75zd/7MM4CVEWakvMoaUSg5YsPX/c4b6542d94541de714325d3d8ebb7dc7/053_056_Surface_pressure_mounted_Fastening_EN_01_2025.pdf
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      availability:
+        status: known
+        value: Fabory 51425.040.001, 1000 per pack, business buyers only; RVS Paleis 125-2-4_1 (DIN 125A A2, private buyers, 66,855 in stock)
+          states no hardness class
+        sources:
+        - kind: supplier
+          reference: Fabory 51425.040.001, ISO 7089 A2 200 HV M4 (business buyers; registration requires a company and KvK number)
+          url: https://www.fabory.com/nl/p/51425040001
+          accessed: '2026-11-24'
+        basis: supplier_typical
+model_frame: part_local
