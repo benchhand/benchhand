@@ -38,7 +38,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, urljoin, urlsplit
 
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
@@ -105,7 +105,10 @@ def download_pinned(  # noqa: PLR0913 - the file, its folder and its bounds, rea
     a name already taken or a transfer that failed, and ``ToolStopped`` for a cancel or a passed deadline."""
     stop = _Stop(pinned.name, min(time.monotonic() + timeout_s, build_due), cancel)
     stop.check()
-    staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=folder))
+    try:
+        staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=folder))
+    except OSError as error:
+        raise DownloadFailed(f"the file {pinned.name} can't be staged: {error.strerror}") from None
     try:
         partial = staging / pinned.name
         digest = _fetch(pinned, partial, stop, max_bytes)
@@ -203,10 +206,11 @@ def _declared_length(response: http.client.HTTPResponse, name: str, max_bytes: i
         return None
     if len(set(values)) != 1 or not _DIGITS.fullmatch(values[0].strip()):
         raise DownloadFailed(f"the download of {name} failed: the server sent a malformed Content-Length")
-    declared = int(values[0])
-    if declared > max_bytes:
+    digits = values[0].strip().lstrip("0") or "0"
+    cap = str(max_bytes)
+    if (len(digits), digits) > (len(cap), cap):  # compared as text: a long one is past what int() takes
         raise DownloadOverCap(f"the file {name} is larger than the {max_bytes}-byte cap")
-    return declared
+    return int(digits)
 
 
 def _describe(error: BaseException) -> str:
@@ -230,6 +234,14 @@ class _Connection(http.client.HTTPSConnection):
         self._stop = stop
         self.response_class = _patient_response(stop)
 
+    def send(self, data: Any) -> None:
+        """Send ``data`` once the download may go on, with a timeout of the time left, not the handshake's."""
+        if self.sock is None:
+            self.connect()
+        if self.sock is not None:
+            self.sock.settimeout(self._stop.step())
+        super().send(data)
+
     def connect(self) -> None:
         raw = _connect(self.host, self.port, self._stop)
         try:
@@ -246,6 +258,7 @@ def _connect(host: str, port: int, stop: _Stop) -> socket.socket:
 
     The DNS lookup can't be interrupted: a resolver that stalls holds the download past its deadline or a cancel
     until it answers. That gap is accepted; every later operation is bounded."""
+    stop.check()
     failure = OSError("the host has no address")
     for family, kind, proto, _name, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
         sock = socket.socket(family, kind, proto)

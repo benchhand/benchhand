@@ -13,6 +13,7 @@ over wheels of synthetic packages in a folder of their own (`UV_OFFLINE`, `UV_FI
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import itertools
 import json
@@ -24,6 +25,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -1843,3 +1845,98 @@ def test_pinned_file_tests_open_only_loopback_sockets(
     wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
     builder_in(tmp_path).build(wanted)
     assert connections == ["127.0.0.1"]
+
+
+def test_pinned_file_download_cancelled_during_the_handshake_sends_no_request(
+    tmp_path: Path, certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, connections: list[str]
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate[0]))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(*certificate)
+    listener = socket.create_server(("127.0.0.1", 0))
+    cancel = threading.Event()
+    received: list[bytes] = []
+
+    def serve() -> None:
+        """Cancel once the client's hello arrives, then finish the handshake: the client is inside it."""
+        with suppress(OSError):
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(1, socket.MSG_PEEK)
+                cancel.set()
+                with context.wrap_socket(conn, server_side=True) as tls:
+                    tls.settimeout(3)
+                    received.append(tls.recv(4096))
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    pinned = PinnedFile(
+        name="hs.bin", url=f"https://127.0.0.1:{listener.getsockname()[1]}/hs.bin", sha256=sha(UPSTREAM)
+    )
+    try:
+        with pytest.raises(ToolStopped) as raised:
+            download_pinned(pinned, tmp_path, timeout_s=10.0, max_bytes=1000, cancel=cancel)
+        thread.join(10)
+    finally:
+        listener.close()
+    assert raised.value.reason == "the download of hs.bin was cancelled"
+    assert b"GET" not in b"".join(received)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_pinned_file_redirect_whose_handshake_uses_up_the_deadline_fails_the_build_stopped(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, silent_server: tuple[int, threading.Event]
+) -> None:
+    port, accepted = silent_server
+    files_server.redirect("/ccx.bin", f"https://127.0.0.1:{port}/ccx.bin")
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path, download_timeout_s=1.5)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert accepted.is_set()
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the download of ccx.bin passed its time limit"
+    assert leftovers(builder, "ccx.bin") == []
+
+
+def test_pinned_file_with_a_content_length_of_5000_digits_fails_the_build_stopped(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer
+) -> None:
+    files_server.serve_with_headers("huge.bin", [("Content-Length", "1" + "0" * 4999)], UPSTREAM)
+    wanted = request(
+        "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("huge.bin", UPSTREAM),)
+    )
+    builder = builder_in(tmp_path, download_max_bytes=1000)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "stopped"
+    assert raised.value.message == "the file huge.bin is larger than the 1000-byte cap"
+    assert leftovers(builder, "huge.bin") == []
+
+
+def test_pinned_file_whose_staging_folder_cannot_be_made_fails_the_build_and_leaves_no_file(
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files_server.serve("ccx.bin", UPSTREAM)
+    make = tempfile.mkdtemp
+
+    def disk_full(*args: Any, **kwargs: Any) -> str:
+        if Path(kwargs.get("dir") or "").name == "files":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return make(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", disk_full)
+    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
+    builder = builder_in(tmp_path)
+    with pytest.raises(EnvironmentBuildFailure) as raised:
+        builder.build(wanted)
+    assert codes(raised.value) == ENVIRONMENT_FAILED
+    assert raised.value.state == "finished"
+    assert raised.value.message == f"the file ccx.bin can't be staged: {os.strerror(errno.ENOSPC)}"
+    assert files_server.requests == []
+    assert leftovers(builder, "ccx.bin") == []
+    assert partial_folders(builder) == []
+    assert [path for path in environments_folder(builder.cache).iterdir() if path.suffix != ".lock"] == []
