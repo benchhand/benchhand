@@ -57,6 +57,7 @@ import dataclasses
 import datetime
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
@@ -75,6 +76,7 @@ from benchhand_core.flow.activation import (
     gate_activation,
     gate_context,
     read_sealed_version,
+    refused_sealed_version,
 )
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
@@ -102,7 +104,12 @@ from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
-from benchhand_core.record.evidence.reader import version_digest
+from benchhand_core.record.evidence.reader import (
+    BuiltVersionError,
+    SealedFolder,
+    read_sealed_folder,
+    version_digest,
+)
 from benchhand_core.record.finding import error, pointer
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Record, as_json
@@ -168,6 +175,9 @@ class TransitionState:
     policy: EffectivePolicy | None = None
     context: GateContext | None = None
     sealed: dict[str, SealedVersion] = field(default_factory=dict)
+    # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
+    # its read refused; None when the request names no version.
+    checked: SealedFolder | BuiltVersionError | None = None
     edge: FlowEdge | None = None
     edge_index: int = 0
     decision: Decision | None = None
@@ -253,6 +263,31 @@ def _labels(call: TransitionState, record: Record) -> set[str]:
     return {label for label in (*versions, call.request.version, call.version) if label is not None}
 
 
+def _requested(call: TransitionState) -> str | None:
+    """The version the call names, before `_merge` fills the request: two that differ refuse there."""
+    return call.request.version or call.version
+
+
+def _checked(call: TransitionState, root: Path) -> SealedFolder | BuiltVersionError | None:
+    version = _requested(call)
+    if version is None:
+        return None
+    try:
+        return read_sealed_folder(root, version, legacy_record=call.legacy_record)
+    except BuiltVersionError as refused:
+        return refused
+
+
+def _sealed_version(call: TransitionState, root: Path, record: Record, label: str) -> SealedVersion | None:
+    """Built `label` as the gates read it; the requested version from the folder `_load` checked."""
+    checked = call.checked
+    if label != _requested(call) or checked is None:
+        return read_sealed_version(root, record, label, legacy_record=call.legacy_record)
+    if isinstance(checked, BuiltVersionError):
+        return refused_sealed_version(label, checked)
+    return read_sealed_version(root, record, checked, legacy_record=call.legacy_record)
+
+
 def _load(call: TransitionState) -> FlowResult | None:
     """The record, validated, the effective policy and the gate states, read once under the project lock. Either
     one that doesn't load is the call's result."""
@@ -268,10 +303,11 @@ def _load(call: TransitionState) -> FlowResult | None:
     loaded = PolicyService(call.boundary, call.flow.flow).load()
     if loaded.policy is None:
         return _failed(call, loaded.findings)
+    call.checked = _checked(call, root)
     sealed = {
         label: found
         for label in sorted(_labels(call, read.record))
-        if (found := read_sealed_version(root, read.record, label, legacy_record=call.legacy_record))
+        if (found := _sealed_version(call, root, read.record, label))
     }
     inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts)
     call.policy, call.sealed = loaded.policy, sealed
@@ -398,7 +434,7 @@ def _listing(call: TransitionState, scope: ItemScope, digest: str | None) -> Lis
     return build_listing(root, call.record, states, evidence_sha256=digest, legacy_record=call.legacy_record)
 
 
-def _request_context(call: TransitionState, digest: str | None) -> RequestContext:
+def _request_context(call: TransitionState, digest: str | None, sealed: Sealed | None) -> RequestContext:
     """What the request rules read: the record's gate decisions, the evidence digest, the approval scope, the
     items of the record as read under the lock with their model sources and cited files as they read now, and the
     listing a human gate shows, read from the same record and scope (spec 012, FR-065), and each item of the scope
@@ -409,12 +445,6 @@ def _request_context(call: TransitionState, digest: str | None) -> RequestContex
     decisions = [d.front for d in call.record.decisions.values() if isinstance(d.front, GateDecision)]
     scope = item_scope(root, call.record)
     listing = _listing(call, scope, digest)
-    version = call.request.version
-    sealed = (
-        sealed_snapshot(root, call.record, version, legacy_record=call.legacy_record)
-        if version is not None
-        else None
-    )
     stage = call.record.product.flow.stage
     return RequestContext(
         call.flow.flow,
@@ -425,20 +455,32 @@ def _request_context(call: TransitionState, digest: str | None) -> RequestContex
         call.today.isoformat(),
         scope=scope,
         listing=listing,
-        unsealed=unsealed_items(sealed, call.record, scope) if isinstance(sealed, Sealed) else (),
+        unsealed=unsealed_items(sealed, call.record, scope) if sealed is not None else (),
     )
 
 
 def _digest(call: TransitionState) -> str | None:
-    """The evidence digest of the built version the call names (FR-032); None when it names none or none forms."""
-    version = call.request.version
-    if version is None or call.record is None:
+    """The evidence digest of the built version the call names (FR-032), from the folder `_load` checked; None when
+    it names none, its folder's read refused, or none forms."""
+    checked = call.checked
+    if not isinstance(checked, SealedFolder) or call.record is None:
         return None
     root = root_path(call.boundary.root)
     try:
-        return version_digest(root, call.record, version, legacy_record=call.legacy_record).digest
+        return version_digest(root, call.record, checked, legacy_record=call.legacy_record).digest
     except RecordError:
         return None
+
+
+def _snapshot(call: TransitionState) -> Sealed | None:
+    """The record snapshot of the version the call names, from the folder `_load` checked when it lies under hw/;
+    None when it names none, its folder's read refused, or the snapshot doesn't read or check."""
+    checked, version = call.checked, call.request.version
+    if version is None or call.record is None or isinstance(checked, BuiltVersionError):
+        return None
+    root = root_path(call.boundary.root)
+    found = sealed_snapshot(root, call.record, checked or version, legacy_record=call.legacy_record)
+    return found if isinstance(found, Sealed) else None
 
 
 def _approval_refusal(call: TransitionState, refusal: GateDecisionError) -> FlowResult:
@@ -486,8 +528,10 @@ def _check_approval(call: TransitionState) -> FlowResult | None:
     gate = next(found for found in call.context.gates if found.id == edge.gate)
     if gate.kind is not Kind.single_human:  # STUB(bhn-glzn): the staged gate's provisional and full steps
         return _refused(call, f"the step of the staged gate {edge.gate} is not taken by this call", ())
-    digest = _digest(call)
-    context = _request_context(call, digest)
+    sealed = _snapshot(call)
+    # An approval binds a version whose snapshot read and checked: with none, no digest stands (FR-066, FR-068).
+    digest = _digest(call) if sealed is not None else None
+    context = _request_context(call, digest, sealed)
     call.listing = context.listing
     try:  # without a digest the rules still judge the approval first; no decision built here is ever written
         call.decision = decision_for_request(context, call.request)
