@@ -1548,9 +1548,12 @@
   kind: simple
   surface: internal
   expected:
-    requirement: A cold start that builds several environments takes
-      at most the time of the slowest single build plus 20%.
-  bound_sha256: cca489864c701658cc9bba6d9b6716dd6c8add65213f0c3df72c982794d2ce73
+    requirement: "A cold start that builds several environments has
+      two measures: the first response time, and the warm-up completion
+      time. Warm-up completion takes at most the time of the slowest
+      single build plus 20%, with both measured under the same offline
+      fixture conditions."
+  bound_sha256: ff2260415a06199946b62ec2f25059a21e4bf46b8a18a005660c1fbb13e36fcc
 
 - id: S010-SC-007
   kind: simple
