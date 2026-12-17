@@ -2393,6 +2393,118 @@ def test_artifact_a_nul_in_the_path_is_refused_with_output_invalid_and_the_call_
     )
 
 
+UNFOLD = ("cad-app", "unfold")
+UNFOLD_INPUT = {"step": "/project/LMP-0007.step", "kFactor": 0.44, "dxf": "/project/out/LMP-0007.dxf"}
+L_BRACKET_BEND = {
+    "kind": "bend",
+    "direction": "up",
+    "angle": 90.0,
+    "innerRadius": 2.0,
+    "kFactor": 0.44,
+    "bendAllowance": 4.523893,
+    "bendDeduction": 3.476107,
+    "outsideSetback": 4.0,
+}
+L_BRACKET_FLAT = {  # the trial's L-bracket at K 0.44, which SheetMetal unfolds to the same flat
+    "thickness": 2.0,
+    "flatSize": {"x": 66.523893, "y": 20.0},
+    "flatArea": 1302.203535,
+    "bends": [L_BRACKET_BEND],
+    "warnings": [],
+}
+SHARP_BEND_WARNING = {"code": "SHARP_BEND_ASSUMED_RADIUS", "message": "a sharp bend was given radius 0.5"}
+
+
+def unfold_call(
+    session: Callable[..., Session], tmp_path: Path, config: dict[str, Any], **input_fields: Any
+) -> tuple[HookOutcome, Session]:
+    """One `cad-app/unfold` call through `call_hook` against a synthetic provider that declares it."""
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    reply = {"reply": {"hooks": [{"kind": "cad-app", "id": "unfold"}]}}
+    each = session(reply | config, manifest(UNFOLD))
+    each.connection.start()
+    params = {"projectRoot": str(tmp_path), "outDir": str(out), "input": UNFOLD_INPUT | input_fields}
+    return call_hook([each.connection], HookRequest(*UNFOLD, params)).result(timeout=KILLED_SECONDS), each
+
+
+def test_unfold_a_pass_with_its_flat_pattern_is_handed_over(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}})
+    assert outcome.failure is None
+    assert outcome.coverage == "pass"
+    assert outcome.result is not None
+    assert outcome.result["output"] == L_BRACKET_FLAT
+
+
+def test_unfold_a_pass_without_output_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = unfold_call(session, tmp_path, {"result_without": ["output"]})
+    assert assert_output_invalid(outcome).message == "a cad-app/unfold pass has no output"
+
+
+def test_unfold_a_pass_with_flatmat_warnings_is_refused_with_output_invalid(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    warned = L_BRACKET_FLAT | {"warnings": [SHARP_BEND_WARNING]}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": warned}})
+    assert assert_output_invalid(outcome).message == (
+        "a cad-app/unfold pass has flatmat warnings: SHARP_BEND_ASSUMED_RADIUS"
+    )
+
+
+def test_unfold_a_warned_flat_reported_unknown_is_handed_over_as_unknown(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    warned = L_BRACKET_FLAT | {"warnings": [SHARP_BEND_WARNING]}
+    unknown = {"status": "unknown", "reason": "SHARP_BEND_ASSUMED_RADIUS"}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"coverage": unknown, "output": warned}})
+    assert outcome.failure is None
+    assert (outcome.coverage, outcome.reason) == ("unknown", "SHARP_BEND_ASSUMED_RADIUS")
+
+
+def test_unfold_a_part_flatmat_refuses_is_a_fail_without_output(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    refused = {"status": "fail", "reason": "NOT_TWO_SKINS: the solid is not a sheet"}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"coverage": refused}, "result_without": ["output"]})
+    assert outcome.failure is None
+    assert (outcome.coverage, outcome.reason) == ("fail", "NOT_TWO_SKINS: the solid is not a sheet")
+
+
+def test_unfold_an_output_that_breaks_its_definition_is_refused_with_its_schema_path(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    folded = L_BRACKET_FLAT | {"bends": [L_BRACKET_BEND | {"kind": "fold"}]}
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": folded}})
+    failure = assert_output_invalid(outcome)
+    assert failure.pointer == "/output/bends/0/kind"
+    assert failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/CadAppUnfoldBend/properties/kind/enum"
+
+
+def test_unfold_an_output_field_its_definition_lacks_is_dropped(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, _ = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT | {"svg": "x"}}})
+    assert outcome.failure is None
+    assert outcome.result is not None
+    assert outcome.result["output"] == L_BRACKET_FLAT
+
+
+def test_unfold_an_input_that_breaks_its_definition_is_refused_before_it_is_sent(
+    session: Callable[..., Session], tmp_path: Path
+) -> None:
+    outcome, each = unfold_call(session, tmp_path, {"result": {"output": L_BRACKET_FLAT}}, kFactor=1.5)
+    assert outcome.failure is not None
+    assert outcome.failure.code == "provider.invalid_params"
+    assert outcome.failure.pointer == "/input/kFactor"
+    assert outcome.failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/CadAppUnfoldInput/properties/kFactor/maximum"
+    assert outcome.coverage == "unknown"
+    assert "cad-app/unfold" not in each.methods()
+
+
 def test_artifact_a_folder_the_host_cant_read_fails_the_call_instead_of_passing_it(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
@@ -3337,6 +3449,8 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "CliRunInput": 3,
     "KernelBuildPart": 3,
     "KernelBuildPartResult": 6,
+    "CadAppUnfoldInput": 3,
+    "CadAppUnfoldOutput": 3,
 }
 
 

@@ -359,7 +359,7 @@ def test_closing_a_session_keeps_the_last_of_the_log_a_slow_stderr_reader_has_no
 def test_the_kit_judges_exactly_the_invalid_examples_of_the_published_schema() -> None:
     judged = {invalid.key for invalid, _ in refusals()}
     assert judged == _published_invalid()
-    assert len(judged) == 83
+    assert len(judged) == 89
 
 
 def test_every_invalid_example_is_refused_with_its_schema_path() -> None:

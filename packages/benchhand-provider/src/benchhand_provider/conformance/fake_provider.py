@@ -167,6 +167,8 @@ NOT_SENT: dict[str, str] = {
     "CliRunInput": "the host sends it, and refuses an invalid one before it is sent",
     "KernelBuildPart": "it is inside the open `input` of a hook, which the host carries as it is (FR-063)",
     "KernelBuildPartResult": "it is inside the open `output` of a hook result, which the host carries as it is (FR-063)",
+    "CadAppUnfoldInput": "the host sends it, and refuses an invalid one before it is sent",
+    "CadAppUnfoldOutput": "it is inside the open `output` of a hook result; the host's cad-app/unfold check refuses it",
 }
 """The definitions with invalid examples that this provider doesn't send to the host, each with its reason."""
 
