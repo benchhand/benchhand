@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name = "sheet-flatmat"
+version = "1.0.0"
+summary = "Unfolds a sheet-metal part with flatmat 0.2.1 into a DXF and a bend table."
+kinds = ["cad-app"]
+command = ["python", "-m", "benchhand_sheet_flatmat"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "cad-app"
+id = "unfold"
+
+[environment]
+kind = "uv"
+requires-python = ">=3.12"
+dependencies = ["benchhand-sheet-flatmat"]
+
+[environment.lock]
+path = "locks/requirements.txt"
+sha256 = "2760398f146695196a8f0edad2a2a5518dd5aaf7649c37f95876e8b4c3f43b01"
+
+[needs]
+freecad = false
+chromium = false
+network = false

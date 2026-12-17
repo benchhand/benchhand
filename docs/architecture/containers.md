@@ -24,7 +24,8 @@ flowchart LR
     providerRuntime["benchhand-provider runtime and conformance kit<br/>stub on main, Phase 4"]:::planned
     kernels["kernel-cadquery, kernel-build123d<br/>kernel: build, export, inspect<br/>Phase 4"]:::planned
     sdk["benchhand-sdk, imported by model.py<br/>stub on main, Phase 4"]:::planned
-    freecadProvider["freecad<br/>cad-app: drawing, assembly, fem, unfold<br/>Phase 4"]:::planned
+    freecadProvider["freecad<br/>cad-app: drawing, assembly, fem<br/>Phase 4"]:::planned
+    sheetProvider["sheet-flatmat<br/>cad-app: unfold, with flatmat<br/>Phase 4"]:::review
     solver["solver-calculix<br/>solver: solve<br/>Phase 4"]:::planned
     collision["collision-fcl<br/>collision: check, sweep<br/>Phase 4"]:::planned
     renderer["render-chromium<br/>renderer: render, snapshot<br/>Phase 4"]:::planned
@@ -49,7 +50,7 @@ flowchart LR
   core --> contractsPkg
   core -->|"record service"| hw
   core -.->|"provider host: JSON-RPC 2.0 over stdio, Content-Length framing"| providerRuntime
-  providerRuntime -.- kernels & freecadProvider & solver & collision & renderer & checks & store & policy
+  providerRuntime -.- kernels & freecadProvider & sheetProvider & solver & collision & renderer & checks & store & policy
   kernels -.->|"runs model.py"| sdk
 
   style process fill:#fafafa,stroke:#9e9e9e,color:#1b1b1b
