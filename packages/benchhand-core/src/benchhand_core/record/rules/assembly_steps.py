@@ -1919,12 +1919,12 @@ def _existing_problems(step: StepState, context: _Context) -> list[Problem]:
     ]
 
 
-def _hold_problems(step: StepState, _context: _Context) -> list[Problem]:
+def _hold_problems(op: AssemblyOperation, order: CureOrder) -> list[Problem]:
     """FR-025: each cure figure a hold carries that isn't a known fact with a datasheet source is
     `assembly.cure_unsourced`, once per figure; the text names no figure's value. A hold that doesn't surely last its
     datasheet cure time is `assembly.hold_short`. The hold's own duration is no finding: one that isn't a positive
     time leaves the step `unknown` (`_doubt`)."""
-    cure = step.operation.cure
+    cure = op.cure
     if cure is None:
         return []
     return [
@@ -1937,7 +1937,7 @@ def _hold_problems(step: StepState, _context: _Context) -> list[Problem]:
         )
         for name in CURE_FIELDS
         if name in cure and not cure_sourced(cure[name])
-    ] + _hold_short(step.operation)
+    ] + _hold_short(order)
 
 
 def _time_quantity(fact: Any) -> Quantity | Quantity4 | None:
@@ -1958,9 +1958,10 @@ def _time_quantity(fact: Any) -> Quantity | Quantity4 | None:
     return None if isinstance(canonical, Unknown) else canonical
 
 
-def _cure_order(
-    op: AssemblyOperation,
-) -> tuple[Quantity | Quantity4, Quantity | Quantity4, Ordering] | Unknown | None:
+CureOrder = tuple[Quantity | Quantity4, Quantity | Quantity4, Ordering] | Unknown | None
+
+
+def _cure_order(op: AssemblyOperation) -> CureOrder:
     """The hold's duration, its datasheet cure time and how the first stands to the second (spec 005 `compare`): the
     one comparison that gives both `assembly.hold_short` and the step's outcome. None when there is no sourced cure
     time (no cure, or `assembly.cure_unsourced`'s case); UNKNOWN when either isn't a known positive time that
@@ -1988,10 +1989,9 @@ def _hours(time: Quantity | Quantity4) -> str:
     return f"{time.value / per_hour:g} h"
 
 
-def _hold_short(op: AssemblyOperation) -> list[Problem]:
+def _hold_short(order: CureOrder) -> list[Problem]:
     """FR-025, spec 005 `compare` (research R9): the hold is shorter than its datasheet cure time, or can't be shown
     to last it because their intervals overlap. An unreadable figure is no finding: it leaves the step `unknown`."""
-    order = _cure_order(op)
     if order is None or isinstance(order, Unknown) or order[2] not in (Ordering.less, Ordering.overlap):
         return []
     held, needed, _ = order
@@ -2107,7 +2107,7 @@ def _place_problems(step: StepState, context: _Context) -> list[Problem]:
     ]
 
 
-def _problems(step: StepState, context: _Context) -> list[Problem]:
+def _problems(step: StepState, context: _Context, order: CureOrder) -> list[Problem]:
     """Every order rule on one step against its own build's state: a bench step's rules, else the pin's, then
     #334's unit rules; then a unit id's kind, a sub-build left uninstalled, existing equipment, a hold's and a place's
     own rules, and whether it shares an occurrence with another build."""
@@ -2120,7 +2120,7 @@ def _problems(step: StepState, context: _Context) -> list[Problem]:
         *_part_kind(step, context),
         *_not_installed(step, context),
         *_existing_problems(step, context),
-        *_hold_problems(step, context),
+        *_hold_problems(step.operation, order),
         *_place_problems(step, context),
         *_shared(step, context),
     ]
@@ -2138,16 +2138,28 @@ def _step_problems(step: StepState, context: _Context) -> list[Problem]:
     ]
 
 
-def _step_findings(op: AssemblyOperation, problems: list[Problem], obligation: str) -> list[JsonDict]:
-    """One finding per problem; a code found twice on one step takes its position as a suffix."""
-    mine: list[JsonDict] = []
+def _unique_id(ident: str, taken: set[str]) -> str:
+    """`ident`, or `ident_2`, `ident_3`... when the report already has it (`cure-left` and `cure_left` slug alike);
+    the id is then taken."""
+    unique, count = ident, 1
+    while unique in taken:
+        count += 1
+        unique = f"{ident}_{count}"
+    taken.add(unique)
+    return unique
+
+
+def _step_findings(
+    op: AssemblyOperation, problems: list[Problem], obligation: str, taken: set[str]
+) -> list[JsonDict]:
+    """One finding per problem; an id the report already has takes a numeric suffix (`_unique_id`)."""
     subject = {"assembly_operation": op.id}
-    for problem in problems:
-        ident = f"{_slug(op.id)}_{problem.code.split('.')[-1]}"
-        if any(f["id"] == ident for f in mine):
-            ident = f"{ident}_{len(mine) + 1}"
-        mine.append(_finding(ident, problem, obligation, subject))
-    return mine
+    return [
+        _finding(
+            _unique_id(f"{_slug(op.id)}_{problem.code.split('.')[-1]}", taken), problem, obligation, subject
+        )
+        for problem in problems
+    ]
 
 
 def _outcome(obligation: str, mine: list[JsonDict]) -> JsonDict:
@@ -2187,7 +2199,7 @@ def _unit_joint_doubt(step: StepState, context: _Context) -> str | None:
     return UNDECIDED_UNIT_JOINT_END if judged and context.facts is None else None
 
 
-def _doubt(step: StepState, context: _Context) -> str | None:
+def _doubt(step: StepState, context: _Context, order: CureOrder) -> str | None:
     """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing, or a
     hold whose duration isn't a known positive time (FR-025; #334 `_hold_doubt`), or whose sourced cure time can't be
     compared with it (bhn-6eef), or a place the facts given can't decide (`_place_doubt`), or a unit-installing joining
@@ -2195,7 +2207,7 @@ def _doubt(step: StepState, context: _Context) -> str | None:
     if step.operation.kind == "hold":
         if not positive_time(step.operation.duration):
             return UNKNOWN_HOLD
-        return UNKNOWN_CURE if isinstance(_cure_order(step.operation), Unknown) else None
+        return UNKNOWN_CURE if isinstance(order, Unknown) else None
     if step.operation.kind == "place":
         return _place_doubt(step, context)
     if step.operation.kind != "bench":
@@ -2204,14 +2216,19 @@ def _doubt(step: StepState, context: _Context) -> str | None:
     return UNDECIDED_BENCH if facts is None or step.part not in facts.roles else None
 
 
-def _step_row(step: StepState, context: _Context) -> tuple[JsonDict, list[JsonDict]]:
-    """One step's order outcome and its findings."""
+def _step_row(step: StepState, context: _Context, taken: set[str]) -> tuple[JsonDict, list[JsonDict]]:
+    """One step's order outcome and its findings. A step whose references name no single occurrence still has its
+    hold's own findings (the cure figures need no occurrence): they fail it, else it is unknown."""
     op = step.operation
     obligation = f"assembly.order@op:{op.id}"
+    order = _cure_order(op)
     if op.id in context.state.unresolved and op.kind != "bench":
+        mine = _step_findings(op, _hold_problems(op, order), obligation, taken)
+        if mine:
+            return _outcome(obligation, mine), mine
         return _unknown_row(obligation, f"{op.id}: {context.state.unresolved[op.id]}"), []
-    mine = _step_findings(op, _problems(step, context), obligation)
-    doubt = None if mine else _doubt(step, context)
+    mine = _step_findings(op, _problems(step, context, order), obligation, taken)
+    doubt = None if mine else _doubt(step, context, order)
     return (_outcome(obligation, mine) if doubt is None else _unknown_row(obligation, doubt)), mine
 
 
@@ -2253,13 +2270,14 @@ def check_order(
     context = _context(operations, state, facts)
     outcomes: list[JsonDict] = []
     findings: list[JsonDict] = []
+    taken: set[str] = set()
     for step in state.steps:
-        row, mine = _step_row(step, context)
+        row, mine = _step_row(step, context, taken)
         outcomes.append(row)
         findings.extend(mine)
     floating: dict[str, tuple[str, ...]] = {}
     if inventory is not None:
-        never = _never_installed(state, inventory)
+        never = _never_installed(state, inventory, taken)
         outcomes.append(_outcome(PRODUCT_ORDER, never))
         findings.extend(never)
         floating = _floating_members(state, inventory)
@@ -2306,12 +2324,11 @@ def _floating(state: AssemblyState) -> list[tuple[str, str | None, str]]:
     return rows
 
 
-def _never_installed(state: AssemblyState, inventory: Inventory) -> list[JsonDict]:
+def _never_installed(state: AssemblyState, inventory: Inventory, taken: set[str]) -> list[JsonDict]:
     """A finding per occurrence of the inventory that no step of its build installs and that is not its build's
     one base: it would pass as a second base, but nothing says where it comes from (assembly_operations.py:548;
     per build, #334). The base of a build is never `never_installed`."""
     found: list[JsonDict] = []
-    taken: set[str] = set()
     for occurrence_id, ground, where in _floating(state):
         occurrence = inventory.occurrences[occurrence_id]
         known = inventory.occurrences.get(ground) if ground is not None else None
@@ -2319,10 +2336,7 @@ def _never_installed(state: AssemblyState, inventory: Inventory) -> list[JsonDic
         subject: JsonDict = {"PN": occurrence.pn}
         if occurrence.explicit:
             subject["occurrence"] = occurrence.ref
-        ident = f"{_slug(occurrence_id)}_never_installed"
-        while ident in taken:  # `clip-a` and `clip_a` slug alike
-            ident = f"{ident}_2"
-        taken.add(ident)
+        ident = _unique_id(f"{_slug(occurrence_id)}_never_installed", taken)
         ref = occurrence.ref
         problem = Problem(
             "assembly.never_installed",
@@ -2893,8 +2907,8 @@ def _plain(value: Any) -> Any:
 
 
 def _hold_row(op: AssemblyOperation) -> JsonDict:
-    """A hold's orientation, duration and cure as the record states them; empty for any other kind, and for a hold
-    without cure (assembly_operations.py `_hold_summary`)."""
+    """A hold's orientation, duration and cure as the record states them, each only when present; empty for any
+    other kind (assembly_operations.py `_hold_summary`)."""
     row: JsonDict = {}
     if op.orientation is not None:
         row["orientation"] = list(op.orientation)

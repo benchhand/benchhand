@@ -12,9 +12,10 @@ and undone while it runs changes what it stamps. It refuses a stray file, a snap
 without its staged gate decision, and an evidence packet that FR-033 forbids. Only then does it replace the stamp
 whole, while the caller holds the project lock. A refusal is one finding, and it writes nothing.
 
-The stamp's manifest, like the stray-file check and verify, covers the record folder design/ only. The sealed
-files under hw/ are pinned for the assessment and not listed: a sealed version doesn't change once built, and
-the assessment binds what it reads of one, since the packet's digest must equal the one the decision approved.
+The stamp's manifest, like the stray-file check and verify's blob comparison, covers the record folder design/
+only. The sealed files under hw/ are pinned for the assessment and not listed: the stamp's version digest,
+``manifest_sha256``, binds the version's manifest.json, which verify re-hashes from the tree it judges, and the
+assessment binds what it reads of the version, since the packet's digest must equal the one the decision approved.
 A pinned sealed file that doesn't read, or whose bytes are not those the approved assessment read, refuses the
 packet.
 

@@ -71,7 +71,7 @@ The model enforces these rules. A failure is refused before layout:
 - **The glyph gate.** The PDF is compiled with `pdf_standards=["a-3a", "ua-1"]`. Typst then refuses any text that its font can't display, which a PNG would draw as a box with exit 0 (lane 2, finding 12). The PNG is compiled only after the PDF passes. A Typst warning of any kind also refuses the sheet.
 - **The border.** ISO 5457: a 20 mm filing margin and 10 mm elsewhere, a 0.7 mm frame, and centring marks from the trimmed edge to the frame. The grid reference system is not drawn yet.
 - **The title block.** ISO 7200: 180 mm wide at the bottom right. Its fields are legal owner, creator, approval person, document type, document status, date of issue, title, identification number, revision, sheet, language, scale, material, finish, general tolerances and the projection symbol (ISO 5456-2; first angle puts the circles on the left). The fields come from the record:
-  - legal owner: blank. No record field means the ISO 7200 legal owner, because `identity.licensor` names only who grants the licence. A draft may leave it blank. An APPROVED sheet with no legal owner is refused (`title.legal_owner`) until the contract gains the field (follow-up 9);
+  - legal owner: the record's `identity.legal_owner`, an optional field of `record/product`. A record without it gives a blank field. A draft may show it blank. An APPROVED sheet with no legal owner is refused (`title.legal_owner`);
   - title, identification number, revision, material and finish: the part;
   - general tolerances: the product;
   - document type: the drawing `type`;
@@ -113,7 +113,7 @@ The lint compares painted extents: a text's box, a frame's box with half its str
 **The title-block check** reads the texts as painted in the title block. It refuses:
 
 - a blank value, or one of the placeholder words and template defaults it lists, such as MECHANICAL PROJECT (`title.placeholder`). The legal owner is the one field a draft may leave blank;
-- an APPROVED sheet with a blank legal owner (`title.legal_owner`);
+- an APPROVED sheet whose record has no `identity.legal_owner` (`title.legal_owner`);
 - a status, approver or date that gate state doesn't back (`title.unbacked`);
 - an approval word in any other field (`title.unbacked`);
 - a value that overflows its cell (`title.overflow`).
@@ -140,7 +140,7 @@ Sections with material hatch, detail views and `bind` mode stay in the freecad p
 ```sh
 cd research/drawing-layer
 uv run python -m drawing_layer /tmp/sheet
-uv run python -m drawing_layer /tmp/approved --decisions fixtures/bracket/issue-decisions.yaml  # refused: no legal owner
+uv run python -m drawing_layer /tmp/approved --decisions fixtures/bracket/issue-decisions.yaml  # APPROVED, with the fixture's legal owner
 uv run pytest
 ```
 
@@ -160,7 +160,7 @@ The record's first size, A4, can't hold the layout, so the sheet is A3.
 Results on macOS arm64, 2026-12-16:
 
 - All four checks pass on the bracket. Every extension line has a gap of 1.000 mm and an overshoot of 2.000 mm.
-- Separate processes write the same bytes, with `PYTHONHASHSEED` 0 and 42, TZ UTC and Pacific/Auckland, and different working folders. The draft's sha256 values begin `87701b6ed6330cdb` for the PDF and `7ab65809f8ae8efd` for the PNG. The fixture's issue decision now gives no sheet: the record names no legal owner, so the APPROVED sheet is refused with `title.legal_owner`.
+- Separate processes write the same bytes, with `PYTHONHASHSEED` 0 and 42, TZ UTC and Pacific/Auckland, and different working folders. The draft's sha256 values begin `1b24a707c09c7c10` for the PDF and `5b243b933d576e26` for the PNG. The fixture's issue decision gives an APPROVED sheet, whose values begin `863e5a75e072419b` for the PDF and `3affa10e29dcaa41` for the PNG. Without `identity.legal_owner` in the record, that APPROVED sheet is refused with `title.legal_owner`.
 - A cold run takes 4 to 8 s, most of it importing build123d.
 - 35 tests pass. Each check passes on the bracket and fails on a built defect. The defects follow spike `bhn-x2k3s` and the first review of this note:
   - an extension-line stub that ends short of the dimension line, a line on the outline, and a witness with the right gap and overshoot that misses the finite dimension line;
@@ -206,13 +206,12 @@ These are not built. Each needs its own bead:
 6. **Linux byte parity** for the sheet. It has been checked on macOS arm64 only.
 7. **Gate state from the engine's derived commitments**, including staleness, instead of the raw decisions.
 8. **The router** that sends section and detail drawings to TechDraw, and the ISO 5457 grid reference system.
-9. **A legal-owner field in the record** (`contracts/record/product.tsp`, `identity`), for the ISO 7200 legal owner. `identity.licensor` names only who grants the licence. Until the field exists, no sheet from this layer can read APPROVED.
 
 ## Assumptions taken fail-closed
 
 Nobody could be asked during the spike. Each choice below is the smallest one that never claims too much. All are open for the owner's review:
 
-- the legal owner stays blank, because no record field means it. A draft may show it blank, and an APPROVED sheet is refused until the contract gains the field (follow-up 9);
+- the legal owner is blank when the record has no `identity.legal_owner`. A draft may show it blank, and an APPROVED sheet is refused;
 - creator is `benchhand`, the program that drew the sheet, never a person;
 - the status reads APPROVED or DRAFT, and only an approved `issue` commitment on the same version and the same basis gives APPROVED; a `freeze` doesn't;
 - the spike refuses `scale: auto` and draws stated scales only;
