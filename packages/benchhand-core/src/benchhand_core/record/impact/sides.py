@@ -33,9 +33,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from benchhand_contracts.models.record.common_schema import Version
-from pydantic import ValidationError
-
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
@@ -54,6 +51,7 @@ from benchhand_core.record.evidence.reader import (
     checked_folder,
     confirm_version_folder,
     file_state,
+    is_version_label,
     label_of,
     read_snapshot,
     refuse_linked_version,
@@ -339,15 +337,6 @@ def current_read_side(
     if isinstance(found, Side):
         return found
     return replace(found, findings=(*findings, *found.findings), **_read_parts(read, findings))
-
-
-def is_version_label(version: str) -> bool:
-    """Whether `version` is a version label (record/common `version`), which a path may be built from."""
-    try:
-        Version.model_validate(version)
-    except ValidationError:
-        return False
-    return True
 
 
 def _version_unknown(version: str) -> NoSide:

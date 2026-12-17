@@ -41,6 +41,7 @@ from typing import Any
 
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.flow.activation_schema import CheckId
+from benchhand_contracts.models.record.common_schema import Version
 from pydantic import ValidationError
 
 from benchhand_core.record import contracts, documents
@@ -811,11 +812,23 @@ def refuse_linked_version(source: FileSource, folder: str) -> None:
         raise BuiltVersionChangedError(found.path, str(found), None) from None
 
 
+def is_version_label(version: str) -> bool:
+    """Whether `version` is a version label (record/common `version`), which a path may be built from."""
+    try:
+        Version.model_validate(version)
+    except ValidationError:
+        return False
+    return True
+
+
 def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
     """The manifest.json of built `version`, read once, with the version folder re-hashed against it
-    (`verified_snapshot`). BuiltVersionError when it is not built or its manifest does not read;
+    (`verified_snapshot`). BuiltVersionError when `version` is no version label, checked before any path is built
+    from it, when it is not built or its manifest does not read;
     BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder or its manifest
     is a link (`refuse_linked_version`, before the manifest is probed) or the folder doesn't match it."""
+    if not is_version_label(version):
+        raise BuiltVersionError(f"{SEALED_ROOT}/versions", f"{version!r} is not a version label")
     rel = f"{SEALED_ROOT}/versions/{version}"
     where = f"{rel}/{MANIFEST}"
     try:

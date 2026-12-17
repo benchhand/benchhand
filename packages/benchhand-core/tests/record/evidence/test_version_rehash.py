@@ -11,14 +11,17 @@ record and reads it through the production path."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pytest
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
+    BuiltVersionError,
     read_built_version,
     read_built_version_from,
 )
@@ -412,10 +415,10 @@ def test_a_linked_version_folder_or_manifest_is_refused_as_changed_before_the_ma
 
 
 def test_a_failed_link_probe_refuses_the_version_as_changed(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hw_opens: list[str]
 ) -> None:
     """An lstat that fails below the version folder, as a folder without search permission gives, is the version
-    changed at that path, never an uncaught error."""
+    changed at that path, never an uncaught error, and nothing below the probed entry is opened."""
     sha = build(lamp_arm)
     blocked = f"{VERSION}/record/parts"
     probe = WorkingTree.is_symlink
@@ -426,8 +429,44 @@ def test_a_failed_link_probe_refuses_the_version_as_changed(
         return probe(tree, path)
 
     monkeypatch.setattr(WorkingTree, "is_symlink", is_symlink)
+    hw_opens.clear()
     code, path, message, digest = _refusal(lamp_arm)
 
     assert (code, digest) == ("version.file_changed", sha)
     assert path.startswith(f"{blocked}/")
     assert message.startswith(f"{path} does not read: ")
+    assert [opened for opened in hw_opens if f"{blocked}/" in opened] == []
+
+
+def test_a_version_that_is_no_label_is_refused_before_any_path_is_built_from_it(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hw_opens: list[str]
+) -> None:
+    """`../../../peer` would lead out of the project to a link beside it: the reader refuses it as unbuilt, and the
+    impact side as unknown, before anything there is probed or opened."""
+    build(lamp_arm)
+    peer = lamp_arm.parent / "peer"
+    peer.symlink_to(lamp_arm / VERSION, target_is_directory=True)
+    record = load_record(lamp_arm)
+    probed: list[str] = []
+    stat, lstat = os.stat, os.lstat
+
+    def stat_spy(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        probed.append(os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else str(path))
+        return stat(path, *args, **kwargs)
+
+    def lstat_spy(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        probed.append(os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else str(path))
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat_spy)
+    monkeypatch.setattr(os, "lstat", lstat_spy)
+    hw_opens.clear()
+    with pytest.raises(BuiltVersionError) as refused:
+        read_built_version(lamp_arm, record, "../../../peer", shipped_guidelines=None, legacy_record=True)
+    found = version_side(lamp_arm, record, "../../../peer", legacy_record=True)
+    monkeypatch.undo()
+
+    assert (refused.value.code, refused.value.path) == ("evidence.version_unbuilt", "hw/versions")
+    assert isinstance(found, NoSide)
+    assert [(f.code, f.path) for f in found.findings] == [("impact.version_unknown", "hw/versions")]
+    assert [path for path in [*probed, *hw_opens] if path.endswith("peer") or "peer/" in path] == []

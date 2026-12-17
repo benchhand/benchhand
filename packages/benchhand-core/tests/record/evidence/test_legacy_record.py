@@ -157,7 +157,7 @@ def test_legacy_record_tripwire_an_unreadable_hw_tree_is_never_read_with_the_fla
 
 
 def test_legacy_record_link_to_the_version_manifest_inside_hw_refuses_the_version_as_changed(
-    lamp_arm: Path,
+    lamp_arm: Path, hw_opens: list[str]
 ) -> None:
     """A seal writes regular files only, so a sealed version folder holds no link, even one whose target stays
     inside hw/: the seal check refuses it before the manifest is read, so no digest is known (ADR-0026, amendment of
@@ -169,6 +169,7 @@ def test_legacy_record_link_to_the_version_manifest_inside_hw_refuses_the_versio
     manifest.unlink()
     manifest.symlink_to(copy)
     record = load_record(root)
+    hw_opens.clear()
     with pytest.raises(BuiltVersionChangedError) as refused:
         read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     assert (refused.value.path, refused.value.manifest_sha256) == ("hw/versions/v1/manifest.json", None)
@@ -176,10 +177,13 @@ def test_legacy_record_link_to_the_version_manifest_inside_hw_refuses_the_versio
         f for f in validate(root, legacy_record=True) if f.code in (EVIDENCE_ANCHOR, "version.file_changed")
     ]
     assert [(f.code, f.path) for f in found] == [("version.file_changed", "hw/versions/v1/manifest.json")]
+    assert [
+        opened for opened in hw_opens if opened.endswith(("manifest-copy.json", "v1/manifest.json"))
+    ] == []
 
 
 def test_legacy_record_link_to_the_version_manifest_outside_hw_refuses_the_version_as_changed(
-    lamp_arm: Path,
+    lamp_arm: Path, hw_opens: list[str]
 ) -> None:
     """A link inside the prototype tree whose target leaves hw/, even for a file in the project, is refused by lstat
     before its target is resolved or read: a sealed version folder holds no link."""
@@ -190,12 +194,16 @@ def test_legacy_record_link_to_the_version_manifest_outside_hw_refuses_the_versi
     manifest.unlink()
     manifest.symlink_to(copy)
     record = load_record(root)
+    hw_opens.clear()
     with pytest.raises(BuiltVersionChangedError) as refused:
         read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [finding] = refused.value.findings()
     assert (finding.code, finding.path) == ("version.file_changed", "hw/versions/v1/manifest.json")
     [changed] = [f for f in validate(root, legacy_record=True) if f.code == "version.file_changed"]
     assert (changed.path, changed.severity.value) == ("hw/versions/v1/manifest.json", "error")
+    assert [
+        opened for opened in hw_opens if opened.endswith(("manifest-copy.json", "v1/manifest.json"))
+    ] == []
 
 
 def test_legacy_record_link_to_a_check_result_inside_hw_is_read(lamp_arm: Path) -> None:
