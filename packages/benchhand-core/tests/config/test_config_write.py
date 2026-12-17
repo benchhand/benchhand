@@ -342,16 +342,34 @@ ARRAY_OF_TABLES = (
 )
 
 
-def test_editing_beside_an_array_of_tables_with_an_out_of_order_subtable_keeps_every_other_value(
-    tmp_path: Path,
-) -> None:
-    # tomlkit moves the table [other] behind the array of tables (spec 009 analyze.md, tomlkit layout): the
-    # values are all kept, so the edit is written, with the layout this test records.
+LAYOUT_REFUSAL = "benchhand.toml: the edit would change the file's layout elsewhere, so nothing is written"
+
+
+def test_editing_beside_an_array_of_tables_with_an_out_of_order_subtable_is_refused(tmp_path: Path) -> None:
+    # tomlkit would move the table [other] behind the array of tables (spec 009 analyze.md, tomlkit layout).
     path = _write(tmp_path / "benchhand.toml", ARRAY_OF_TABLES)
-    set_key(path, "other", "x", 2)
-    assert path.read_bytes() == (
-        b'[[fruit]]\nname = "a"\n\n[fruit.physical]\ncolor = "red"\n\n[[fruit]]\nname = "b"\n[other]\nx = 2\n\n'
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "other", "x", 2)
+    assert (refused.value.finding.code, refused.value.finding.message) == (
+        "settings.invalid_value",
+        LAYOUT_REFUSAL,
     )
+    assert path.read_bytes() == ARRAY_OF_TABLES.encode()
+
+
+def test_a_new_key_beside_an_array_of_tables_with_an_out_of_order_subtable_is_refused(tmp_path: Path) -> None:
+    path = _write(tmp_path / "benchhand.toml", ARRAY_OF_TABLES)
+    with pytest.raises(ConfigWriteRefusedError) as refused:
+        set_key(path, "other", "y", 2)
+    assert refused.value.finding.message == LAYOUT_REFUSAL
+    assert path.read_bytes() == ARRAY_OF_TABLES.encode()
+
+
+def test_a_multi_line_list_is_replaced_within_its_own_lines(tmp_path: Path) -> None:
+    source = '# top\n[providers]\nselect = [\n  "a",  # first\n  "b",\n]  # tail\n# between\nother = 1\n'
+    path = _write(tmp_path / "benchhand.toml", source)
+    set_key(path, "providers", "select", ["z"])
+    assert path.read_bytes() == b'# top\n[providers]\nselect = ["z"]  # tail\n# between\nother = 1\n'
 
 
 def test_an_edit_after_which_another_value_differs_is_refused(
@@ -366,6 +384,6 @@ def test_an_edit_after_which_another_value_differs_is_refused(
         set_key(path, "limits", "first", 5)
     assert (refused.value.finding.code, refused.value.finding.message) == (
         "settings.invalid_value",
-        "benchhand.toml: another part of the file would change, so nothing is written",
+        LAYOUT_REFUSAL,
     )
     assert path.read_bytes() == COMMENTED.encode()

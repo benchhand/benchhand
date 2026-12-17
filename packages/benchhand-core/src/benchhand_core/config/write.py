@@ -16,8 +16,9 @@ the old file as it was. The causes are:
 - a target that exists and isn't a regular file, a link included, or a file that isn't UTF-8 or isn't valid TOML;
 - a table, key or destination whose existing value has another type than the edit needs (a table or an array of
   tables can't be a destination of ``set_key``, and only an array takes ``append_to_list``);
-- an edit that would change any other value of the file, which a ``tomlkit`` rewrite can do to an array of tables
-  whose subtable the file writes out of order;
+- an edit that would change a byte outside the edited key's own lines (or, for a new key or table, any old byte),
+  which a ``tomlkit`` rewrite does to a table that follows an array of tables whose subtable the file writes out of
+  order;
 - a result larger than the cap that the loader reads (``MAX_TEXT_BYTES``), which the next load would refuse;
 - a file that another writer changed, replaced or created since it was read here. The check re-reads the target just
   before the rename, so an ordinary concurrent save survives; it isn't a lock;
@@ -42,6 +43,7 @@ from tomlkit.exceptions import ParseError
 from tomlkit.items import AoT, Array, InlineTable, Table
 from tomlkit.toml_document import TOMLDocument
 
+from benchhand_core.config.lines import KeyPath, key_positions
 from benchhand_core.config.load import SETTINGS_INVALID_VALUE, SETTINGS_PARSE_ERROR, SETTINGS_UNREADABLE
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
@@ -102,12 +104,12 @@ def _refused(path: Path, code: str, what: str) -> ConfigWriteRefusedError:
 
 def _edit(path: Path, table: str, key: str, change: Callable[[_Holder], None]) -> None:
     snapshot = _snapshot(path)
-    document = _parse(path, snapshot)
-    original = document.unwrap()
+    source = _decode(path, snapshot)
+    document = _parse(path, source)
     names = table.split(".")
     change(_holder(document, path, names))
     text = tomlkit.dumps(document)
-    _check_other_values_unchanged(path, original, text, names, key)
+    _check_layout(path, source, text, names, key)
     _publish(path, snapshot, _encode(path, text))
 
 
@@ -127,11 +129,16 @@ def _snapshot(path: Path) -> bytes | None:
         raise _refused(path, SETTINGS_UNREADABLE, "can't be read, so nothing is written") from error
 
 
-def _parse(path: Path, snapshot: bytes | None) -> TOMLDocument:
+def _decode(path: Path, snapshot: bytes | None) -> str:
     try:
-        return tomlkit.parse((snapshot or b"").decode("utf-8"))
+        return (snapshot or b"").decode("utf-8")
     except UnicodeDecodeError as error:
         raise _refused(path, SETTINGS_UNREADABLE, "can't be read, so nothing is written") from error
+
+
+def _parse(path: Path, source: str) -> TOMLDocument:
+    try:
+        return tomlkit.parse(source)
     except ParseError as error:
         raise _refused(
             path, SETTINGS_PARSE_ERROR, f"line {error.line}: isn't valid TOML, so nothing is written"
@@ -158,32 +165,76 @@ def _new_table(parent: _Holder, *, is_super_table: bool) -> Table | InlineTable:
     return tomlkit.table(is_super_table=is_super_table)
 
 
-def _check_other_values_unchanged(
-    path: Path, original: dict[str, Any], text: str, names: list[str], key: str
-) -> None:
-    """Refuse an edit after which any value but the edited key differs: ``tomlkit`` can move the subtable of an
-    array of tables that the file writes out of order (spec 009 analyze.md, tomlkit layout)."""
-    edited = tomlkit.parse(text).unwrap()
-    if _without_key(original, names, key) != _without_key(edited, names, key):
+def _check_layout(path: Path, source: str, text: str, names: list[str], key: str) -> None:
+    """Refuse an edit that changes a byte outside the edited key. ``tomlkit`` can move a table that follows an array
+    of tables whose subtable the file writes out of order (spec 009 analyze.md, tomlkit layout), so the old and the new
+    text are compared. They share a prefix and a suffix, and the old bytes between them are all that the edit
+    replaced: for a key the file already has they must lie inside that key's own lines, and for a new key or table
+    there must be none (an insertion)."""
+    if source == text:
+        return
+    begin, end = _replaced_region(source, text)
+    if _holds_key(source, names, key):
+        span = _entry_span(source, (*names, key))
+        allowed = span is not None and span[0] <= begin and end <= span[1]
+    else:
+        allowed = not source[begin:end].strip()
+    if not allowed:
         raise _refused(
-            path, SETTINGS_INVALID_VALUE, "another part of the file would change, so nothing is written"
+            path,
+            SETTINGS_INVALID_VALUE,
+            "the edit would change the file's layout elsewhere, so nothing is written",
         )
 
 
-def _without_key(data: dict[str, Any], names: list[str], key: str) -> dict[str, Any]:
-    """``data`` without ``key`` of the table ``names``, and without the tables that this leaves empty."""
-    chain = [data]
-    for name in names:
-        child = chain[-1].get(name)
-        if not isinstance(child, dict):
-            break
-        chain.append(child)
-    else:
-        chain[-1].pop(key, None)
-    for depth in range(len(chain) - 1, 0, -1):
-        if not chain[depth]:
-            del chain[depth - 1][names[depth - 1]]
-    return data
+def _replaced_region(source: str, text: str) -> tuple[int, int]:
+    """The offsets in ``source`` between the prefix and the suffix that ``source`` and ``text`` share, the two never
+    overlapping."""
+    shortest = min(len(source), len(text))
+    prefix = 0
+    while prefix < shortest and source[prefix] == text[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < shortest - prefix and source[-1 - suffix] == text[-1 - suffix]:
+        suffix += 1
+    return prefix, len(source) - suffix
+
+
+def _holds_key(source: str, names: list[str], key: str) -> bool:
+    """Whether the TOML ``source`` already has ``key`` in the table ``names``."""
+    current: Any = tomlkit.parse(source).unwrap()
+    for name in (*names, key):
+        if not isinstance(current, dict) or name not in current:
+            return False
+        current = current[name]
+    return True
+
+
+def _entry_span(source: str, key_path: KeyPath) -> tuple[int, int] | None:
+    """The offsets of the lines of the entry that names ``key_path`` in ``source``: from the line that names it to the
+    line before the next entry that isn't inside its value, without the blank and comment lines that end that span;
+    None when the reader finds no such entry."""
+    positions = key_positions(source)
+    start = positions.get(key_path)
+    if start is None:
+        return None
+    line_starts = [0, *(index + 1 for index, char in enumerate(source) if char == "\n")]
+    following = [
+        found.line
+        for other, found in positions.items()
+        if found.line > start.line and other[: len(key_path)] != key_path
+    ]
+    lines = source.splitlines()
+    last = min(following, default=len(lines) + 1) - 1
+    while last > start.line and _is_blank_or_comment(lines[last - 1]):
+        last -= 1
+    after = line_starts[last] if last < len(line_starts) else len(source)
+    return line_starts[start.line - 1], after
+
+
+def _is_blank_or_comment(line: str) -> bool:
+    stripped = line.strip()
+    return not stripped or stripped.startswith("#")
 
 
 def _encode(path: Path, text: str) -> bytes:
