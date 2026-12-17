@@ -12,7 +12,8 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
 - ``environment`` is a lease's wait (FR-037). The lease holds a slot in its provider's request queue, at most
   ``request_queue_length``, from before anything resolves until it returns. Past either bound it fails at once with
   ``provider-busy``. The hook's deadline starts after this returns, so the wait isn't charged to it.
-- A cancel ends only its own lease's wait, and a lease cancelled before it enters queues nothing. A queued job
+- A cancel ends only its own lease's wait, and a lease cancelled before it enters queues nothing. Each admission and
+  dequeue first frees the slots and holds of the cancelled leases, so none waits for its lease to wake. A queued job
   whose last caller leaves leaves the queue; a running job runs on to its end or its own bounds.
 - ``start`` warms the runnable providers of a discovery, the authorized and selected ones (FR-074), and returns at
   once. Its thread feeds one job per provider into the build queue as space opens; its end is signalled once every
@@ -60,13 +61,15 @@ QUEUE_KEYS = int(ENTRIES["providers.build_queue_keys"].default)
 REQUEST_QUEUE_LENGTH = int(ENTRIES["providers.request_queue_length"].default)
 CLOSE_SECONDS = 30.0
 """How long ``close`` waits for the warm-up and the workers once it has cancelled their jobs."""
-WAKE_SECONDS = 1.0
+WAKE_SECONDS = 0.1
 """How often a lease's wait wakes to check its caller's cancel. A close and a job's end wake it at once."""
 RESOLVING = "resolving"
 """The progress line of an environment while its key resolves."""
 
 RequestOf = Callable[[DiscoveredProvider], BuildRequest | None]
-"""What a runnable provider's environment is built from, or None for a provider whose kind builds none here."""
+"""What a runnable provider's environment is built from, or None for a provider whose kind builds none here. The
+warm-up calls it holding the warmer's lock, so the close can't pass between its check and the call: it must be a
+lookup that doesn't block and doesn't call back into the warmer."""
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,15 @@ class _Job:
     cancel: threading.Event = field(default_factory=threading.Event)
     built: BuiltEnvironment | None = None
     failure: ProviderFailure | None = None
+
+
+@dataclass(eq=False)
+class _Lease:
+    """One caller of ``environment``: its provider's request slot, its caller's cancel, and the job it holds."""
+
+    provider: str
+    cancel: threading.Event
+    job: _Job | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +181,7 @@ class EnvironmentWarmer:
         self._by_provider: dict[str, _Job] = {}
         self._outcomes: dict[str, _Outcome] = {}
         self._waiting: dict[str, int] = {}
+        self._leases: set[_Lease] = set()
         self._warming: set[str] = set()
         self._warm_up: threading.Event | None = None
         self._threads: list[threading.Thread] = []
@@ -200,8 +213,8 @@ class EnvironmentWarmer:
                 with self._lock:
                     if self._closed:
                         break
-                if (job := self._warm_one(provider)) is not None:
-                    held.append(job)
+                    if (job := self._warm_one(provider)) is not None:
+                        held.append(job)
             with self._lock:
                 for job in held:
                     while not _final(job).ended and not self._closed:
@@ -215,22 +228,20 @@ class EnvironmentWarmer:
             ended.set()
 
     def _warm_one(self, provider: DiscoveredProvider) -> _Job | None:
-        """The job the warm-up holds for one provider, admitted once the build queue has space, or None."""
+        """The job the warm-up holds for one provider, admitted once the build queue has space, or None. The
+        caller holds the lock."""
         name = provider.name
         try:
             request = self._request_of(provider)
-            with self._lock:
-                return None if request is None else self._admit(request, cancel=None)
+            return None if request is None else self._admit(request, cancel=None)
         except Exception as error:  # one provider's bad request must not end the warm-up of the others
             if not isinstance(error, ProviderFailure):
                 log.exception("the environment request of %s failed", name)
                 error = EnvironmentBuildFailure(f"the environment request failed: {error}", state="finished")
-            with self._lock:
-                self._outcomes[name] = _Outcome(_state_of(error), None, error)
+            self._outcomes[name] = _Outcome(_state_of(error), None, error)
             return None
         finally:
-            with self._lock:
-                self._warming.discard(name)
+            self._warming.discard(name)
 
     # ---- a lease's wait
 
@@ -240,23 +251,21 @@ class EnvironmentWarmer:
         """The finished environment of ``request``, waiting for its provider's job. Raises ``ProviderFailure``:
         ``provider-busy`` past a bound, ``request-cancelled`` when ``cancel`` is set, and the job's
         ``provider-environment-failed``, which a close also gives."""
-        cancel = cancel or threading.Event()
-        name = request.provider
+        lease = _Lease(request.provider, cancel or threading.Event())
         with self._lock:
-            self._reserve(name)
-        job: _Job | None = None
+            self._reserve(lease)
         try:
             with self._lock:
-                job = self._admit(request, cancel=cancel)
-            return self._await(job, cancel)
+                lease.job = self._admit(request, cancel=lease.cancel)
+            return self._await(lease.job, lease.cancel)
         finally:
             with self._lock:
-                self._waiting[name] -= 1
-                if job is not None:
-                    self._let_go(job)
+                self._retire(lease)
 
-    def _reserve(self, name: str) -> None:
+    def _reserve(self, lease: _Lease) -> None:
         """Take a slot in the provider's request queue, or fail at once past its bound. The caller holds the lock."""
+        self._sweep()
+        name = lease.provider
         waiting = self._waiting.get(name, 0)
         if waiting >= self._request_queue_length:
             raise host_failure(
@@ -264,6 +273,22 @@ class EnvironmentWarmer:
                 f"{waiting} requests already wait for the environment build of {name}, its queue is full",
             )
         self._waiting[name] = waiting + 1
+        self._leases.add(lease)
+
+    def _sweep(self) -> None:
+        """Retire every lease whose caller has cancelled, so its slot and hold are free before an admission or a
+        dequeue uses them, though its own wait hasn't woken yet (FR-075). The caller holds the lock."""
+        for lease in [lease for lease in self._leases if lease.cancel.is_set()]:
+            self._retire(lease)
+
+    def _retire(self, lease: _Lease) -> None:
+        """Give back the lease's slot and let go of its job, once. The caller holds the lock."""
+        if lease not in self._leases:
+            return
+        self._leases.discard(lease)
+        self._waiting[lease.provider] -= 1
+        if lease.job is not None:
+            self._let_go(lease.job)
 
     def _await(self, job: _Job, cancel: threading.Event) -> BuiltEnvironment:
         with self._lock:
@@ -287,6 +312,7 @@ class EnvironmentWarmer:
         build queue's bound; the warm-up waits for space. The caller holds the lock."""
         name = request.provider
         while True:
+            self._sweep()
             if self._closed:
                 raise _closed_failure()
             if cancel is not None and cancel.is_set():
@@ -335,8 +361,10 @@ class EnvironmentWarmer:
     def _work_loop(self) -> None:
         while True:
             with self._lock:
+                self._sweep()
                 while not self._queue and not self._closed:
                     self._changed.wait()
+                    self._sweep()
                 if self._closed:
                     return
                 job = self._queue.popleft()
@@ -360,7 +388,7 @@ class EnvironmentWarmer:
             log.exception("the environment job of %s failed", job.request.provider)
             failure = EnvironmentBuildFailure(f"the build failed: {error}", state="finished")
         with self._lock:
-            if failure is None and job.cancel.is_set():  # it found its folder after the close
+            if self._closed:  # the close wins over any outcome; the known key stays, so availability reads on
                 built, failure = None, _closed_failure()
             if job.merged is None:
                 self._settle(job, built, failure)

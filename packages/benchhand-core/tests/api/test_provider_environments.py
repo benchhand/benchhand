@@ -38,7 +38,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import benchhand_core.providers.builtin as builtin_package
 import benchhand_core.providers.environments.builder as builder_module
@@ -1302,19 +1302,25 @@ def hard_timeout(request: pytest.FixtureRequest) -> Iterator[None]:
 
 def hard_timeout_passed(test: str, seconds: float, capture: Any) -> None:
     """Write the test's captured output and every thread's stack to the real stderr, then end the process. The
-    capture is suspended first: under it, even `sys.__stderr__` writes into pytest's buffer, which `os._exit` drops."""
-    output = ""
-    if capture is not None:
-        capture.suspend_global_capture(in_=False)
-        captured = capture.read_global_capture()
-        output = f"--- captured stdout\n{captured.out}--- captured stderr\n{captured.err}"
-    stream = sys.__stderr__
-    assert stream is not None
-    stream.write(f"{test} ran past its hard timeout of {seconds:.0f} s\n{output}--- threads\n")
-    stream.flush()
-    faulthandler.dump_traceback(file=stream, all_threads=True)
-    stream.flush()
-    os._exit(1)
+    capture is suspended first: under it, even `sys.__stderr__` writes into pytest's buffer, which `os._exit` drops.
+    The diagnostics are best effort; the exit always runs."""
+    try:
+        output = ""
+        try:
+            if capture is not None:
+                capture.suspend_global_capture(in_=False)
+                captured = capture.read_global_capture()
+                output = f"--- captured stdout\n{captured.out}--- captured stderr\n{captured.err}"
+        except BaseException as error:  # pytest's private capture API: its failure must not skip the exit
+            output = f"--- the captured output is lost: {error!r}\n"
+        stream = sys.__stderr__
+        assert stream is not None
+        stream.write(f"{test} ran past its hard timeout of {seconds:.0f} s\n{output}--- threads\n")
+        stream.flush()
+        faulthandler.dump_traceback(file=stream, all_threads=True)
+        stream.flush()
+    finally:
+        os._exit(1)
 
 
 def at_gate(gate: threading.Event | None, cancel: threading.Event | None) -> bool:
@@ -1413,6 +1419,40 @@ class GatedBuilder(EnvironmentBuilder):
                 gate.set()
 
 
+class PausingLock:
+    """A lock that holds the warm-up thread just after its first release, until `resume` is set, saying so in
+    `paused`. It stands in for a warmer's lock, so a test can stop the warm-up between two of its locked steps."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._paused_once = False
+        self.paused = threading.Event()
+        self.resume = threading.Event()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout)
+
+    def release(self) -> None:
+        self._lock.release()
+        if threading.current_thread().name == "environment-warm-up" and not self._paused_once:
+            self._paused_once = True
+            self.paused.set()
+            self.resume.wait(WAIT_SECONDS)
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, kind: object, value: object, traceback: object) -> None:
+        self.release()
+
+
+def pause_warm_up(warmer: EnvironmentWarmer) -> PausingLock:
+    """Put a `PausingLock` in place of the warmer's lock and condition, before any thread uses them."""
+    pausing = PausingLock()
+    warmer.__dict__.update(_lock=pausing, _changed=threading.Condition(cast(Any, pausing)))
+    return pausing
+
+
 def gated(tmp_path: Path, uv: str | Path | None = None, **options: Any) -> GatedBuilder:
     return GatedBuilder(str(uv or shutil.which("uv")), tmp_path / "cache", **options)
 
@@ -1498,7 +1538,8 @@ def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finis
         ]
 
 
-@pytest.mark.hard_timeout(5)
+# The warm-up's wait, then a resolution and a build per baseline, each phase with its own time limit, and the close.
+@pytest.mark.hard_timeout(8)
 def test_warm_up_completes_within_the_slowest_single_build_plus_20_percent(
     tmp_path: Path,
     wheels: Path,
@@ -1776,6 +1817,52 @@ def test_warm_replacement_leases_of_a_build_whose_last_waiter_cancelled_are_held
     assert builder.started == ["bravo"]
 
 
+@pytest.mark.hard_timeout(5)
+def test_warm_replacement_for_a_cancelled_lease_whose_wait_has_not_woken_is_admitted_under_a_bound_of_one(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["bravo"] = threading.Event()
+    wanted = locked(wheels, "1.1", "bravo")
+    warmer = warmers(builder, {"bravo": wanted}, pool_size=1, request_queue_length=1)
+    cancel = threading.Event()
+    with leasing(warmer, builder) as leases:
+        leaving = leases.submit(warmer.environment, wanted, cancel=cancel)
+        builder.wait_started(1)
+        cancel.set()
+        replacement = leases.submit(warmer.environment, wanted)  # before the cancelled lease's wait wakes
+        with pytest.raises(ProviderFailure) as cancelled:
+            leaving.result(WAIT_SECONDS)
+        assert cancelled.value.code == "provider.request_cancelled"
+        builder.release()
+        assert replacement.result(WAIT_SECONDS).built
+    assert builder.started == ["bravo"]
+
+
+@pytest.mark.hard_timeout(8)
+def test_warm_queued_job_whose_only_lease_cancelled_never_starts_on_a_worker_freed_before_that_lease_wakes(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    requests = {"alpha": locked(wheels, "1.0", "alpha"), "bravo": locked(wheels, "1.1", "bravo")}
+    builder = gated(tmp_path)
+    builder.build(requests["alpha"])  # alpha's job finds its folder the moment its late gate opens
+    builder.late_gates["alpha"] = threading.Event()
+    warmer = warmers(builder, requests, pool_size=1)
+    cancel = threading.Event()
+    with leasing(warmer, builder) as leases:
+        holding = leases.submit(warmer.environment, requests["alpha"])
+        assert builder.at_late_gate.wait(WAIT_SECONDS)
+        leaving = leases.submit(warmer.environment, requests["bravo"], cancel=cancel)
+        assert wait_until(lambda: warmer.queued() == ("bravo",), WAIT_SECONDS)
+        cancel.set()
+        builder.late_gates["alpha"].set()  # the worker frees at once
+        assert holding.result(WAIT_SECONDS).path
+        with pytest.raises(ProviderFailure):
+            leaving.result(WAIT_SECONDS)
+        warmer.close()
+    assert "bravo" not in builder.resolved_names
+
+
 @pytest.mark.hard_timeout(2)
 def test_warm_lease_cancelled_before_it_enters_queues_and_resolves_nothing(
     tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
@@ -1869,6 +1956,34 @@ def test_warm_up_closed_while_it_waits_for_queue_space_asks_for_no_further_reque
     assert builder.started == ["alpha"]
 
 
+@pytest.mark.hard_timeout(4)
+@pytest.mark.usefixtures("hard_timeout")
+def test_warm_up_paused_after_its_close_check_asks_for_no_request_once_the_close_has_returned(
+    tmp_path: Path, wheels: Path
+) -> None:
+    builder = gated(tmp_path)
+    builder.gates["alpha"] = threading.Event()
+    requests = {"alpha": locked(wheels, "1.0", "alpha"), "bravo": locked(wheels, "1.1", "bravo")}
+    closed = threading.Event()
+    after_close: list[str] = []
+
+    def request_of(provider: DiscoveredProvider) -> BuildRequest:
+        if closed.is_set():
+            after_close.append(provider.name)
+        return requests[provider.name]
+
+    warmer = EnvironmentWarmer(builder, request_of)
+    pausing = pause_warm_up(warmer)
+    with leasing(warmer, builder):
+        started = warmer.start(runnable(tmp_path, "alpha", "bravo"))
+        assert pausing.paused.wait(WAIT_SECONDS)  # the warm-up has just let go of the lock
+        warmer.close(timeout=0)
+        closed.set()
+        pausing.resume.set()
+        assert started.ended.wait(WAIT_SECONDS)
+    assert after_close == []
+
+
 @pytest.mark.hard_timeout(5)
 def test_warm_close_during_a_resolution_cancels_it_and_waits_for_it(
     tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
@@ -1955,6 +2070,26 @@ def test_warm_close_wakes_a_lease_whose_resolution_holds_past_the_close_deadline
         with pytest.raises(EnvironmentBuildFailure) as closed:
             lease.result(WAIT_SECONDS)
         assert (closed.value.state, "the server is closing" in closed.value.message) == ("stopped", True)
+
+
+@pytest.mark.hard_timeout(5)
+def test_warm_job_whose_resolver_raises_after_the_close_reads_stopped(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    builder = gated(tmp_path)
+    builder.resolve_gates["synthetic"] = threading.Event()  # opened only by the close's cancel
+    builder.resolve_errors["synthetic"] = RuntimeError("resolver bug")
+    wanted = locked(wheels, "1.0", "synthetic")
+    warmer = warmers(builder, {"synthetic": wanted})
+    with leasing(warmer, builder) as leases:
+        lease = leases.submit(warmer.environment, wanted)
+        builder.wait_resolving(1)
+        warmer.close()
+        with pytest.raises(EnvironmentBuildFailure):
+            lease.result(WAIT_SECONDS)
+    state = warmer.state("synthetic")
+    assert state.failure is not None
+    assert (state.warm_up, "the server is closing" in state.failure.message) == ("stopped", True)
 
 
 @pytest.mark.hard_timeout(2)
