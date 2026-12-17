@@ -890,7 +890,13 @@
         "x",
         "y"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "x": 66.523893,
+          "y": 20
+        }
+      ]
     },
     "CadAppUnfoldBend": {
       "description": "One row of the bend table, from flatmat's bend table.",
@@ -956,7 +962,19 @@
         "bendDeduction",
         "outsideSetback"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "hem",
+          "direction": "down",
+          "angle": 180,
+          "innerRadius": 1,
+          "kFactor": 0.44,
+          "bendAllowance": 4.523893,
+          "bendDeduction": null,
+          "outsideSetback": null
+        }
+      ]
     },
     "CadAppUnfoldWarning": {
       "description": "A warning flatmat gave with the flat pattern.",
@@ -974,7 +992,13 @@
         "code",
         "message"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "code": "SHARP_BEND_ASSUMED_RADIUS",
+          "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed"
+        }
+      ]
     },
     "CadAppUnfoldOutput": {
       "description": "What a `cad-app/unfold` result carries in `output`. Every number is rounded to 6 decimal places, so\nfloating-point noise doesn't change the record. The host checks `output` against this definition, and holds\ntwo rules the schema can't, because they join `coverage` and `output`: a `pass` has an `output`, and a\n`pass` has no warnings. A part flatmat refuses, such as one that isn't sheet metal, is a `fail` with no\n`output`.",

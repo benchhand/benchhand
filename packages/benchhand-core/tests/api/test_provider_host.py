@@ -2469,7 +2469,9 @@ def test_unfold_a_part_flatmat_refuses_is_a_fail_without_output(
     session: Callable[..., Session], tmp_path: Path
 ) -> None:
     refused = {"status": "fail", "reason": "NOT_TWO_SKINS: the solid is not a sheet"}
-    outcome, _ = unfold_call(session, tmp_path, {"result": {"coverage": refused}, "result_without": ["output"]})
+    outcome, _ = unfold_call(
+        session, tmp_path, {"result": {"coverage": refused}, "result_without": ["output"]}
+    )
     assert outcome.failure is None
     assert (outcome.coverage, outcome.reason) == ("fail", "NOT_TWO_SKINS: the solid is not a sheet")
 
@@ -2500,7 +2502,10 @@ def test_unfold_an_input_that_breaks_its_definition_is_refused_before_it_is_sent
     assert outcome.failure is not None
     assert outcome.failure.code == "provider.invalid_params"
     assert outcome.failure.pointer == "/input/kFactor"
-    assert outcome.failure.schema_path == f"{PROTOCOL_SCHEMA}#/$defs/CadAppUnfoldInput/properties/kFactor/maximum"
+    assert (
+        outcome.failure.schema_path
+        == f"{PROTOCOL_SCHEMA}#/$defs/CadAppUnfoldInput/properties/kFactor/maximum"
+    )
     assert outcome.coverage == "unknown"
     assert "cad-app/unfold" not in each.methods()
 
@@ -3450,6 +3455,9 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "KernelBuildPart": 3,
     "KernelBuildPartResult": 6,
     "CadAppUnfoldInput": 3,
+    "CadAppUnfoldFlatSize": 3,
+    "CadAppUnfoldBend": 3,
+    "CadAppUnfoldWarning": 3,
     "CadAppUnfoldOutput": 3,
 }
 

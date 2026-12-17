@@ -704,6 +704,15 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "x": 66.523893,
+  "y": 20
+}
+```
+
 ### `CadAppUnfoldBend`
 
 One row of the bend table, from flatmat's bend table.
@@ -723,6 +732,21 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "kind": "hem",
+  "direction": "down",
+  "angle": 180,
+  "innerRadius": 1,
+  "kFactor": 0.44,
+  "bendAllowance": 4.523893,
+  "bendDeduction": null,
+  "outsideSetback": null
+}
+```
+
 ### `CadAppUnfoldWarning`
 
 A warning flatmat gave with the flat pattern.
@@ -735,6 +759,15 @@ Type: object
 | `message` | string | yes |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "code": "SHARP_BEND_ASSUMED_RADIUS",
+  "message": "bend 1 is sharp; an inner radius of 0.5 mm was assumed"
+}
+```
 
 ### `CadAppUnfoldOutput`
 
