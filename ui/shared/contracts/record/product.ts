@@ -323,7 +323,7 @@ export interface Product {
     documentation?: string;
   };
   /**
-   * Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
+   * Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
    */
   identity?: {
     /**
@@ -342,6 +342,10 @@ export interface Product {
      * Who grants the license terms
      */
     licensor?: string;
+    /**
+     * The organisation that legally owns the product, the legal owner of an ISO 7200 title block. The owner sets it for each project; it may differ from the maker and the licensor
+     */
+    legal_owner?: string;
   };
   flow: {
     /**

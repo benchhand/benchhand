@@ -25,6 +25,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts.models.record.decision_schema import (
     DecisionFrontMatter as DecisionFront,
 )
+from benchhand_contracts.models.record.product_schema import Product
 from benchhand_contracts.validation import ContractValidator, violations
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordSchemaError
@@ -1090,6 +1091,45 @@ def test_the_product_schema_refuses_an_identity(
     identity: dict[str, Any], pointer: str, schema_paths: tuple[str, ...]
 ) -> None:
     assert _product_violations(_product(**identity)) == [(pointer, path) for path in schema_paths]
+
+
+# --- record/product 1.4.0: identity.legal_owner, the ISO 7200 title block's legal owner (bhn-aq7de) --------------
+
+
+def test_the_product_schema_is_1_4_0_for_the_legal_owner() -> None:
+    assert json.loads((CONTRACTS / "record/product.schema.json").read_text())["x-version"] == "1.4.0"
+
+
+def test_a_product_identity_takes_a_legal_owner() -> None:
+    assert _product_violations(_product(**IDENTITY, legal_owner="TST Holdings B.V.")) == []
+
+
+def test_a_product_identity_takes_a_legal_owner_alone() -> None:
+    assert _product_violations(_product(legal_owner="TST Holdings B.V.")) == []
+
+
+LEGAL_OWNER_REFUSED = {
+    "blank": (" \t\u00a0", (LINE_PATTERN,)),
+    "empty": ("", (LINE_PATTERN,)),
+    "two-lines": ("TST Holdings\nTST Labs", (LINE_PATTERN, LINE_NOT)),
+}
+
+
+@pytest.mark.parametrize(
+    ("legal_owner", "schema_paths"), LEGAL_OWNER_REFUSED.values(), ids=LEGAL_OWNER_REFUSED.keys()
+)
+def test_the_product_schema_refuses_a_legal_owner_that_is_not_one_line(
+    legal_owner: str, schema_paths: tuple[str, ...]
+) -> None:
+    assert _product_violations(_product(**IDENTITY, legal_owner=legal_owner)) == [
+        ("/identity/legal_owner", path) for path in schema_paths
+    ]
+
+
+def test_the_product_model_reads_the_legal_owner() -> None:
+    product = Product.model_validate(_product(legal_owner="TST Holdings B.V."))
+    assert product.identity is not None
+    assert product.identity.legal_owner == "TST Holdings B.V."
 
 
 # Every line break str.splitlines splits on: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. Common.line refuses
