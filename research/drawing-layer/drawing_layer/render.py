@@ -24,6 +24,7 @@ import yaml
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_contracts.models.record.drawing_schema import ProductDrawing
 from benchhand_contracts.models.record.part_schema import Part
+from benchhand_contracts.models.record.product_schema import Identity
 
 from drawing_layer import bracket
 from drawing_layer.checks import check_sheet
@@ -41,8 +42,10 @@ METRIC_TOLERANCE_MM = 0.001
 def load_record(folder: Path = FIXTURES) -> Record:
     part = Part.model_validate(yaml.safe_load((folder / "part.yaml").read_text()))
     product = yaml.safe_load((folder / "product.yaml").read_text())
+    identity = Identity.model_validate(product["identity"]) if "identity" in product else None
     return Record(
         part,
+        identity.legal_owner if identity else None,
         str(product["general_tolerance"]),
         ProductDrawing.model_validate(product["drawing"]),
     )

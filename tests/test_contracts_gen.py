@@ -25,6 +25,7 @@ from ajv_support import ajv_calls, run_ajv
 from benchhand_contracts import ContractViolation, validate, validation, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
+from buf_support import needs_buf
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
@@ -1140,6 +1141,7 @@ def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) 
 
 
 @needs_node
+@needs_buf
 def test_generation_validates_fresh_schemas_without_the_packaged_ones(
     contracts_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1156,6 +1158,7 @@ def test_generation_validates_fresh_schemas_without_the_packaged_ones(
 
 
 @needs_node
+@needs_buf
 def test_generation_is_deterministic_and_drift_is_reported(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)

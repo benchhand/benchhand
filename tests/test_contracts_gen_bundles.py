@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.validation import ContractValidator
+from buf_support import needs_buf
 from contracts_gen.emit import TSP
 from contracts_gen.examples import contract_registry
 from contracts_gen.generate import drift, generate
@@ -490,6 +491,7 @@ def contracts_dir(tmp_path: Path) -> Path:
 
 
 @needs_tsp
+@needs_buf
 def test_just_contracts_writes_the_bundles_and_the_drift_check_covers_them(
     contracts_dir: Path, tmp_path: Path
 ) -> None:

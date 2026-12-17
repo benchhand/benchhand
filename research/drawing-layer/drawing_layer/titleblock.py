@@ -9,9 +9,9 @@ effective issue commitment of this very version: an approved gate decision that 
 approved by a named person, whose `commits.basis` is the sealed version's exact basis (contracts/record/decision.tsp,
 `commits`). Anything less is DRAFT, and a field set otherwise is refused.
 
-No record field states the ISO 7200 legal owner: `identity.licensor` only names who grants the licence
-(contracts/record/product.tsp, `identity`). The legal owner is left blank, which a DRAFT may show and an APPROVED
-sheet may not. A field that is absent from the record, or that reads as a
+The ISO 7200 legal owner is the record's `identity.legal_owner` (contracts/record/product.tsp, `identity`), which is
+optional. When the record leaves it out, the field is blank, which a DRAFT may show and an APPROVED sheet may not.
+A field that is absent from the record, or that reads as a
 placeholder, is refused too: the record never holds a placeholder (spec 005, FR-023 to FR-026), and neither may the
 sheet. build123d-techdraw seeds APPROVED and project defaults into a new sheet (spike bhn-x2k3s, defect e); this
 check is what that defect needs.
@@ -31,7 +31,7 @@ APPROVED, DRAFT, NOT_APPROVED = "APPROVED", "DRAFT", "NOT APPROVED"
 CREATOR = "benchhand"
 DOCUMENT_TYPES = {"detail": "Detail drawing"}
 GATE_FIELDS = ("document_status", "approval_person", "date_of_issue")
-UNKNOWN_LEGAL_OWNER = ""  # no record field names the legal owner yet
+ABSENT_LEGAL_OWNER = ""  # what the sheet shows when the record has no identity.legal_owner
 PLACEHOLDER = re.compile(
     r"^\s*$|^(tbd|tba|todo|xxx+|n/?a|\?+|-+|\u2014|none|null|unknown|review|placeholder|sample|"
     r"mechanical project|your company|company name|drawn by|title)$|\b(tbd|todo|lorem ipsum)\b|^review:",
@@ -84,13 +84,15 @@ def gate_state(decisions: list[GateDecision], version: str, basis: str) -> GateS
     return GateState(version, effective if backed else None)
 
 
-def title_block_fields(part: Part, general_tolerance: str, gate: GateState, draft_date: str):
+def title_block_fields(
+    part: Part, legal_owner: str | None, general_tolerance: str, gate: GateState, draft_date: str
+):
     """The fields in their order on the sheet. scale and sheet size are filled in by the layout."""
     issue = gate.issue
     approver = issue.approval.by if issue and issue.approval else NOT_APPROVED
     drawing_type = part.drawing.type.value if part.drawing else ""
     return [
-        Field("legal_owner", "Legal owner", UNKNOWN_LEGAL_OWNER),
+        Field("legal_owner", "Legal owner", legal_owner or ABSENT_LEGAL_OWNER),
         Field("creator", "Created by", CREATOR),
         Field("approval_person", "Approved by", approver or ""),
         Field("document_type", "Document type", DOCUMENT_TYPES.get(drawing_type, "")),
@@ -125,11 +127,11 @@ def _gate_findings(values: dict[str, str], gate: GateState, draft_date: str) -> 
 
 
 def _field_findings(field: Field, status: str | None) -> list[Finding]:
-    if field.key == "legal_owner" and field.value == UNKNOWN_LEGAL_OWNER:
+    if field.key == "legal_owner" and field.value == ABSENT_LEGAL_OWNER:
         if status != APPROVED:
             return []
         message = (
-            "legal_owner is blank: no record field names the legal owner, and an approved sheet needs one"
+            "legal_owner is blank: the record has no identity.legal_owner, and an approved sheet needs one"
         )
         return [Finding("title.legal_owner", message)]
     if PLACEHOLDER.search(field.value):
