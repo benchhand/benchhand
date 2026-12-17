@@ -1,0 +1,125 @@
+PN: GHA-0011
+rev: X1
+title: Coupling shim, tesa 50600 PET tape, 5 layers 50 x 13 mm
+material: PET film with silicone adhesive
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-019
+- DR-044
+procurement:
+  mode: catalog
+  manufacturer: tesa SE
+  manufacturer_part_number: '50600'
+  designation: tesa 50600 high-temperature masking tape, PET, silicone adhesive, 80 um; roll 50600-00001-00 (50 mm x 66 m), 5 strips cut to 50
+    x 13 mm per kit
+  specification:
+    reference: tesa 50600 technical data sheet
+    revision: as of 25/10/25, en-US
+    artifact: parts/GHA-0011/sources/tesa-50600-tds-2025-10-25.pdf
+    url: https://www.tesa.com/en/files/download/11320226,6,medium-11320226.pdf
+    sha256: 54ee47241cdcde470e40b53943958a894f828d270dded2895c7afa4e2cfb5cc8
+  open:
+    supplier_part_number: the only verified listing (Mercateo CIDE3-96792553) sells to businesses only; a consumer or NL source is open (source-coupling
+      SC-08)
+intent:
+  functions:
+  - function: other
+    description: Sets the 0.40 mm magnet gap on the hanger coupling face (5 layers of 80 um, 50 x 13 mm, centred on the 14 mm plate over the
+      tab's 13 mm magnet band, applied before the tab is bonded on); fewer layers raise the release force, more lower it
+    requirements:
+    - REQ-007
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    - REQ-007
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: tesa SE tesa 50600
+        sources:
+        - kind: supplier
+          reference: tesa 50600 product page
+          url: https://www.tesa.com/en/industry/tesa-50600-standard.html
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      specification:
+        status: known
+        value: PET backing with silicone adhesive, total thickness 80 um, residue-free removal (typical values)
+        sources:
+        - kind: datasheet
+          reference: tesa 50600 technical data sheet, as of 25/10/25, p1 Product Construction and Properties
+          url: https://www.tesa.com/en/files/download/11320226,6,medium-11320226.pdf
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      ratings:
+        status: known
+        value: temperature resistance 220 deg C for 30 min; adhesion to steel 4 N/cm; no minimum service temperature published (ASM-004)
+        sources:
+        - kind: datasheet
+          reference: tesa 50600 technical data sheet, as of 25/10/25, p1 Properties, p2 Adhesion
+          url: https://www.tesa.com/en/files/download/11320226,6,medium-11320226.pdf
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      availability:
+        status: known
+        value: 'Mercateo (business buyers only): tesa 50600-00001-00 50 mm x 66 m at EUR 17.75 and 50600-00000-00 at EUR 8.93, in stock on 2026-11-24;
+          no private-buyer source verified'
+        sources:
+        - kind: supplier
+          reference: Mercateo search for tesa 50600 (CIDE3-96792553 and CFYXG-4448)
+          url: https://www.mercateo.com/kw/tesa(20)50600/tesa_50600.html
+          accessed: '2026-11-24'
+        basis: supplier_typical
+model_frame: part_local
+drawing:
+  type: vendor_specification
+  datum_features:
+    A: {feature: hanger_face, role: plane}
+    B: {feature: end_mx, role: plane}
+    C: {feature: edge_my, role: plane}
+  coordinate_frame:
+    origin:
+      intersection: [A, B, C]
+    x: {normal_to: B, toward: end_px}
+    y: {normal_to: C, toward: edge_py}
+  views:
+  - {id: top, kind: orthographic, normal_to: tab_face}
+  - {id: side, kind: orthographic, normal_to: end_px}
+  dimensions:
+  - id: strip_length
+    operation: width
+    features: [end_mx, end_px]
+    reference: true
+  - id: strip_width
+    operation: width
+    features: [edge_my, edge_py]
+    tolerance:
+      deviation_mm: [-1.0, 0.0]
+  - id: stack_thickness
+    operation: thickness
+    features: [tab_face, hanger_face]
+    reference: true
+  sheet:
+    sizes: [A4]
+    orientation: landscape
+    scale: auto
+  notes:
+  - {kind: general, text: 'Five strips of tesa 50600 laid one on another on the hanger coupling face (GHA-0005), centred on the plate,
+      cut square across the roll; the roll width is the strip length. The strip width is cut by hand to the tab''s magnet band: never
+      wider, so no strip overhangs the band, and never narrower than the stated limit, so every strip covers both magnets with margin.
+      The stack thickness is the sum of the supplier''s typical 80 um per strip; check it with the micrometer before the tab is bonded
+      on.'}
