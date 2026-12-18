@@ -119,9 +119,15 @@ jobs:
           git -C "$dir" checkout -q --detach FETCH_HEAD
           test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
           echo "BENCHHAND_REFERENCE_DIR=$dir" >> "$GITHUB_ENV"
+      # Hosted runners ship google-chrome. The self-hosted pool image doesn't, so there the step downloads Chrome for
+      # Testing with the same @puppeteer/browsers version as contracts/pnpm-lock.yaml.
       - name: Chrome for mermaid-cli; the render tests fail without it in CI
         run: |
-          chrome=$(command -v google-chrome)
+          chrome=$(command -v google-chrome || true)
+          if [ -z "${chrome}" ]; then
+            chrome=$(pnpm dlx @puppeteer/browsers@3.3.0 install chrome@stable --path "${RUNNER_TEMP}/chrome" | tail -n 1)
+            chrome=${chrome#* }
+          fi
           "$chrome" --version
           echo "PUPPETEER_EXECUTABLE_PATH=$chrome" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
