@@ -288,3 +288,39 @@ def test_selection_the_manifests_kind_decides_whether_a_process_is_unlisted(
 ) -> None:
     """A missing selection never means "not FreeCAD": a ``freecad`` process without one is unlisted."""
     assert unlisted(kind, selection) is expected
+
+
+def test_selection_listed_carries_its_place_and_version_on_the_process(started: Any, tmp_path: Path) -> None:
+    """A supported selection keeps the place and version the locator read, beside the status, per process."""
+    connection = started(FreeCADInterpreter(INTERPRETER, "supported", "managed", "1.1.4"))
+    selection = connection.selection
+    assert selection is not None
+    assert (selection.path, selection.status, selection.place, selection.version) == (
+        INTERPRETER,
+        "supported",
+        "managed",
+        "1.1.4",
+    )
+    outcome = call_hook([connection], build(tmp_path)).result(timeout=WAIT_SECONDS)
+    assert (outcome.coverage, finding_codes(outcome)) == ("pass", [])
+
+
+def test_selection_unlisted_carries_its_place_and_version_and_is_still_unknown(
+    started: Any, tmp_path: Path
+) -> None:
+    connection = started(FreeCADInterpreter(INTERPRETER, "unlisted", "path", "1.0.9"))
+    selection = connection.selection
+    assert selection is not None
+    assert (selection.status, selection.place, selection.version) == ("unlisted", "path", "1.0.9")
+    unknown_by_the_host(call_hook([connection], build(tmp_path)).result(timeout=WAIT_SECONDS))
+
+
+def test_selection_missing_place_and_version_stay_none_and_the_selection_is_unknown(
+    started: Any, tmp_path: Path
+) -> None:
+    """An unreadable version isn't guessed: it stays None, and a selection without a status is unlisted."""
+    connection = started(FreeCADInterpreter(INTERPRETER))
+    selection = connection.selection
+    assert selection is not None
+    assert (selection.status, selection.place, selection.version) == (None, None, None)
+    unknown_by_the_host(call_hook([connection], build(tmp_path)).result(timeout=WAIT_SECONDS))
