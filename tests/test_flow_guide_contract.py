@@ -52,12 +52,12 @@ def _schema() -> dict[str, Any]:
     return json.loads((files("benchhand_contracts") / "schemas/flow/guide.schema.json").read_text())
 
 
-def test_the_guide_contract_is_provisional_at_0_3_0() -> None:
+def test_the_guide_contract_is_provisional_at_0_3_1() -> None:
     # 0.2.0 added the flowGuideTool descriptor (B7); the generator lifts it out of the published schema. 0.3.0 adds
-    # the request's stage and the payload's reference marker (bhn-tu5g8).
+    # the request's stage and the payload's reference marker, and 0.3.1 changes descriptions only (bhn-tu5g8).
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.3.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.3.1", "provisional")
     assert not {"x-tool", "x-tool-payload"} & set(schema)
 
 
