@@ -240,6 +240,7 @@ def test_a_file_the_sealed_version_lists_still_earns_credit(built: tuple[Path, s
     result = run(root)
 
     assert statuses(result)[READBACK]["result"] == "pass"
+    assert "EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]
     assert "evidence.unsealed_version_file" not in codes(result)
 
 
@@ -286,4 +287,5 @@ def test_a_bundle_the_new_roots_version_folder_lists_earns_credit(lamp_arm: Path
     result = assessed(lamp_arm)
 
     assert statuses(result)[READBACK]["result"] == "pass"
+    assert "EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]
     assert "evidence.unsealed_version_file" not in codes(result)
