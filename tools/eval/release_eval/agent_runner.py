@@ -32,13 +32,14 @@ from release_eval.agent_hosts import (
     HostTurn,
     RunPaths,
     config_problem,
+    credential_values,
     host_environment,
     listed_tools,
     server_environment,
     shown_tools,
 )
 from release_eval.agent_judge import RunEvidence, RunJudgement, RunStatus, TaskVerdict, judge_run, judge_task
-from release_eval.agent_log import LogUnreadableError, append, project_digest, read_log
+from release_eval.agent_log import LogUnreadableError, append, project_digest, read_log, safe_tool
 from release_eval.agent_tasks import FIXED_REPLY, AgentTask
 from release_eval.crash_class import CrashClasses
 from release_eval.oracles import TRACEBACK_MARK, Sentinel, tree_snapshot
@@ -186,7 +187,7 @@ class _Invocations:
         expected = self.paths.session_id if self.profile.fixed_session else self.session
         self.session = self.session or turn.session
         for tool in turn.own_tools:
-            append(self.paths.log, "host_tool", tool=tool)
+            append(self.paths.log, "host_tool", tool=safe_tool(tool, credential_values(self.setup.environ)))
         append(
             self.paths.log,
             "host_end",
@@ -374,7 +375,7 @@ def host_check(profile: HostProfile, root: Path, setup: AgentSetup) -> HostCheck
         return HostCheck(profile.name, f"not listed ({failed})", False, "not run")
     names, structured = listed_tools(turn)
     only = bool(names) and all(profile.is_benchhand_tool(name) for name in names)
-    shown = shown_tools(profile, names, structured)
+    shown = shown_tools(profile, names, structured, credential_values(setup.environ))
     expected = paths.session_id if profile.fixed_session else turn.session
     launched = turn.session
     if launched is None or launched != expected:

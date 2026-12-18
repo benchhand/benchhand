@@ -20,8 +20,8 @@ from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
-    OPEN_REPRODUCERS_VARIABLE,
     CORPUS,
+    OPEN_REPRODUCERS_VARIABLE,
     CaseSite,
     FuzzCell,
     FuzzRun,

@@ -127,6 +127,13 @@ def _stream(*events: dict[str, object]) -> bytes:
     return b"".join(json.dumps(event).encode() + b"\n" for event in events)
 
 
+def test_a_tool_name_that_isn_t_an_identifier_is_logged_as_invalid_by_the_relay() -> None:
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sk-x y\nz"}}
+
+    assert call_entry(request, None)["tool"] == "<invalid tool name>"
+    assert call_entry({**request, "params": {"name": "version.parts"}}, None)["tool"] == "version.parts"
+
+
 def test_claude_s_stream_gives_the_session_the_turns_the_listed_tools_and_its_own_tool_uses() -> None:
     stream = _stream(
         {"type": "system", "subtype": "init", "session_id": "s-1", "tools": ["mcp__benchhand__flow_guide"]},

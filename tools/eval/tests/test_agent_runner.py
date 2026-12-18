@@ -115,6 +115,37 @@ def test_a_host_write_to_the_project_fails_the_run(tmp_path: Path) -> None:
     assert direct.detail == "the agent used the host's own tool Write"
 
 
+@pytest.mark.parametrize("name", [DUMMY_ANTHROPIC, "Write\nghp_secretvalue", "a b", "x" * 81])
+def test_a_host_tool_name_that_isn_t_an_identifier_or_holds_a_credential_never_reaches_the_log(
+    tmp_path: Path, name: str
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "write": "notes.txt", "tool_name": name})
+
+    judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
+
+    direct = next(result for result in judgement.checks if result.check.value == "FR-022")
+    assert direct.detail == "the agent used the host's own tool <invalid tool name>"
+    log_text = (setup.scratch_root / "run" / "log.jsonl").read_text(encoding="utf-8")
+    assert '"tool": "<invalid tool name>"' in log_text
+    assert name not in log_text
+
+
+def test_the_host_check_console_shows_a_listed_tool_that_holds_a_credential_as_invalid(
+    tmp_path: Path,
+) -> None:
+    tools = ["mcp__benchhand__flow_guide", DUMMY_ANTHROPIC]
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "tools": tools})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.line() == (
+        "claude: tools mcp__benchhand__flow_guide; other tools: <invalid tool name>; "
+        "benchhand only: no; resume: delivered"
+    )
+    assert DUMMY_ANTHROPIC not in check.line()
+
+
 def test_a_refused_call_that_leaves_a_file_fails_o5(tmp_path: Path) -> None:
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
     setup = _setup(tmp_path, {"launch": ["refuse"], "resume": []})

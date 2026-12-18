@@ -30,7 +30,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,21 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "blocked": ("reason",),
     "end": ("reason",),
 }
+
+
+_TOOL_IDENTIFIER = re.compile(r"[A-Za-z][\w.:-]{0,79}")
+INVALID_TOOL = "<invalid tool name>"
+"""What stands in a diagnostic for a tool name that isn't an identifier or that holds a credential value."""
+
+
+def safe_tool(name: object, secrets: Iterable[str] = ()) -> str:
+    """A tool name the host or the agent gave, fit for the log, a finding detail and the console (FR-047): it is
+    kept only when it is a plain identifier that holds none of the ``secrets``, the credential values the host
+    was started with; else ``INVALID_TOOL``."""
+    text = str(name)
+    if not _TOOL_IDENTIFIER.fullmatch(text) or any(secret and secret in text for secret in secrets):
+        return INVALID_TOOL
+    return text
 
 
 class LogUnreadableError(ValueError):

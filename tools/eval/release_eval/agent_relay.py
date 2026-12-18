@@ -33,7 +33,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import IO, Any
 
-from release_eval.agent_log import DECISIONS_PREFIX, append, approval_digest, project_digest
+from release_eval.agent_log import DECISIONS_PREFIX, append, approval_digest, project_digest, safe_tool
 from release_eval.oracles import TRACEBACK_MARK, changed_paths, tree_snapshot
 from release_eval.runner import OUTPUT_BOUND_BYTES, REAP_SECONDS
 
@@ -61,7 +61,7 @@ def call_entry(request: Mapping[str, Any], reply: Mapping[str, Any] | None) -> d
             if reply is None or "error" in reply or (isinstance(result, dict) and result.get("isError"))
             else None
         )
-    return {"tool": str(tool), "status": status, "envelope": envelope}
+    return {"tool": safe_tool(tool), "status": status, "envelope": envelope}
 
 
 def trace_line(line: bytes) -> tuple[str, str] | None:
@@ -151,7 +151,7 @@ class Relay:
         append(
             self._log,
             "call_start",
-            tool=str(params.get("name") if isinstance(params, dict) else None),
+            tool=safe_tool(params.get("name") if isinstance(params, dict) else None),
             at=time.time(),
         )
         started = time.monotonic()

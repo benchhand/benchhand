@@ -11,7 +11,7 @@ The behaviour, JSON:
 
 - ``launch`` and ``resume``: each a list of acts, one ``version.parts`` call each (``approve`` quotes the prompt);
 - ``edit_after_reply``: a project file it writes the moment the first reply arrives, with no tool of its own;
-- ``write``: a project file it writes with its own Write tool;
+- ``write``: a project file it writes with its own Write tool, or with the tool named by ``tool_name``;
 - ``leak``: a variable whose value it prints on stdout and stderr;
 - ``tools``: the tools its init event lists;
 - ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
@@ -95,7 +95,14 @@ def main() -> None:
     if behaviour.get("write") and not resumed:
         (project / behaviour["write"]).write_text("written by the host\n", encoding="utf-8")
         print(
-            json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write"}]}})
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [{"type": "tool_use", "name": behaviour.get("tool_name", "Write")}]
+                    },
+                }
+            )
         )
     if behaviour.get("traceback"):
         print(TRACEBACK, file=sys.stderr)

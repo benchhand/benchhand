@@ -193,7 +193,10 @@ def test_sources_a_quoted_history_note_ends_at_its_closing_quote(tmp_path: Path)
         ('History: "One old sentence." and "A second. Old sentence." (Source: C1.)', "(Source: C1.)"),
         ('History: "Old words (FR-045)." Current words.', "Current words."),
         ("History: it was one rule. It replaced a value. It also set a mode.", ""),
-        ('History, superseded by bhn-mol-zg6.8: "A call answers in under 200 ms." Current words.', "Current words."),
+        (
+            'History, superseded by bhn-mol-zg6.8: "A call answers in under 200 ms." Current words.',
+            "Current words.",
+        ),
         ('\n  History, superseded by bhn-mol-zg6.8: "A call answers in under 200 ms."', ""),
     ],
 )
