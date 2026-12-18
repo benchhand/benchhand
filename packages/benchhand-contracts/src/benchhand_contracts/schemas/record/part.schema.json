@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
   "title": "benchhand part record (design/parts/<PN>/part.yaml)",
   "description": "One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.",
-  "x-version": "1.6.0",
+  "x-version": "1.7.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -264,6 +264,16 @@
     },
     "bought_geometry": {
       "$ref": "#/$defs/bought_geometry"
+    },
+    "parameters": {
+      "description": "The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/semantic_id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/parameter_spec"
+      }
     }
   },
   "allOf": [
@@ -822,9 +832,160 @@
           }
         }
       }
+    },
+    {
+      "PN": "LMP-0015",
+      "rev": "X1",
+      "title": "Clamp knob",
+      "material": "PETG",
+      "process": "fdm",
+      "finish": "As printed",
+      "mass_target": 12,
+      "make_buy": "make",
+      "parameters": {
+        "grip_diameter": {
+          "description": "Outside diameter of the knob's grip",
+          "default": {
+            "value": 32,
+            "units": "mm"
+          },
+          "min": {
+            "value": 24,
+            "units": "mm"
+          },
+          "max": {
+            "value": 45,
+            "units": "mm"
+          },
+          "role": "editable"
+        },
+        "grip_ribs": {
+          "description": "Number of ribs around the grip",
+          "default": {
+            "value": 12,
+            "units": "count"
+          },
+          "min": {
+            "value": 6,
+            "units": "count"
+          },
+          "max": {
+            "value": 24,
+            "units": "count"
+          },
+          "integer": true,
+          "role": "editable"
+        },
+        "rib_pitch_angle": {
+          "description": "Angle between two neighbouring ribs, 360 deg over the rib count",
+          "default": {
+            "value": 30,
+            "units": "deg"
+          },
+          "min": {
+            "value": 15,
+            "units": "deg"
+          },
+          "max": {
+            "value": 60,
+            "units": "deg"
+          },
+          "role": "derived"
+        }
+      }
     }
   ],
   "$defs": {
+    "parameter_spec": {
+      "description": "One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "default",
+        "min",
+        "max",
+        "role"
+      ],
+      "properties": {
+        "description": {
+          "description": "what the parameter sets",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "default": {
+          "description": "the value the part is built with",
+          "x-dimension": "any",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        },
+        "min": {
+          "description": "the smallest value a user may set",
+          "x-dimension": "any",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        },
+        "max": {
+          "description": "the largest value a user may set",
+          "x-dimension": "any",
+          "$ref": "common.schema.json#/$defs/quantity",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "lower"
+                ]
+              },
+              {
+                "required": [
+                  "upper"
+                ]
+              }
+            ]
+          }
+        },
+        "integer": {
+          "description": "whether the value must be whole in its stated unit",
+          "type": "boolean",
+          "default": false
+        },
+        "role": {
+          "$ref": "#/$defs/parameter_role"
+        }
+      }
+    },
+    "parameter_role": {
+      "description": "editable: the user may change the parameter; derived: the part's script computes it",
+      "enum": [
+        "editable",
+        "derived"
+      ]
+    },
     "existing": {
       "description": "Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption",
       "type": "object",

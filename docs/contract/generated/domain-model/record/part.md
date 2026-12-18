@@ -6,7 +6,7 @@ One part's record, design/parts/\<PN>/part.yaml: identity and revision, material
 
 ## Diagrams
 
-34 types in 5 diagrams.
+35 types in 5 diagrams.
 
 ### 1. `part`
 
@@ -27,6 +27,10 @@ Relationships in diagram 1:
 | bought_step | association via `verified` | source (record/common) | 0..1 |
 | bought_geometry | composition via `step` | bought_step | 0..1 |
 | part | composition via `bought_geometry` | bought_geometry | 0..1 |
+| parameter_spec | association via `default` | quantity (common/quantity) | 1 |
+| parameter_spec | association via `min` | quantity (common/quantity) | 1 |
+| parameter_spec | association via `max` | quantity (common/quantity) | 1 |
+| part | composition via `parameters` | parameter_spec | 0..* |
 
 ### 2. `operation`
 
@@ -165,6 +169,7 @@ In diagram 1.
 | `existing` | `existing` | no | Pre-existing equipment (make_buy existing only): where its interface dimensions come from |
 | `purchased_class` | `purchased_class` | no |  |
 | `bought_geometry` | `bought_geometry` | no |  |
+| `parameters` | `parameter_spec by key` | no | The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id |
 
 ### `part.manufacture`
 
@@ -241,6 +246,21 @@ The STEP that models a bought part, identified by its sha256: a supplier STEP, o
 | `accessed` | `date` | no | the date the url was read |
 | `artifact` | `artifact_path` | no | the committed STEP file, when the supplier's terms allow it |
 | `verified` | `source` | no | for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is |
+
+### `parameter_spec`
+
+In diagram 1.
+
+One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `description` | `text` | yes | what the parameter sets |
+| `default` | `quantity` | yes | the value the part is built with |
+| `min` | `quantity` | yes | the smallest value a user may set |
+| `max` | `quantity` | yes | the largest value a user may set |
+| `integer` | `boolean` | no | whether the value must be whole in its stated unit |
+| `role` | `parameter_role = editable\|derived` | yes |  |
 
 ### `operation`
 
@@ -603,6 +623,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `parameter_role` | `editable`, `derived` | editable: the user may change the parameter; derived: the part's script computes it |
 | `purchased_class` | `fasteners`, `inserts`, `bearings_and_shafts`, `retaining`, `springs`, `electrical`, `other` | A bought part's product-tree subgroup under [Purchased] (make_buy buy only); an absent class reads as other |
 | `dimension_source_kind` | `datasheet`, `measurement`, `customer` |  |
 | `step_origin` | `supplier`, `generated` | Where a STEP comes from: the supplier, or generated, which needs the maker's verification |

@@ -123,6 +123,15 @@ class Manufacture(ContractModel):
     """
 
 
+class ParameterRole(Enum):
+    """
+    editable: the user may change the parameter; derived: the part's script computes it
+    """
+
+    editable = "editable"
+    derived = "derived"
+
+
 class Basis(StrEnum):
     """
     What kind of value a known fact holds. supplier_typical and estimate are never allowables; allowable needs its conditions and derivation; assumed names the bounded assumption it rests on
@@ -397,6 +406,38 @@ class Purpose(Enum):
     support_removal = "support_removal"
     shrinkage = "shrinkage"
     other = "other"
+
+
+class ParameterSpec(ContractModel):
+    """
+    One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    description: Annotated[str, Field(min_length=1)]
+    """
+    what the parameter sets
+    """
+    default: common_schema.Quantity
+    """
+    the value the part is built with
+    """
+    min: common_schema.Quantity
+    """
+    the smallest value a user may set
+    """
+    max: common_schema.Quantity
+    """
+    the largest value a user may set
+    """
+    integer: bool = False
+    """
+    whether the value must be whole in its stated unit
+    """
+    role: ParameterRole
 
 
 class Dimensions2(FactKnown):
@@ -1048,3 +1089,9 @@ class Part(ContractModel):
     """
     purchased_class: PurchasedClass | None = None
     bought_geometry: BoughtGeometry | None = None
+    parameters: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], ParameterSpec] | None
+    ) = None
+    """
+    The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id
+    """

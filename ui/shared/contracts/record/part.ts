@@ -609,6 +609,172 @@ export type Source1 = {
    */
   locator?: string;
 };
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity1 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity2 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity3 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * editable: the user may change the parameter; derived: the part's script computes it
+ */
+export type ParameterRole = "editable" | "derived";
 
 export interface Part1 {
   /**
@@ -712,6 +878,12 @@ export interface Part1 {
   existing?: Existing;
   purchased_class?: PurchasedClass;
   bought_geometry?: BoughtGeometry;
+  /**
+   * The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id
+   */
+  parameters?: {
+    [k: string]: ParameterSpec;
+  };
 }
 export interface Procurement {
   mode: "catalog" | "made_to_drawing";
@@ -1414,6 +1586,23 @@ export interface Existing {
 export interface BoughtGeometry {
   dimension_source?: DimensionSource;
   step?: BoughtStep;
+}
+/**
+ * One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+ */
+export interface ParameterSpec {
+  /**
+   * what the parameter sets
+   */
+  description: string;
+  default: Quantity1;
+  min: Quantity2;
+  max: Quantity3;
+  /**
+   * whether the value must be whole in its stated unit
+   */
+  integer?: boolean;
+  role: ParameterRole;
 }
 /**
  * Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption

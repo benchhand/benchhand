@@ -481,6 +481,67 @@
               }
             }
           }
+        },
+        {
+          "PN": "LMP-0015",
+          "rev": "X1",
+          "title": "Clamp knob",
+          "material": "PETG",
+          "process": "fdm",
+          "finish": "As printed",
+          "mass_target": 12,
+          "make_buy": "make",
+          "parameters": {
+            "grip_diameter": {
+              "description": "Outside diameter of the knob's grip",
+              "default": {
+                "value": 32,
+                "units": "mm"
+              },
+              "min": {
+                "value": 24,
+                "units": "mm"
+              },
+              "max": {
+                "value": 45,
+                "units": "mm"
+              },
+              "role": "editable"
+            },
+            "grip_ribs": {
+              "description": "Number of ribs around the grip",
+              "default": {
+                "value": 12,
+                "units": "count"
+              },
+              "min": {
+                "value": 6,
+                "units": "count"
+              },
+              "max": {
+                "value": 24,
+                "units": "count"
+              },
+              "integer": true,
+              "role": "editable"
+            },
+            "rib_pitch_angle": {
+              "description": "Angle between two neighbouring ribs, 360 deg over the rib count",
+              "default": {
+                "value": 30,
+                "units": "deg"
+              },
+              "min": {
+                "value": 15,
+                "units": "deg"
+              },
+              "max": {
+                "value": 60,
+                "units": "deg"
+              },
+              "role": "derived"
+            }
+          }
         }
       ],
       "invalid": [
@@ -1989,6 +2050,204 @@
                   "artifact": "parts/LMP-0014/sources/lamp-head-overlay.pdf",
                   "sha256": "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2"
                 }
+              }
+            }
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/PN",
+          "instance": {
+            "rev": "X1",
+            "title": "Clamp knob",
+            "material": "PETG",
+            "process": "fdm",
+            "finish": "As printed",
+            "mass_target": 12,
+            "make_buy": "make",
+            "parameters": {
+              "grip_diameter": {
+                "description": "Outside diameter of the knob's grip",
+                "default": {
+                  "value": 32,
+                  "units": "mm"
+                },
+                "min": {
+                  "value": 24,
+                  "units": "mm"
+                },
+                "max": {
+                  "value": 45,
+                  "units": "mm"
+                },
+                "role": "editable"
+              },
+              "grip_ribs": {
+                "description": "Number of ribs around the grip",
+                "default": {
+                  "value": 12,
+                  "units": "count"
+                },
+                "min": {
+                  "value": 6,
+                  "units": "count"
+                },
+                "max": {
+                  "value": 24,
+                  "units": "count"
+                },
+                "integer": true,
+                "role": "editable"
+              },
+              "rib_pitch_angle": {
+                "description": "Angle between two neighbouring ribs, 360 deg over the rib count",
+                "default": {
+                  "value": 30,
+                  "units": "deg"
+                },
+                "min": {
+                  "value": 15,
+                  "units": "deg"
+                },
+                "max": {
+                  "value": 60,
+                  "units": "deg"
+                },
+                "role": "derived"
+              }
+            }
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "PN": "LMP-0015",
+            "rev": "X1",
+            "title": "Clamp knob",
+            "material": "PETG",
+            "process": "fdm",
+            "finish": "As printed",
+            "mass_target": 12,
+            "make_buy": "make",
+            "parameters": {
+              "grip_diameter": {
+                "description": "Outside diameter of the knob's grip",
+                "default": {
+                  "value": 32,
+                  "units": "mm"
+                },
+                "min": {
+                  "value": 24,
+                  "units": "mm"
+                },
+                "max": {
+                  "value": 45,
+                  "units": "mm"
+                },
+                "role": "editable"
+              },
+              "grip_ribs": {
+                "description": "Number of ribs around the grip",
+                "default": {
+                  "value": 12,
+                  "units": "count"
+                },
+                "min": {
+                  "value": 6,
+                  "units": "count"
+                },
+                "max": {
+                  "value": 24,
+                  "units": "count"
+                },
+                "integer": true,
+                "role": "editable"
+              },
+              "rib_pitch_angle": {
+                "description": "Angle between two neighbouring ribs, 360 deg over the rib count",
+                "default": {
+                  "value": 30,
+                  "units": "deg"
+                },
+                "min": {
+                  "value": 15,
+                  "units": "deg"
+                },
+                "max": {
+                  "value": 60,
+                  "units": "deg"
+                },
+                "role": "derived"
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/PN",
+          "instance": {
+            "PN": 12345,
+            "rev": "X1",
+            "title": "Clamp knob",
+            "material": "PETG",
+            "process": "fdm",
+            "finish": "As printed",
+            "mass_target": 12,
+            "make_buy": "make",
+            "parameters": {
+              "grip_diameter": {
+                "description": "Outside diameter of the knob's grip",
+                "default": {
+                  "value": 32,
+                  "units": "mm"
+                },
+                "min": {
+                  "value": 24,
+                  "units": "mm"
+                },
+                "max": {
+                  "value": 45,
+                  "units": "mm"
+                },
+                "role": "editable"
+              },
+              "grip_ribs": {
+                "description": "Number of ribs around the grip",
+                "default": {
+                  "value": 12,
+                  "units": "count"
+                },
+                "min": {
+                  "value": 6,
+                  "units": "count"
+                },
+                "max": {
+                  "value": 24,
+                  "units": "count"
+                },
+                "integer": true,
+                "role": "editable"
+              },
+              "rib_pitch_angle": {
+                "description": "Angle between two neighbouring ribs, 360 deg over the rib count",
+                "default": {
+                  "value": 30,
+                  "units": "deg"
+                },
+                "min": {
+                  "value": 15,
+                  "units": "deg"
+                },
+                "max": {
+                  "value": 60,
+                  "units": "deg"
+                },
+                "role": "derived"
               }
             }
           }

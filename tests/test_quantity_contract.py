@@ -155,7 +155,7 @@ UNSWEPT = frozenset({"if", "then", "else", "not", "dependentSchemas", "examples"
 
 QUANTITY_PROPERTIES = {
     "record/common.schema.json": 5,
-    "record/part.schema.json": 10,
+    "record/part.schema.json": 13,
     "record/product.schema.json": 7,
     "record/manufacturing-capabilities.schema.json": 20,
     "record/assembly.schema.json": 7,

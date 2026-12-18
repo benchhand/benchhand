@@ -5,7 +5,8 @@
 """record/part.schema.json's purchase: a bought item named by identity or by a commodity designation. The cases
 are prototype PR #331's test_schema_manufacturing.py purchase cases. Also an existing part's known dimension
 range (prototype PR #333) and a bought part's purchased-part class (spec 006, FR-004 and FR-037). Also a bought
-part's geometry facts, its dimension source and its STEP (spec 005, FR-011, FR-014, FR-015 and FR-082)."""
+part's geometry facts, its dimension source and its STEP (spec 005, FR-011, FR-014, FR-015 and FR-082). Also a
+part's design-parameter specs (spec 005, FR-062, FR-063 and FR-066)."""
 
 from __future__ import annotations
 
@@ -569,3 +570,117 @@ def test_the_ajv_part_validator_agrees_on_the_bought_geometry_rules() -> None:
         False,
         True,
     ]
+
+
+# parameters: a part script's design-parameter specs (spec 005 B8; FR-062, FR-063, FR-066; decision bhn-hdy4).
+
+GRIP = {
+    "description": "Outside diameter of the knob's grip",
+    "default": {"value": 32, "units": "mm"},
+    "min": {"value": 24, "units": "mm"},
+    "max": {"value": 45, "units": "mm"},
+    "role": "editable",
+}
+RIBS = {
+    "description": "Number of ribs around the grip",
+    "default": {"value": 12, "units": "count"},
+    "min": {"value": 6, "units": "count"},
+    "max": {"value": 24, "units": "count"},
+    "integer": True,
+    "role": "editable",
+}
+PITCH = {
+    "description": "Angle between two neighbouring ribs",
+    "default": {"value": 30, "units": "deg"},
+    "min": {"value": 15, "units": "deg"},
+    "max": {"value": 60, "units": "deg"},
+    "role": "derived",
+}
+INTERVAL = {"lower": 24, "upper": 45, "units": "mm"}
+
+
+def _with_parameters(**parameters: object) -> dict[str, Any]:
+    return _part("make", parameters=parameters)
+
+
+def _grip_without(key: str) -> dict[str, Any]:
+    return _with_parameters(grip_diameter={name: value for name, value in GRIP.items() if name != key})
+
+
+def test_a_part_with_three_parameter_specs_validates() -> None:
+    assert (
+        violations(PART_ID, _with_parameters(grip_diameter=GRIP, grip_ribs=RIBS, rib_pitch_angle=PITCH)) == []
+    )
+
+
+def test_a_part_without_parameters_validates() -> None:
+    """FR-066: parameters is optional, so a part as on main validates."""
+    assert violations(PART_ID, _part("make")) == []
+
+
+@pytest.mark.parametrize(
+    ("part", "failure"),
+    [
+        pytest.param(
+            _grip_without("role"),
+            ("/parameters/grip_diameter", "/$defs/parameter_spec/required"),
+            id="without-role",
+        ),
+        pytest.param(
+            _grip_without("description"),
+            ("/parameters/grip_diameter", "/$defs/parameter_spec/required"),
+            id="without-description",
+        ),
+        pytest.param(
+            _with_parameters(grip_diameter=GRIP | {"role": "fixed"}),
+            ("/parameters/grip_diameter/role", "/$defs/parameter_role/enum"),
+            id="unknown-role",
+        ),
+        pytest.param(
+            _with_parameters(grip_diameter=GRIP | {"default": INTERVAL}),
+            ("/parameters/grip_diameter/default", "/$defs/parameter_spec/properties/default/not"),
+            id="interval-default",
+        ),
+        pytest.param(
+            _with_parameters(grip_diameter=GRIP | {"min": INTERVAL}),
+            ("/parameters/grip_diameter/min", "/$defs/parameter_spec/properties/min/not"),
+            id="interval-min",
+        ),
+        pytest.param(
+            _with_parameters(grip_diameter=GRIP | {"max": INTERVAL}),
+            ("/parameters/grip_diameter/max", "/$defs/parameter_spec/properties/max/not"),
+            id="interval-max",
+        ),
+    ],
+)
+def test_a_parameter_spec_without_its_fields_or_with_an_interval_is_refused_at_its_pointer(
+    part: dict[str, Any], failure: tuple[str, str]
+) -> None:
+    assert _rule_failures(part) == [failure]
+
+
+@pytest.mark.parametrize("name", ["GripDiameter", "grip-diameter", "2nd_grip", ""])
+def test_a_parameter_name_that_is_not_a_semantic_id_is_refused(name: str) -> None:
+    assert _rule_failures(_with_parameters(**{name: GRIP})) == [
+        (f"/parameters/{name}", "/$defs/semantic_id/pattern")
+    ]
+
+
+def test_the_published_examples_hold_a_part_with_three_parameter_specs() -> None:
+    cases = _published("examples/record/part.examples.json")["cases"]
+    [root] = [case for case in cases if "#" not in case["schema_id"]]
+    counts = [len(part["parameters"]) for part in root["valid"] if "parameters" in part]
+    assert counts == [3]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_part_validator_agrees_on_the_parameter_rules() -> None:
+    instances = [
+        _with_parameters(grip_diameter=GRIP, grip_ribs=RIBS, rib_pitch_angle=PITCH),
+        _part("make"),
+        _grip_without("role"),
+        _grip_without("description"),
+        _with_parameters(grip_diameter=GRIP | {"default": INTERVAL}),
+        _with_parameters(GripDiameter=GRIP),
+    ]
+    assert _ajv_verdicts(PART_VALIDATOR, instances) == [True, True, False, False, False, False]

@@ -13,7 +13,7 @@ namespace Records.Part;
 /** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (design/parts/<PN>/part.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/part.schema.json")
-@extension("x-version", "1.6.0")
+@extension("x-version", "1.7.0")
 @extension(
   "allOf",
   #[
@@ -172,6 +172,50 @@ model Part {
 
   purchased_class?: purchased_class;
   bought_geometry?: bought_geometry;
+
+  /** The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id */
+  @extension(
+    "propertyNames",
+    #{ $ref: "common.schema.json#/$defs/semantic_id" }
+  )
+  parameters?: Record<parameter_spec>;
+}
+
+/** One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065) */
+model parameter_spec {
+  /** what the parameter sets */
+  description: Common.text;
+
+  /** the value the part is built with */
+  @extension("not", single_value)
+  @extension("x-dimension", "any")
+  default: Common.quantity_alias;
+
+  /** the smallest value a user may set */
+  @extension("not", single_value)
+  @extension("x-dimension", "any")
+  min: Common.quantity_alias;
+
+  /** the largest value a user may set */
+  @extension("not", single_value)
+  @extension("x-dimension", "any")
+  max: Common.quantity_alias;
+
+  /** whether the value must be whole in its stated unit */
+  integer?: boolean = false;
+
+  role: parameter_role;
+}
+
+/** A quantity's interval form, which a single-value quantity property refuses with `not`. The generated models leave `not` out, so they keep the one quantity shape */
+const single_value = #{
+  anyOf: #[#{ required: #["lower"] }, #{ required: #["upper"] }],
+};
+
+/** editable: the user may change the parameter; derived: the part's script computes it */
+union parameter_role {
+  "editable",
+  "derived",
 }
 
 @extension("x-inline", true)
@@ -1189,6 +1233,43 @@ model inspection {
           artifact: "parts/LMP-0014/sources/lamp-head-overlay.pdf",
           sha256: "c2a9f5e1b8d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e2b5d8a1c4f7e0b3d6a9c2",
         },
+      },
+    },
+  }
+);
+@@example(
+  Part,
+  #{
+    PN: "LMP-0015",
+    rev: "X1",
+    title: "Clamp knob",
+    material: "PETG",
+    process: "fdm",
+    finish: "As printed",
+    mass_target: 12,
+    make_buy: PartMakeBuy.make,
+    parameters: #{
+      grip_diameter: #{
+        description: "Outside diameter of the knob's grip",
+        default: #{ value: 32, units: "mm" },
+        min: #{ value: 24, units: "mm" },
+        max: #{ value: 45, units: "mm" },
+        role: "editable",
+      },
+      grip_ribs: #{
+        description: "Number of ribs around the grip",
+        default: #{ value: 12, units: "count" },
+        min: #{ value: 6, units: "count" },
+        max: #{ value: 24, units: "count" },
+        integer: true,
+        role: "editable",
+      },
+      rib_pitch_angle: #{
+        description: "Angle between two neighbouring ribs, 360 deg over the rib count",
+        default: #{ value: 30, units: "deg" },
+        min: #{ value: 15, units: "deg" },
+        max: #{ value: 60, units: "deg" },
+        role: "derived",
       },
     },
   }
