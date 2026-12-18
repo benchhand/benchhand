@@ -24,7 +24,7 @@ JSON_SAFE = 2**53 - 1
 """The largest whole number the chain takes in a call's arguments (RFC 8785). A value past it is far past every limit's
 ceiling, so the command gives the bound itself and the body refuses it as out of range."""
 
-config_app = typer.Typer(no_args_is_help=True, help="Read and write the limits in benchhand.toml.")
+config = typer.Typer(no_args_is_help=True, help="Read and write the limits in benchhand.toml.")
 NAME = Annotated[
     str,
     typer.Argument(
@@ -33,8 +33,8 @@ NAME = Annotated[
 ]
 
 
-@config_app.callback()
-def config_group() -> None:
+@config.callback()
+def config_callback() -> None:
     """Read and write the limits in benchhand.toml."""
 
 
@@ -61,7 +61,7 @@ def _show_limits(envelope: Envelope) -> None:
         )
 
 
-@config_app.command("list")
+@config.command("list")
 def config_list(
     ctx: typer.Context,
     limit: LimitOption = None,
@@ -72,7 +72,7 @@ def config_list(
     _call(ctx, "config.list", {}, as_json=json_output)
 
 
-@config_app.command("get")
+@config.command("get")
 def config_get(  # noqa: PLR0913  (each command takes --limit, --project and --json)
     ctx: typer.Context,
     name: NAME,
@@ -84,7 +84,7 @@ def config_get(  # noqa: PLR0913  (each command takes --limit, --project and --j
     _call(ctx, "config.get", {"name": name}, as_json=json_output)
 
 
-@config_app.command("set")
+@config.command("set")
 def config_set(  # noqa: PLR0913  (each command takes --limit, --project and --json)
     ctx: typer.Context,
     name: NAME,
