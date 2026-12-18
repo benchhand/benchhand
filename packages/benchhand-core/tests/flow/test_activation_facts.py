@@ -10,13 +10,16 @@ transition does, on the reference lamp-arm record."""
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts import schema_at, violations
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision
+from benchhand_contracts.models.record.product_schema import BasisItem
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import (
     GateContext,
@@ -30,13 +33,13 @@ from benchhand_core.flow.activation import (
     routed_versions,
 )
 from benchhand_core.flow.approval_scope import item_scope
-from benchhand_core.flow.basis import basis_from_scope
-from benchhand_core.flow.commitment_facts import ActivationFacts, basis_sha256
+from benchhand_core.flow.basis import basis_from_scope, brief_items
+from benchhand_core.flow.commitment_facts import ActivationFacts, BasisHistory, basis_sha256
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.item_states import current_item_states
 from benchhand_core.flow.loader import load_flow
-from benchhand_core.flow.migration import preview
+from benchhand_core.flow.migration import NOT_AVAILABLE, preview
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
 from record.evidence.conftest import build_legacy as build
@@ -47,7 +50,8 @@ from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_freeze_check import MIGRATED
 from .test_obligations import ROUTE_FAIL, _failed_route, _waive, _write_bundle
-from .test_transition import _policy, _record, _state
+from .test_transition import ACTIVATION, _policy, _record, _state
+from .test_transition import flow as flow  # noqa: F401 - the fixture
 
 PRODUCT = "design/product.yaml"
 DECISIONS = "design/decisions"
@@ -144,9 +148,10 @@ def _put(root: Path, name: str, text: str) -> None:
     (root / DECISIONS / name).write_text(text, encoding="utf-8")
 
 
-def test_a_migrated_gate_approval_is_an_unconfirmed_decision_until_a_decision_confirms_it(
+def test_a_migrated_gate_approval_is_an_unconfirmed_decision_until_the_owner_confirms_it(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
+    _product(lamp_arm)
     assert _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"] == {"items": UNSCOPED}
     _put(lamp_arm, "DR-050-migrated.md", MIGRATED)
 
@@ -155,6 +160,48 @@ def test_a_migrated_gate_approval_is_an_unconfirmed_decision_until_a_decision_co
     _put(lamp_arm, "DR-060-confirming.md", CONFIRMING)
 
     assert _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"] == {"items": UNSCOPED}
+
+
+def test_a_design_decision_someone_else_made_confirms_nothing_and_is_an_acceptance_itself(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _product(lamp_arm)
+    _put(lamp_arm, "DR-050-migrated.md", MIGRATED)
+    _put(lamp_arm, "DR-060-confirming.md", CONFIRMING.replace("[owner]", "[someone]"))
+
+    found = _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"]
+
+    assert found == {"items": [*UNSCOPED, "DR-050", "DR-060"]}
+
+
+def test_a_record_that_names_no_owner_has_no_confirmation_that_clears_a_blocker(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    assert yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8")).get("owner") is None
+    _put(lamp_arm, "DR-050-migrated.md", MIGRATED)
+    _put(lamp_arm, "DR-060-confirming.md", CONFIRMING)
+
+    found = _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"]
+
+    assert found == {"items": [*UNSCOPED, "DR-050", "DR-060"]}
+
+
+@pytest.mark.parametrize(
+    ("by", "listed"),
+    [pytest.param(OWNER, [], id="the-owner"), pytest.param("someone else", ["DR-050"], id="not-the-owner")],
+)
+def test_only_the_owners_approved_gate_decision_confirms_a_migrated_approval(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, by: str, listed: list[str]
+) -> None:
+    _put(lamp_arm, "DR-050-migrated.md", MIGRATED)
+    _product(lamp_arm)
+    _brief(
+        lamp_arm, approval={"channel": "chat", "by": by, "quote": "Yes."}, commits=None, confirms=["DR-050"]
+    )
+
+    found = _activation(lamp_arm, hybrid_flow)["unconfirmed_decisions"]
+
+    assert found == {"items": [*UNSCOPED, *listed]}
 
 
 def test_an_accepted_design_decision_with_no_accepts_scope_is_an_unconfirmed_decision(
@@ -185,12 +232,51 @@ def _commitments(root: Path, flow: LoadedFlow) -> list[dict[str, Any]]:
     return _activation(root, flow)["commitments"]["items"]
 
 
-def test_an_owners_scoped_brief_commitment_on_unchanged_items_is_current(
+def _history(*versions: list[dict[str, str]]) -> BasisHistory:
+    """A history that gives each of `versions`, the basis items of one sealed version since the commitment, for
+    every commitment."""
+    items = [[BasisItem.model_validate(entry) for entry in version] for version in versions]
+    return lambda commitment: items
+
+
+def _judged(root: Path, flow: LoadedFlow, history: BasisHistory) -> list[dict[str, Any]]:
+    """The commitments a requirement sees when the gate inputs carry `history`."""
+    record = _record(root)
+    states = current_item_states(root, record)
+    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), states, history)
+    context = gate_context(inputs, SyntaxOnlyCel(), {})
+    found: dict[str, Any] = bindings(gate_activation(context, "layout_freeze"))
+    return found["commitments"]["items"]
+
+
+def _edit_requirement(root: Path, text: str) -> str:
+    """Set REQ-001's text in requirements.yaml, and give the text it had."""
+    path = root / "design/requirements.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    was = data["requirements"][0]["text"]
+    data["requirements"][0]["text"] = text
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return str(was)
+
+
+def test_an_owners_scoped_brief_is_not_current_while_the_versions_since_it_are_not_read(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
     _product(lamp_arm, commitments=[_brief(lamp_arm)])
 
     (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    # Only the versions since could show a change that was put back, so currency and staleness are unknown.
+    assert found == {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+
+
+def test_an_owners_scoped_brief_unchanged_on_every_version_since_it_is_current(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    entry = _brief(lamp_arm)
+    _product(lamp_arm, commitments=[entry])
+
+    (found,) = _judged(lamp_arm, hybrid_flow, _history(entry["basis"], entry["basis"]))
 
     assert found == {
         "kind": "brief",
@@ -203,19 +289,37 @@ def test_an_owners_scoped_brief_commitment_on_unchanged_items_is_current(
     }
 
 
+def test_a_requirement_changed_on_a_later_version_and_put_back_keeps_the_brief_stale(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    entry = _brief(lamp_arm)
+    _product(lamp_arm, commitments=[entry])
+    was = _edit_requirement(lamp_arm, "The arm holds a lamp of twice the mass.")
+    (edited,) = [e for e in brief_items(_record(lamp_arm)) if e.item == "requirement:REQ-001"]
+    _edit_requirement(lamp_arm, was)
+    v2 = [
+        e if e["item"] != edited.item else {"item": edited.item, "sha256": edited.sha256}
+        for e in entry["basis"]
+    ]
+
+    assert "current" not in _commitments(lamp_arm, hybrid_flow)[0]
+    (found,) = _judged(lamp_arm, hybrid_flow, _history(v2, entry["basis"]))
+
+    assert (found["current"], found["stale"], found["unconfirmed"]) == (False, True, False)
+    assert (found["changed_count"], found["changed"]) == (1, ["requirement:REQ-001"])
+
+
 def test_a_changed_requirement_makes_the_brief_stale_and_names_the_item(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
     _product(lamp_arm, commitments=[_brief(lamp_arm)])
-    path = lamp_arm / "design/requirements.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    data["requirements"][0]["text"] = "The arm holds a lamp of twice the mass."
-    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    _edit_requirement(lamp_arm, "The arm holds a lamp of twice the mass.")
 
     (found,) = _commitments(lamp_arm, hybrid_flow)
 
     assert (found["current"], found["stale"], found["unconfirmed"]) == (False, True, False)
-    assert (found["changed_count"], found["changed"]) == (1, ["requirement:REQ-001"])
+    # The versions since aren't read, so more items may have changed than the one the record shows.
+    assert (found.get("changed_count"), found["changed"]) == (None, ["requirement:REQ-001"])
 
 
 def test_a_commitment_migrated_from_a_legacy_approval_is_unconfirmed_and_never_current(
@@ -226,7 +330,7 @@ def test_a_commitment_migrated_from_a_legacy_approval_is_unconfirmed_and_never_c
 
     (found,) = _commitments(lamp_arm, hybrid_flow)
 
-    assert (found["current"], found["stale"], found["unconfirmed"]) == (False, False, True)
+    assert (found["current"], found.get("stale"), found["unconfirmed"]) == (False, None, True)
 
 
 @pytest.mark.parametrize(
@@ -249,18 +353,42 @@ def test_a_commitment_whose_decision_is_not_the_owners_scoped_chat_approval_is_u
     assert (found["current"], found["unconfirmed"]) == (False, True)
 
 
-def test_a_freeze_commitment_is_never_current_while_no_sealed_file_is_read(
+def test_flow_activation_commitment_facts_leave_currency_staleness_and_count_optional() -> None:
+    """flow/activation 0.8.0: a commitment's current, stale and changed_count are absent when unknown (FR-069)."""
+    facts = f"{ACTIVATION}#/$defs/CommitmentFacts"
+    unknown = {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+
+    assert schema_at(ACTIVATION)["x-version"] == "0.8.0"
+    assert schema_at(facts)["required"] == ["kind", "version", "decision", "unconfirmed"]
+    assert violations(facts, unknown) == []
+
+
+FREEZE_BASIS = [{"item": ".benchhand/sealed/versions/v1/manifest.json", "sha256": "a" * 64}]
+
+
+def _freeze(root: Path) -> dict[str, Any]:
+    """The owner's freeze commitment on v1, with a decision whose `commits` scope names its kind and basis."""
+    basis = [BasisItem.model_validate(entry) for entry in FREEZE_BASIS]
+    commits = {"kind": "freeze", "version": "v1", "basis": basis_sha256(basis)}
+    return _brief(root, commits=commits) | {"kind": "freeze", "basis": FREEZE_BASIS}
+
+
+def test_a_freeze_the_owner_scoped_has_no_currency_while_no_sealed_file_is_read(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    entry = _brief(lamp_arm) | {
-        "kind": "freeze",
-        "basis": [{"item": ".benchhand/sealed/versions/v1/manifest.json", "sha256": "a" * 64}],
-    }
-    _product(lamp_arm, commitments=[entry])
+    _product(lamp_arm, commitments=[_freeze(lamp_arm)])
 
     (found,) = _commitments(lamp_arm, hybrid_flow)
 
-    assert (found["kind"], found["current"], found["stale"]) == ("freeze", False, False)
+    assert found == {"kind": "freeze", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+
+
+def test_the_legacy_profile_binds_no_commitment(lamp_arm: Path, flow: LoadedFlow) -> None:
+    _product(lamp_arm, commitments=[_brief(lamp_arm)])
+
+    context, _ = _context(lamp_arm, flow)
+
+    assert bindings(gate_activation(context, "layout_freeze"))["commitments"] == {"items": []}
 
 
 # --- the routed findings of a version (FR-070, FR-071) -----------------------------------------------------------
@@ -297,7 +425,6 @@ def test_a_finding_of_the_version_goes_to_the_activity_its_code_routes_to(
         "producer": {"bundle": "hw/checks/v1/route", "manifest_sha256": sha256(bundle / "manifest.json")},
         "status": "open",
         "activity": "parts/cad-dfm-reviewer",
-        "attempts": 1,
     }
 
 
@@ -312,7 +439,7 @@ def test_a_finding_reads_the_status_and_decision_of_its_effective_disposition(
     assert (found["status"], found["decision"]) == ("accepted_waiver", APPROVED)
 
 
-def test_the_same_finding_on_a_second_version_is_a_second_attempt(
+def test_a_finding_has_no_attempt_count_while_its_input_digests_are_unknown(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
     _failed_route(lamp_arm, build(lamp_arm))
@@ -320,7 +447,9 @@ def test_the_same_finding_on_a_second_version_is_a_second_attempt(
 
     (on_v2,) = _findings(lamp_arm, hybrid_flow, "v1", "v2")
 
-    assert (on_v2["activity"], on_v2["attempts"]) == ("parts/cad-dfm-reviewer", 2)
+    # Without the inputs' digests an unchanged rerun can't be told from a new attempt, so the count is left absent.
+    assert on_v2["activity"] == "parts/cad-dfm-reviewer"
+    assert "attempts" not in on_v2
 
 
 def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(
@@ -364,11 +493,7 @@ def test_the_phase_is_derived_from_the_stage_of_the_record(lamp_arm: Path, hybri
 def test_a_freeze_commitment_that_is_not_current_leaves_the_design_freeze_in_develop_and_verify(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    freeze = _brief(lamp_arm) | {
-        "kind": "freeze",
-        "basis": [{"item": ".benchhand/sealed/versions/v1/manifest.json", "sha256": "a" * 64}],
-    }
-    _product(lamp_arm, stage="design_freeze", commitments=[freeze])
+    _product(lamp_arm, stage="design_freeze", commitments=[_freeze(lamp_arm)])
 
     assert _phase(lamp_arm, hybrid_flow) == "develop"
 
@@ -376,15 +501,40 @@ def test_a_freeze_commitment_that_is_not_current_leaves_the_design_freeze_in_dev
 # --- the migration's facts (FR-075) ------------------------------------------------------------------------------
 
 
-def test_the_gate_version_of_a_migrated_approval_is_the_version_the_frozen_marker_names_for_it(
-    lamp_arm: Path,
-) -> None:
-    _put(lamp_arm, "DR-050-migrated.md", MIGRATED)
-    frozen = {"version": "v1", "manifest_sha256": "a" * 64, "decision": "DR-050"}
-    _product(lamp_arm, frozen=frozen)
-    facts = ActivationFacts(_record(lamp_arm), "v1", None)
+class _SealedFreeze(ActivationFacts):
+    """The activation's facts with the one producer that hasn't landed, the sealed files of a freeze, stubbed."""
 
-    assert (facts.migrated_gate_version("DR-050"), facts.migrated_gate_version("DR-051")) == ("v1", None)
+    def sealed_basis(self, kind: CommitmentKind, version: str) -> Sequence[BasisItem] | None:
+        return [BasisItem.model_validate(entry) for entry in FREEZE_BASIS]
+
+
+TRACED_FREEZE = MIGRATED.replace("{from: layout, to: parts}", "{from: design_freeze, to: release}")
+
+
+@pytest.mark.parametrize(("marker", "version"), [("DR-050", "v1"), ("DR-051", None)])
+def test_the_preview_takes_a_traced_approvals_version_from_the_frozen_marker_that_names_it(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, marker: str, version: str | None
+) -> None:
+    _put(lamp_arm, "DR-050-migrated.md", TRACED_FREEZE)
+    _product(
+        lamp_arm,
+        stage="design_freeze",
+        frozen={"version": "v1", "manifest_sha256": "a" * 64, "decision": marker},
+    )
+    record = _record(lamp_arm)
+    facts = _SealedFreeze(record, "v1", current_item_states(lamp_arm, record))
+
+    shown = preview(lamp_arm, hybrid_flow.flow, facts)
+
+    if version is None:  # a marker that names another decision gives the traced approval no version
+        assert shown.commitments is NOT_AVAILABLE
+        return
+    assert [(c.kind.value, c.version, c.decision, c.migrated_from) for c in shown.commitments] == [  # type: ignore[union-attr]
+        ("freeze", version, "DR-050", "DR-050")
+    ]
+    assert [(s.decision, s.current, s.stale, s.unconfirmed) for s in shown.states.states] == [  # type: ignore[union-attr]
+        ("DR-050", False, None, True)
+    ]
 
 
 def test_the_preview_shows_the_phase_and_the_states_of_the_commitments_it_would_add(
@@ -402,7 +552,7 @@ def test_the_preview_shows_the_phase_and_the_states_of_the_commitments_it_would_
         ("approach", "v1", "DR-030", "DR-030")
     ]
     assert [(s.decision, s.current, s.stale, s.unconfirmed) for s in shown.states.states] == [  # type: ignore[union-attr]
-        ("DR-030", False, False, True)
+        ("DR-030", False, None, True)
     ]
     assert shown.states.version == "v1"  # type: ignore[union-attr]
 
@@ -443,7 +593,7 @@ def test_the_transition_gives_the_gates_each_versions_routed_findings(
     findings = call.sealed["v1"].version.findings
     assert findings is not None
     assert [(f.id, f.activity, f.attempts) for f in findings.items] == [
-        ("route_open", "parts/cad-dfm-reviewer", 1)
+        ("route_open", "parts/cad-dfm-reviewer", None)
     ]
 
 

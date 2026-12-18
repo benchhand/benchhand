@@ -10,36 +10,53 @@ FR-068, FR-069, FR-075).
 - `unconfirmed`: the commitment was migrated from a legacy approval, or its decision isn't the project owner's
   approval in chat, with their quoted words, whose `commits` scope names the commitment's kind, version and basis
   (FR-069). A commitment that no decision satisfies blocks freeze and issue like a migrated one.
-- `changed`: the basis items of a brief or an approach whose item state (spec 012, `item_states`) holds another
-  fingerprint than the commitment's basis now, or holds none, and the items of the commitment's invalidations. An
-  item the record holds that the basis doesn't name is no change.
-- `stale`: some item changed. `current`: a commitment that isn't stale or unconfirmed, and whose basis could be
-  read.
+- `changed`: the basis items of a brief or an approach that any sealed version since the commitment lacks or holds
+  with another sha256 (`basis.changed_items`), or whose item state (spec 012, `item_states`) holds another
+  fingerprint than the basis now, or holds none, and the items of the commitment's invalidations. An item the
+  record holds that the basis doesn't name is no change.
+- `stale`, `changed_count` and `current` are judged only on a complete history: the item states as they read now
+  and the basis items of every sealed version since the commitment (`BasisHistory`). A version that changed an item
+  and a later one that put it back leave it changed (FR-069), and only the history shows that. Without the history
+  a known change still makes the commitment stale and not current, and an unconfirmed one is never current; anything
+  else is unknown, so the three fields stay absent, never false or 0, and a rule that reads them through `has()`
+  fails closed.
 
-STUB(bhn-2pbd): the sealed-version reader gives no sealed files for a freeze or an issue to bind, so those are
-never current. No producer reads the versions since a brief or an approach was made, so a basis item that was
-changed and put back reads unchanged again until an invalidation records it (FR-069 wants it to stay stale).
+STUB(bhn-2pbd): the sealed-version reader gives neither the basis items of the versions since a brief or an
+approach nor the sealed files of a freeze or an issue, so the engine passes no history (`NO_HISTORY`) and no
+commitment it judges is current until it does.
 
 The commitment's `commits.basis` is the sha256 of its basis, the RFC 8785 JSON of the item names with their sha256.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 
 from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
 from benchhand_contracts.models.record.decision_schema import Channel, CommitmentKind, CommitmentScope
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
 
-from benchhand_core.flow.basis import BASIS_KINDS
+from benchhand_core.flow.basis import BASIS_KINDS, changed_items
 from benchhand_core.flow.item_states import ItemStates, human_approvals
 from benchhand_core.flow.migration import JudgedCommitments
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record.model import Record
 
-__all__ = ["ActivationFacts", "basis_sha256", "commitment_facts"]
+__all__ = ["NO_HISTORY", "ActivationFacts", "BasisHistory", "basis_sha256", "commitment_facts"]
+
+BasisHistory = Callable[[Commitment], Sequence[Sequence[BasisItem]] | None]
+"""The basis items of a brief or approach commitment's kind on each sealed version since the commitment, oldest
+first, every one of them; None when they can't all be read."""
+
+
+def _no_history(commitment: Commitment) -> None:
+    return None
+
+
+# STUB(bhn-2pbd): no producer reads the sealed versions since a commitment yet.
+NO_HISTORY: BasisHistory = _no_history
 
 
 def basis_sha256(basis: Sequence[BasisItem]) -> str:
@@ -78,47 +95,79 @@ def _differs(entry: BasisItem, held: dict[tuple[ApprovedItemKind, str], str | No
     return held.get(key) != entry.sha256
 
 
-def _changed(commitment: Commitment, states: ItemStates | None) -> list[str]:
-    """The basis items that changed, in basis order, then those of the invalidations, each once."""
-    found: list[str] = []
-    if states is not None and commitment.kind in BASIS_KINDS:
+@dataclass(frozen=True)
+class _Changes:
+    """The items known to have changed, in basis order and then those of the invalidations, each once, and whether
+    the history was complete, so that no other item can have changed."""
+
+    items: list[str]
+    complete: bool
+
+
+def _history_changes(commitment: Commitment, history: BasisHistory) -> tuple[str, ...] | None:
+    versions = history(commitment)
+    if versions is None:
+        return None
+    try:
+        return changed_items(commitment, versions)
+    except ValueError:  # a basis or version that names an item twice holds no one sha256 for it
+        return None
+
+
+def _changes(commitment: Commitment, states: ItemStates | None, history: BasisHistory) -> _Changes:
+    named = commitment.kind in BASIS_KINDS
+    since = _history_changes(commitment, history) if named else None
+    found: set[str] = set(since or ())
+    if states is not None and named:
         held = _fingerprints(states)
-        found = [entry.item for entry in commitment.basis if _differs(entry, held)]
+        found.update(entry.item for entry in commitment.basis if _differs(entry, held))
+    items = [entry.item for entry in commitment.basis if entry.item in found]
     for invalidation in commitment.invalidations or ():
-        found.extend(item for item in invalidation.changed if item not in found)
-    return found
+        items.extend(item for item in invalidation.changed if item not in items)
+    return _Changes(items, complete=states is not None and since is not None)
 
 
-def _fact(record: Record, commitment: Commitment, states: ItemStates | None) -> CommitmentFacts:
-    changed = _changed(commitment, states)
+def _fact(
+    record: Record, commitment: Commitment, states: ItemStates | None, history: BasisHistory
+) -> CommitmentFacts:
+    changes = _changes(commitment, states, history)
+    changed, complete = changes.items, changes.complete
     unconfirmed = commitment.migrated_from is not None or not _owner_commits(record, commitment)
-    judged = states is not None and commitment.kind in BASIS_KINDS
-    return CommitmentFacts(
-        kind=commitment.kind,
-        version=commitment.version,
-        decision=commitment.decision,
-        current=judged and not changed and not unconfirmed,
-        stale=bool(changed),
-        unconfirmed=unconfirmed,
-        changed_count=len(changed),
-        changed=changed or None,
-    )
+    # Each is None, absent on the wire, when only the history could tell it.
+    stale = True if changed else (False if complete else None)
+    current = False if changed or unconfirmed else (True if complete else None)
+    fields = {
+        "kind": commitment.kind,
+        "version": commitment.version,
+        "decision": commitment.decision,
+        "current": current,
+        "stale": stale,
+        "unconfirmed": unconfirmed,
+        "changed_count": len(changed) if complete else None,
+        "changed": changed or None,
+    }
+    return CommitmentFacts(**{key: value for key, value in fields.items() if value is not None})
 
 
 def commitment_facts(
-    record: Record, commitments: Sequence[Commitment], states: ItemStates | None
+    record: Record,
+    commitments: Sequence[Commitment],
+    states: ItemStates | None,
+    history: BasisHistory = NO_HISTORY,
 ) -> list[CommitmentFacts]:
     """The state of each of `commitments`, in their order, judged against `record`. `states` are the item states
-    of the record as it reads now; None means they couldn't be read, so no brief or approach is current."""
-    return [_fact(record, commitment, states) for commitment in commitments]
+    of the record as it reads now; None means they couldn't be read. `history` gives the basis items of the sealed
+    versions since each commitment. Without both, a commitment is never current, and its staleness and count are
+    absent unless a known change sets them. Each fact holds only the fields that are set."""
+    return [_fact(record, commitment, states, history) for commitment in commitments]
 
 
 @dataclass(frozen=True)
 class ActivationFacts:
     """The facts of the migration preview that the activation builder gives from the record it read: the version
     each prototype gate approval decided on (the record's frozen marker names its decision's), and the state of
-    each commitment. `version` is the version the states are derived on, None before any version; `states` the item
-    states as in `commitment_facts`.
+    each commitment. `version` is the version the states are derived on, None before any version; `states` and
+    `history` as in `commitment_facts`.
 
     STUB(bhn-2pbd): the record a version was built from, the sealed files of a freeze or an issue, the failed
     versions and the newly expected checks come from the sealed-version reader, so each answers None and the
@@ -127,13 +176,14 @@ class ActivationFacts:
     record: Record
     version: str | None
     states: ItemStates | None
+    history: BasisHistory = field(default=NO_HISTORY)
 
     def migrated_gate_version(self, decision: str) -> str | None:
         frozen = self.record.product.flow.frozen
         return frozen.version if frozen is not None and frozen.decision == decision else None
 
     def commitment_states(self, commitments: Sequence[Commitment]) -> JudgedCommitments | None:
-        found = commitment_facts(self.record, commitments, self.states)
+        found = commitment_facts(self.record, commitments, self.states, self.history)
         return JudgedCommitments(self.version, tuple(found))
 
     def version_record(self, version: str) -> Record | None:

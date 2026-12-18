@@ -147,6 +147,7 @@ __all__ = [
     "PreviewStatus",
     "Unavailable",
     "migrate",
+    "owner_confirms",
     "preview",
     "refused_preview",
     "unscoped_acceptances",
@@ -407,7 +408,7 @@ def _ungated_traces(decisions: Mapping[str, Decision], flow: Flow) -> tuple[Find
     )
 
 
-def _owner_confirms(front: DesignDecision, owner: str | None) -> bool:
+def owner_confirms(front: DesignDecision, owner: str | None) -> bool:
     """Whether `front` is the owner's confirmation: accepted, and its decision makers name the project owner. A
     record that names no owner has no owner confirmation."""
     return front.status is Status1.accepted and owner is not None and owner in (front.decision_makers or ())
@@ -418,7 +419,7 @@ def unscoped_acceptances(decisions: Mapping[str, Decision], owner: str | None) -
     confirms, in id order: an acceptance that counts for no result until the owner confirms or scopes it (FR-071,
     ruling G4). A proposed, rejected or superseded decision, or one the owner didn't make, confirms nothing."""
     designs = [d.front for d in _effective(decisions) if isinstance(d.front, DesignDecision)]
-    confirmed = {key for front in designs if _owner_confirms(front, owner) for key in front.confirms or ()}
+    confirmed = {key for front in designs if owner_confirms(front, owner) for key in front.confirms or ()}
     return tuple(
         front.id
         for front in designs

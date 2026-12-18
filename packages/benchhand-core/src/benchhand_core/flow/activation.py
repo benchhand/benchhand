@@ -20,6 +20,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     AnswerFacts,
     BomFacts,
     CheckId,
+    CommitmentFacts,
     CommitmentStates,
     ConceptFacts,
     CritiqueFacts,
@@ -52,7 +53,7 @@ from benchhand_contracts.models.record.decision_schema import Status
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
-from benchhand_core.flow.commitment_facts import commitment_facts
+from benchhand_core.flow.commitment_facts import NO_HISTORY, BasisHistory, commitment_facts
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
 from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
@@ -330,6 +331,9 @@ class GateInputs:
     states: ItemStates | None = None
     """The item states of the record as it reads now (spec 012), which the commitments' currency is judged on; None
     when they weren't read, so no brief or approach is current."""
+    history: BasisHistory = NO_HISTORY
+    """The basis items of the sealed versions since each commitment (`commitment_facts.BasisHistory`), without
+    which no commitment is current and its staleness is unknown."""
 
 
 @dataclass(frozen=True)
@@ -343,6 +347,16 @@ class GateContext:
     gates: tuple[DerivedGate, ...]
     facts: FactReader
     states: ItemStates | None = None
+    history: BasisHistory = NO_HISTORY
+
+
+def _commitment_states(context: GateContext) -> list[CommitmentFacts]:
+    """The state of every commitment the record holds, in its order; none under the legacy profile, which has no
+    phases and binds no commitment (`CommitmentStates`)."""
+    if not context.flow.flow.phases:
+        return []
+    commitments = context.record.product.flow.commitments or []
+    return commitment_facts(context.record, commitments, context.states, context.history)
 
 
 def gate_activation(
@@ -374,11 +388,7 @@ def gate_activation(
         gates=gate_states(judged),
         record=record_facts(context.record, context.facts),
         unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
-        commitments=CommitmentStates(
-            items=commitment_facts(
-                context.record, context.record.product.flow.commitments or [], context.states
-            )
-        ),
+        commitments=CommitmentStates(items=_commitment_states(context)),
     )
 
 
@@ -386,7 +396,7 @@ def gate_phase(context: GateContext, version: str | None = None) -> FlowPhase | 
     """The phase the record shows now, derived from its stage, its commitments and the profile (FR-066); None under
     the legacy profile. `version` is the version the commitments are judged on."""
     flow = context.record.product.flow
-    states = commitment_facts(context.record, flow.commitments or [], context.states)
+    states = commitment_facts(context.record, flow.commitments or [], context.states, context.history)
     return phase_of(context.flow.flow, flow.stage, version, states, make_and_test=bool(flow.make_and_test))
 
 
@@ -439,7 +449,9 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
     no gate's `approved`."""
     checks = {label: version.checks for label, version in sealed.items()}
     decided = decided_gates(inputs.flow, inputs.record, cel, checks, inputs.facts)
-    context = GateContext(inputs.flow, inputs.record, inputs.policy, decided, inputs.facts, inputs.states)
+    context = GateContext(
+        inputs.flow, inputs.record, inputs.policy, decided, inputs.facts, inputs.states, inputs.history
+    )
     derived = []
     for gate in decided:
         version = sealed.get(gate.version or "") if gate.state == "provisional" else None

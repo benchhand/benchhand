@@ -12,10 +12,10 @@ message CommitmentFacts {
   string kind = 1;
   string version = 2;
   string decision = 3;
-  bool current = 4;
-  bool stale = 5;
+  optional bool current = 4;
+  optional bool stale = 5;
   bool unconfirmed = 6;
-  int64 changed_count = 7;
+  optional int64 changed_count = 7;
   repeated string changed = 8;
 }
 

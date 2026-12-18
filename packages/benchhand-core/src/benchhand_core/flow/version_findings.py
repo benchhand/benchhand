@@ -2,25 +2,26 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The findings of each sealed version, routed and counted (spec 001, FR-070, FR-071).
+"""The findings of each sealed version, routed (spec 001, FR-070, FR-071).
 
 `version_findings` reads the findings of each version's check packets, gives each the effective disposition the
 record's findings document holds for it (the latest one that names the same finding id, producer bundle and
 manifest sha256; none reads open), and runs them through `routing.route_findings`: each gets the activity the
-profile's route table names, and the attempts in a row counted over the versions in order (`routing.count_attempts`).
+profile's route table names.
 
 A version with a stale check bundle has no findings given: its packets are not read, so its findings are not known.
 It is left out of the attempts too, and `VersionFacts.findings` stays absent, so a requirement that reads it through
 `has()` fails closed. A version whose bundles all read and gave no finding has an empty list.
 
-STUB(bhn-2pbd): no producer derives the sha256 of the inputs a finding depends on (the geometry and parameters of
-its subject and the run's own inputs) from the sealed manifests, so each finding's digest is unknown, and an unknown
-digest always counts as a changed one: a rerun on unchanged inputs counts as an attempt until it does.
+`attempts` stays absent, so a finding never escalates on its count yet. STUB(bhn-2pbd): an attempt is a run on
+changed inputs (`routing.count_attempts`), and counting one needs the sha256 of the inputs each finding depends on
+(the geometry and parameters of its subject and the run's own inputs) and every version's runs, resets included.
+No producer derives the digests from the sealed manifests, and the caller reads only the versions a decision or the
+call names, so a count would take an unchanged rerun for an attempt and miss the versions it didn't read.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -33,14 +34,7 @@ from benchhand_contracts.models.record.manufacturing_findings_schema import (
 )
 
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.routing import (
-    FindingKey,
-    FindingObservation,
-    VersionObservation,
-    count_attempts,
-    finding_ref,
-    route_findings,
-)
+from benchhand_core.flow.routing import route_findings
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.model import Record
 
@@ -78,41 +72,19 @@ def _fact(found: Sequence[Disposition], packet: Packet, finding: Mapping[str, An
     return FindingFacts.model_validate(fields)
 
 
-def _run(packet: Packet) -> str:
-    return packet.bundle.rsplit("/", 1)[-1]
-
-
-def _read(found: Sequence[Disposition], packets: Sequence[Packet]) -> list[tuple[FindingKey, FindingFacts]]:
-    """Each finding the packets of one version give, with the key that identifies it across versions: its run (the
-    bundle name), code and subject."""
-    return [
-        (FindingKey(_run(packet), finding["code"], json.dumps(finding["subject"], sort_keys=True)), fact)
-        for packet in packets
-        for finding in packet.data.get("findings", [])
-        for fact in (_fact(found, packet, finding),)
-    ]
-
-
-def _number(label: str) -> int:
-    return int(label.removeprefix("v"))
+def _read(found: Sequence[Disposition], packets: Sequence[Packet]) -> VersionFindings:
+    """Each finding the packets of one version give, in packet order."""
+    return VersionFindings(
+        items=[
+            _fact(found, packet, finding) for packet in packets for finding in packet.data.get("findings", [])
+        ]
+    )
 
 
 def version_findings(
     flow: Flow, record: Record, packets: Mapping[str, Sequence[Packet]]
 ) -> dict[str, VersionFindings]:
     """The routed findings of each version in `packets`, by label: the packets of each version whose check
-    bundles all read. Attempts count over those versions in order, oldest first."""
+    bundles all read. No finding has `attempts` (see the module's STUB)."""
     found = _dispositions(record)
-    history: list[VersionObservation] = []
-    routed: dict[str, VersionFindings] = {}
-    for label in sorted(packets, key=_number):
-        read = _read(found, packets[label])
-        runs = frozenset(_run(packet) for packet in packets[label])
-        history.append(
-            VersionObservation(runs, tuple(FindingObservation(key, fact.outcome, None) for key, fact in read))
-        )
-        attempts = count_attempts(history)
-        counted = {finding_ref(fact): attempts[key] for key, fact in read if key in attempts}
-        items = VersionFindings(items=[fact for _, fact in read])
-        routed[label] = route_findings(flow, items, counted).findings
-    return routed
+    return {label: route_findings(flow, _read(found, given), {}).findings for label, given in packets.items()}
